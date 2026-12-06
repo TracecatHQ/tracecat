@@ -220,6 +220,11 @@ class ResponseActionAdapter(FlatManifestAdapter):
         service = _refs_service(workspace_service)
         diagnostics: list[PullDiagnostic] = []
         seen: dict[str, str] = {}
+        # Rows the commit's files already own, which no other file adopts
+        owned: set[uuid.UUID] = set()
+        for source_id in spec.response_actions:
+            if owner := await self._row_for_source_id(workspace_service, source_id):
+                owned.add(owner.id)
         for source_id, response_action in sorted(spec.response_actions.items()):
             if (ref := response_action.ref) is None:
                 continue
@@ -243,6 +248,9 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         ),
                         action_name=response_action.action,
                     )
+                    if row is not None and row.id in owned:
+                        # Its own file moves it to another target
+                        row = None
                 try:
                     if row is None:
                         await service.check_ref_free(ref)

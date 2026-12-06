@@ -426,3 +426,31 @@ async def test_first_pull_adopts_a_response_action_and_keeps_requested_refs_free
         "core.grpc.request": "http_request",
     }
     assert existing.id in {row.id for row in rows}
+
+
+async def test_preview_allows_a_new_response_action_on_a_vacated_target(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    moved = ResponseAction(
+        workspace_id=svc_role.workspace_id,
+        kind="action",
+        action_name=ACTION_NAME,
+        ref="reshape",
+    )
+    session.add(moved)
+    await session.flush()
+    new_id = str(uuid.uuid4())
+    spec = WorkspaceSpec(
+        response_actions={
+            str(moved.id): ResponseActionResourceSpec(
+                id=str(moved.id), ref="reshape", action="core.http_request"
+            ),
+            new_id: ResponseActionResourceSpec(
+                id=new_id, ref="reshape_again", action=ACTION_NAME
+            ),
+        }
+    )
+
+    assert await adapter.ref_diagnostics(sync, spec, paths={}) == []
