@@ -516,12 +516,13 @@ Notes:
 ## Content pack tools
 
 The built-in SOC content pack: connections (one per vendor), built-in skills,
-agents and tables, each with a status computed from the workspace's secrets,
-OAuth integrations and variables in the `default` environment.
+agents, workflows, and tables, each with a status computed from the workspace's
+secrets, OAuth integrations and variables in the `default` environment.
 
-- `get_content_pack_status(workspace_id)`: every status, which built-in agents are ready, which connections fill their empty required slots, the default-model check and what is installed. Needs `agent:read`.
-- `list_connections(workspace_id, limit=20, cursor=None)`: connections with status, missing secret keys and settings, and the skills each unlocks. Never returns credential values. Needs `agent:read`.
-- `install_content_pack(workspace_id)`: installs or upgrades the built-in skills, agents and tables as Tracecat-managed resources on single-tenant (OSS) deployments; upgrades pack-owned rows when a newer SemVer pack ships while preserving customer-added skill bindings, blocks atomically with zero writes on name collisions, and refuses managed-rollout workspaces. Built-in agents inherit the workspace/organization default model at run time. Needs `agent:create`, `agent:update`, and `table:create`.
+- `get_content_pack_status(workspace_id)`: every status, including connections with separate configured status and advisory `last_test` result, which built-in agents and workflows (with schedules) are ready, which connections fill empty required slots, the default-model check, and install status including deployed version, managed-rollout ownership, and any blocking name collisions. Needs `agent:read`.
+- `list_connections(workspace_id, limit=20, cursor=None)`: connections with configured status, advisory `last_test` result, missing secret keys and settings, and the skills each unlocks. Never returns credential values. Needs `agent:read`.
+- `install_content_pack(workspace_id)`: installs or upgrades the built-in skills, agents, workflows (with paused default schedules), and tables as Tracecat-managed resources on single-tenant (OSS) deployments; upgrades pack-owned rows when a newer SemVer pack ships while preserving customer-added skill bindings and user-enabled schedules, blocks atomically with zero writes on name collisions, and refuses managed-rollout workspaces. Built-in agents inherit the workspace/organization default model at run time. Needs `agent:create`, `agent:update`, `table:create`, and `workflow:create`.
+- `test_content_pack_connection(workspace_id, connection_id, auth_id=None, persist=True)`: runs one cheap read-only (or OAuth2 token-exchange) advisory connection test against a built-in vendor using the workspace's saved `default`-environment credentials and settings. Persists `last_test` when `persist=True`, never changes configured or readiness status, and never returns credential values. Needs `secret:update` and `variable:update`.
 
 ## Integration and agent tools
 

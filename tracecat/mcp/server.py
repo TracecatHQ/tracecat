@@ -220,7 +220,12 @@ from tracecat.cases.service import (
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.chat.schemas import BasicChatRequest
-from tracecat.content_pack.schemas import ConnectionRead, ContentPackRead
+from tracecat.content_pack.schemas import (
+    ConnectionRead,
+    ConnectionTestRead,
+    ConnectionTestRequest,
+    ContentPackRead,
+)
 from tracecat.content_pack.service import (
     ContentPackDisabledError,
     ContentPackService,
@@ -12226,11 +12231,11 @@ async def list_variables(
 async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
     """Get the built-in SOC content pack's status for a workspace.
 
-    Returns every connection, skill, agent, workflow and table in the content
-    pack with its computed status: which connections are connected, which
-    built-in agents are ready and which tools would fill their empty required
-    slots, whether the default model is usable, and whether the content pack
-    is installed.
+    Returns every connection (with separate configured status and advisory
+    `last_test` result), skill, agent, workflow (with schedule state and
+    readiness), and table in the content pack, whether the default model is
+    usable, and install status including deployed version, managed-rollout
+    ownership, and any blocking name collisions.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -12254,9 +12259,10 @@ async def list_connections(
     """List the content pack's connections and their status.
 
     A connection is one vendor (for example Jira): its auth alternatives and
-    its settings. It is connected when one auth alternative has every key
+    its settings. It is configured when one auth alternative has every key
     populated and every required setting is set. Each entry lists missing
-    secret keys and settings, and the built-in skills it unlocks. Credential
+    secret keys and settings, the built-in skills it unlocks, and its latest
+    advisory `last_test` result separately from configured status. Credential
     values are never returned.
     """
     try:
@@ -12289,10 +12295,11 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
     """Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
 
     Single-tenant (OSS) deployments only; refuses workspaces owned by managed
-    rollouts. Installs built-in skills, agents and tables atomically as managed
-    resources, upgrades pack-owned rows when a newer SemVer pack ships (while
-    preserving customer-added skill bindings), and blocks with zero writes on
-    name collisions with non-pack resources. Built-in agents inherit the
+    rollouts. Installs built-in skills, agents, workflows (with paused default
+    schedules), and tables atomically as managed resources, upgrades pack-owned
+    rows when a newer SemVer pack ships (while preserving customer-added skill
+    bindings and user-enabled schedules), and blocks with zero writes on name
+    collisions with non-pack resources. Built-in agents inherit the
     workspace/organization default model at run time.
     """
     try:
@@ -12308,12 +12315,50 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
     except (
         ContentPackDisabledError,
         TracecatConflictError,
+        TracecatNotFoundError,
         TracecatValidationError,
     ) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to install content pack", error=str(e))
         raise ToolError(f"Failed to install content pack: {e}") from None
+
+
+@mcp.tool()
+async def test_content_pack_connection(
+    workspace_id: uuid.UUID,
+    connection_id: str,
+    auth_id: str | None = None,
+    persist: bool = True,
+) -> ConnectionTestRead:
+    """Run one advisory read-only connection test for a built-in vendor.
+
+    Executes one cheap read-only (or OAuth2 token-exchange) probe against the
+    vendor using the workspace's saved default-environment credentials and
+    settings. Tests are strictly advisory and never change whether a connection
+    is configured or whether built-in skills, agents, or workflows are ready.
+    When `persist` is true (default), records the result as `last_test` on
+    the workspace; set `persist=False` for a non-persisted check. Credential
+    values are never returned.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "secret:update", "variable:update")
+        request = ConnectionTestRequest(auth_id=auth_id, persist=persist)
+        async with ContentPackService.with_session(role=role) as svc:
+            return await svc.test_connection(connection_id, request)
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatNotFoundError, TracecatValidationError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error(
+            "Failed to test content pack connection",
+            connection_id=connection_id,
+            error=str(e),
+        )
+        raise ToolError(f"Failed to test content pack connection: {e}") from None
 
 
 def _variable_response(

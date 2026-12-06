@@ -13420,6 +13420,236 @@ async def test_install_content_pack_refuses_managed_rollout_workspace(
 
 
 @pytest.mark.anyio
+async def test_install_content_pack_requires_workflow_create_and_surfaces_collisions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.exceptions import TracecatConflictError
+
+    # Missing workflow:create must fail closed before calling ContentPackService.
+    incomplete_role = _content_pack_role(
+        {"agent:create", "agent:update", "table:create"}
+    )
+    service = _ContentPackService()
+
+    async def _resolve_incomplete(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, incomplete_role.workspace_id), incomplete_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_incomplete)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+    with pytest.raises(ToolError, match="workflow:create"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(incomplete_role.workspace_id)
+        )
+    assert not service.installed
+
+    # With all required scopes, name-collision conflicts surface clearly via ToolError.
+    full_role = _content_pack_role(
+        {"agent:create", "agent:update", "table:create", "workflow:create"}
+    )
+
+    class _CollisionService:
+        async def install(self) -> Any:
+            raise TracecatConflictError(
+                "Built-in content pack installation is blocked by a name conflict on table 'tc_devices'.",
+                detail={"code": "content_pack_name_collision"},
+            )
+
+    async def _resolve_full(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, full_role.workspace_id), full_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_full)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_CollisionService()),
+    )
+    with pytest.raises(ToolError, match="tc_devices"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(full_role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
+async def test_get_content_pack_status_and_list_connections_include_workflows_collisions_and_last_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from tracecat.content_pack.evaluate import evaluate_content_pack
+    from tracecat.content_pack.manifest import load_manifest
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRead,
+        InstallStatusRead,
+        ModelStatusRead,
+        ResourceCollisionRead,
+    )
+    from tracecat.content_pack.types import ConnectionFacts
+    from tracecat.workspace_sync.enums import SyncResourceType
+
+    role = _content_pack_role({"agent:read"})
+    status = evaluate_content_pack(
+        load_manifest(),
+        ConnectionFacts(
+            populated_secret_keys={
+                "crowdstrike": frozenset(
+                    {"CROWDSTRIKE_CLIENT_ID", "CROWDSTRIKE_CLIENT_SECRET"}
+                )
+            },
+            connected_oauth_providers=frozenset(),
+            set_variable_keys={},
+        ),
+        model=ModelStatusRead(ready=True, model_name="m", model_provider="p"),
+        install=InstallStatusRead(
+            installed=False,
+            collisions=[
+                ResourceCollisionRead(
+                    resource_type=SyncResourceType.TABLE,
+                    identity="tc_devices",
+                    display_name="tc_devices",
+                    local_id=uuid.uuid4(),
+                )
+            ],
+        ),
+    )
+    cs_conn = next(c for c in status.connections if c.id == "crowdstrike")
+    cs_conn.last_test = ConnectionTestRead(
+        connection_id="crowdstrike",
+        outcome=ConnectionTestOutcome.AUTH_FAILED,
+        definitive_auth_failure=True,
+        http_status=401,
+        message="CrowdStrike Falcon rejected these credentials (HTTP 401).",
+        tested_at=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+    )
+
+    class _StatusService:
+        async def get_status(self) -> Any:
+            return status
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_StatusService()),
+    )
+
+    pack_payload = _payload(
+        await _tool(mcp_server.get_content_pack_status)(
+            workspace_id=str(role.workspace_id)
+        )
+    )
+    workflow_aliases = {wf["alias"] for wf in pack_payload["workflows"]}
+    assert workflow_aliases == {
+        "tc_inventory_crowdstrike",
+        "tc_inventory_sentinelone",
+    }
+    assert pack_payload["install"]["collisions"][0]["identity"] == "tc_devices"
+
+    conn_payload = _payload(
+        await _tool(mcp_server.list_connections)(workspace_id=str(role.workspace_id))
+    )
+    cs = next(item for item in conn_payload["items"] if item["id"] == "crowdstrike")
+    assert cs["status"] == "connected"
+    assert cs["last_test"]["outcome"] == "auth_failed"
+    assert cs["last_test"]["definitive_auth_failure"] is True
+
+
+@pytest.mark.anyio
+async def test_test_content_pack_connection_enforces_scopes_and_forwards_to_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRead,
+        ConnectionTestRequest,
+    )
+    from tracecat.exceptions import TracecatNotFoundError
+
+    recorded: list[tuple[str, ConnectionTestRequest | None]] = []
+
+    class _ConnectionTestService:
+        async def test_connection(
+            self,
+            connection_id: str,
+            request: ConnectionTestRequest | None = None,
+        ) -> ConnectionTestRead:
+            recorded.append((connection_id, request))
+            if connection_id == "missing":
+                raise TracecatNotFoundError(
+                    f"Unknown content pack connection: {connection_id}"
+                )
+            return ConnectionTestRead(
+                connection_id=connection_id,
+                outcome=ConnectionTestOutcome.OK,
+                definitive_auth_failure=False,
+                http_status=200,
+                message="Connected to Okta (HTTP 200).",
+                tested_at=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+            )
+
+    # Missing variable:update must be refused without invoking service.
+    partial_role = _content_pack_role({"secret:update"})
+
+    async def _resolve_partial(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, partial_role.workspace_id), partial_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_partial)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_ConnectionTestService()),
+    )
+    with pytest.raises(ToolError, match="variable:update"):
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(partial_role.workspace_id),
+            connection_id="okta",
+        )
+    assert recorded == []
+
+    # With both scopes, forwards auth_id + persist and returns ConnectionTestRead.
+    full_role = _content_pack_role({"secret:update", "variable:update"})
+
+    async def _resolve_full(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, full_role.workspace_id), full_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_full)
+    result_payload = _payload(
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(full_role.workspace_id),
+            connection_id="okta",
+            auth_id="api_token",
+            persist=False,
+        )
+    )
+    assert result_payload["connection_id"] == "okta"
+    assert result_payload["outcome"] == "ok"
+    assert result_payload["http_status"] == 200
+    assert len(recorded) == 1
+    assert recorded[0][0] == "okta"
+    assert recorded[0][1] == ConnectionTestRequest(auth_id="api_token", persist=False)
+
+    # Unknown connection maps TracecatNotFoundError to ToolError.
+    with pytest.raises(ToolError, match="Unknown content pack connection"):
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(full_role.workspace_id),
+            connection_id="missing",
+        )
+
+    # Confirm no destructive content-pack uninstall/disconnect MCP tool exists.
+    assert not hasattr(mcp_server, "uninstall_content_pack")
+    assert not hasattr(mcp_server, "disconnect_content_pack_connection")
+
+
+@pytest.mark.anyio
 async def test_create_agent_preset_with_inherit_default_model_skips_default_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
