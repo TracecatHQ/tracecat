@@ -26,7 +26,7 @@ from tracecat.workflow.executions.service import (
     WorkflowExecutionsService,
 )
 
-_REVERT_CLAIM_TIMEOUT = datetime.timedelta(minutes=1)
+_REVERT_START_TIMEOUT = datetime.timedelta(minutes=1)
 """How long a revert may take to start before another may replace it."""
 
 _UNSUCCESSFUL_STATUSES = frozenset(
@@ -40,11 +40,23 @@ _UNSUCCESSFUL_STATUSES = frozenset(
 
 
 async def revert_run_failed(
-    executions: WorkflowExecutionsService, revert_wf_exec_id: str
+    executions: WorkflowExecutionsService,
+    revert_wf_exec_id: str | None,
+    started_at: datetime.datetime,
 ) -> bool:
-    """Whether a revert run is gone or ended unsuccessfully, so a new one may start."""
-    revert_run = await executions.get_execution(revert_wf_exec_id)
-    return revert_run is None or revert_run.status in _UNSUCCESSFUL_STATUSES
+    """Whether a revert ended unsuccessfully or never started, so a new one may start.
+
+    A revert with no run yet is given time to start before it counts as failed.
+    """
+    revert_run = (
+        await executions.get_execution(revert_wf_exec_id)
+        if revert_wf_exec_id is not None
+        else None
+    )
+    if revert_run is None:
+        age = datetime.datetime.now(datetime.UTC) - started_at
+        return age > _REVERT_START_TIMEOUT
+    return revert_run.status in _UNSUCCESSFUL_STATUSES
 
 
 async def _replaceable_revert(
@@ -55,18 +67,15 @@ async def _replaceable_revert(
     """An earlier revert of the run that a new one may replace.
 
     Raises:
-        TracecatConflictError: If the run has a revert that is running or
-            succeeded.
+        TracecatConflictError: If the run has a revert that is starting,
+            running or succeeded.
     """
     revert = await service.get_revert(wf_exec_id)
     if revert is None:
         return None
-    if revert.revert_wf_exec_id is None:
-        age = datetime.datetime.now(datetime.UTC) - revert.created_at
-        unsuccessful = age > _REVERT_CLAIM_TIMEOUT
-    else:
-        unsuccessful = await revert_run_failed(executions, revert.revert_wf_exec_id)
-    if not unsuccessful:
+    if not await revert_run_failed(
+        executions, revert.revert_wf_exec_id, revert.updated_at
+    ):
         raise TracecatConflictError(
             "The run is already reverted or being reverted",
             detail={"code": ResponseActionErrorCode.ALREADY_REVERTED.value},

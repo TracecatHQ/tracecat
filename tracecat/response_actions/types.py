@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -27,9 +28,9 @@ class RunRevertState:
 
     has_revert_action: bool = False
     """Whether its response action has a revert action."""
-    claimed: bool = False
     """Whether a revert of it was started, even if that run is not known yet."""
     reverted_by: str | None = None
+    revert_started_at: datetime.datetime | None = None
     """The run that reverts it."""
     reverts: str | None = None
     """The run it reverts."""

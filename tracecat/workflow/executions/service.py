@@ -1067,7 +1067,15 @@ class WorkflowExecutionsService:
         async for event in handle.fetch_history_events(
             event_filter_type=WorkflowHistoryEventFilterType.CLOSE_EVENT
         ):
-            if event.event_type is EventType.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED:
+            if (
+                event.event_type
+                is not EventType.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED
+            ):
+                continue
+            # Load a result kept in object storage, not its reference
+            if (stored := await get_stored_result(event)) is not None:
+                result = await retrieve_stored_object(stored)
+            else:
                 result = await get_result(event)
         return inputs, result
 

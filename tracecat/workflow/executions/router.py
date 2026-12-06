@@ -585,11 +585,13 @@ async def search_workflow_executions(
                 or item.status != WorkflowExecutionStatus.COMPLETED
             ):
                 continue
-            if state.reverted_by is not None:
-                # A revert that failed can be tried again
-                item.revertible = await revert_run_failed(service, state.reverted_by)
+            if state.revert_started_at is None:
+                item.revertible = True
             else:
-                item.revertible = not state.claimed
+                # A revert that failed can be tried again
+                item.revertible = await revert_run_failed(
+                    service, state.reverted_by, state.revert_started_at
+                )
     if (
         case_task_id is not None
         and role.workspace_id is not None

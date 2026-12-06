@@ -416,6 +416,11 @@ class ResponseActionAdapter(FlatManifestAdapter):
         for source_id, spec in ordered:
             response_action = rows[source_id]
             if spec.revert_action is None:
+                if spec.revert_args:
+                    raise TracecatValidationError(
+                        f"Response action {self.display_name(spec)!r}: "
+                        "revert args need a revert action"
+                    )
                 response_action.revert_action_id = None
                 response_action.revert_args = None
                 continue

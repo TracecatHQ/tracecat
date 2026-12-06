@@ -221,6 +221,11 @@ async def test_revert_runs_the_revert_action_once(
         executions.runs[revert_exec_id].status = status
         with pytest.raises(TracecatConflictError):
             await _revert(service, executions, wf_exec_id)
+    # So does one Temporal has not accepted yet
+    revert_run = executions.runs.pop(revert_exec_id)
+    with pytest.raises(TracecatConflictError):
+        await _revert(service, executions, wf_exec_id)
+    executions.runs[revert_exec_id] = revert_run
     # A revert that failed can be retried
     executions.runs[revert_exec_id].status = WorkflowExecutionStatus.FAILED
     retry_exec_id = await _revert(service, executions, wf_exec_id)

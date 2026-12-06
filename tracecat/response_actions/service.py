@@ -724,6 +724,7 @@ class ResponseActionsService(BaseWorkspaceService):
             select(
                 ResponseActionRevert.wf_exec_id,
                 ResponseActionRevert.revert_wf_exec_id,
+                ResponseActionRevert.updated_at,
             ).where(
                 ResponseActionRevert.workspace_id == self.workspace_id,
                 sa.or_(
@@ -732,9 +733,9 @@ class ResponseActionsService(BaseWorkspaceService):
                 ),
             )
         )
-        for reverted, revert in reverts.tuples().all():
+        for reverted, revert, started_at in reverts.tuples().all():
             if reverted in states:
-                states[reverted].claimed = True
+                states[reverted].revert_started_at = started_at
                 states[reverted].reverted_by = revert
             if revert in states:
                 states[revert].reverts = reverted

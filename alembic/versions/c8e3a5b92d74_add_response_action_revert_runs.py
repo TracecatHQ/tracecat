@@ -14,6 +14,10 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from alembic import op
+from tracecat.db.tenant_rls import (
+    disable_workspace_table_rls,
+    enable_workspace_table_rls,
+)
 
 revision: str = "c8e3a5b92d74"
 down_revision: str | None = "b7d2f4a81c63"
@@ -68,6 +72,7 @@ def upgrade() -> None:
         _TABLE,
         ["revert_wf_exec_id"],
     )
+    op.execute(enable_workspace_table_rls(_TABLE))
 
 
 def downgrade() -> None:
@@ -75,5 +80,6 @@ def downgrade() -> None:
         op.f("ix_response_action_revert_revert_wf_exec_id"), table_name=_TABLE
     )
     op.drop_index(op.f("ix_response_action_revert_id"), table_name=_TABLE)
+    op.execute(disable_workspace_table_rls(_TABLE))
     op.drop_table(_TABLE)
     op.drop_column("response_action", "revert_args")

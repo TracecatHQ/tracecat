@@ -555,9 +555,18 @@ async def test_revert_action_round_trips_by_ref(
             sync, spec.model_copy(update={"response_actions": {isolate_id: leaking}})
         )
 
+    # Revert args without a revert action block the pull
+    orphaned = spec.response_actions[isolate_id].model_copy(
+        update={"revert_action": None}
+    )
+    with pytest.raises(TracecatValidationError, match="need a revert action"):
+        await adapter.import_specs(
+            sync, spec.model_copy(update={"response_actions": {isolate_id: orphaned}})
+        )
+
     # A file without it removes it
     cleared = spec.response_actions[isolate_id].model_copy(
-        update={"revert_action": None}
+        update={"revert_action": None, "revert_args": None}
     )
     await adapter.import_specs(
         sync, spec.model_copy(update={"response_actions": {isolate_id: cleared}})
