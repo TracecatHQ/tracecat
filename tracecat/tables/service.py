@@ -1142,7 +1142,7 @@ class BaseTablesService(BaseWorkspaceService):
                 raise ValueError(f"Invalid type: {new_type}")
 
             # Build ALTER COLUMN statement using safe DDL construction
-            if "name" in set_fields:
+            if "name" in set_fields and set_fields["name"] != column.name:
                 await conn.execute(
                     sa.DDL(
                         "ALTER TABLE %s RENAME COLUMN %s TO %s",
@@ -2849,16 +2849,17 @@ class TableEditorService(BaseWorkspaceService):
             else:
                 self._assert_user_column_name_allowed(requested_name)
                 new_name = validate_identifier(requested_name)
-                await conn.execute(
-                    sa.DDL(
-                        "ALTER TABLE %s RENAME COLUMN %s TO %s",
-                        (
-                            full_table_name,
-                            quote_identifier(sanitized_column_name),
-                            quote_identifier(new_name),
-                        ),
+                if requested_name != column_name:
+                    await conn.execute(
+                        sa.DDL(
+                            "ALTER TABLE %s RENAME COLUMN %s TO %s",
+                            (
+                                full_table_name,
+                                quote_identifier(sanitized_column_name),
+                                quote_identifier(new_name),
+                            ),
+                        )
                     )
-                )
         if "type" in set_fields:
             new_type = SqlType(set_fields["type"])
             # Map SELECT -> TEXT, MULTI_SELECT -> JSONB for physical storage

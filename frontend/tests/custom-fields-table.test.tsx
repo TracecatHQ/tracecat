@@ -25,6 +25,7 @@ jest.mock("@/providers/workspace-id", () => ({
 const fields: CaseFieldReadMinimal[] = [
   {
     id: "analyst_verdict",
+    name: "analyst_verdict",
     display_name: "Analyst verdict",
     type: "TEXT",
     description: "",

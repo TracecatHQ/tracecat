@@ -10581,9 +10581,10 @@ async def list_case_fields(
 ) -> MCPPaginatedResponse[CaseFieldReadMinimal]:
     """List case field definitions in a workspace.
 
-    Returns a JSON array of field objects with `id`, `display_name`, `type`,
-    `description`, `nullable`, `default`, `reserved`, `options`, and optional
-    `kind`.
+    Returns a JSON array of field objects with `name` (the field name used by
+    `update_case_field` and case `fields`), `id` (alias of `name`),
+    `display_name`, `type`, `description`, `nullable`, `default`, `reserved`,
+    `options`, and optional `kind`.
     """
 
     try:
@@ -10673,7 +10674,7 @@ async def update_case_field(
 
     Args:
         workspace_id: The workspace ID.
-        field_id: Existing field id from `list_case_fields` (field name, not UUID).
+        field_id: Existing field `name` from `list_case_fields` (not a UUID).
         name: Optional new field name. Schema: string matching
             `^[a-zA-Z_][a-zA-Z0-9_]*$`.
         display_name: Optional new human-readable field name.

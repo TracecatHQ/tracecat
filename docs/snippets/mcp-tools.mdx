@@ -600,7 +600,7 @@
 <ResponseField name="list_case_fields" type="tool">
   List case field definitions in a workspace.
 
-  Returns a JSON array of field objects with `id`, `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`.
+  Returns a JSON array of field objects with `name` (the field name used by `update_case_field` and case `fields`), `id` (alias of `name`), `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`.
 </ResponseField>
 
 <ResponseField name="create_case_field" type="tool">

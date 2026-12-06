@@ -31,6 +31,7 @@ jest.mock("@/components/editor/codemirror/code-editor", () => ({
 const FIELDS: CaseFieldReadMinimal[] = [
   {
     id: "sender_domain",
+    name: "sender_domain",
     display_name: "Sender domain",
     type: "TEXT",
     description: "",

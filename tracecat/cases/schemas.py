@@ -388,7 +388,10 @@ def _normalize_case_field_read_type(raw_type: Any) -> CaseFieldReadType:
 class CaseFieldReadMinimal(Schema):
     """Minimal read model for a case field."""
 
-    id: str
+    id: str = Field(description="Alias of `name`, kept for backwards compatibility.")
+    name: str = Field(
+        description="Field name: the case column name used to create, update, and reference the field."
+    )
     display_name: str
     type: CaseFieldReadType
     description: str
@@ -432,6 +435,7 @@ class CaseFieldReadMinimal(Schema):
         return cls.model_validate(
             {
                 "id": column["name"],
+                "name": column["name"],
                 "display_name": display_name,
                 "type": read_type,
                 "description": column.get("comment") or "",
