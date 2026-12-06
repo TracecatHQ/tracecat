@@ -2389,6 +2389,7 @@ class AgentSessionService(BaseWorkspaceService):
         *,
         active_stream_id: uuid.UUID | None = None,
         is_first_prompt: bool | None = None,
+        validated_session: AgentSession | None = None,
     ) -> ChatResponse | None:
         """Run a session turn through its registered backend.
 
@@ -2403,6 +2404,10 @@ class AgentSessionService(BaseWorkspaceService):
                 minted id for callers that don't manage their own stream.
             is_first_prompt: Whether the session had no history before this turn.
                 When omitted, the service queries history for direct callers.
+            validated_session: Session already returned by
+                ``validate_turn_request`` for this request in the same DB
+                session. When provided, skips repeating the session, approval,
+                and entitlement lookups.
             request: Either a ChatRequest (start) or ContinueRunRequest (continue).
 
         Returns:
@@ -2419,10 +2424,22 @@ class AgentSessionService(BaseWorkspaceService):
         if workspace_id is None:
             raise ValueError("Workspace ID is required")
 
-        agent_session = await self.validate_turn_request(
-            session_id=session_id,
-            request=request,
-        )
+        if validated_session is not None:
+            if (
+                validated_session.id != session_id
+                or validated_session.workspace_id != workspace_id
+            ):
+                raise ValueError(
+                    f"validated_session ({validated_session.id}, workspace "
+                    f"{validated_session.workspace_id}) does not match "
+                    f"session_id ({session_id}) / workspace_id ({workspace_id})"
+                )
+            agent_session = validated_session
+        else:
+            agent_session = await self.validate_turn_request(
+                session_id=session_id,
+                request=request,
+            )
 
         # Parse request to extract user prompt
         user_prompt: str | None = None
