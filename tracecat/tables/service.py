@@ -37,6 +37,7 @@ from tracecat import config
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
+from tracecat.case_types.references import CaseTypeReferenceKind, ensure_not_referenced
 from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import Table, TableColumn
@@ -901,6 +902,10 @@ class BaseTablesService(BaseWorkspaceService):
         table = await self.search.table(table.id)
         # We need to update the table name in the physical table
         set_fields = params.model_dump(exclude_unset=True)
+        if (new_name := set_fields.get("name")) and new_name != table.name:
+            await ensure_not_referenced(
+                self.session, self.workspace_id, CaseTypeReferenceKind.TABLE, table.name
+            )
         if new_name := set_fields.get("name"):
             try:
                 conn = await self.session.connection()
@@ -932,6 +937,9 @@ class BaseTablesService(BaseWorkspaceService):
     async def delete_table(self, table: Table) -> None:
         """Delete a lookup table."""
         await self._ensure_schema_unmanaged(table.id)
+        await ensure_not_referenced(
+            self.session, self.workspace_id, CaseTypeReferenceKind.TABLE, table.name
+        )
         collection = await self.search.for_table(table.id)
         table = await self.search.table(table.id)
         if collection is not None:
@@ -1134,7 +1142,7 @@ class BaseTablesService(BaseWorkspaceService):
                 raise ValueError(f"Invalid type: {new_type}")
 
             # Build ALTER COLUMN statement using safe DDL construction
-            if "name" in set_fields:
+            if "name" in set_fields and set_fields["name"] != column.name:
                 await conn.execute(
                     sa.DDL(
                         "ALTER TABLE %s RENAME COLUMN %s TO %s",
@@ -2841,16 +2849,17 @@ class TableEditorService(BaseWorkspaceService):
             else:
                 self._assert_user_column_name_allowed(requested_name)
                 new_name = validate_identifier(requested_name)
-                await conn.execute(
-                    sa.DDL(
-                        "ALTER TABLE %s RENAME COLUMN %s TO %s",
-                        (
-                            full_table_name,
-                            quote_identifier(sanitized_column_name),
-                            quote_identifier(new_name),
-                        ),
+                if requested_name != column_name:
+                    await conn.execute(
+                        sa.DDL(
+                            "ALTER TABLE %s RENAME COLUMN %s TO %s",
+                            (
+                                full_table_name,
+                                quote_identifier(sanitized_column_name),
+                                quote_identifier(new_name),
+                            ),
+                        )
                     )
-                )
         if "type" in set_fields:
             new_type = SqlType(set_fields["type"])
             # Map SELECT -> TEXT, MULTI_SELECT -> JSONB for physical storage

@@ -7,8 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from tracecat.agent.skill.library.catalog import load_library
-from tracecat.agent.skill.library.types import LibrarySkill
+from tracecat.agent.skill.frontmatter import SkillFrontmatter, parse_skill_markdown
 from tracecat.content_pack.types import (
     BUILTIN_NAME_PREFIX,
     BUILTIN_SLUG_PREFIX,
@@ -16,41 +15,59 @@ from tracecat.content_pack.types import (
     ContentPackSkill,
 )
 
-MANIFEST_PATH = Path(__file__).parent / "manifest.yml"
+PACK_DIR = Path(__file__).parent
+MANIFEST_PATH = PACK_DIR / "manifest.yml"
+SKILLS_DIR = PACK_DIR / "skills"
+SKILL_FILENAME = "SKILL.md"
 
 
 class ContentPackManifestError(ValueError):
     """The shipped content pack manifest is inconsistent."""
 
 
-def library_skill(skill: ContentPackSkill) -> LibrarySkill:
-    """Resolve a builtin skill from the bundled skill library.
+def skill_markdown_path(skill: ContentPackSkill) -> Path:
+    """Return the package-data SKILL.md path for a builtin skill."""
+    return SKILLS_DIR / skill.slug / SKILL_FILENAME
+
+
+def read_skill_markdown(skill: ContentPackSkill) -> str:
+    """Read a builtin skill's packaged SKILL.md."""
+    path = skill_markdown_path(skill)
+    if not path.is_file():
+        raise ContentPackManifestError(
+            f"skill {skill.slug!r}: missing {SKILL_FILENAME}"
+        )
+    return path.read_text(encoding="utf-8")
+
+
+def skill_frontmatter(skill: ContentPackSkill) -> SkillFrontmatter:
+    """Parse a builtin skill's SKILL.md frontmatter.
 
     Raises:
-        ContentPackManifestError: When the skill slug is missing from the library.
+        ContentPackManifestError: When the file is missing or has no frontmatter.
     """
-    entry = load_library().get(skill.slug)
-    if entry is None:
+    frontmatter = parse_skill_markdown(read_skill_markdown(skill))
+    if frontmatter is None:
         raise ContentPackManifestError(
-            f"skill {skill.slug!r}: not found in bundled skill library"
+            f"skill {skill.slug!r}: {SKILL_FILENAME} has no frontmatter"
         )
-    return entry
+    return frontmatter
 
 
 def skill_description(skill: ContentPackSkill) -> str:
-    """Return a builtin skill's description from the bundled skill library."""
-    return library_skill(skill).description or ""
+    """Return a builtin skill's description from its SKILL.md frontmatter."""
+    return skill_frontmatter(skill).description or ""
 
 
 def skill_tools(skill: ContentPackSkill) -> list[str]:
     """Return the tool IDs a builtin skill declares in its SKILL.md frontmatter."""
-    return list(library_skill(skill).declared_tools)
+    return [str(tool) for tool in skill_frontmatter(skill).metadata.tools]
 
 
 def validate_manifest(
-    manifest: ContentPackManifest, *, check_library: bool = True
+    manifest: ContentPackManifest, *, check_skills: bool = True
 ) -> None:
-    """Check the graph's references, names and bundled library skills.
+    """Check the graph's references, names and packaged skill files.
 
     Raises:
         ContentPackManifestError: When the manifest is inconsistent.
@@ -59,7 +76,6 @@ def validate_manifest(
     categories = {category.id for category in manifest.categories}
     connections = {connection.id: connection for connection in manifest.connections}
     tables = {table.name for table in manifest.tables}
-    library = load_library() if check_library else None
 
     for connection in manifest.connections:
         if connection.category not in categories:
@@ -78,20 +94,31 @@ def validate_manifest(
             problems.append(
                 f"skill {skill.slug!r}: unknown connection {skill.connection!r}"
             )
-        if library is None:
+        if not check_skills:
             continue
-        entry = library.get(skill.slug)
-        if entry is None:
-            problems.append(f"skill {skill.slug!r}: not found in bundled skill library")
+        if not skill_markdown_path(skill).is_file():
+            problems.append(f"skill {skill.slug!r}: missing {SKILL_FILENAME}")
             continue
+        frontmatter = skill_frontmatter(skill)
+        if frontmatter.name != skill.slug:
+            problems.append(
+                f"skill {skill.slug!r}: {SKILL_FILENAME} name is {frontmatter.name!r}"
+            )
         connection = connections.get(skill.connection)
-        if connection is not None:
-            for tool in entry.declared_tools:
-                if tool.rsplit(".", 1)[0] != connection.namespace:
-                    problems.append(
-                        f"skill {skill.slug!r}: tool {tool!r} is outside "
-                        f"{connection.namespace!r}"
-                    )
+        for tool in frontmatter.metadata.tools:
+            tool_id = str(tool)
+            if tool_id.startswith("mcp."):
+                problems.append(
+                    f"skill {skill.slug!r}: MCP tool {tool_id!r} is not allowed in v1"
+                )
+            elif (
+                connection is not None
+                and tool_id.rsplit(".", 1)[0] != connection.namespace
+            ):
+                problems.append(
+                    f"skill {skill.slug!r}: tool {tool_id!r} is outside "
+                    f"{connection.namespace!r}"
+                )
 
     for agent in manifest.agents:
         if not agent.slug.startswith(BUILTIN_SLUG_PREFIX):
@@ -135,5 +162,5 @@ def load_manifest() -> ContentPackManifest:
     """
     raw = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8"))
     manifest = ContentPackManifest.model_validate(raw)
-    validate_manifest(manifest, check_library=False)
+    validate_manifest(manifest, check_skills=True)
     return manifest

@@ -17,7 +17,8 @@ from temporalio import activity
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.audit.logger import AuditEventDetails, audit_log
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import has_scope, require_scope
+from tracecat.case_types.references import ensure_workflows_not_referenced
 from tracecat.contexts import ctx_logical_time
 from tracecat.db.models import (
     Action,
@@ -862,6 +863,13 @@ class WorkflowsManagementService(BaseWorkspaceService):
         )
         result = await self.session.execute(statement)
         workflow = result.scalar_one()
+
+        await ensure_workflows_not_referenced(
+            self.session,
+            self.workspace_id,
+            [workflow_uuid],
+            show_names=has_scope(self.role.scopes or frozenset(), "case:read"),
+        )
 
         # Clean up Temporal schedules before cascade deletion
         # This prevents orphaned schedules in Temporal

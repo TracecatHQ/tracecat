@@ -179,7 +179,7 @@ export function SkillRow({
   onConnect: (connectionId: string) => void
 }) {
   const connection = connectionById(bundle, skill.connection)
-  const installed = bundle.install.skill_slugs?.includes(skill.slug) ?? false
+  const skillId = bundle.install.skill_ids?.[skill.slug]
   return (
     <RowShell
       icon={<DiamondIcon className="size-3" />}
@@ -208,9 +208,7 @@ export function SkillRow({
       menu={
         <RowMenu
           href={
-            installed
-              ? `/workspaces/${workspaceId}/skills/library/tracecat/${skill.slug}`
-              : undefined
+            skillId ? `/workspaces/${workspaceId}/skills/${skillId}` : undefined
           }
           label="Open skill"
         />

@@ -190,8 +190,6 @@ class AgentConfig:
     workspace ``resolved_skills``. Asset contents are pinned by the executor
     image; no host paths or user-supplied origin claims cross this boundary.
     """
-    library_skills: list[str] | None = None
-    """Installed platform library skill slugs, staged in the platform plugin."""
     resource_bindings: list[ResourceBinding] | None = None
     """Tables and cases the agent may use through generated, pinned tools."""
 

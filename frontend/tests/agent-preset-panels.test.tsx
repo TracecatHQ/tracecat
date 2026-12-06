@@ -56,14 +56,6 @@ jest.mock("@/components/editor/codemirror/code-editor", () => ({
   ),
 }))
 jest.mock("@/hooks/use-skills", () => ({ useSkills: jest.fn() }))
-jest.mock("@/hooks/use-skill-library", () => ({
-  useSkillLibrary: () => ({
-    librarySkills: [],
-    librarySkillsIsLoading: false,
-    librarySkillsError: null,
-  }),
-}))
-
 const preset: AgentPresetReadMinimal = {
   id: "preset-example",
   workspace_id: "workspace-example",
@@ -870,7 +862,6 @@ it("previews changed skills and removes the group when all skills are removed", 
         namespaces: ["tools.test"],
         mcp_integrations: ["mcp-example"],
         skill_ids: ["new-skill"],
-        library_skills: [],
         tool_approvals: {},
         resource_bindings: [],
       },
@@ -944,7 +935,6 @@ it("previews cleared namespace filters even when skills are unchanged", async ()
       namespaces: [],
       mcp_integrations: ["mcp-example"],
       skill_ids: ["saved-skill"],
-      library_skills: [],
       tool_approvals: {},
       resource_bindings: [],
     },

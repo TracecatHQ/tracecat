@@ -4,6 +4,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react"
 import { CasePanelView } from "@/components/cases/case-panel-view"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   useCaseDropdownDefinitions,
@@ -146,7 +147,11 @@ const caseData = {
 } as unknown as NonNullable<ReturnType<typeof useGetCase>["caseData"]>
 
 function renderView() {
-  render(<CasePanelView caseId="case-1" />)
+  render(
+    <TooltipProvider>
+      <CasePanelView caseId="case-1" />
+    </TooltipProvider>
+  )
 }
 
 describe("CasePanelView tabs", () => {
@@ -225,7 +230,11 @@ describe("CasePanelView tabs", () => {
     ["Sub-cases", "sub-cases"],
   ])("keeps the %s panel open when embedded without a tab", (name, panel) => {
     mockEntitlements([])
-    render(<CasePanelView caseId="case-1" embedded />)
+    render(
+      <TooltipProvider>
+        <CasePanelView caseId="case-1" embedded />
+      </TooltipProvider>
+    )
 
     fireEvent.click(screen.getByRole("tab", { name }))
 

@@ -16,8 +16,20 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.case_types.schemas import (
+    CaseTypeDefinition,
+    CaseTypeTask,
+    CaseTypeTaskGroup,
+)
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
+from tracecat.cases.schemas import (
+    CASE_TYPE_ICON_COLOR_DOC,
+    CASE_TYPE_ICON_DOC,
+    CASE_TYPE_NAME_MAX_LENGTH,
+    CaseTypeIcon,
+    CaseTypeIconColor,
+)
 from tracecat.dsl.common import DSLInput
 from tracecat.query.filters import Filter
 from tracecat.response_actions.schemas import (
@@ -72,6 +84,7 @@ CASE_DURATION_ROOT = "case_durations"
 VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
 RESPONSE_ACTION_ROOT = "response_actions"
+CASE_TYPE_ROOT = "case_types"
 TRIGGER_ROOT = "triggers"
 EVENT_SOURCE_ROOT = "event_sources"
 WORKFLOW_DEFINITION_FILENAME = "definition.yml"
@@ -125,6 +138,10 @@ class WorkspaceManifestResources(BaseModel):
     response_actions: str = Field(
         default=f"{RESPONSE_ACTION_ROOT}/",
         description="Repository-relative root directory for response action files.",
+    )
+    case_types: str = Field(
+        default=f"{CASE_TYPE_ROOT}/",
+        description="Repository-relative root directory for case type files.",
     )
     triggers: str = Field(
         default=f"{TRIGGER_ROOT}/",
@@ -409,11 +426,6 @@ class AgentPresetResourceSpec(BaseModel):
         exclude_if=lambda value: not value,
         description="Portable identity hints keyed by source MCP integration id.",
     )
-    library_skills: list[str] = Field(
-        default_factory=list,
-        exclude_if=lambda value: not value,
-        description="Tracecat library skill slugs; must be installed on import.",
-    )
     retries: int = Field(
         default=3,
         ge=0,
@@ -427,6 +439,14 @@ class AgentPresetResourceSpec(BaseModel):
         default=False,
         description="Whether the agent may access the internet.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_removed_library_skills(cls, data: Any) -> Any:
+        """Discard the removed key so specs still in Git do not diff forever."""
+        if isinstance(data, dict) and "library_skills" in data:
+            return {k: v for k, v in data.items() if k != "library_skills"}
+        return data
 
     @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:
@@ -734,6 +754,80 @@ class ResponseActionResourceSpec(BaseModel):
         ):
             raise ValueError("icon_color applies to lucide icons only")
         return self
+
+
+class CaseTypeResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for a case type.
+
+    The file holds the latest definition only. A pull that changes it saves a
+    new version; cases keep the version they were created with.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["case_type"] = Field(
+        default="case_type", description="Resource type discriminator."
+    )
+    id: str = Field(
+        description=(
+            "Stable UUID. It identifies the case type; its name and path do not."
+        ),
+    )
+    ref: str = Field(
+        pattern=r"^[a-z][a-z0-9_]{0,63}$",
+        description="Slug cases are created with. It cannot change.",
+    )
+    name: str = Field(
+        min_length=1, max_length=CASE_TYPE_NAME_MAX_LENGTH, description="Display name."
+    )
+    description: str | None = Field(
+        default=None, max_length=5000, description="Optional description."
+    )
+    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC
+    )
+    fields: list[str] = Field(
+        default_factory=list,
+        description="Names of the case fields a case of this type has.",
+    )
+    tables: list[str] = Field(
+        default_factory=list,
+        description="Names of the tables always shown on the case.",
+    )
+    task_groups: list[CaseTypeTaskGroup] = Field(
+        default_factory=list,
+        description="Ordered task groups. A task's `response_action` is the "
+        "`id` in a response action file.",
+    )
+    tasks: list[CaseTypeTask] = Field(
+        default_factory=list, description="Tasks outside any group, after the groups."
+    )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
+
+    @model_validator(mode="after")
+    def validate_definition(self) -> CaseTypeResourceSpec:
+        """Apply the checks a case type definition has, such as expressions."""
+        self.definition()
+        return self
+
+    def definition(self) -> CaseTypeDefinition:
+        """Return the definition; response actions are still Git source ids."""
+        return CaseTypeDefinition(
+            fields=self.fields,
+            tables=self.tables,
+            task_groups=self.task_groups,
+            tasks=self.tasks,
+        )
 
 
 class TriggerBindingSpec(BaseModel):
@@ -1203,6 +1297,7 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.VARIABLE, "variables", "Variable"),
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
     (SyncResourceType.RESPONSE_ACTION, "response_actions", "Response action"),
+    (SyncResourceType.CASE_TYPE, "case_types", "Case type"),
     (SyncResourceType.TRIGGER, "triggers", "Trigger"),
     (SyncResourceType.EVENT_SOURCE, "event_sources", "Event source"),
 )
@@ -1248,6 +1343,9 @@ class WorkspaceSpec(BaseModel):
     )
     response_actions: dict[str, ResponseActionResourceSpec] = Field(
         default_factory=dict, description="Response action specs keyed by source id."
+    )
+    case_types: dict[str, CaseTypeResourceSpec] = Field(
+        default_factory=dict, description="Case type specs keyed by source id."
     )
     triggers: dict[str, TriggerResourceSpec] = Field(
         default_factory=dict, description="Trigger specs keyed by source id."

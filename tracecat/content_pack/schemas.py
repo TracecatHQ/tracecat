@@ -115,7 +115,7 @@ class InstallStatusRead(BaseModel):
     installed: bool
     """Every builtin skill, agent and table exists."""
     agent_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
-    skill_slugs: list[str] = Field(default_factory=list)
+    skill_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     table_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
 
 

@@ -9,6 +9,10 @@ from sqlalchemy import select
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
+from tracecat.case_types.service import (
+    record_case_task_run,
+    render_case_task_run_text,
+)
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import CaseTask
 from tracecat.exceptions import (
@@ -164,6 +168,7 @@ async def create_response_action_run(
     try:
         response_action = await service.get_response_action(response_action_id)
         correlation_id: str | None = None
+        task: CaseTask | None = None
         inputs = params.inputs if isinstance(params.inputs, dict) else None
         payload = params.inputs
         # A workflow's saved args are the base of its trigger payload; an
@@ -196,14 +201,22 @@ async def create_response_action_run(
                 "task_id": str(task.id),
             }
         target = await service.build_run_target(response_action)
+        run_text = (
+            await render_case_task_run_text(session, role, task)
+            if task is not None
+            else None
+        )
         executions = await WorkflowExecutionsService.connect(role=role)
-        return executions.create_workflow_execution_nowait(
+        response = executions.create_workflow_execution_nowait(
             dsl=target.dsl,
             wf_id=target.wf_id,
             payload=payload,
             registry_lock=target.registry_lock,
             correlation_id=correlation_id,
         )
+        if task is not None:
+            await record_case_task_run(session, task, response["wf_exec_id"], run_text)
+        return response
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatValidationError as e:

@@ -15,13 +15,11 @@ function sorted(values: string[]): string[] {
 /** Preview request with every list sorted, so equal drafts serialize equally. */
 function toolPolicyRequest({
   skillIds,
-  librarySkills,
   namespaces,
   mcpIntegrations,
   resourceBindings,
 }: {
   skillIds: string[]
-  librarySkills: string[]
   namespaces: string[]
   mcpIntegrations: string[]
   resourceBindings: ResourceBinding[]
@@ -31,7 +29,6 @@ function toolPolicyRequest({
     namespaces: sorted(namespaces),
     mcp_integrations: sorted(mcpIntegrations),
     skill_ids: sorted(skillIds),
-    library_skills: sorted(librarySkills),
     tool_approvals: {},
     resource_bindings: resourceBindings
       .map(({ kind, resource_id, access }) => ({ kind, resource_id, access }))
@@ -61,10 +58,6 @@ export function useLiveToolPolicy({
   resourceToolCount: number
 } {
   const skills = useWatch({ control: form.control, name: "skills" })
-  const librarySkills = useWatch({
-    control: form.control,
-    name: "librarySkills",
-  })
   const resourceBindings = useWatch({
     control: form.control,
     name: "resourceBindings",
@@ -76,7 +69,6 @@ export function useLiveToolPolicy({
   })
   const request = toolPolicyRequest({
     skillIds: skills.map((skill) => skill.skillId),
-    librarySkills: librarySkills ?? [],
     namespaces: namespaces ?? [],
     mcpIntegrations: mcpIntegrations ?? [],
     resourceBindings: (resourceBindings ?? []).map((binding) => ({
@@ -93,7 +85,6 @@ export function useLiveToolPolicy({
       JSON.stringify(
         toolPolicyRequest({
           skillIds: (preset.skills ?? []).map((skill) => skill.skill_id),
-          librarySkills: preset.library_skills ?? [],
           namespaces: preset.namespaces ?? [],
           mcpIntegrations: preset.mcp_integrations ?? [],
           resourceBindings: preset.resource_bindings ?? [],

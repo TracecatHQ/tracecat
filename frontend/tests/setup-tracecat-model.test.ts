@@ -61,7 +61,7 @@ function makeBundle(overrides: {
     install: {
       installed: overrides.installed,
       agent_ids: overrides.installed ? { "tc-identity-agent": "id-1" } : {},
-      skill_slugs: overrides.installed ? ["tc-identity-okta"] : [],
+      skill_ids: overrides.installed ? { "tc-identity-okta": "skill-1" } : {},
       table_ids: {},
     },
   }

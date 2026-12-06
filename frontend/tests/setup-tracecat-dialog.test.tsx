@@ -192,7 +192,7 @@ function baseBundle(modelReady: boolean): ContentPackRead {
     install: {
       installed: true,
       agent_ids: {},
-      skill_slugs: [],
+      skill_ids: {},
       table_ids: {},
     },
   }
@@ -324,7 +324,7 @@ describe("SetupTracecatDialog", () => {
       install: {
         installed: false,
         agent_ids: {},
-        skill_slugs: [],
+        skill_ids: {},
         table_ids: {},
       },
     }
@@ -396,7 +396,7 @@ describe("SetupTracecatDialog", () => {
           "tc-identity-agent": "11111111-1111-1111-1111-111111111111",
           "tc-detection-agent": "22222222-2222-2222-2222-222222222222",
         },
-        skill_slugs: [],
+        skill_ids: {},
         table_ids: {},
       },
     }

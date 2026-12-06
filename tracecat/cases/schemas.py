@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     AfterValidator,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -204,6 +205,39 @@ class CaseSearchAggregateRead(Schema):
         return self
 
 
+CASE_TYPE_NAME_MAX_LENGTH = 64
+CaseTypeIcon = Annotated[
+    str, StringConstraints(max_length=255, pattern=r"^lucide:[a-z0-9-]+$")
+]
+CaseTypeIconColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
+CASE_TYPE_ICON_DOC = (
+    "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`."
+)
+CASE_TYPE_ICON_COLOR_DOC = "Hex color of the icon, such as `#ef4444`."
+
+
+class CaseTypeRef(Schema):
+    """The type of a case."""
+
+    ref: str = Field(description="`default` for a case with no case type.")
+    name: str
+    version: int
+    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC
+    )
+
+
+DEFAULT_CASE_TYPE = CaseTypeRef(ref="default", name="Default", version=1)
+
+
+class CaseTaskGroupRead(Schema):
+    """The case type task group a task belongs to."""
+
+    index: int = Field(description="Position of the group in the case type.")
+    title: str = Field(description="Group title with expressions rendered.")
+
+
 class CaseRead(Schema):
     id: uuid.UUID
     short_id: str
@@ -223,6 +257,10 @@ class CaseRead(Schema):
     rows: list[CaseTableRowRead] = Field(default_factory=list)
     parent: CaseParentRead | None = None
     num_sub_cases: int
+    case_type: CaseTypeRef = Field(
+        default=DEFAULT_CASE_TYPE,
+        description="The case's type, pinned to the version it was created with.",
+    )
 
 
 class CaseCreate(Schema):
@@ -241,6 +279,14 @@ class CaseCreate(Schema):
     parent_id: uuid.UUID | None = Field(
         default=None,
         description="Create the case as a sub-case of this top-level case.",
+    )
+    case_type: str | None = Field(
+        default=None,
+        description=(
+            "Ref of the case type to create the case with. The case gets the "
+            "type's latest version and keeps it. Omit or `default` for the "
+            "default type."
+        ),
     )
 
 
@@ -342,7 +388,10 @@ def _normalize_case_field_read_type(raw_type: Any) -> CaseFieldReadType:
 class CaseFieldReadMinimal(Schema):
     """Minimal read model for a case field."""
 
-    id: str
+    id: str = Field(description="Alias of `name`, kept for backwards compatibility.")
+    name: str = Field(
+        description="Field name: the case column name used to create, update, and reference the field."
+    )
     display_name: str
     type: CaseFieldReadType
     description: str
@@ -386,6 +435,7 @@ class CaseFieldReadMinimal(Schema):
         return cls.model_validate(
             {
                 "id": column["name"],
+                "name": column["name"],
                 "display_name": display_name,
                 "type": read_type,
                 "description": column.get("comment") or "",
@@ -585,6 +635,16 @@ class CaseTaskRead(Schema):
         description="Registry action the task runs, when its response action is an action.",
     )
     default_trigger_values: dict[str, Any] | None = None
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Order of a task that comes from the case's type. Null for a task "
+            "of a default-type case."
+        ),
+    )
+    group: CaseTaskGroupRead | None = Field(
+        default=None, description="Case type task group the task belongs to."
+    )
 
     @field_validator("workflow_id", mode="before")
     @classmethod

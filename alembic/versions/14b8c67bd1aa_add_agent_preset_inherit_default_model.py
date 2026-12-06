@@ -6,7 +6,7 @@ Adds `inherit_default_model` (non-null boolean defaulting to `false`) and makes
 keep `inherit_default_model = false` with non-null model fields.
 
 Revision ID: 14b8c67bd1aa
-Revises: 3d7f2c1b9e40
+Revises: c4e1a7d93b52
 Create Date: 2026-12-06 00:45:30.801646
 """
 
@@ -18,7 +18,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "14b8c67bd1aa"
-down_revision: str | None = "3d7f2c1b9e40"
+down_revision: str | None = "c4e1a7d93b52"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

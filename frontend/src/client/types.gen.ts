@@ -1024,7 +1024,6 @@ export type AgentPresetCreate = {
     [key: string]: string
   } | null
   mcp_integrations?: Array<string> | null
-  library_skills?: Array<string> | null
   agents?: AgentSubagentsConfig_Input
   retries?: number
   enable_thinking?: boolean
@@ -1084,7 +1083,6 @@ export type AgentPresetRead = {
     [key: string]: string
   } | null
   mcp_integrations?: Array<string> | null
-  library_skills?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
   enable_thinking?: boolean
@@ -1252,7 +1250,6 @@ export type AgentPresetToolPolicyPreview = {
   namespaces?: Array<string>
   mcp_integrations?: Array<string>
   skill_ids?: Array<string>
-  library_skills?: Array<string>
   tool_approvals?: {
     [key: string]: boolean
   }
@@ -1318,7 +1315,6 @@ export type AgentPresetUpdate = {
     [key: string]: string
   } | null
   mcp_integrations?: Array<string> | null
-  library_skills?: Array<string> | null
   agents?: AgentSubagentsConfig_Input | null
   retries?: number | null
   enable_thinking?: boolean | null
@@ -1394,7 +1390,6 @@ export type AgentPresetVersionRead = {
     [key: string]: string
   } | null
   mcp_integrations?: Array<string> | null
-  library_skills?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
   enable_thinking?: boolean
@@ -3126,6 +3121,10 @@ export type CaseCreate = {
    * Create the case as a sub-case of this top-level case.
    */
   parent_id?: string | null
+  /**
+   * Ref of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.
+   */
+  case_type?: string | null
 }
 
 /**
@@ -3726,7 +3725,14 @@ export type CaseFieldKind = "LONG_TEXT" | "URL"
  * Read model for a case field.
  */
 export type CaseFieldRead = {
+  /**
+   * Alias of `name`, kept for backwards compatibility.
+   */
   id: string
+  /**
+   * Field name: the case column name used to create, update, and reference the field.
+   */
+  name: string
   display_name: string
   type: CaseFieldReadType
   description: string
@@ -3743,7 +3749,14 @@ export type CaseFieldRead = {
  * Minimal read model for a case field.
  */
 export type CaseFieldReadMinimal = {
+  /**
+   * Alias of `name`, kept for backwards compatibility.
+   */
   id: string
+  /**
+   * Field name: the case column name used to create, update, and reference the field.
+   */
+  name: string
   display_name: string
   type: CaseFieldReadType
   description: string
@@ -3825,7 +3838,7 @@ export type CaseFilterMetadata = {
 }
 
 /**
- * One table with at least one row linked to a case.
+ * One table linked to a case, or always shown by the case type with no rows.
  *
  * ``row_count`` counts links, including links whose source row was deleted.
  *
@@ -3969,6 +3982,10 @@ export type CaseRead = {
   rows?: Array<CaseTableRowRead>
   parent?: CaseParentRead | null
   num_sub_cases: number
+  /**
+   * The case's type, pinned to the version it was created with.
+   */
+  case_type?: CaseTypeRef
 }
 
 export type CaseReadMinimal = {
@@ -4265,6 +4282,20 @@ export type CaseTaskCreate = {
   } | null
 }
 
+/**
+ * The case type task group a task belongs to.
+ */
+export type CaseTaskGroupRead = {
+  /**
+   * Position of the group in the case type.
+   */
+  index: number
+  /**
+   * Group title with expressions rendered.
+   */
+  title: string
+}
+
 export type CaseTaskRead = {
   id: string
   created_at: string
@@ -4284,6 +4315,14 @@ export type CaseTaskRead = {
   default_trigger_values?: {
     [key: string]: unknown
   } | null
+  /**
+   * Order of a task that comes from the case's type. Null for a task of a default-type case.
+   */
+  position?: number | null
+  /**
+   * Case type task group the task belongs to.
+   */
+  group?: CaseTaskGroupRead | null
 }
 
 /**
@@ -4336,6 +4375,262 @@ export type CaseTriggerUpdate = {
   status?: "online" | "offline" | null
   event_types?: Array<CaseEventType> | null
   tag_filters?: Array<string> | null
+}
+
+export type CaseTypeCreate = {
+  /**
+   * Immutable slug used to create cases of this type.
+   */
+  ref: string
+  /**
+   * Display name.
+   */
+  name: string
+  description?: string | null
+  /**
+   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.
+   */
+  icon?: string | null
+  /**
+   * Hex color of the icon, such as `#ef4444`.
+   */
+  icon_color?: string | null
+  definition?: CaseTypeDefinition_Input
+}
+
+/**
+ * What one version of a case type defines.
+ */
+export type CaseTypeDefinition_Input = {
+  /**
+   * IDs of the custom fields a case of this type has.
+   */
+  fields?: Array<string>
+  /**
+   * Names of the tables always shown on the case, even with no rows.
+   */
+  tables?: Array<string>
+  task_groups?: Array<CaseTypeTaskGroup_Input>
+  /**
+   * Tasks outside any group, after the groups.
+   */
+  tasks?: Array<CaseTypeTask>
+}
+
+/**
+ * What one version of a case type defines.
+ */
+export type CaseTypeDefinition_Output = {
+  /**
+   * IDs of the custom fields a case of this type has.
+   */
+  fields?: Array<string>
+  /**
+   * Names of the tables always shown on the case, even with no rows.
+   */
+  tables?: Array<string>
+  task_groups?: Array<CaseTypeTaskGroup_Output>
+  /**
+   * Tasks outside any group, after the groups.
+   */
+  tasks?: Array<CaseTypeTask>
+}
+
+/**
+ * Render a saved case type or an unsaved definition.
+ *
+ * Give exactly one of ``ref`` or ``definition``.
+ */
+export type CaseTypePreviewCreate = {
+  /**
+   * A saved case type to render.
+   */
+  ref?: string | null
+  /**
+   * Version of the saved type. Defaults to the latest.
+   */
+  version?: number | null
+  /**
+   * An unsaved definition to render.
+   */
+  definition?: CaseTypeDefinition_Input | null
+  /**
+   * Render with this case's field and linked table values. Without it, each expression renders as a {name} placeholder.
+   */
+  case_id?: string | null
+}
+
+export type CaseTypePreviewRead = {
+  case_id?: string | null
+  fields: Array<string>
+  tables: Array<string>
+  task_groups: Array<CaseTypeTaskGroupPreview>
+  tasks: Array<CaseTypeTaskPreview>
+  /**
+   * References that do not exist in the workspace: unknown fields, tables or response actions. Empty when the type can be saved.
+   */
+  problems: Array<CaseTypeProblem>
+}
+
+/**
+ * A reference in a definition that does not exist in the workspace.
+ */
+export type CaseTypeProblem = {
+  message: string
+  /**
+   * Where it is in the definition, e.g. ['tasks', 0, 'response_action'].
+   */
+  path: Array<string | number>
+}
+
+/**
+ * One version of a case type with the field definitions it allows.
+ */
+export type CaseTypeRead = {
+  /**
+   * Null for the default type.
+   */
+  id: string | null
+  ref: string
+  name: string
+  description?: string | null
+  icon?: string | null
+  icon_color?: string | null
+  /**
+   * The version this definition belongs to.
+   */
+  version: number
+  /**
+   * Cases of this type, across its versions.
+   */
+  case_count?: number | null
+  created_at?: string | null
+  updated_at?: string | null
+  latest_version: number
+  definition: CaseTypeDefinition_Output
+  /**
+   * Definitions of the custom fields a case of this type can set. The default type allows every field.
+   */
+  eligible_fields: Array<CaseFieldReadMinimal>
+}
+
+export type CaseTypeReadMinimal = {
+  /**
+   * Null for the default type.
+   */
+  id: string | null
+  ref: string
+  name: string
+  description?: string | null
+  icon?: string | null
+  icon_color?: string | null
+  /**
+   * Latest version; new cases are created with it.
+   */
+  version: number
+  /**
+   * Cases of this type, across its versions.
+   */
+  case_count?: number | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+/**
+ * The type of a case.
+ */
+export type CaseTypeRef = {
+  /**
+   * `default` for a case with no case type.
+   */
+  ref: string
+  name: string
+  version: number
+  /**
+   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.
+   */
+  icon?: string | null
+  /**
+   * Hex color of the icon, such as `#ef4444`.
+   */
+  icon_color?: string | null
+}
+
+/**
+ * A task every case of the type is created with.
+ */
+export type CaseTypeTask = {
+  /**
+   * May hold ${{ case.fields.<field> }} expressions.
+   */
+  title: string
+  /**
+   * Markdown. May hold ${{ case.fields.<field> }} and ${{ case.tables.<table> }} expressions.
+   */
+  description?: string | null
+  priority?: CasePriority
+  /**
+   * ID of the response action the task runs.
+   */
+  response_action?: string | null
+  /**
+   * Static inputs for the response action. Expressions are not rendered here.
+   */
+  args?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
+ * A titled, ordered group of tasks.
+ */
+export type CaseTypeTaskGroup_Input = {
+  /**
+   * May hold ${{ case.fields.<field> }} expressions.
+   */
+  title: string
+  tasks?: Array<CaseTypeTask>
+}
+
+/**
+ * A titled, ordered group of tasks.
+ */
+export type CaseTypeTaskGroup_Output = {
+  /**
+   * May hold ${{ case.fields.<field> }} expressions.
+   */
+  title: string
+  tasks?: Array<CaseTypeTask>
+}
+
+export type CaseTypeTaskGroupPreview = {
+  title: PreviewText
+  tasks: Array<CaseTypeTaskPreview>
+}
+
+export type CaseTypeTaskPreview = {
+  position: number
+  title: PreviewText
+  description?: PreviewText | null
+  priority: CasePriority
+  response_action?: string | null
+}
+
+export type CaseTypeUpdate = {
+  name?: string | null
+  description?: string | null
+  /**
+   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`. Null clears it.
+   */
+  icon?: string | null
+  /**
+   * Hex color of the icon, such as `#ef4444`. Null clears it.
+   */
+  icon_color?: string | null
+  /**
+   * A definition that differs from the latest version creates a new version. Existing cases keep the version they were created with.
+   */
+  definition?: CaseTypeDefinition_Input | null
 }
 
 export type CaseUpdate = {
@@ -5994,30 +6289,6 @@ export type CursorPaginatedResponse_FormUserRead_ = {
   total_estimate?: number | null
 }
 
-export type CursorPaginatedResponse_LibrarySkillRead_ = {
-  items: Array<LibrarySkillRead>
-  /**
-   * Cursor for next page
-   */
-  next_cursor?: string | null
-  /**
-   * Cursor for previous page
-   */
-  prev_cursor?: string | null
-  /**
-   * Whether more items exist
-   */
-  has_more?: boolean
-  /**
-   * Whether previous items exist
-   */
-  has_previous?: boolean
-  /**
-   * Estimated total count from table statistics
-   */
-  total_estimate?: number | null
-}
-
 export type CursorPaginatedResponse_MCPAccessUserRead_ = {
   items: Array<MCPAccessUserRead>
   /**
@@ -7236,6 +7507,8 @@ export type ExprValidationResult = {
   expression?: string | null
   expression_type: ExprType
 }
+
+export type ExpressionKind = "fields" | "tables"
 
 export type ExpressionValidationRequest = {
   expression: string
@@ -8482,7 +8755,9 @@ export type InstallStatusRead = {
   agent_ids?: {
     [key: string]: string
   }
-  skill_slugs?: Array<string>
+  skill_ids?: {
+    [key: string]: string
+  }
   table_ids?: {
     [key: string]: string
   }
@@ -8751,68 +9026,6 @@ export type LayoutViewport = {
   y?: number | null
   zoom?: number | null
 }
-
-/**
- * Library skills to install together in one transaction.
- */
-export type LibrarySkillBatchInstall = {
-  slugs: Array<string>
-}
-
-/**
- * Library skills to uninstall together or reject without removing any.
- */
-export type LibrarySkillBatchUninstall = {
-  slugs: Array<string>
-}
-
-/**
- * A library skill with its bundled files, for the read-only preview.
- */
-export type LibrarySkillDetailRead = {
-  slug: string
-  description?: string | null
-  installed: boolean
-  source?: LibrarySkillSourceRead | null
-  files: Array<LibrarySkillFileRead>
-}
-
-/**
- * One file bundled with a library skill.
- */
-export type LibrarySkillFileRead = {
-  path: string
-  size_bytes: number
-  content?: string | null
-}
-
-/**
- * A library skill and this workspace's install state.
- */
-export type LibrarySkillRead = {
-  slug: string
-  description?: string | null
-  installed: boolean
-  source?: LibrarySkillSourceRead | null
-}
-
-/**
- * Library group, maintainer, and optional upstream location of a skill.
- */
-export type LibrarySkillSourceRead = {
-  group: string | null
-  group_summary?: string | null
-  group_description?: string | null
-  summary?: string | null
-  provider?: string | null
-  repo: string | null
-  commit: string | null
-  license: string
-  url: string | null
-  kind: "upstream" | "local"
-}
-
-export type kind4 = "upstream" | "local"
 
 /**
  * Triggers of one kind that a list leaves out because the plan lacks
@@ -9815,7 +10028,7 @@ export type MessageOrigin = {
   subkind?: "scheduled-trigger" | "peer-send-message"
 }
 
-export type kind5 =
+export type kind4 =
   | "human"
   | "channel"
   | "peer"
@@ -10330,6 +10543,18 @@ export type PackageResourceEntry = {
 
 export type PackageResourceStatus = "explicit" | "implied" | "excluded"
 
+export type Page_CaseTypeReadMinimal_ = {
+  items: Array<CaseTypeReadMinimal>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
 export type Page_DetachedCopyRead_ = {
   items: Array<DetachedCopyRead>
   /**
@@ -10719,6 +10944,25 @@ export type PresetToolSourceRead = {
   skill_name?: string | null
 }
 
+export type PreviewExpression = {
+  /**
+   * For example case.fields.sender_domain.
+   */
+  expression: string
+  kind: ExpressionKind
+  name: string
+  /**
+   * False when no case was given or the case has no value for it.
+   */
+  resolved: boolean
+}
+
+export type PreviewText = {
+  raw: string
+  rendered: string
+  expressions: Array<PreviewExpression>
+}
+
 /**
  * Event for when a case priority is changed.
  */
@@ -10945,7 +11189,6 @@ export type PullResult = {
   resource_diffs?: Array<PullResourceDiff> | null
   files?: Array<string> | null
   resources?: Array<SyncPreviewResource> | null
-  library_skill_installs?: Array<string>
   skipped_managed?: Array<string>
   warnings?: Array<PullDiagnostic>
   catalog_mapping_requirements?: Array<CatalogMappingRequirement> | null
@@ -13285,7 +13528,7 @@ export type SkillDraftFileRead = {
   download_url?: string | null
 }
 
-export type kind6 = "inline" | "download"
+export type kind5 = "inline" | "download"
 
 /**
  * Move (rename) a draft file to a new path while preserving its blob.
@@ -13970,6 +14213,7 @@ export type SyncResourceType =
   | "variable"
   | "secret_metadata"
   | "response_action"
+  | "case_type"
   | "trigger"
   | "event_source"
 
@@ -16051,7 +16295,7 @@ export type WebhookStoredObjectDownloadResponse = {
   size_bytes: number
 }
 
-export type kind7 = "download_file" | "download_export"
+export type kind6 = "download_file" | "download_export"
 
 export type WebhookStoredObjectInlineResponse = {
   kind: "value"
@@ -17010,6 +17254,14 @@ export type WorkflowRunReadMinimal = {
    * Workflow alias from workspace metadata or execution search attributes.
    */
   workflow_alias?: string | null
+  /**
+   * Title of the case type task as it read when this run started. Set when filtering by `case_task_id` on a task that comes from a case type.
+   */
+  case_task_title?: string | null
+  /**
+   * Description of the case type task as it read when this run started.
+   */
+  case_task_description?: string | null
 }
 
 export type WorkflowRunViewOrder = "start_time" | "close_time"
@@ -19865,6 +20117,52 @@ export type CaseTagsDeleteCaseTagData = {
 
 export type CaseTagsDeleteCaseTagResponse = void
 
+export type CaseTypesListCaseTypesData = {
+  cursor?: string | null
+  limit?: number
+  search?: string | null
+  workspaceId: string
+}
+
+export type CaseTypesListCaseTypesResponse = Page_CaseTypeReadMinimal_
+
+export type CaseTypesCreateCaseTypeData = {
+  requestBody: CaseTypeCreate
+  workspaceId: string
+}
+
+export type CaseTypesCreateCaseTypeResponse = CaseTypeRead
+
+export type CaseTypesCreateCaseTypePreviewData = {
+  requestBody: CaseTypePreviewCreate
+  workspaceId: string
+}
+
+export type CaseTypesCreateCaseTypePreviewResponse = CaseTypePreviewRead
+
+export type CaseTypesGetCaseTypeData = {
+  ref: string
+  version?: number | null
+  workspaceId: string
+}
+
+export type CaseTypesGetCaseTypeResponse = CaseTypeRead
+
+export type CaseTypesUpdateCaseTypeData = {
+  ref: string
+  requestBody: CaseTypeUpdate
+  workspaceId: string
+}
+
+export type CaseTypesUpdateCaseTypeResponse = CaseTypeRead
+
+export type CaseTypesDeleteCaseTypeData = {
+  ref: string
+  workspaceId: string
+}
+
+export type CaseTypesDeleteCaseTypeResponse = void
+
 export type CaseViewsListCaseViewsData = {
   /**
    * Continuation cursor
@@ -22343,59 +22641,6 @@ export type SkillFoldersMoveFolderData = {
 }
 
 export type SkillFoldersMoveFolderResponse = SkillFolderRead
-
-export type SkillLibraryListLibrarySkillsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type SkillLibraryListLibrarySkillsResponse =
-  CursorPaginatedResponse_LibrarySkillRead_
-
-export type SkillLibraryBatchInstallLibrarySkillsData = {
-  requestBody: LibrarySkillBatchInstall
-  workspaceId: string
-}
-
-export type SkillLibraryBatchInstallLibrarySkillsResponse =
-  Array<LibrarySkillRead>
-
-export type SkillLibraryBatchUninstallLibrarySkillsData = {
-  requestBody: LibrarySkillBatchUninstall
-  workspaceId: string
-}
-
-export type SkillLibraryBatchUninstallLibrarySkillsResponse = void
-
-export type SkillLibraryGetLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryGetLibrarySkillResponse = LibrarySkillDetailRead
-
-export type SkillLibraryInstallLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryInstallLibrarySkillResponse = LibrarySkillRead
-
-export type SkillLibraryUninstallLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryUninstallLibrarySkillResponse = void
-
-export type SkillLibraryForkLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryForkLibrarySkillResponse = SkillRead
 
 export type SkillTagsListSkillTagsData = {
   cursor?: string | null
@@ -27864,6 +28109,90 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/case-types": {
+    get: {
+      req: CaseTypesListCaseTypesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_CaseTypeReadMinimal_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CaseTypesCreateCaseTypeData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseTypeRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-types/previews": {
+    post: {
+      req: CaseTypesCreateCaseTypePreviewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTypePreviewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-types/{ref}": {
+    get: {
+      req: CaseTypesGetCaseTypeData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTypeRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseTypesUpdateCaseTypeData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTypeRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseTypesDeleteCaseTypeData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/case-views": {
     get: {
       req: CaseViewsListCaseViewsData
@@ -32245,149 +32574,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: SkillFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library": {
-    get: {
-      req: SkillLibraryListLibrarySkillsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_LibrarySkillRead_
-        /**
-         * Invalid cursor
-         */
-        400: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/batch-install": {
-    post: {
-      req: SkillLibraryBatchInstallLibrarySkillsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<LibrarySkillRead>
-        /**
-         * Unknown library skill
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/batch-uninstall": {
-    post: {
-      req: SkillLibraryBatchUninstallLibrarySkillsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * A library skill is not installed
-         */
-        404: unknown
-        /**
-         * A preset head binds a selected skill
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/{slug}": {
-    get: {
-      req: SkillLibraryGetLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: LibrarySkillDetailRead
-        /**
-         * Unknown library skill
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/{slug}/install": {
-    post: {
-      req: SkillLibraryInstallLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: LibrarySkillRead
-        /**
-         * Unknown library skill
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: SkillLibraryUninstallLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Library skill is not installed
-         */
-        404: unknown
-        /**
-         * A preset head binds the skill
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/{slug}/fork": {
-    post: {
-      req: SkillLibraryForkLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SkillRead
-        /**
-         * Forked skill is invalid
-         */
-        400: unknown
-        /**
-         * Unknown library skill
-         */
-        404: unknown
         /**
          * Validation Error
          */

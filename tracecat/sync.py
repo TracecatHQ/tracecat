@@ -395,10 +395,8 @@ class PullResult:
     resources: list[SyncPreviewResource] | None = None
     """Optional displayable resources included in a pull preview."""
 
-    library_skill_installs: list[str] = field(default_factory=list)
     skipped_managed: list[str] = field(default_factory=list)
     """Repository paths skipped because they would change a managed resource."""
-    """Library slugs to install in a preview, or newly installed by a successful pull."""
 
     warnings: list[PullDiagnostic] = field(default_factory=list)
     """Problems that do not block the pull but leave the user something to fix,

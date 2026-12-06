@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.resources.types import ResourceBinding
-from tracecat.agent.skill.schemas import SkillName
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
 from tracecat.agent.types import OutputType
 from tracecat.core.schemas import Schema
@@ -167,7 +166,6 @@ class AgentPresetExecutionConfig(Schema):
     tool_approvals: dict[str, bool] | None = Field(default=None)
     tool_tunnels: dict[str, str] | None = Field(default=None)
     mcp_integrations: list[str] | None = Field(default=None)
-    library_skills: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
@@ -189,7 +187,6 @@ class AgentPresetExecutionConfigWrite(Schema):
     tool_approvals: dict[str, bool] | None = Field(default=None)
     tool_tunnels: dict[str, str] | None = Field(default=None)
     mcp_integrations: list[str] | None = Field(default=None)
-    library_skills: list[SkillName] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
@@ -263,7 +260,6 @@ class AgentPresetUpdate(BaseModel):
     tool_approvals: dict[str, bool] | None = Field(default=None)
     tool_tunnels: dict[str, str] | None = Field(default=None)
     mcp_integrations: list[str] | None = Field(default=None)
-    library_skills: list[SkillName] | None = Field(default=None)
     agents: AgentSubagentsConfig | None = Field(default=None)
     retries: int | None = Field(default=None, ge=0)
     enable_thinking: bool | None = Field(default=None)
@@ -544,7 +540,6 @@ class AgentPresetToolPolicyPreview(Schema):
     namespaces: list[str] = Field(default_factory=list)
     mcp_integrations: list[str] = Field(default_factory=list)
     skill_ids: list[uuid.UUID] = Field(default_factory=list)
-    library_skills: list[str] = Field(default_factory=list)
     tool_approvals: dict[str, bool] = Field(default_factory=dict)
     resource_bindings: list[ResourceBinding] = Field(default_factory=list)
 

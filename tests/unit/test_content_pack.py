@@ -200,7 +200,7 @@ def _installed_all() -> InstallStatusRead:
     return InstallStatusRead(
         installed=True,
         agent_ids={agent.slug: uuid.uuid4() for agent in manifest.agents},
-        skill_slugs=[skill.slug for skill in manifest.skills],
+        skill_ids={skill.slug: uuid.uuid4() for skill in manifest.skills},
         table_ids={table.name: uuid.uuid4() for table in manifest.tables},
     )
 
@@ -326,10 +326,8 @@ async def test_gate_skips_presets_without_builtin_parts(
         role=workspace_role,
         preset_slug="my-agent",
         resolved_skills=refs,
-        library_skills=["aws-iam"],
     )
-    assert result.resolved_skills == refs
-    assert result.library_skills == ["aws-iam"]
+    assert result == refs
     assert calls == []
 
 
@@ -344,13 +342,11 @@ async def test_gate_hides_inactive_builtin_skills_on_custom_agents(
         role=workspace_role,
         preset_slug="my-copy-of-triage",
         resolved_skills=refs,
-        library_skills=["tc-edr-crowdstrike", "tc-edr-sentinel-one", "aws-iam"],
     )
-    assert [ref.skill_name for ref in result.resolved_skills] == [
+    assert [ref.skill_name for ref in result] == [
         "tc-edr-crowdstrike",
         "mine",
     ]
-    assert result.library_skills == ["tc-edr-crowdstrike", "aws-iam"]
 
 
 @pytest.mark.anyio
@@ -363,8 +359,7 @@ async def test_gate_refuses_unavailable_builtin_agent(
             session=cast(Any, None),
             role=workspace_role,
             preset_slug="tc-endpoint-triage-agent",
-            resolved_skills=[],
-            library_skills=["tc-edr-crowdstrike", "tc-ticketing-jira"],
+            resolved_skills=[_ref("tc-edr-crowdstrike"), _ref("tc-ticketing-jira")],
         )
     assert str(exc_info.value) == (
         "Endpoint triage agent is unavailable: "
@@ -381,6 +376,8 @@ async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy
     facts_with, workspace_role: Role
 ) -> None:
     """Identity agent with Okta connected and Jira missing marks Jira tools 'needs Jira'."""
+    from types import SimpleNamespace
+
     facts_with(
         _facts(
             secrets={"okta": {"OKTA_API_TOKEN"}},
@@ -394,6 +391,29 @@ async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy
     )
     assert inactive_vendors == {"tc-ticketing-jira": "Jira"}
 
+    manifest = load_manifest()
+    jira_skill = next(s for s in manifest.skills if s.slug == "tc-ticketing-jira")
+    okta_skill = next(s for s in manifest.skills if s.slug == "tc-identity-okta")
+    jira_tools = set(skill_tools(jira_skill))
+    okta_tools = set(skill_tools(okta_skill))
+
+    okta_version_id = uuid.uuid4()
+    jira_version_id = uuid.uuid4()
+    versions: Any = {
+        okta_version_id: SimpleNamespace(
+            skill_id=uuid.uuid4(),
+            name="tc-identity-okta",
+            tools=[SimpleNamespace(tool_id=t) for t in sorted(okta_tools)],
+            mcp_tools=[],
+        ),
+        jira_version_id: SimpleNamespace(
+            skill_id=uuid.uuid4(),
+            name="tc-ticketing-jira",
+            tools=[SimpleNamespace(tool_id=t) for t in sorted(jira_tools)],
+            mcp_tools=[],
+        ),
+    }
+
     policy = resolve_tool_policy(
         PresetToolInputs(
             key=uuid.uuid4(),
@@ -401,18 +421,12 @@ async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy
             namespaces=(),
             mcp_integrations=(),
             tool_approvals={},
-            skill_version_ids=(),
-            library_skills=["tc-identity-okta", "tc-ticketing-jira"],
+            skill_version_ids=(okta_version_id, jira_version_id),
         ),
-        versions={},
+        versions=versions,
         integrations={},
         inactive_skill_vendors=inactive_vendors,
     )
-    manifest = load_manifest()
-    jira_skill = next(s for s in manifest.skills if s.slug == "tc-ticketing-jira")
-    okta_skill = next(s for s in manifest.skills if s.slug == "tc-identity-okta")
-    jira_tools = set(skill_tools(jira_skill))
-    okta_tools = set(skill_tools(okta_skill))
 
     # All tools stay listed in skill_actions; only Jira tools carry the missing vendor.
     assert jira_tools.issubset(set(policy.skill_actions))
@@ -440,17 +454,23 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
     monkeypatch: pytest.MonkeyPatch,
     workspace_role: Role,
 ) -> None:
+    from types import SimpleNamespace
+
     created_presets: list[AgentPresetCreate] = []
-    installed_library_batches: list[list[str]] = []
+    uploaded_skills: list[str] = []
+    published_skill_ids: list[uuid.UUID] = []
     created_tables: list[str] = []
 
-    class _FakeSkillLibraryService:
+    class _FakeSkillService:
         def __init__(self, session: Any, role: Any) -> None:
             pass
 
-        async def batch_install(self, slugs: list[str]) -> list[Any]:
-            installed_library_batches.append(list(slugs))
-            return []
+        async def upload_skill(self, params: Any) -> Any:
+            uploaded_skills.append(params.name)
+            return SimpleNamespace(id=uuid.uuid4(), slug=params.name)
+
+        async def publish_skill(self, skill_id: uuid.UUID) -> None:
+            published_skill_ids.append(skill_id)
 
     class _FakePresetService:
         def __init__(self, session: Any, role: Any) -> None:
@@ -471,6 +491,11 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
     async def _empty_ids(_names: Any) -> dict[str, uuid.UUID]:
         return {}
 
+    async def _empty_skill_rows(
+        _names: Any,
+    ) -> dict[str, tuple[uuid.UUID, uuid.UUID | None]]:
+        return {}
+
     async def _fake_status() -> Any:
         return evaluate_content_pack(
             load_manifest(),
@@ -481,11 +506,10 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
             install=InstallStatusRead(installed=True),
         )
 
-    monkeypatch.setattr(
-        pack_service_module, "SkillLibraryService", _FakeSkillLibraryService
-    )
+    monkeypatch.setattr(pack_service_module, "SkillService", _FakeSkillService)
     monkeypatch.setattr(pack_service_module, "AgentPresetService", _FakePresetService)
     monkeypatch.setattr(pack_service_module, "TablesService", _FakeTablesService)
+    monkeypatch.setattr(svc, "_existing_skill_rows", _empty_skill_rows)
     monkeypatch.setattr(svc, "_existing_preset_ids", _empty_ids)
     monkeypatch.setattr(svc, "_existing_table_ids", _empty_ids)
     monkeypatch.setattr(svc, "get_status", _fake_status)
@@ -495,15 +519,16 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
     manifest = load_manifest()
     assert result.install.installed is True
     assert result.model.reason == ModelUnavailableReason.NO_DEFAULT
-    assert installed_library_batches == [[skill.slug for skill in manifest.skills]]
+    assert uploaded_skills == [skill.slug for skill in manifest.skills]
+    assert len(published_skill_ids) == len(manifest.skills)
     assert len(created_presets) == len(manifest.agents)
     for preset in created_presets:
         assert preset.inherit_default_model is True
         assert preset.model_name is None
         assert preset.model_provider is None
         assert preset.catalog_id is None
-        assert preset.skills is None
-        assert preset.library_skills
+        assert preset.skills
+        assert all(binding.skill_id in published_skill_ids for binding in preset.skills)
     assert set(created_tables) == {"tc_devices", "tc_users"}
 
 
@@ -604,7 +629,11 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
         _get_status,
     )
     scoped_role = workspace_role.model_copy(
-        update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
+        update={
+            "scopes": frozenset(
+                {"agent:read", "agent:create", "agent:update", "table:create"}
+            )
+        }
     )
 
     first = await pack_router.get_content_pack(
@@ -661,7 +690,11 @@ async def test_auto_install_does_not_resurrect_previously_installed_resources(
         install_calls += 1
 
     scoped_role = workspace_role.model_copy(
-        update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
+        update={
+            "scopes": frozenset(
+                {"agent:read", "agent:create", "agent:update", "table:create"}
+            )
+        }
     )
     svc = ContentPackService(cast(Any, None), role=scoped_role)
     monkeypatch.setattr(svc, "_has_installed_pack_resources", _has_resources)
@@ -705,7 +738,11 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
         _get_status,
     )
     scoped_role = workspace_role.model_copy(
-        update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
+        update={
+            "scopes": frozenset(
+                {"agent:read", "agent:create", "agent:update", "table:create"}
+            )
+        }
     )
 
     # 1. GET /content-pack skips auto-install and never reports uninstalled agents ready.
@@ -739,8 +776,7 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
             session=cast(Any, None),
             role=scoped_role,
             preset_slug="tc-endpoint-triage-agent",
-            resolved_skills=[],
-            library_skills=["tc-edr-crowdstrike", "tc-ticketing-jira"],
+            resolved_skills=[_ref("tc-edr-crowdstrike"), _ref("tc-ticketing-jira")],
         )
 
 
@@ -757,8 +793,7 @@ def test_stripped_skill_tool_args_covers_every_content_pack_skill() -> None:
 
     assert stripped_skill_tool_args(manifest, ["custom-team-skill"]) == {}
     assert content_pack_stripped_tool_args(
-        resolved_skills=[_ref("custom-team-skill")],
-        library_skills=["tc-identity-okta"],
+        resolved_skills=[_ref("custom-team-skill"), _ref("tc-identity-okta")],
     )["tools.okta.get_user"] == ["base_url"]
 
 

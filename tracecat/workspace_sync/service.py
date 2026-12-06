@@ -14,11 +14,6 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.skill.library.catalog import load_library
-from tracecat.agent.skill.library.service import (
-    SkillLibraryService,
-    normalize_library_slugs,
-)
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, has_any_scope
 from tracecat.db.locks import lock_trigger_config
@@ -87,8 +82,10 @@ from tracecat.workspace_sync.adapters import (
     AGENT_PRESET_RESOURCE_ADAPTER,
     BUNDLED_RESOURCE_ADAPTERS,
     CASE_TAG_RESOURCE_ADAPTER,
+    CASE_TYPE_RESOURCE_ADAPTER,
     EVENT_SOURCE_RESOURCE_ADAPTER,
     NON_WORKFLOW_RESOURCE_ADAPTERS,
+    POST_WORKFLOW_IMPORT_ADAPTERS,
     RESOURCE_ADAPTERS_BY_TYPE,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     SECRET_METADATA_RESOURCE_ADAPTER,
@@ -1038,7 +1035,6 @@ class WorkspaceSyncService(SyncMappingService):
                     prepared.mcp_integration_mapping_requirements
                 ),
                 secret_store_mapping_requirements=prepared.secret_store_mapping_requirements,
-                library_skill_installs=prepared.library_skill_installs,
             )
             return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
         changed_count = len(first_diff_per_resource(resource_diffs))
@@ -1058,7 +1054,6 @@ class WorkspaceSyncService(SyncMappingService):
                 snapshot.spec, paths=snapshot.paths
             ),
             secret_store_mapping_requirements=prepared.secret_store_mapping_requirements,
-            library_skill_installs=prepared.library_skill_installs,
             skipped_managed=skipped_managed,
             warnings=[*skipped_sources, *prepared.warnings],
         )
@@ -1881,15 +1876,13 @@ class WorkspaceSyncService(SyncMappingService):
                 requested_store_mappings=requested_secret_store_mappings,
             )
         )
-        library_diagnostics = (
-            await AGENT_PRESET_RESOURCE_ADAPTER.library_skill_diagnostics(
-                self, correlated_mcp.presets, paths=paths
-            )
-        )
         response_action_diagnostics = (
             await RESPONSE_ACTION_RESOURCE_ADAPTER.workflow_reference_diagnostics(
                 self, snapshot.spec, paths=paths
             )
+        )
+        case_type_diagnostics = await CASE_TYPE_RESOURCE_ADAPTER.reference_diagnostics(
+            self, snapshot.spec, paths=paths
         )
         trigger_references = TRIGGER_RESOURCE_ADAPTER.reference_check(
             snapshot.spec, paths=paths
@@ -1897,17 +1890,6 @@ class WorkspaceSyncService(SyncMappingService):
         event_sources = await EVENT_SOURCE_RESOURCE_ADAPTER.check(
             self, snapshot.spec, paths=paths
         )
-        requested_library_skills = normalize_library_slugs(
-            slug
-            for spec in correlated_mcp.presets.values()
-            for slug in spec.library_skills
-        )
-        library_skill_installs: list[str] = []
-        if requested_library_skills:
-            library_service = SkillLibraryService(self.session, role=self.role)
-            library_skill_installs = await library_service.missing_installs(
-                sorted(set(requested_library_skills) & load_library().keys())
-            )
         correlated_spec = snapshot.spec.model_copy(
             update={
                 "agent_presets": correlated_mcp.presets,
@@ -1921,15 +1903,14 @@ class WorkspaceSyncService(SyncMappingService):
                 *correlated.diagnostics,
                 *correlated_mcp.diagnostics,
                 *correlated_stores.diagnostics,
-                *library_diagnostics,
                 *response_action_diagnostics,
+                *case_type_diagnostics,
                 *trigger_references.errors,
                 *event_sources.errors,
             ],
             catalog_mapping_requirements=correlated.requirements,
             mcp_integration_mapping_requirements=correlated_mcp.requirements,
             secret_store_mapping_requirements=correlated_stores.requirements,
-            library_skill_installs=library_skill_installs,
             warnings=[*event_sources.warnings, *trigger_references.warnings],
         )
 
@@ -1960,11 +1941,7 @@ class WorkspaceSyncService(SyncMappingService):
             requested_mcp_integration_mappings=requested_mcp_integration_mappings,
             requested_secret_store_mappings=requested_secret_store_mappings,
         )
-        # Dry runs only preview installs; applying them needs the write scope.
-        if prepared.library_skill_installs:
-            self._enforce_required_scopes(["agent:create"])
         snapshot, resource_diagnostics = prepared.snapshot, prepared.diagnostics
-        # Failed applies install nothing, so report no library installs.
         if resource_diagnostics:
             return self._failed_pull_result(
                 snapshot,
@@ -2143,7 +2120,6 @@ class WorkspaceSyncService(SyncMappingService):
         # resources first (workflows may reference them), then workflows, then
         # refresh the sync mappings. Any failure rolls the whole batch back.
         imported_resources: list[ImportedResource] = []
-        library_skill_installs: list[str] = []
         queue = AfterCommitQueue.of(self.session)
         try:
             with queue.checkpointed():
@@ -2159,17 +2135,6 @@ class WorkspaceSyncService(SyncMappingService):
                             # too, so they serialize with a sync that replaces
                             # schedules or writes them instead of deadlocking.
                             await lock_trigger_config(self.session, self.workspace_id)
-                        # Reconcile every required slug, including installs removed
-                        # after preview, before lock-validating the preset bindings.
-                        library_slugs = normalize_library_slugs(
-                            slug
-                            for spec in snapshot.spec.agent_presets.values()
-                            for slug in spec.library_skills
-                        )
-                        if library_slugs:
-                            library_skill_installs = await SkillLibraryService(
-                                self.session, role=self.role
-                            ).install_many(library_slugs)
                         if has_non_workflow_resources:
                             imported_resources = await WorkspaceResourceImportService(
                                 session=self.session,
@@ -2177,7 +2142,6 @@ class WorkspaceSyncService(SyncMappingService):
                                 mapping_provider=self._mapping_provider,
                                 mapping_namespace=self._mapping_namespace,
                             ).import_non_workflow_resources(import_spec)
-                        imported_before_workflows = len(imported_resources)
                         await workflow_importer.import_workflows(
                             workflows_to_import,
                             sync_schedules=sync_schedules,
@@ -2210,33 +2174,37 @@ class WorkspaceSyncService(SyncMappingService):
                             ]
                         )
                         if has_non_workflow_resources:
-                            # Response actions and triggers reference workflows:
-                            # import them once the workflows and their mappings
-                            # exist, checking references against the whole commit.
-                            imported_resources.extend(
-                                await WorkspaceResourceImportService(
-                                    session=self.session,
-                                    role=self.role,
-                                    mapping_provider=self._mapping_provider,
-                                    mapping_namespace=self._mapping_namespace,
-                                    commit_spec=snapshot.spec,
-                                ).import_post_workflow_resources(import_spec)
+                            # Response actions and triggers reference workflows,
+                            # and case types reference response actions: import
+                            # each once the mappings before it exist, checking
+                            # references against the whole commit.
+                            importer = WorkspaceResourceImportService(
+                                session=self.session,
+                                role=self.role,
+                                mapping_provider=self._mapping_provider,
+                                mapping_namespace=self._mapping_namespace,
+                                commit_spec=snapshot.spec,
                             )
-                            await self._upsert_mappings(
-                                [
-                                    SyncMappingTarget(
-                                        resource_type=imported.resource_type.value,
-                                        source_id=imported.source_id,
-                                        source_path=paths[imported.resource_type][
-                                            imported.source_id
-                                        ],
-                                        local_id=imported.local_id,
+                            for adapter in POST_WORKFLOW_IMPORT_ADAPTERS:
+                                imported_after = (
+                                    await importer.import_post_workflow_resources(
+                                        import_spec, adapter
                                     )
-                                    for imported in imported_resources[
-                                        imported_before_workflows:
+                                )
+                                imported_resources.extend(imported_after)
+                                await self._upsert_mappings(
+                                    [
+                                        SyncMappingTarget(
+                                            resource_type=imported.resource_type.value,
+                                            source_id=imported.source_id,
+                                            source_path=paths[imported.resource_type][
+                                                imported.source_id
+                                            ],
+                                            local_id=imported.local_id,
+                                        )
+                                        for imported in imported_after
                                     ]
-                                ]
-                            )
+                                )
                 if commit:
                     await self.session.commit()
         except WorkflowImportError as e:
@@ -2281,7 +2249,6 @@ class WorkspaceSyncService(SyncMappingService):
                 imported_resources,
                 imported_workflows=len(workflows_to_import),
             ),
-            library_skill_installs=library_skill_installs,
         )
 
     async def _resource_diffs_for_pull(
@@ -2308,9 +2275,10 @@ class WorkspaceSyncService(SyncMappingService):
             # the package and must not block its preview.
             skip_unpublished=self.is_managed_rollout,
         )
+        current_spec = _rekey_adopted_resources(current_projection.spec, target_spec)
         target_presets = dict(target_spec.agent_presets)
         for source_id, preset in target_presets.items():
-            current_preset = current_projection.spec.agent_presets.get(source_id)
+            current_preset = current_spec.agent_presets.get(source_id)
             if current_preset is None:
                 continue
             target_presets[source_id] = preset.model_copy(
@@ -2338,7 +2306,7 @@ class WorkspaceSyncService(SyncMappingService):
         # on either side diffs as one changed file, not an add.
         current_files = self._files_from_spec(
             manifest=WorkspaceManifest(),
-            spec=current_projection.spec,
+            spec=current_spec,
             paths=target_paths,
         )
         index = ResourcePathIndex(target_paths)
@@ -3164,7 +3132,6 @@ class WorkspaceSyncService(SyncMappingService):
         secret_store_mapping_requirements: (
             list[SecretStoreMappingRequirement] | None
         ) = None,
-        library_skill_installs: list[str] | None = None,
     ) -> PullResult:
         """Build a failed pull result for a validated workspace snapshot."""
         return PullResult(
@@ -3183,7 +3150,6 @@ class WorkspaceSyncService(SyncMappingService):
             catalog_mapping_requirements=catalog_mapping_requirements,
             mcp_integration_mapping_requirements=(mcp_integration_mapping_requirements),
             secret_store_mapping_requirements=secret_store_mapping_requirements,
-            library_skill_installs=library_skill_installs or [],
         )
 
     def _resource_counts_from_imported(
@@ -3276,6 +3242,39 @@ def _natural_identity(
         return identity
     name = adapter.display_name(spec)
     return (name,) if name else None
+
+
+def _rekey_adopted_resources(
+    current: WorkspaceSpec, incoming: WorkspaceSpec
+) -> WorkspaceSpec:
+    """Return ``current`` with adopted resources keyed by their incoming source id.
+
+    Some imports adopt an unmapped local resource whose import identity equals
+    an incoming one, even under a different source id. Keying it the same way
+    makes the pull preview show that resource as modified, not added.
+    """
+    rekeyed: dict[str, dict[str, BaseModel]] = {}
+    for adapter in WORKSPACE_RESOURCE_ADAPTERS:
+        if not adapter.adopts_by_import_identity:
+            continue
+        local = dict(adapter.specs(current))
+        target = adapter.specs(incoming)
+        local_ids_by_identity = {
+            identity: source_id
+            for source_id, spec in local.items()
+            if source_id not in target
+            and (identity := adapter.import_identity(spec)) is not None
+        }
+        for source_id, spec in target.items():
+            if source_id in local:
+                continue
+            if (identity := adapter.import_identity(spec)) is None:
+                continue
+            if (local_id := local_ids_by_identity.get(identity)) is None:
+                continue
+            local[source_id] = local.pop(local_id).model_copy(update={"id": source_id})
+            rekeyed[adapter.spec_attr] = local
+    return current.model_copy(update=rekeyed) if rekeyed else current
 
 
 def _has_dependency_refs(refs: ResourceDependencyRefs) -> bool:

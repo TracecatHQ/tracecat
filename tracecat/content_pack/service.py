@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import uuid
 from collections.abc import Sequence
 
@@ -11,21 +12,25 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.default_model import resolve_org_default_model
-from tracecat.agent.preset.schemas import AgentPresetCreate
+from tracecat.agent.preset.schemas import (
+    AgentPresetCreate,
+    AgentPresetSkillBindingBase,
+)
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.service import AgentManagementService
-from tracecat.agent.skill.library.service import SkillLibraryService
+from tracecat.agent.skill.schemas import SkillUpload, SkillUploadFile
+from tracecat.agent.skill.service import SkillService
 from tracecat.authz.controls import has_scope
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
-from tracecat.content_pack.manifest import load_manifest
+from tracecat.content_pack.manifest import load_manifest, read_skill_markdown
 from tracecat.content_pack.schemas import (
     ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
 )
 from tracecat.content_pack.types import ContentPackManifest, ModelUnavailableReason
-from tracecat.db.models import AgentPreset, SkillLibraryInstall, Table
+from tracecat.db.models import AgentPreset, Skill, Table
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatConflictError,
@@ -112,35 +117,42 @@ class ContentPackService(BaseWorkspaceService):
 
     async def install_status(self) -> InstallStatusRead:
         manifest = self.manifest
-        skill_slugs = await self._existing_skill_slugs(
-            [s.slug for s in manifest.skills]
-        )
+        skill_ids = await self._existing_skill_ids([s.slug for s in manifest.skills])
         agent_ids = await self._existing_preset_ids([a.slug for a in manifest.agents])
         table_ids = await self._existing_table_ids([t.name for t in manifest.tables])
         installed = (
-            len(skill_slugs) == len(manifest.skills)
+            len(skill_ids) == len(manifest.skills)
             and len(agent_ids) == len(manifest.agents)
             and len(table_ids) == len(manifest.tables)
         )
         return InstallStatusRead(
             installed=installed,
             agent_ids=agent_ids,
-            skill_slugs=skill_slugs,
+            skill_ids=skill_ids,
             table_ids=table_ids,
         )
 
-    async def _existing_skill_slugs(self, slugs: Sequence[str]) -> list[str]:
+    async def _existing_skill_rows(
+        self, slugs: Sequence[str]
+    ) -> dict[str, tuple[uuid.UUID, uuid.UUID | None]]:
         rows = (
             await self.session.execute(
-                select(SkillLibraryInstall.library_slug)
-                .where(
-                    SkillLibraryInstall.workspace_id == self.workspace_id,
-                    SkillLibraryInstall.library_slug.in_(slugs),
+                select(Skill.slug, Skill.id, Skill.current_version_id).where(
+                    Skill.workspace_id == self.workspace_id,
+                    Skill.slug.in_(slugs),
+                    Skill.deleted_at.is_(None),
                 )
-                .order_by(SkillLibraryInstall.library_slug)
             )
-        ).scalars()
-        return list(rows.all())
+        ).tuples()
+        return {
+            slug: (skill_id, current_version_id)
+            for slug, skill_id, current_version_id in rows
+            if slug is not None
+        }
+
+    async def _existing_skill_ids(self, slugs: Sequence[str]) -> dict[str, uuid.UUID]:
+        rows = await self._existing_skill_rows(slugs)
+        return {slug: skill_id for slug, (skill_id, _) in rows.items()}
 
     async def _existing_preset_ids(self, slugs: Sequence[str]) -> dict[str, uuid.UUID]:
         rows = (
@@ -171,16 +183,35 @@ class ContentPackService(BaseWorkspaceService):
         scopes = self.role.scopes
         if scopes is None:
             return False
-        return has_scope(scopes, "agent:create") and has_scope(scopes, "table:create")
+        return (
+            has_scope(scopes, "agent:create")
+            and has_scope(scopes, "agent:update")
+            and has_scope(scopes, "table:create")
+        )
 
     async def _has_installed_pack_resources(
         self, manifest: ContentPackManifest
     ) -> bool:
-        """Return True if this workspace has ever had builtin agents or tables.
+        """Return True if this workspace has ever had builtin skills, agents or tables.
 
-        Includes soft-deleted builtin presets so intentionally deleted builtin
-        agents are never resurrected on a later ``GET /content-pack``.
+        Includes soft-deleted builtin skills and presets so intentionally
+        deleted builtin resources are never resurrected on a later
+        ``GET /content-pack``.
         """
+        skill_slugs = [skill.slug for skill in manifest.skills]
+        if skill_slugs:
+            any_skill = (
+                await self.session.execute(
+                    select(Skill.id)
+                    .where(
+                        Skill.workspace_id == self.workspace_id,
+                        Skill.slug.in_(skill_slugs),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if any_skill is not None:
+                return True
         agent_slugs = [agent.slug for agent in manifest.agents]
         if agent_slugs:
             any_agent = (
@@ -215,8 +246,8 @@ class ContentPackService(BaseWorkspaceService):
         """Auto-install the content pack once for an untouched OSS workspace.
 
         No-op when running in multi-tenant mode, when the caller cannot create
-        agents and tables, or when any builtin agent (including soft-deleted) or
-        table already exists in the workspace.
+        and publish skills/agents and create tables, or when any builtin skill,
+        agent (including soft-deleted), or table already exists in the workspace.
         """
         if config.TRACECAT__EE_MULTI_TENANT:
             return False
@@ -241,13 +272,14 @@ class ContentPackService(BaseWorkspaceService):
         return True
 
     async def install(self) -> ContentPackRead:
-        """Install the builtin library skills, agents and tables that don't exist yet.
+        """Install the builtin workspace skills, agents and tables that don't exist yet.
 
-        Only enabled on single-tenant (OSS) deployments. Builtin skills reuse
-        the platform skill library install flow. Builtin agents install with
-        ``inherit_default_model=True`` and bind those library skills, so install
-        succeeds even before an organization default model is chosen.
-        Idempotent: skips existing resources.
+        Only enabled on single-tenant (OSS) deployments. Builtin skills are
+        created and published as ordinary workspace skills from the packaged
+        content pack. Builtin agents install with ``inherit_default_model=True``
+        and bind those workspace skills, so install succeeds even before an
+        organization default model is chosen. Idempotent: skips existing
+        resources.
         """
         if config.TRACECAT__EE_MULTI_TENANT:
             raise ContentPackDisabledError(
@@ -259,25 +291,64 @@ class ContentPackService(BaseWorkspaceService):
         return await self.get_status()
 
     async def _install_all(self, manifest: ContentPackManifest) -> None:
-        await self._install_skills(manifest)
-        await self._install_agents(manifest)
+        skill_ids = await self._install_skills(manifest)
+        await self._install_agents(manifest, skill_ids)
         await self._install_tables(manifest)
 
-    async def _install_skills(self, manifest: ContentPackManifest) -> None:
-        slugs = [skill.slug for skill in manifest.skills]
-        if not slugs:
-            return
-        await SkillLibraryService(self.session, role=self.role).batch_install(slugs)
+    async def _install_skills(
+        self, manifest: ContentPackManifest
+    ) -> dict[str, uuid.UUID]:
+        existing_rows = await self._existing_skill_rows(
+            [s.slug for s in manifest.skills]
+        )
+        skill_ids: dict[str, uuid.UUID] = {}
+        skills = SkillService(self.session, role=self.role)
+        for skill in manifest.skills:
+            if existing := existing_rows.get(skill.slug):
+                existing_id, current_version_id = existing
+                if current_version_id is None:
+                    await skills.publish_skill(existing_id)
+                skill_ids[skill.slug] = existing_id
+                continue
+            content = base64.b64encode(read_skill_markdown(skill).encode()).decode()
+            try:
+                created = await skills.upload_skill(
+                    SkillUpload(
+                        name=skill.slug,
+                        files=[
+                            SkillUploadFile(
+                                path="SKILL.md",
+                                content_base64=content,
+                                content_type="text/markdown",
+                            )
+                        ],
+                    )
+                )
+                await skills.publish_skill(created.id)
+                skill_ids[skill.slug] = created.id
+            except (TracecatValidationError, TracecatConflictError):
+                raced = await self._existing_skill_ids([skill.slug])
+                if skill.slug in raced:
+                    skill_ids[skill.slug] = raced[skill.slug]
+                    continue
+                raise
+        return skill_ids
 
-    async def _install_agents(self, manifest: ContentPackManifest) -> None:
+    async def _install_agents(
+        self,
+        manifest: ContentPackManifest,
+        skill_ids: dict[str, uuid.UUID],
+    ) -> None:
         existing = await self._existing_preset_ids([a.slug for a in manifest.agents])
         presets = AgentPresetService(self.session, role=self.role)
         for agent in manifest.agents:
             if agent.slug in existing:
                 continue
             categories = {slot.category for slot in agent.slots}
-            library_skills = [
-                skill.slug for skill in manifest.skills if skill.category in categories
+            bindings = [
+                AgentPresetSkillBindingBase(skill_id=skill_ids[skill.slug])
+                for skill in manifest.skills
+                if skill.category in categories and skill.slug in skill_ids
             ]
             try:
                 await presets.create_preset(
@@ -287,7 +358,7 @@ class ContentPackService(BaseWorkspaceService):
                         description=agent.description,
                         instructions=agent.instructions,
                         inherit_default_model=True,
-                        library_skills=library_skills,
+                        skills=bindings,
                     )
                 )
             except TracecatValidationError:
@@ -311,7 +382,7 @@ class ContentPackService(BaseWorkspaceService):
                         ],
                     )
                 )
-            except (ProgrammingError, IntegrityError):
+            except (TracecatConflictError, IntegrityError, ProgrammingError):
                 await self.session.rollback()
                 if table.name in await self._existing_table_ids([table.name]):
                     continue

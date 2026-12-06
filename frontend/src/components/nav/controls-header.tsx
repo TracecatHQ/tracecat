@@ -1,11 +1,9 @@
 "use client"
 
-import { formatDistanceToNow } from "date-fns"
 import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ClockPlus,
   ExternalLinkIcon,
   FileText,
   FileUpIcon,
@@ -19,7 +17,6 @@ import {
   MessageSquare,
   MousePointerClickIcon,
   PanelRight,
-  PenLine,
   Plus,
   TagsIcon,
   Trash2,
@@ -30,13 +27,7 @@ import {
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react"
+import { type ReactNode, useCallback, useEffect, useState } from "react"
 import {
   type CaseStatus,
   casesAddTag,
@@ -56,6 +47,7 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
 import { AddCaseTag } from "@/components/cases/add-case-tag"
+import { AddCaseType } from "@/components/cases/add-case-type"
 import { AddCustomField } from "@/components/cases/add-custom-field"
 import {
   getCategoryTextClass,
@@ -93,7 +85,6 @@ import {
 } from "@/components/nav/folder-path-breadcrumb"
 import { CreateResponseActionButton } from "@/components/response-actions/create-response-action-dialog"
 import { CreateSkillButton } from "@/components/skills/create-skill-button"
-import { SkillLibrarySkillActions } from "@/components/skills/skill-library-skill-view"
 import {
   SkillsCatalogViewMode,
   SkillsCatalogViewToggle,
@@ -115,7 +106,6 @@ import { CreateTriggerButton } from "@/components/triggers/create-trigger-dialog
 import { EventSourcesButton } from "@/components/triggers/object-storage/event-sources-dialog"
 import { CreateTunnelButton } from "@/components/tunnels/workspace-tunnels"
 import { useQueryClient } from "@/lib/query"
-import { groupLibraryProviders } from "@/lib/skill-library"
 
 const SimpleEditor = dynamic(
   () =>
@@ -197,7 +187,6 @@ import {
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormDetail, useUpdateForm } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
-import { useSkillLibrary } from "@/hooks/use-skill-library"
 import { useSkillTagCatalog } from "@/hooks/use-skill-tags"
 import { useSkill } from "@/hooks/use-skills"
 import { useTrigger } from "@/hooks/use-triggers"
@@ -211,7 +200,7 @@ import {
   useGetCase,
   useGetTable,
 } from "@/lib/hooks"
-import { capitalizeFirst, cn } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface PageConfig {
@@ -457,12 +446,9 @@ function SkillsActions() {
   let catalogView = SkillsCatalogViewMode.Skills
   if (pathname?.includes("/skills/tags")) {
     catalogView = SkillsCatalogViewMode.Tags
-  } else if (pathname?.includes("/skills/library")) {
-    catalogView = SkillsCatalogViewMode.Library
   }
   const skillsHref = `/workspaces/${workspaceId}/skills`
   const tagsHref = `/workspaces/${workspaceId}/skills/tags`
-  const libraryHref = `/workspaces/${workspaceId}/skills/library`
   const isFoldersView =
     organizationEnabled && searchParams?.get("view") !== "list"
   const currentPath = normalizeAgentActionPath(
@@ -498,21 +484,6 @@ function SkillsActions() {
           ) : null}
         </>
       )
-    } else if (catalogView === SkillsCatalogViewMode.Library) {
-      // Library skills are installed per row; keep a disabled placeholder so
-      // the header doesn't shift when switching tabs.
-      skillActionControls = (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 bg-background"
-          disabled
-        >
-          <Plus className="mr-1 h-3.5 w-3.5" />
-          Create
-          <ChevronDown className="ml-1 h-3.5 w-3.5" />
-        </Button>
-      )
     }
   }
 
@@ -522,7 +493,6 @@ function SkillsActions() {
         view={catalogView}
         skillsHref={skillsHref}
         tagsHref={organizationEnabled ? tagsHref : undefined}
-        libraryHref={libraryHref}
       />
       <WorkspaceResourceSyncActions
         label="skills"
@@ -624,107 +594,6 @@ function SkillsBreadcrumb({
             />
           )}
         </BreadcrumbItem>
-      </BreadcrumbList>
-    </Breadcrumb>
-  )
-}
-
-function SkillLibraryProviderBreadcrumb({
-  workspaceId,
-  providerSlug,
-  skillSlug,
-}: {
-  workspaceId: string
-  /** Omitted on the library index, where Library is the current page. */
-  providerSlug?: string
-  /** Set on a skill preview; the provider crumb then links to its page. */
-  skillSlug?: string
-}) {
-  const canRead = useScopeCheck("agent:read") === true
-  const { librarySkills } = useSkillLibrary(workspaceId, { enabled: canRead })
-  const provider = useMemo(
-    () =>
-      groupLibraryProviders(librarySkills ?? []).find((candidate) =>
-        skillSlug
-          ? candidate.skills.some((skill) => skill.slug === skillSlug)
-          : candidate.slug === providerSlug
-      ),
-    [librarySkills, providerSlug, skillSlug]
-  )
-  // A one-skill entry has no overview page to link back to.
-  const showProviderCrumb =
-    providerSlug !== undefined &&
-    (!skillSlug || (provider?.skills.length ?? 0) > 1)
-  let libraryPage = "Library"
-  if (skillSlug) {
-    libraryPage = skillSlug
-  } else if (providerSlug !== undefined) {
-    libraryPage = provider?.name ?? providerSlug
-  }
-  useDocumentTitle(formatDocumentTitle("Skills", libraryPage))
-
-  return (
-    <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
-        <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
-            <Link href={`/workspaces/${workspaceId}/skills`}>Skills</Link>
-          </BreadcrumbLink>
-        </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
-        <BreadcrumbItem className="gap-1.5">
-          {providerSlug === undefined ? (
-            <BreadcrumbPage className="font-semibold text-muted-foreground">
-              Library
-            </BreadcrumbPage>
-          ) : (
-            <BreadcrumbLink asChild className="text-muted-foreground">
-              <Link href={`/workspaces/${workspaceId}/skills/library`}>
-                Library
-              </Link>
-            </BreadcrumbLink>
-          )}
-          <span className="shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-            Beta
-          </span>
-        </BreadcrumbItem>
-        {showProviderCrumb ? (
-          <>
-            <BreadcrumbSeparator className="shrink-0">
-              <span className="text-muted-foreground">/</span>
-            </BreadcrumbSeparator>
-            <BreadcrumbItem>
-              {skillSlug ? (
-                <BreadcrumbLink asChild className="text-muted-foreground">
-                  <Link
-                    href={`/workspaces/${workspaceId}/skills/library/${providerSlug}`}
-                  >
-                    {provider?.name ?? providerSlug}
-                  </Link>
-                </BreadcrumbLink>
-              ) : (
-                <BreadcrumbEntityPage
-                  label={provider?.name}
-                  skeletonClassName="h-4 w-20"
-                />
-              )}
-            </BreadcrumbItem>
-          </>
-        ) : null}
-        {skillSlug ? (
-          <>
-            <BreadcrumbSeparator className="shrink-0">
-              <span className="text-muted-foreground">/</span>
-            </BreadcrumbSeparator>
-            <BreadcrumbItem>
-              <BreadcrumbPage className="font-semibold text-muted-foreground">
-                {skillSlug}
-              </BreadcrumbPage>
-            </BreadcrumbItem>
-          </>
-        ) : null}
       </BreadcrumbList>
     </Breadcrumb>
   )
@@ -940,17 +809,19 @@ function CasesActions() {
   const workspaceId = useWorkspaceId()
   const [dialogOpen, setDialogOpen] = useState(false)
 
-  const view = pathname?.includes("/cases/custom-fields")
-    ? CasesViewMode.CustomFields
-    : pathname?.includes("/cases/closure-requirements")
-      ? CasesViewMode.ClosureRequirements
-      : pathname?.includes("/cases/durations")
-        ? CasesViewMode.Durations
-        : pathname?.includes("/cases/tags")
-          ? CasesViewMode.Tags
-          : pathname?.includes("/cases/dropdowns")
-            ? CasesViewMode.Dropdowns
-            : CasesViewMode.Cases
+  const view = pathname?.includes("/cases/case-types")
+    ? CasesViewMode.CaseTypes
+    : pathname?.includes("/cases/custom-fields")
+      ? CasesViewMode.CustomFields
+      : pathname?.includes("/cases/closure-requirements")
+        ? CasesViewMode.ClosureRequirements
+        : pathname?.includes("/cases/durations")
+          ? CasesViewMode.Durations
+          : pathname?.includes("/cases/tags")
+            ? CasesViewMode.Tags
+            : pathname?.includes("/cases/dropdowns")
+              ? CasesViewMode.Dropdowns
+              : CasesViewMode.Cases
 
   const casesHref = workspaceId ? `/workspaces/${workspaceId}/cases` : undefined
   const tagsHref = workspaceId
@@ -968,8 +839,19 @@ function CasesActions() {
   const durationsHref = workspaceId
     ? `/workspaces/${workspaceId}/cases/durations`
     : undefined
+  const caseTypesHref = workspaceId
+    ? `/workspaces/${workspaceId}/cases/case-types`
+    : undefined
   let syncActions: ReactNode = null
-  if (view === CasesViewMode.CustomFields) {
+  if (view === CasesViewMode.CaseTypes) {
+    syncActions = (
+      <WorkspaceResourceSyncActions
+        label="case types"
+        branchSlug="case-types"
+        resources={["case_type"]}
+      />
+    )
+  } else if (view === CasesViewMode.CustomFields) {
     syncActions = (
       <WorkspaceResourceSyncActions
         label="case custom fields"
@@ -1029,6 +911,7 @@ function CasesActions() {
       <CasesViewToggle
         view={view}
         casesHref={casesHref}
+        caseTypesHref={caseTypesHref}
         tagsHref={tagsHref}
         customFieldsHref={customFieldsHref}
         dropdownsHref={dropdownsHref}
@@ -1036,7 +919,9 @@ function CasesActions() {
         durationsHref={durationsHref}
       />
       {syncActions}
-      {view === CasesViewMode.CustomFields ? (
+      {view === CasesViewMode.CaseTypes ? (
+        <AddCaseType />
+      ) : view === CasesViewMode.CustomFields ? (
         <AddCustomField />
       ) : view === CasesViewMode.Durations ? (
         <AddCaseDuration />
@@ -2163,53 +2048,6 @@ function CaseBreadcrumb({
   )
 }
 
-function CaseTimestamp({
-  caseId,
-  workspaceId,
-  className,
-}: {
-  caseId: string
-  workspaceId: string
-  className?: string
-}) {
-  const { caseData } = useGetCase({ caseId, workspaceId })
-
-  if (!caseData) {
-    return null
-  }
-
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-2 text-xs text-muted-foreground min-w-0",
-        className
-      )}
-    >
-      <span className="hidden sm:flex items-center gap-1 min-w-0">
-        <ClockPlus className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.created_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-      <span className="hidden sm:inline flex-shrink-0">•</span>
-      <span className="flex items-center gap-1 min-w-0">
-        <PenLine className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.updated_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-    </div>
-  )
-}
-
 function CaseDetailActions({
   caseId,
   workspaceId,
@@ -2530,6 +2368,7 @@ function AgentPresetBreadcrumb({
 }
 
 const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
+  "/cases/case-types": "Case types",
   "/cases/custom-fields": "Custom fields",
   "/cases/dropdowns": "Dropdowns",
   "/cases/closure-requirements": "Closure requirements",
@@ -2739,46 +2578,11 @@ function getPageConfig(
   }
 
   if (pagePath.startsWith("/skills")) {
-    if (pagePath === "/skills/library") {
-      return {
-        title: <SkillLibraryProviderBreadcrumb workspaceId={workspaceId} />,
-        actions: <SkillsActions />,
-      }
-    }
-
     if (pagePath === "/skills/tags") {
       return {
         title: "Skills",
         documentTitle: formatDocumentTitle("Skills", "Tags"),
         actions: <SkillsActions />,
-      }
-    }
-
-    const librarySkillMatch = pagePath.match(
-      /^\/skills\/library\/([^/]+)\/([^/]+)$/
-    )
-    if (librarySkillMatch) {
-      return {
-        title: (
-          <SkillLibraryProviderBreadcrumb
-            workspaceId={workspaceId}
-            providerSlug={librarySkillMatch[1]}
-            skillSlug={librarySkillMatch[2]}
-          />
-        ),
-        actions: <SkillLibrarySkillActions slug={librarySkillMatch[2]} />,
-      }
-    }
-
-    const providerMatch = pagePath.match(/^\/skills\/library\/([^/]+)$/)
-    if (providerMatch) {
-      return {
-        title: (
-          <SkillLibraryProviderBreadcrumb
-            workspaceId={workspaceId}
-            providerSlug={providerMatch[1]}
-          />
-        ),
       }
     }
 
@@ -3016,18 +2820,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">
         <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
-        {caseId ? (
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="min-w-0">{titleContent}</div>
-            <CaseTimestamp
-              caseId={caseId}
-              workspaceId={workspaceId}
-              className="ml-3 pl-3"
-            />
-          </div>
-        ) : (
-          titleContent
-        )}
+        {caseId ? <div className="min-w-0">{titleContent}</div> : titleContent}
         {(pagePath === "/sessions" || pagePath === "/runs") && (
           <CaseViewHeaderSlot />
         )}

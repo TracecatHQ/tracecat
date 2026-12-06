@@ -62,6 +62,7 @@ type WorkspaceSpecField = Literal[
     "variables",
     "secret_metadata",
     "response_actions",
+    "case_types",
     "triggers",
     "event_sources",
 ]
@@ -408,6 +409,9 @@ class ResourceAdapter(ABC):
     """Spec attributes that form the import-time unique target identity."""
     import_identity_noun: ClassVar[str] = "identity"
     """Human-readable noun for duplicate import identity diagnostics."""
+    adopts_by_import_identity: ClassVar[bool] = False
+    """Whether an import updates an unmapped local resource with the same
+    import identity instead of rejecting or duplicating it."""
     root: ClassVar[str]
     """Top-level repository directory for this resource type."""
     path_name_attr: ClassVar[str] = "name"

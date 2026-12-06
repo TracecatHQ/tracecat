@@ -160,13 +160,13 @@ allow-direct-references = true
 packages = ["tracecat"]
 artifacts = [
     "tracecat/agent/skill/builtin/**/*.md",
+    "tracecat/content_pack/manifest.yml",
+    "tracecat/content_pack/skills/**/*.md",
 ]
 
 [tool.ruff]
 line-length = 88
 fix = true
-# Vendored third-party skill content ships as upstream wrote it.
-extend-exclude = ["tracecat/agent/skill/library/skills"]
 force-exclude = true
 
 [tool.ruff.lint]
@@ -238,7 +238,6 @@ exclude = [
     "scripts/",
     "**/__pycache__",
     "**/node_modules",
-    "tracecat/agent/skill/library/skills/",
 ]
 # `scripts/` stays out of the checked set, but tests/unit/test_commit_conventions.py
 # and tests/unit/test_check_pr_title.py import from it, so it has to resolve.

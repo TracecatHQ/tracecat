@@ -17,7 +17,6 @@ from tracecat.agent.preset.types import (
     PresetToolSource,
 )
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
-from tracecat.agent.skill.library.catalog import load_library
 from tracecat.agent.skill.types import SkillMcpGrant, SkillToolMetadata
 from tracecat.agent.tools import EXCLUDED_AGENT_ACTIONS
 from tracecat.content_pack.gate import inactive_builtin_skill_connections
@@ -49,10 +48,7 @@ class PresetToolPolicyService(BaseWorkspaceService):
                 mid for item in inputs for mid in item.mcp_integrations
             ],
         )
-        skill_names = {
-            *(slug for item in inputs for slug in item.library_skills),
-            *(version.name for version in metadata.versions.values()),
-        }
+        skill_names = {version.name for version in metadata.versions.values()}
         inactive_vendors = await inactive_builtin_skill_connections(
             self.session, self.role, skill_names=skill_names
         )
@@ -78,12 +74,9 @@ class PresetToolPolicyService(BaseWorkspaceService):
     ) -> EffectivePresetTools:
         """Resolve one preset's policy from already loaded metadata."""
         skill_names = {
-            *inputs.library_skills,
-            *(
-                metadata.versions[vid].name
-                for vid in inputs.skill_version_ids
-                if vid in metadata.versions
-            ),
+            metadata.versions[vid].name
+            for vid in inputs.skill_version_ids
+            if vid in metadata.versions
         }
         inactive_vendors = await inactive_builtin_skill_connections(
             self.session, self.role, skill_names=skill_names
@@ -170,14 +163,6 @@ def resolve_tool_policy(
                         PresetToolSource(tool.tool_id, version.skill_id, version.name),
                     )
                 )
-
-    library = load_library()
-    for slug in inputs.library_skills:
-        if (entry := library.get(slug)) is None:
-            continue  # Runtime staging fails loudly on unknown slugs.
-        registry_sources.extend(
-            PresetToolSource(tool_id, None, slug) for tool_id in entry.declared_tools
-        )
 
     actions: dict[str, None] = {}
     skill_actions: dict[str, None] = {}

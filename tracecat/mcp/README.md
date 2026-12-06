@@ -390,6 +390,23 @@ Notes:
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
 
+## Case type tools
+
+A case type sets which custom fields a case has, the tables it always shows, and the tasks and task groups it is created with. A case with no type is the built-in `default` type: every custom field, no tasks.
+
+- `list_case_types(workspace_id, search=None, limit=20, cursor=None)`
+- `get_case_type(workspace_id, ref, version=None)` returns the `definition` and `eligible_fields`, the definitions of the custom fields a case of this type accepts; `ref="default"` returns every field
+- `create_case_type(workspace_id, ref, name, definition, description=None, icon=None, icon_color=None)` creates version 1; `name` holds at most 64 characters, `icon` is `lucide:<icon name>` and `icon_color` a hex color; `definition` holds `fields`, `tables`, `task_groups` and `tasks`, and a task holds `title`, `description`, `priority`, `response_action` (a response action ID) and static `args`
+- `update_case_type(workspace_id, ref, name=None, description=None, definition=None, icon=None, icon_color=None)` saves a new version when `definition` differs; existing cases keep the version they were created with
+- `preview_case_type(workspace_id, ref=None, version=None, definition=None, case_id=None)` renders a saved type or an unsaved definition without saving; with `case_id` it uses that case's values, otherwise each expression renders as a `{name}` placeholder; `problems` lists fields, tables and response actions that do not exist
+- `create_case(..., case_type=None)` creates a case of a type; the type cannot be changed afterwards
+
+Task and task group titles accept `${{ case.fields.<field> }}`. Task descriptions also accept `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's linked rows. Nothing else is allowed inside `${{ }}`. Task text is rendered from the case's current values on every read.
+
+On a typed case, fields outside the type are rejected, tasks cannot be added or removed, and a type task's title, description and response action cannot be edited. Status, assignee and priority can.
+
+There is no tool to delete a case type.
+
 ## Response action tools
 
 Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
@@ -414,7 +431,7 @@ There is no tool to remove a response action; use the Response actions page.
 
 ## Case field tools
 
-- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `id`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
+- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `name`, `id` (alias of `name`), `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
 - `create_case_field(workspace_id, name, type, kind=None, options=None)` where `kind` is create-only; valid values are `LONG_TEXT` with `type=TEXT` and `URL` with `type=JSONB`
 - `update_case_field(workspace_id, field_id, name=None, type=None, options=None)`
 

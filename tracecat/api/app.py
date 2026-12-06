@@ -85,7 +85,6 @@ from tracecat.agent.session.views_router import (
     router as agent_session_builtin_views_router,
 )
 from tracecat.agent.skill.folders.router import router as skill_folders_router
-from tracecat.agent.skill.library.router import router as skill_library_router
 from tracecat.agent.skill.router import router as agent_skill_router
 from tracecat.agent.skill.tags.definitions_router import (
     router as skill_tag_definitions_router,
@@ -154,6 +153,7 @@ from tracecat.authz.seeding import seed_all_system_data
 from tracecat.branding.router import public_router as public_branding_router
 from tracecat.branding.router import router as branding_router
 from tracecat.build_info import AppVersionRead, get_app_version_info
+from tracecat.case_types.router import router as case_types_router
 from tracecat.cases.attachments.router import router as case_attachments_router
 from tracecat.cases.dropdowns.router import definitions_router as case_dropdowns_router
 from tracecat.cases.dropdowns.router import values_router as case_dropdown_values_router
@@ -870,6 +870,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workflow_store_router)
     _include_workspace_scoped_router(app, managed_resources_router)
     _include_workspace_scoped_router(app, response_actions_router)
+    _include_workspace_scoped_router(app, case_types_router)
     _include_workspace_scoped_router(app, defend_router)
     _include_workspace_scoped_router(app, sync_operations_router)
     # EE references register first so POST /secrets/aws wins over /secrets/{secret_id}.
@@ -899,7 +900,6 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, agent_tag_definitions_router)
     _include_workspace_scoped_router(app, agent_skill_router)
     _include_workspace_scoped_router(app, skill_folders_router)
-    _include_workspace_scoped_router(app, skill_library_router)
     _include_workspace_scoped_router(app, skill_tag_definitions_router)
     _include_workspace_scoped_router(app, skill_tags_router)
     _include_workspace_scoped_router(app, agent_session_router)
