@@ -1748,7 +1748,7 @@ class DSLWorkflow:
                     environment=self.runtime_config.environment,
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
         except ActivityError as error:
             if isinstance(error.cause, ApplicationError):

@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -389,3 +389,206 @@ async def test_builtin_workflow_pull_path_runs_availability_gate_and_succeeds() 
     assert availability_calls[0].workflow_alias == "tc_inventory_crowdstrike"
     assert availability_calls[0].environment == "default"
     assert action_calls == ["step_1"]
+
+
+async def test_custom_workflow_pull_path_records_no_availability_patch_marker() -> None:
+    """Pull-path custom workflow (e.g. scheduled) pays zero activities and no gate marker."""
+    availability_calls: list[CheckContentPackWorkflowAvailabilityInput] = []
+    action_calls: list[str] = []
+
+    @activity.defn(name="get_workflow_definition_activity")
+    async def _get_definition(
+        _input: GetWorkflowDefinitionActivityInputs,
+    ) -> WorkflowDefinitionActivityResult:
+        return WorkflowDefinitionActivityResult(
+            dsl=_simple_dsl(),
+            registry_lock=RegistryLock(
+                origins={"tracecat_registry": "test"},
+                actions={"core.noop": "tracecat_registry"},
+            ),
+            content_pack_alias=None,
+        )
+
+    @activity.defn(name="resolve_run_limits_activity")
+    async def _limits(_org_id: OrganizationID) -> RunLimitsSnapshot:
+        return RunLimitsSnapshot()
+
+    @activity.defn(name="check_content_pack_workflow_availability_activity")
+    async def _availability(
+        input: CheckContentPackWorkflowAvailabilityInput,
+    ) -> None:
+        availability_calls.append(input)
+
+    @activity.defn(name="execute_action_activity")
+    async def _execute_action(input: RunActionInput, _role: Role) -> StoredObject:
+        action_calls.append(input.task.ref)
+        return InlineObject(data={"custom": True})
+
+    @activity.defn(name="resolve_return_expression_activity")
+    async def _resolve_return(
+        input: EvaluateTemplatedObjectActivityInput,
+    ) -> StoredObject:
+        operand = await materialize_context(input.operand)
+        return InlineObject(data=eval_templated_object(input.obj, operand=operand))
+
+    @activity.defn(name="get_error_handler_workflow_id_activity")
+    async def _no_error_handler(*_args: object) -> None:
+        return None
+
+    wf_id = WorkflowUUID.new_uuid4()
+    args = DSLRunArgs(
+        role=_role(),
+        wf_id=wf_id,
+        dsl=None,
+        time_anchor=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+    task_queue = f"test-content-pack-pull-custom-{uuid4()}"
+    async with await WorkflowEnvironment.start_local(
+        data_converter=get_data_converter(),
+        dev_server_log_level="error",
+    ) as env:
+        async with (
+            Worker(
+                env.client,
+                task_queue=task_queue,
+                workflows=[DSLWorkflow],
+                activities=[
+                    _get_definition,
+                    _limits,
+                    _availability,
+                    _resolve_return,
+                    _no_error_handler,
+                    DSLActivities.compile_dsl_dependencies_activity,
+                ],
+                workflow_runner=new_sandbox_runner(),
+            ),
+            Worker(
+                env.client,
+                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                activities=[_execute_action],
+            ),
+        ):
+            handle = await env.client.start_workflow(
+                "DSLWorkflow",
+                args,
+                id=generate_exec_id(wf_id),
+                task_queue=task_queue,
+                execution_timeout=timedelta(seconds=30),
+                result_type=InlineObject,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+            patch_ids = await recorded_patch_ids(env.client, history)
+
+    assert result == InlineObject(data={"custom": True})
+    assert availability_calls == []
+    assert action_calls == ["step_1"]
+    assert WorkflowPatch.CONTENT_PACK_AVAILABILITY_GATE.value not in patch_ids
+
+
+@workflow.defn(name="DSLWorkflow", sandboxed=False)
+class _PreGateDSLWorkflow(DSLWorkflow):
+    """Records a pre-patch history where the gate patch did not exist."""
+
+    @workflow.run
+    async def run(self, args: DSLRunArgs) -> StoredObject:
+        # Simulate a history recorded before WorkflowPatch.CONTENT_PACK_AVAILABILITY_GATE:
+        # content_pack_alias is carried in args, yet no patch marker or gate activity runs.
+        orig_patched = workflow.patched
+
+        def _pre_gate_patched(patch_id: str) -> bool:
+            if patch_id == WorkflowPatch.CONTENT_PACK_AVAILABILITY_GATE:
+                return False
+            return orig_patched(patch_id)
+
+        workflow.patched = _pre_gate_patched  # type: ignore[assignment]
+        try:
+            return await super().run(args)
+        finally:
+            workflow.patched = orig_patched  # type: ignore[assignment]
+
+
+async def test_pre_gate_history_with_alias_replays_cleanly_on_current_dsl_workflow() -> (
+    None
+):
+    """A history recorded with content_pack_alias set and no gate marker replays cleanly."""
+
+    @activity.defn(name="resolve_run_limits_activity")
+    async def _limits(_org_id: OrganizationID) -> RunLimitsSnapshot:
+        return RunLimitsSnapshot()
+
+    @activity.defn(name="execute_action_activity")
+    async def _execute_action(_input: RunActionInput, _role: Role) -> StoredObject:
+        return InlineObject(data={"replayed": True})
+
+    @activity.defn(name="resolve_return_expression_activity")
+    async def _resolve_return(
+        input: EvaluateTemplatedObjectActivityInput,
+    ) -> StoredObject:
+        operand = await materialize_context(input.operand)
+        return InlineObject(data=eval_templated_object(input.obj, operand=operand))
+
+    @activity.defn(name="get_error_handler_workflow_id_activity")
+    async def _no_error_handler(*_args: object) -> None:
+        return None
+
+    wf_id = WorkflowUUID.new_uuid4()
+    args = DSLRunArgs(
+        role=_role(),
+        wf_id=wf_id,
+        dsl=_simple_dsl(),
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "test"},
+            actions={"core.noop": "tracecat_registry"},
+        ),
+        time_anchor=datetime(2026, 1, 1, tzinfo=UTC),
+        content_pack_alias="tc_inventory_crowdstrike",
+    )
+
+    task_queue = f"test-content-pack-pre-gate-{uuid4()}"
+    async with await WorkflowEnvironment.start_local(
+        data_converter=get_data_converter(),
+        dev_server_log_level="error",
+    ) as env:
+        async with (
+            Worker(
+                env.client,
+                task_queue=task_queue,
+                workflows=[_PreGateDSLWorkflow],
+                activities=[
+                    _limits,
+                    _resolve_return,
+                    _no_error_handler,
+                    DSLActivities.compile_dsl_dependencies_activity,
+                ],
+                workflow_runner=new_sandbox_runner(),
+            ),
+            Worker(
+                env.client,
+                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                activities=[_execute_action],
+            ),
+        ):
+            handle = await env.client.start_workflow(
+                "DSLWorkflow",
+                args,
+                id=generate_exec_id(wf_id),
+                task_queue=task_queue,
+                execution_timeout=timedelta(seconds=30),
+                result_type=InlineObject,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+            patch_ids = await recorded_patch_ids(env.client, history)
+
+    assert result == InlineObject(data={"replayed": True})
+    assert WorkflowPatch.CONTENT_PACK_AVAILABILITY_GATE.value not in patch_ids
+
+    # Current DSLWorkflow (with WorkflowPatch.CONTENT_PACK_AVAILABILITY_GATE enabled)
+    # must replay the marker-free history without non-determinism errors.
+    await Replayer(
+        workflows=[DSLWorkflow],
+        data_converter=get_data_converter(),
+        workflow_runner=new_sandbox_runner(),
+    ).replay_workflow(history)

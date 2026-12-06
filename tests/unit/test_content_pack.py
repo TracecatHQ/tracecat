@@ -1581,6 +1581,13 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
             },
         },
         action_secrets={"tools.falconpy.call_command": frozenset({"crowdstrike"})},
+        known_actions=frozenset(
+            {
+                "core.http_request",
+                "core.transform.reshape",
+                "tools.falconpy.call_command",
+            }
+        ),
     )
 
     def _wf_spec(
@@ -1832,6 +1839,97 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
     assert any("environment override" in err for err in reports["tc_a"].errors)
     # Literal child traversal also derived crowdstrike on tc_a!
     assert reports["tc_a"].derived_unconditional == {"crowdstrike"}
+
+    # 9. Unknown action (not a template, Python action, or platform action) fails.
+    spec_unknown_action = _wf_spec(
+        "tc_test_wf",
+        [ActionStatement(ref="a", action="custom.vendor.unregistered_action")],
+    )
+    with pytest.raises(ValueError, match="unknown action"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [wf_undeclared]}),
+            workflow_specs={"tc_test_wf": spec_unknown_action},
+            catalog=catalog,
+        )
+
+
+def test_load_registry_catalog_propagates_import_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+
+    from tracecat.content_pack.dependencies import load_registry_catalog
+
+    load_registry_catalog.cache_clear()
+    real_import = importlib.import_module
+
+    def _boom(name: str, package: str | None = None) -> Any:
+        if name == "tracecat_registry.integrations":
+            raise ImportError("broken registry integration module")
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", _boom)
+    try:
+        with pytest.raises(ImportError, match="broken registry integration module"):
+            load_registry_catalog()
+    finally:
+        monkeypatch.undo()
+        load_registry_catalog.cache_clear()
+
+
+@pytest.mark.anyio
+async def test_workflow_executions_service_resolves_only_dispatched_alias_and_survives_lookup_error(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from tracecat.content_pack import workflow_gate as wf_gate_module
+    from tracecat.workflow.executions.service import WorkflowExecutionsService
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    seen_ids: list[uuid.UUID] = []
+    wf_builtin = uuid.uuid4()
+    wf_custom = uuid.uuid4()
+    wf_flaky = uuid.uuid4()
+
+    async def _fake_lookup(
+        _session: Any, _workspace_id: uuid.UUID, workflow_id: uuid.UUID
+    ) -> str | None:
+        seen_ids.append(workflow_id)
+        if workflow_id == wf_flaky:
+            raise RuntimeError("transient DB hiccup")
+        if workflow_id == wf_builtin:
+            return "tc_inventory_crowdstrike"
+        return None
+
+    monkeypatch.setattr(
+        wf_gate_module, "lookup_content_pack_workflow_alias", _fake_lookup
+    )
+    service = WorkflowExecutionsService(
+        client=MagicMock(), role=workspace_role, session=MagicMock()
+    )
+
+    # Looks up only the dispatched wf_id and caches successful lookups.
+    assert (
+        await service._resolve_content_pack_alias(wf_builtin, use_caller_session=True)
+        == "tc_inventory_crowdstrike"
+    )
+    assert (
+        await service._resolve_content_pack_alias(wf_builtin, use_caller_session=True)
+        == "tc_inventory_crowdstrike"
+    )
+    assert (
+        await service._resolve_content_pack_alias(wf_custom, use_caller_session=True)
+        is None
+    )
+    # Lookup failure does NOT block dispatch and is not poisoned into the cache.
+    assert (
+        await service._resolve_content_pack_alias(wf_flaky, use_caller_session=True)
+        is None
+    )
+    assert seen_ids == [wf_builtin, wf_custom, wf_flaky]
+    assert wf_flaky not in service._content_pack_alias_cache
 
 
 def test_evaluate_content_pack_workflow_status_and_schedules() -> None:

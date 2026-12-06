@@ -42,6 +42,9 @@ from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
 _SECRET_REF_RE = re.compile(r"\bSECRETS\.([A-Za-z_][A-Za-z0-9_-]*)\b")
 _EXPR_MARKER = "${{"
+_PLATFORM_ACTION_NAMES: frozenset[str] = frozenset(
+    action.value for action in PlatformAction
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +53,7 @@ class RegistryCatalog:
 
     templates: Mapping[str, Mapping[str, Any]]
     action_secrets: Mapping[str, frozenset[str]]
+    known_actions: frozenset[str] = frozenset()
 
 
 @dataclass(slots=True)
@@ -90,7 +94,10 @@ def load_registry_catalog(templates_dir: Path | None = None) -> RegistryCatalog:
                 templates[f"{namespace}.{name}"] = definition
 
     action_secrets: dict[str, frozenset[str]] = {}
-    # Import core & integrations so every registered Python action's secrets are visible.
+    known_actions: set[str] = set()
+    # Import core & integrations so every registered Python action and its
+    # secret declarations are visible. Propagate import errors rather than
+    # swallowing them so CI fails if a registry module cannot load.
     import importlib
     import pkgutil
 
@@ -98,22 +105,19 @@ def load_registry_catalog(templates_dir: Path | None = None) -> RegistryCatalog:
         "tracecat_registry.core",
         "tracecat_registry.integrations",
     ):
-        try:
-            pkg = importlib.import_module(pkg_name)
-        except Exception:
-            continue
+        pkg = importlib.import_module(pkg_name)
         pkg_path = getattr(pkg, "__path__", None)
         if not pkg_path:
             continue
         for modinfo in pkgutil.walk_packages(pkg_path, prefix=f"{pkg_name}."):
-            try:
-                module = importlib.import_module(modinfo.name)
-            except Exception:
-                continue
+            module = importlib.import_module(modinfo.name)
             for obj in vars(module).values():
                 if not getattr(obj, "__tracecat_udf", False):
                     continue
                 action_key = getattr(obj, "__tracecat_udf_key", None)
+                if not isinstance(action_key, str):
+                    continue
+                known_actions.add(action_key)
                 udf_kwargs = getattr(obj, "__tracecat_udf_kwargs", None) or {}
                 secrets_list = udf_kwargs.get("secrets") or ()
                 names = frozenset(
@@ -121,10 +125,14 @@ def load_registry_catalog(templates_dir: Path | None = None) -> RegistryCatalog:
                     for secret in secrets_list
                     if getattr(secret, "name", None)
                 )
-                if isinstance(action_key, str) and names:
+                if names:
                     action_secrets[action_key] = names
 
-    return RegistryCatalog(templates=templates, action_secrets=action_secrets)
+    return RegistryCatalog(
+        templates=templates,
+        action_secrets=action_secrets,
+        known_actions=frozenset(known_actions),
+    )
 
 
 def _secret_owners(manifest: ContentPackManifest) -> dict[str, list[str]]:
@@ -239,6 +247,12 @@ def derive_action_connections(
 
         template = reg.templates.get(name)
         if template is None:
+            is_known_python = name in reg.known_actions or name in reg.action_secrets
+            if not is_known_python and name not in _PLATFORM_ACTION_NAMES:
+                err_sink.append(
+                    f"{label}: unknown action {name!r} "
+                    "(not a registered registry action or template)"
+                )
             return
 
         declared_secrets: set[str] = set()
