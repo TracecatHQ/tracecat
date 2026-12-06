@@ -1,8 +1,10 @@
 import base64
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy import or_, select
@@ -343,39 +345,80 @@ async def _load_workflow_metadata_map(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _ActionRunMetadata:
+    """Names of the actions a response action runs as one-step workflows."""
+
+    title: str
+    action_name: str | None
+    revert_action_name: str | None
+    preview_action_name: str | None
+
+
 async def _load_action_run_metadata_map(
     *,
     session: AsyncSession,
     role: Role,
     workflow_ids: list[WorkflowUUID],
-) -> dict[WorkflowIDShort, tuple[str, str]]:
-    """Title and action name of the response actions behind action runs.
+) -> dict[WorkflowIDShort, _ActionRunMetadata]:
+    """Names of the response actions behind action runs.
 
-    A response action that runs a registry action runs as a one-step workflow
-    whose workflow ID is the response action's ID.
+    A registry action that a response action runs, reverts with or previews
+    with runs as a one-step workflow whose workflow ID is the response
+    action's ID.
     """
     if role.workspace_id is None or not workflow_ids:
         return {}
 
     statement = select(
-        ResponseAction.id, ResponseAction.title, ResponseAction.action_name
+        ResponseAction.id,
+        ResponseAction.title,
+        ResponseAction.action_name,
+        ResponseAction.revert_action_name,
+        ResponseAction.preview_action_name,
     ).where(
         ResponseAction.workspace_id == role.workspace_id,
         ResponseAction.id.in_(workflow_ids),
-        ResponseAction.action_name.is_not(None),
+        sa.or_(
+            ResponseAction.action_name.is_not(None),
+            ResponseAction.revert_action_name.is_not(None),
+            ResponseAction.preview_action_name.is_not(None),
+        ),
     )
     rows = (await session.execute(statement)).tuples().all()
     return {
-        WorkflowUUID.new(action_id).short(): (title or action_name, action_name)
-        for action_id, title, action_name in rows
-        if action_name is not None
+        WorkflowUUID.new(action_id).short(): _ActionRunMetadata(
+            title=title or action_name or "",
+            action_name=action_name,
+            revert_action_name=revert_action_name,
+            preview_action_name=preview_action_name,
+        )
+        for action_id, title, action_name, revert_action_name, preview_action_name in rows
     }
+
+
+def _call_action_title(
+    item: WorkflowRunReadMinimal,
+    action_metadata: dict[WorkflowIDShort, _ActionRunMetadata],
+) -> str | None:
+    """Name of the action a revert or preview run ran, if it ran one."""
+    try:
+        wf_id, _ = exec_id_to_parts(item.id)
+    except ValueError:
+        return None
+    if (metadata := action_metadata.get(wf_id.short())) is None:
+        return None
+    if item.preview:
+        return metadata.preview_action_name
+    if item.reverts_wf_exec_id is not None:
+        return metadata.revert_action_name
+    return None
 
 
 def _to_workflow_run_read_minimal(
     execution: WorkflowExecution,
     workflow_metadata: dict[WorkflowIDShort, tuple[str, str | None]],
-    action_metadata: dict[WorkflowIDShort, tuple[str, str]] | None = None,
+    action_metadata: dict[WorkflowIDShort, _ActionRunMetadata] | None = None,
 ) -> WorkflowRunReadMinimal:
     workflow_id: WorkflowIDShort | None = None
     workflow_title: str | None = None
@@ -394,7 +437,9 @@ def _to_workflow_run_read_minimal(
     elif workflow_id and action_metadata and workflow_id in action_metadata:
         # An action run has no workflow to open: name it after the action
         # that ran and leave the workflow ID out
-        workflow_title, workflow_alias = action_metadata[workflow_id]
+        metadata = action_metadata[workflow_id]
+        if metadata.action_name is not None:
+            workflow_title, workflow_alias = metadata.title, metadata.action_name
         workflow_id = None
     return WorkflowRunReadMinimal.from_dataclass(
         execution,
@@ -581,6 +626,8 @@ async def search_workflow_executions(
             item.reverts_wf_exec_id = state.reverts
             item.reverted_by_wf_exec_id = state.reverted_by
             item.preview = state.is_preview
+            if call_title := _call_action_title(item, action_metadata):
+                item.workflow_title = item.workflow_alias = call_title
             if not state.has_revert or item.status != WorkflowExecutionStatus.COMPLETED:
                 continue
             if state.revert_started_at is None:
