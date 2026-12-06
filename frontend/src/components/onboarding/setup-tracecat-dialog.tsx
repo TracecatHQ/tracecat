@@ -48,6 +48,10 @@ import {
 import { useConnectProvider } from "@/hooks/use-integration-actions"
 import { cn } from "@/lib/utils"
 
+/** Design sizes: 28px buttons with 12px text, 32px inputs with 13px text. */
+const BTN = "h-7 px-2.5 text-xs"
+const INPUT = "h-8 text-[13px]"
+
 const MODEL_REASON: Record<ModelUnavailableReason, string> = {
   no_default: "Your organization has no default model yet.",
   not_enabled: "The default model isn't enabled for this workspace.",
@@ -116,7 +120,12 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
       }}
     >
       <DialogContent
-        className="flex h-[min(calc(100dvh-4rem),760px)] max-w-3xl flex-col gap-0 overflow-hidden p-0"
+        className={cn(
+          "flex max-h-[min(calc(100dvh-5rem),760px)] max-w-[800px] flex-col gap-0 overflow-hidden p-0 text-[13px]",
+          // Pin to the top like the design, so steps of different heights
+          // don't make the dialog jump.
+          "top-10 translate-y-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2"
+        )}
         title="Set up Tracecat"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
@@ -194,13 +203,13 @@ function DialogHeaderBar({
   onStep: (step: SetupStep) => void
 }) {
   return (
-    <div className="flex items-center gap-6 border-b py-3 pl-4 pr-12">
-      <DialogTitle className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+    <div className="flex items-center gap-4 border-b py-3 pl-4 pr-11">
+      <DialogTitle className="flex min-w-0 items-center gap-2 text-[13px] font-semibold">
         <FlagIcon className="size-4 shrink-0" />
         <span className="shrink-0">Set up Tracecat</span>
         {crumb && (
-          <span className="truncate font-normal text-muted-foreground">
-            / {crumb}
+          <span className="truncate font-medium">
+            <span className="text-muted-foreground">/</span> {crumb}
           </span>
         )}
       </DialogTitle>
@@ -210,7 +219,7 @@ function DialogHeaderBar({
           const done = !current && stepDone(bundle, item.id)
           return (
             <li key={item.id} className="flex items-center gap-2">
-              {index > 0 && <span className="h-px w-6 bg-border" />}
+              {index > 0 && <span className="h-px w-4 bg-border" />}
               <button
                 type="button"
                 className={cn(
@@ -246,8 +255,8 @@ function Footer({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex items-center gap-3 border-t px-4 py-3">
-      <p className="flex-1 text-xs text-muted-foreground">{note}</p>
+    <div className="flex shrink-0 items-center gap-1.5 border-t px-4 py-2.5">
+      <p className="flex-1 text-[11px] text-muted-foreground">{note}</p>
       {children}
     </div>
   )
@@ -305,20 +314,25 @@ function ModelStep({
                   : "Not ready."}
             </p>
           </div>
-          <Button size="sm" variant="outline" asChild>
+          <Button size="sm" className={BTN} variant="outline" asChild>
             <Link href="/organization/settings/agent" target="_blank">
               {model.ready ? "Change" : "Set up model"}
             </Link>
           </Button>
           {!model.ready && (
-            <Button size="sm" variant="ghost" onClick={() => refetchBundle()}>
+            <Button
+              size="sm"
+              variant="outline"
+              className={BTN}
+              onClick={() => refetchBundle()}
+            >
               Check again
             </Button>
           )}
         </div>
       </div>
       <Footer note="Agents stay unavailable until a default model is ready.">
-        <Button size="sm" onClick={onContinue}>
+        <Button size="sm" className={BTN} onClick={onContinue}>
           Continue
         </Button>
       </Footer>
@@ -433,10 +447,10 @@ function ToolsStep({
         })}
       </div>
       <Footer note="Reopen any time from Set up Tracecat at the bottom of the sidebar.">
-        <Button size="sm" variant="ghost" onClick={onSkip}>
+        <Button size="sm" variant="outline" className={BTN} onClick={onSkip}>
           Skip for now
         </Button>
-        <Button size="sm" onClick={onContinue}>
+        <Button size="sm" className={BTN} onClick={onContinue}>
           Continue
         </Button>
       </Footer>
@@ -485,7 +499,7 @@ function VendorRow({
           Connected
         </span>
       )}
-      <Button size="sm" variant="outline" className="h-8" onClick={onConnect}>
+      <Button size="sm" variant="outline" className={BTN} onClick={onConnect}>
         {connection.status === "connected" ? "Configure" : "Connect"}
       </Button>
     </div>
@@ -576,33 +590,34 @@ function ConnectView({
     const agents = result.filter((i) => i.kind === "agent")
     return (
       <>
-        <div className="flex-1 overflow-y-auto px-4 py-4">
-          <BackLink onBack={onBack} />
-          <div className="mt-6 flex flex-col items-center gap-2 text-center">
-            <span className="flex size-10 items-center justify-center rounded-full bg-emerald-600 text-white">
-              <CheckIcon className="size-5" />
-            </span>
-            <h2 className="text-base font-semibold">
-              {connection.name} connected
-            </h2>
-            {connection.action_count !== null &&
-              connection.action_count !== undefined && (
-                <p className="text-sm text-muted-foreground">
-                  {connection.action_count} actions are now available.
-                </p>
-              )}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex max-w-[560px] flex-col gap-3 px-4 py-4">
+            <BackLink onBack={onBack} />
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white">
+                <CheckIcon className="size-3.5" />
+              </span>
+              <div>
+                <p className="font-semibold">{connection.name} connected</p>
+                {connection.action_count != null && (
+                  <p className="text-xs text-muted-foreground">
+                    {connection.action_count} actions are now available.
+                  </p>
+                )}
+              </div>
+            </div>
             {skills.length > 0 && (
-              <p className="text-sm">
+              <p className="rounded-md border border-emerald-900 bg-emerald-950/60 px-2.5 py-2 text-xs text-emerald-300">
                 {skills.length} skill{skills.length === 1 ? "" : "s"} turned on:{" "}
-                {skills.map((i) => (
-                  <code key={i.kind === "skill" ? i.skill.slug : ""}>
-                    {i.kind === "skill" ? i.skill.slug : ""}
-                  </code>
-                ))}
+                <span className="font-mono">
+                  {skills
+                    .map((i) => (i.kind === "skill" ? i.skill.slug : ""))
+                    .join(", ")}
+                </span>
               </p>
             )}
             {agents.length > 0 && (
-              <p className="text-sm">
+              <p className="rounded-md border border-emerald-900 bg-emerald-950/60 px-2.5 py-2 text-xs text-emerald-300">
                 Now ready:{" "}
                 {agents
                   .map((i) => (i.kind === "agent" ? i.agent.name : ""))
@@ -612,10 +627,10 @@ function ConnectView({
           </div>
         </div>
         <Footer note="Stored like any credential: you can edit it later in Credentials.">
-          <Button size="sm" variant="ghost" onClick={onBack}>
+          <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Back to tools
           </Button>
-          <Button size="sm" onClick={onContinue}>
+          <Button size="sm" className={BTN} onClick={onContinue}>
             Continue
           </Button>
         </Footer>
@@ -625,16 +640,18 @@ function ConnectView({
 
   return (
     <>
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-        <BackLink onBack={onBack} />
-        <div className="flex items-center gap-3">
-          <VendorAvatar connection={connection} size="lg" />
-          <div>
-            <h2 className="text-sm font-semibold">Connect {connection.name}</h2>
-            <p className="text-xs text-muted-foreground">{meta}</p>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex max-w-[560px] flex-col gap-3.5 px-4 py-3.5">
+          <BackLink onBack={onBack} />
+          <div className="flex items-center gap-2.5">
+            <VendorAvatar connection={connection} size="lg" />
+            <div>
+              <h2 className="text-sm font-semibold">
+                Connect {connection.name}
+              </h2>
+              <p className="text-xs text-muted-foreground">{meta}</p>
+            </div>
           </div>
-        </div>
-        <div className="max-w-lg space-y-4">
           {connection.auth.length > 1 && (
             <Field label="Authentication">
               <div className="space-y-2">
@@ -655,13 +672,13 @@ function ConnectView({
                 label="Name"
                 hint={`Fixed by the ${connection.name} template.`}
               >
-                <Input value={auth.secret ?? ""} disabled />
+                <Input className={INPUT} value={auth.secret ?? ""} disabled />
               </Field>
               <Field
                 label="Environment"
                 hint="Built-in skills and agents read the default environment."
               >
-                <Input value="default" disabled />
+                <Input className={INPUT} value="default" disabled />
               </Field>
             </>
           ) : (
@@ -680,6 +697,7 @@ function ConnectView({
               hint={`Saved as the workspace variable ${connection.settings_variable}.${setting.key}, which ${connection.name} actions read.`}
             >
               <Input
+                className={INPUT}
                 placeholder={
                   setting.is_set
                     ? "Leave blank to keep the current value"
@@ -697,10 +715,10 @@ function ConnectView({
           ))}
           {auth.kind === "secret" && (
             <Field label="Keys">
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {keys.map((key) => (
-                  <div key={key} className="space-y-1">
-                    <p className="font-mono text-xs">{key}</p>
+                  <div key={key} className="space-y-0.5">
+                    <p className="font-mono text-[11px] text-zinc-300">{key}</p>
                     <SecretInput
                       value={secretValues[key] ?? ""}
                       placeholder={
@@ -725,11 +743,12 @@ function ConnectView({
       </div>
       {auth.kind === "secret" ? (
         <Footer note="Stored like any credential: you can edit it later in Credentials.">
-          <Button size="sm" variant="ghost" onClick={onBack}>
+          <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Cancel
           </Button>
           <Button
             size="sm"
+            className={BTN}
             disabled={savePending || !secretComplete || !settingsComplete}
             onClick={onSave}
           >
@@ -743,11 +762,12 @@ function ConnectView({
         </Footer>
       ) : (
         <Footer note={`Saved as the integration ${auth.provider_id}.`}>
-          <Button size="sm" variant="ghost" onClick={onBack}>
+          <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Cancel
           </Button>
           <Button
             size="sm"
+            className={BTN}
             disabled={connectProvider.isPending || !settingsComplete}
             onClick={async () => {
               // Save settings first, so the base URL is in place after sign-in.
@@ -797,9 +817,9 @@ function Field({
   children: React.ReactNode
 }) {
   return (
-    <div className="space-y-1.5">
-      <div>
-        <p className="flex items-center gap-1.5 text-sm font-medium">
+    <div className="space-y-1">
+      <div className="space-y-0.5">
+        <p className="flex items-center gap-1.5 text-[13px] font-semibold">
           {label}
           {optional && (
             <span className="text-xs font-normal text-muted-foreground">
@@ -807,7 +827,7 @@ function Field({
             </span>
           )}
           {badge && (
-            <span className="rounded border border-indigo-700/60 bg-indigo-950/60 px-1.5 text-[11px] font-normal text-indigo-300">
+            <span className="rounded border border-indigo-800 bg-indigo-950 px-1.5 text-[11px] font-normal leading-[18px] text-indigo-200">
               {badge}
             </span>
           )}
@@ -831,6 +851,7 @@ function SecretInput({
   // The shared Input adds its own show/hide toggle for passwords.
   return (
     <Input
+      className="[&_input]:h-8 [&_input]:text-[13px]"
       type="password"
       autoComplete="off"
       value={value}
@@ -854,7 +875,7 @@ function AuthChoice({
       type="button"
       onClick={onSelect}
       className={cn(
-        "flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left",
+        "flex w-full items-start gap-2.5 rounded-md border px-2.5 py-2 text-left",
         selected && "border-indigo-500"
       )}
     >
@@ -867,7 +888,7 @@ function AuthChoice({
         {selected && <span className="size-1.5 rounded-full bg-indigo-400" />}
       </span>
       <span>
-        <span className="block text-sm font-medium">
+        <span className="block text-[13px] font-medium">
           {auth.kind === "oauth" ? "OAuth" : auth.name}
           {auth.satisfied && (
             <span className="ml-2 text-xs font-normal text-emerald-400">
@@ -888,8 +909,8 @@ function AuthChoice({
 function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
   if (items.length === 0) return null
   return (
-    <div className="rounded-md border">
-      <p className="border-b px-3 py-1.5 text-xs text-muted-foreground">
+    <div className="overflow-hidden rounded-md border">
+      <p className="bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
         This turns on
       </p>
       {items.map((item) => {
@@ -898,12 +919,13 @@ function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
         return (
           <div
             key={key}
-            className="flex items-center justify-between gap-3 border-b px-3 py-1.5 last:border-b-0"
+            className="flex items-center justify-between gap-2 border-t px-2.5 py-1.5"
           >
             <span
               className={cn(
-                "text-sm",
-                item.kind === "skill" ? "font-mono" : "font-medium"
+                item.kind === "skill"
+                  ? "font-mono text-[11.5px]"
+                  : "text-xs font-medium"
               )}
             >
               {item.kind === "skill" ? item.skill.slug : item.agent.name}
@@ -976,6 +998,7 @@ function DoneStep({
           </p>
           <Button
             size="sm"
+            className={BTN}
             disabled={!canInstall || installPending}
             onClick={() => installBundle()}
           >
@@ -1061,10 +1084,15 @@ function DoneStep({
         )}
       </div>
       <Footer note="All of this lives on the Resources page.">
-        <Button size="sm" variant="ghost" onClick={onMoreTools}>
+        <Button
+          size="sm"
+          variant="outline"
+          className={BTN}
+          onClick={onMoreTools}
+        >
           Connect more tools
         </Button>
-        <Button size="sm" asChild>
+        <Button size="sm" className={BTN} asChild>
           <Link href={`/workspaces/${workspaceId}/resources`}>
             Open Resources
           </Link>

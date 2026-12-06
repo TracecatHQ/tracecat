@@ -57,7 +57,7 @@ export function VendorAvatar({
 
 export function BuiltInPill() {
   return (
-    <span className="inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px] text-muted-foreground">
+    <span className="inline-flex items-center gap-1 rounded border bg-muted/20 px-1.5 text-[11px] leading-[18px] text-muted-foreground">
       <LockIcon className="size-2.5" />
       Built-in
     </span>
@@ -68,7 +68,7 @@ function StatePill({ on, label }: { on: boolean; label: string }) {
   return (
     <span
       className={cn(
-        "rounded border px-1.5 py-px text-[11px]",
+        "rounded border px-1.5 text-[11px] leading-[18px]",
         on
           ? "border-emerald-700/60 bg-emerald-950/60 text-emerald-400"
           : "text-muted-foreground"
@@ -89,7 +89,7 @@ function VendorChip({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-xs",
+        "inline-flex items-center gap-1 text-[11px]",
         muted ? "text-muted-foreground" : "text-foreground"
       )}
     >
@@ -117,10 +117,10 @@ function RowShell({
   menu: React.ReactNode
 }) {
   return (
-    <div className="flex items-center gap-3 px-4 py-2">
+    <div className="flex min-h-10 items-center gap-2.5 py-1.5 pl-4 pr-3">
       <span
         className={cn(
-          "flex size-6 shrink-0 items-center justify-center rounded border",
+          "flex size-[22px] shrink-0 items-center justify-center rounded-[5px] border bg-muted/30",
           !on && "opacity-50"
         )}
       >
@@ -128,14 +128,21 @@ function RowShell({
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={cn("text-sm font-medium", mono && "font-mono")}>
+          <span
+            className={cn(
+              "font-medium",
+              mono ? "font-mono text-xs" : "text-[12.5px]"
+            )}
+          >
             {name}
           </span>
           <BuiltInPill />
         </div>
-        <p className="truncate text-xs text-muted-foreground">{description}</p>
+        <p className="truncate text-[11px] text-muted-foreground">
+          {description}
+        </p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">{right}</div>
+      <div className="flex shrink-0 items-center gap-1.5">{right}</div>
       {menu}
     </div>
   )
@@ -145,7 +152,7 @@ function RowMenu({ href, label }: { href: string | undefined; label: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="icon" variant="ghost" className="size-7">
+        <Button size="icon" variant="ghost" className="size-6">
           <MoreHorizontalIcon className="size-4" />
           <span className="sr-only">More</span>
         </Button>
@@ -190,7 +197,7 @@ export function SkillRow({
             <Button
               size="sm"
               variant="outline"
-              className="h-7"
+              className="h-7 px-2.5 text-xs"
               onClick={() => onConnect(connection.id)}
             >
               Connect {connection.name}
@@ -257,7 +264,7 @@ export function AgentRow({
             <Button
               size="sm"
               variant="outline"
-              className="h-7"
+              className="h-7 px-2.5 text-xs"
               title={status}
               onClick={() => onConnect(missing[0].id)}
             >
@@ -300,7 +307,9 @@ export function SectionHeader({
   return (
     <div className="flex items-center gap-2 border-y bg-muted/20 px-4 py-1.5 text-xs">
       <span className="font-medium">{title}</span>
-      {detail && <span className="text-muted-foreground">{detail}</span>}
+      {detail && (
+        <span className="text-[11px] text-muted-foreground">{detail}</span>
+      )}
     </div>
   )
 }
