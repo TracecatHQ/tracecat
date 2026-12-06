@@ -581,6 +581,7 @@ async def test_resolve_agents_config_follows_current_preset_head(
         preset_version_id=current_version_id,
         resolve_dependencies_from_heads=True,
         include_deleted=True,
+        environment="default",
     )
     assert result.subagents[0].binding.preset_version_id == current_version_id
     assert result.subagents[0].binding.preset_version == 4

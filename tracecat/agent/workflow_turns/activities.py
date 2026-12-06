@@ -147,6 +147,7 @@ async def _turn_config(
         preset_version=None if pinned else agent_args.preset_version,
         # Overrides may change the actions; tunnels are pruned after them.
         prune_tool_tunnels=False,
+        environment=args.environment,
     ) as preset_config:
         return apply_preset_overrides(preset_config, agent_args.config)
 

@@ -150,6 +150,7 @@ from tracecat.pagination import (
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.common import call_with_masked_errors
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.service import BaseWorkspaceService
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -1320,6 +1321,7 @@ class AgentPresetService(BaseWorkspaceService):
         resolve_dependencies_from_heads: bool = True,
         include_deleted: bool = False,
         prune_tool_tunnels: bool = True,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     ) -> AgentConfig:
         """Get an agent configuration from a preset by ID or slug with MCP integrations resolved.
 
@@ -1337,6 +1339,7 @@ class AgentPresetService(BaseWorkspaceService):
             version,
             prune_tool_tunnels=prune_tool_tunnels,
             resolve_dependencies_from_heads=resolve_dependencies_from_heads,
+            environment=environment,
         )
         # Runtime only: stored presets keep the retired model.
         if replacement := await AgentCatalogService(
@@ -3044,6 +3047,7 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         resolve_dependencies_from_heads: bool = True,
         prune_tool_tunnels: bool = True,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     ) -> AgentConfig:
         # Resolve the runtime model first so an inheriting preset with no
         # usable default fails with a clear coded error right away.
@@ -3069,6 +3073,7 @@ class AgentPresetService(BaseWorkspaceService):
             self.role,
             preset_slug=preset_slug,
             resolved_skills=resolved_skills,
+            environment=environment,
         )
         inputs = self._tool_inputs(
             version, [skill.skill_version_id for skill in resolved_skills]

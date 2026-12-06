@@ -8,7 +8,7 @@ import {
   contentPackGetContentPack,
   contentPackInstallContentPack,
   secretsCreateSecret,
-  secretsGetSecretByName,
+  secretsListSecrets,
   secretsUpdateSecretById,
   variablesCreateVariable,
   variablesGetVariableByName,
@@ -86,16 +86,12 @@ async function saveConnection(
       .filter(([, value]) => value.trim() !== "")
       .map(([key, value]) => ({ key, value: value.trim() }))
     if (keys.length > 0) {
-      let secretId: string | null = null
-      try {
-        const existing = await secretsGetSecretByName({
-          workspaceId,
-          secretName: auth.secret,
-        })
-        secretId = existing.environment === ENVIRONMENT ? existing.id : null
-      } catch (error) {
-        if (!isNotFound(error)) throw error
-      }
+      const existingSecrets = await secretsListSecrets({ workspaceId })
+      const existing = existingSecrets.find(
+        (secret) =>
+          secret.name === auth.secret && secret.environment === ENVIRONMENT
+      )
+      const secretId = existing?.id ?? null
       if (secretId) {
         await secretsUpdateSecretById({
           workspaceId,

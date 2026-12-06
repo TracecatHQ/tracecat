@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, ProgrammingError
@@ -30,7 +31,10 @@ from tracecat.content_pack.schemas import (
     ModelStatusRead,
 )
 from tracecat.content_pack.types import ContentPackManifest, ModelUnavailableReason
+from tracecat.db.engine import get_async_engine
+from tracecat.db.locks import derive_lock_key_from_parts, hold_pg_advisory_xact_lock
 from tracecat.db.models import AgentPreset, Skill, Table
+from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatConflictError,
@@ -152,7 +156,11 @@ class ContentPackService(BaseWorkspaceService):
 
     async def _existing_skill_ids(self, slugs: Sequence[str]) -> dict[str, uuid.UUID]:
         rows = await self._existing_skill_rows(slugs)
-        return {slug: skill_id for slug, (skill_id, _) in rows.items()}
+        return {
+            slug: skill_id
+            for slug, (skill_id, current_version_id) in rows.items()
+            if current_version_id is not None
+        }
 
     async def _existing_preset_ids(self, slugs: Sequence[str]) -> dict[str, uuid.UUID]:
         rows = (
@@ -189,39 +197,57 @@ class ContentPackService(BaseWorkspaceService):
             and has_scope(scopes, "table:create")
         )
 
+    @contextlib.asynccontextmanager
+    async def _install_lock(self, *, wait: bool) -> AsyncIterator[bool]:
+        """Serialize content-pack installs per workspace across concurrent requests."""
+        if self.session is None:
+            yield True
+            return
+        key = derive_lock_key_from_parts("content_pack_install", str(self.workspace_id))
+        async with hold_pg_advisory_xact_lock(
+            get_async_engine(), key, wait=wait
+        ) as holder:
+            yield holder is not None
+
     async def _has_installed_pack_resources(
         self, manifest: ContentPackManifest
     ) -> bool:
-        """Return True if this workspace has ever had builtin skills, agents or tables.
+        """Return True if this workspace has ever completed or deleted pack resources.
 
-        Includes soft-deleted builtin skills and presets so intentionally
-        deleted builtin resources are never resurrected on a later
-        ``GET /content-pack``.
+        Uses ``with_deleted`` so soft-deleted tombstones are visible despite the
+        global soft-delete ORM filter. Deliberately ignores live skills when no
+        soft-deleted skill, agent, or table exists yet so a partial initial
+        install that failed mid-skill-upload recovers on the next GET.
         """
         skill_slugs = [skill.slug for skill in manifest.skills]
         if skill_slugs:
-            any_skill = (
+            deleted_skill = (
                 await self.session.execute(
-                    select(Skill.id)
-                    .where(
-                        Skill.workspace_id == self.workspace_id,
-                        Skill.slug.in_(skill_slugs),
+                    with_deleted(
+                        select(Skill.id)
+                        .where(
+                            Skill.workspace_id == self.workspace_id,
+                            Skill.slug.in_(skill_slugs),
+                            Skill.deleted_at.is_not(None),
+                        )
+                        .limit(1)
                     )
-                    .limit(1)
                 )
             ).scalar_one_or_none()
-            if any_skill is not None:
+            if deleted_skill is not None:
                 return True
         agent_slugs = [agent.slug for agent in manifest.agents]
         if agent_slugs:
             any_agent = (
                 await self.session.execute(
-                    select(AgentPreset.id)
-                    .where(
-                        AgentPreset.workspace_id == self.workspace_id,
-                        AgentPreset.slug.in_(agent_slugs),
+                    with_deleted(
+                        select(AgentPreset.id)
+                        .where(
+                            AgentPreset.workspace_id == self.workspace_id,
+                            AgentPreset.slug.in_(agent_slugs),
+                        )
+                        .limit(1)
                     )
-                    .limit(1)
                 )
             ).scalar_one_or_none()
             if any_agent is not None:
@@ -246,8 +272,9 @@ class ContentPackService(BaseWorkspaceService):
         """Auto-install the content pack once for an untouched OSS workspace.
 
         No-op when running in multi-tenant mode, when the caller cannot create
-        and publish skills/agents and create tables, or when any builtin skill,
-        agent (including soft-deleted), or table already exists in the workspace.
+        and publish skills/agents and create tables, when another request is
+        already installing, or when any builtin agent (live or soft-deleted),
+        soft-deleted builtin skill, or builtin table exists in the workspace.
         """
         if config.TRACECAT__EE_MULTI_TENANT:
             return False
@@ -256,19 +283,24 @@ class ContentPackService(BaseWorkspaceService):
         manifest = self.manifest
         if await self._has_installed_pack_resources(manifest):
             return False
-        try:
-            await self._install_all(manifest)
-        except (
-            TracecatValidationError,
-            TracecatNotFoundError,
-            TracecatConflictError,
-        ) as exc:
-            await self.session.rollback()
-            self.logger.warning(
-                "Skipped automatic content pack install",
-                error=str(exc),
-            )
-            return False
+        async with self._install_lock(wait=False) as acquired:
+            if not acquired:
+                return False
+            if await self._has_installed_pack_resources(manifest):
+                return False
+            try:
+                await self._install_all(manifest)
+            except (
+                TracecatValidationError,
+                TracecatNotFoundError,
+                TracecatConflictError,
+            ) as exc:
+                await self.session.rollback()
+                self.logger.warning(
+                    "Skipped automatic content pack install",
+                    error=str(exc),
+                )
+                return False
         return True
 
     async def install(self) -> ContentPackRead:
@@ -279,7 +311,7 @@ class ContentPackService(BaseWorkspaceService):
         content pack. Builtin agents install with ``inherit_default_model=True``
         and bind those workspace skills, so install succeeds even before an
         organization default model is chosen. Idempotent: skips existing
-        resources.
+        resources and never publishes or binds pre-existing unpublished drafts.
         """
         if config.TRACECAT__EE_MULTI_TENANT:
             raise ContentPackDisabledError(
@@ -287,7 +319,8 @@ class ContentPackService(BaseWorkspaceService):
                 "single-tenant (OSS) deployments.",
                 detail={"code": "content_pack_disabled"},
             )
-        await self._install_all(self.manifest)
+        async with self._install_lock(wait=True):
+            await self._install_all(self.manifest)
         return await self.get_status()
 
     async def _install_all(self, manifest: ContentPackManifest) -> None:
@@ -306,9 +339,10 @@ class ContentPackService(BaseWorkspaceService):
         for skill in manifest.skills:
             if existing := existing_rows.get(skill.slug):
                 existing_id, current_version_id = existing
-                if current_version_id is None:
-                    await skills.publish_skill(existing_id)
-                skill_ids[skill.slug] = existing_id
+                # Never publish or bind a pre-existing unpublished draft:
+                # another principal may have uploaded it without publish rights.
+                if current_version_id is not None:
+                    skill_ids[skill.slug] = existing_id
                 continue
             content = base64.b64encode(read_skill_markdown(skill).encode()).decode()
             try:

@@ -298,11 +298,13 @@ def workspace_role() -> Role:
 
 @pytest.fixture
 def facts_with(monkeypatch: pytest.MonkeyPatch):
-    calls: list[int] = []
+    calls: list[str] = []
 
-    def _set(facts: ConnectionFacts) -> list[int]:
-        async def _connection_facts(self) -> ConnectionFacts:
-            calls.append(1)
+    def _set(facts: ConnectionFacts) -> list[str]:
+        async def _connection_facts(
+            self, *, environment: str = "default"
+        ) -> ConnectionFacts:
+            calls.append(environment)
             return facts
 
         monkeypatch.setattr(
@@ -820,3 +822,185 @@ def test_workflow_config_and_preset_overrides_preserve_stripped_tool_args() -> N
         ),
     )
     assert narrowed.stripped_tool_args == {"tools.okta.get_user": ["base_url"]}
+
+
+def test_deleted_skill_marks_installed_agent_not_ready() -> None:
+    manifest = load_manifest()
+    bundle = evaluate_content_pack(
+        manifest,
+        _facts(
+            secrets={"okta": {"OKTA_API_TOKEN"}},
+            variables={"okta": {"base_url"}},
+        ),
+        model=READY_MODEL,
+        install=InstallStatusRead(
+            installed=False,
+            agent_ids={"tc-identity-agent": uuid.uuid4()},
+            skill_ids={},
+            table_ids={table.name: uuid.uuid4() for table in manifest.tables},
+        ),
+    )
+    identity = _agent(bundle, "tc-identity-agent")
+    assert identity.installed is True
+    assert identity.ready is False
+    assert identity.missing_slots == ["identity"]
+
+
+@pytest.mark.anyio
+async def test_gate_forwards_run_environment_to_facts(
+    facts_with, workspace_role: Role
+) -> None:
+    calls = facts_with(
+        _facts(
+            secrets={"okta": {"OKTA_API_TOKEN"}},
+            variables={"okta": {"base_url"}},
+        )
+    )
+    refs = [_ref("tc-identity-okta")]
+    visible = await gate_resolved_skills(
+        session=cast(Any, None),
+        role=workspace_role,
+        preset_slug="tc-identity-agent",
+        resolved_skills=refs,
+        environment="production",
+    )
+    assert visible == refs
+    assert calls[-1] == "production"
+
+
+@pytest.mark.anyio
+async def test_install_never_publishes_or_binds_preexisting_unpublished_skill_draft(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    from types import SimpleNamespace
+
+    preexisting_draft_id = uuid.uuid4()
+    uploaded_skills: list[str] = []
+    published_skill_ids: list[uuid.UUID] = []
+    created_presets: list[AgentPresetCreate] = []
+
+    class _FakeSkillService:
+        def __init__(self, session: Any, role: Any) -> None:
+            pass
+
+        async def upload_skill(self, params: Any) -> Any:
+            uploaded_skills.append(params.name)
+            return SimpleNamespace(id=uuid.uuid4(), slug=params.name)
+
+        async def publish_skill(self, skill_id: uuid.UUID) -> None:
+            published_skill_ids.append(skill_id)
+
+    class _FakePresetService:
+        def __init__(self, session: Any, role: Any) -> None:
+            pass
+
+        async def create_preset(self, params: AgentPresetCreate) -> None:
+            created_presets.append(params)
+
+    class _FakeTablesService:
+        def __init__(self, session: Any, role: Any) -> None:
+            pass
+
+        async def create_table(self, params: Any) -> None:
+            pass
+
+    svc = ContentPackService(cast(Any, None), role=workspace_role)
+
+    async def _existing_skill_rows(
+        _slugs: Any,
+    ) -> dict[str, tuple[uuid.UUID, uuid.UUID | None]]:
+        return {"tc-identity-okta": (preexisting_draft_id, None)}
+
+    async def _empty_ids(_names: Any) -> dict[str, uuid.UUID]:
+        return {}
+
+    async def _fake_status() -> Any:
+        return evaluate_content_pack(
+            load_manifest(),
+            _facts(),
+            model=READY_MODEL,
+            install=NOT_INSTALLED,
+        )
+
+    monkeypatch.setattr(pack_service_module, "SkillService", _FakeSkillService)
+    monkeypatch.setattr(pack_service_module, "AgentPresetService", _FakePresetService)
+    monkeypatch.setattr(pack_service_module, "TablesService", _FakeTablesService)
+    monkeypatch.setattr(svc, "_existing_skill_rows", _existing_skill_rows)
+    monkeypatch.setattr(svc, "_existing_preset_ids", _empty_ids)
+    monkeypatch.setattr(svc, "_existing_table_ids", _empty_ids)
+    monkeypatch.setattr(svc, "get_status", _fake_status)
+
+    await svc.install()
+
+    assert "tc-identity-okta" not in uploaded_skills
+    assert preexisting_draft_id not in published_skill_ids
+    for preset in created_presets:
+        bound_ids = {b.skill_id for b in (preset.skills or [])}
+        assert preexisting_draft_id not in bound_ids
+
+
+@pytest.mark.anyio
+async def test_has_installed_pack_resources_uses_with_deleted_and_allows_partial_skill_recovery(
+    workspace_role: Role,
+) -> None:
+    executed_statements: list[Any] = []
+
+    class _EmptyResult:
+        def scalar_one_or_none(self) -> None:
+            return None
+
+    class _CapturingSession:
+        async def execute(self, stmt: Any) -> _EmptyResult:
+            executed_statements.append(stmt)
+            return _EmptyResult()
+
+    svc = ContentPackService(cast(Any, _CapturingSession()), role=workspace_role)
+    has_resources = await svc._has_installed_pack_resources(load_manifest())
+
+    assert has_resources is False
+    assert len(executed_statements) == 3
+    # Both Skill and AgentPreset tombstone checks must opt out of the soft-delete filter.
+    assert executed_statements[0].get_execution_options().get("include_deleted") is True
+    assert "deleted_at IS NOT NULL" in str(executed_statements[0])
+    assert executed_statements[1].get_execution_options().get("include_deleted") is True
+
+
+@pytest.mark.anyio
+async def test_ensure_auto_installed_skips_when_install_lock_is_busy(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    import contextlib
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    install_calls = 0
+
+    @contextlib.asynccontextmanager
+    async def _busy_lock(*, wait: bool):
+        assert wait is False
+        yield False
+
+    async def _no_resources(_manifest: Any) -> bool:
+        return False
+
+    async def _install_all(_manifest: Any) -> None:
+        nonlocal install_calls
+        install_calls += 1
+
+    scoped_role = workspace_role.model_copy(
+        update={
+            "scopes": frozenset(
+                {"agent:read", "agent:create", "agent:update", "table:create"}
+            )
+        }
+    )
+    svc = ContentPackService(cast(Any, None), role=scoped_role)
+    monkeypatch.setattr(svc, "_has_installed_pack_resources", _no_resources)
+    monkeypatch.setattr(svc, "_install_lock", _busy_lock)
+    monkeypatch.setattr(svc, "_install_all", _install_all)
+
+    ran = await svc.ensure_auto_installed()
+
+    assert ran is False
+    assert install_calls == 0

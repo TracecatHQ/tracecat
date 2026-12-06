@@ -747,7 +747,11 @@ class DurableAgentWorkflow:
             # Local: runs on this worker, so a rolling deploy never misses it.
             payload = await workflow.execute_local_activity(
                 resolve_agent_config_activity,
-                ResolveAgentConfigActivityInput(role=self.role, source=source),
+                ResolveAgentConfigActivityInput(
+                    role=self.role,
+                    source=source,
+                    environment=self.environment,
+                ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
             )
@@ -794,6 +798,7 @@ class DurableAgentWorkflow:
                 parent_preset_id=args.agent_preset_id,
                 parent_slug=args.agent_args.preset_slug,
                 follow_latest_versions=follow_latest_versions,
+                environment=self.environment,
             ),
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RETRY_POLICIES["activity:fail_fast"],

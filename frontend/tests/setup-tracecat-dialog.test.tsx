@@ -269,6 +269,38 @@ describe("SetupTracecatDialog", () => {
     }
   })
 
+  it("does not overwrite an existing org default model that is excluded from this workspace", async () => {
+    mockGetWorkspaceModels.mockResolvedValue({
+      items: [
+        {
+          id: "cat-1",
+          custom_provider_id: null,
+          organization_id: null,
+          model_provider: "openai",
+          model_name: "gpt-5.4",
+          model_metadata: null,
+          lifecycle: null,
+        },
+      ],
+      default_catalog_id: null,
+      has_org_default: true,
+      workspace_subset_disabled: false,
+    })
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    fireEvent.change(screen.getByPlaceholderText("Enter your api key"), {
+      target: { value: "sk-test-secret-value-456" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+
+    await waitFor(() => {
+      expect(mockAgentCreateProviderCredentials).toHaveBeenCalled()
+      expect(mockRefetchBundle).toHaveBeenCalled()
+    })
+    expect(mockUpdateDefaultModel).not.toHaveBeenCalled()
+  })
+
   it("auto-opens once on an untouched OSS workspace even after auto-install", () => {
     mockSearchParams = new URLSearchParams()
     render(<SetupTracecatDialog workspaceId="ws-1" />)

@@ -21,6 +21,7 @@ from tracecat.content_pack.evaluate import (
 from tracecat.content_pack.facts import ContentPackFactsService
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.exceptions import TracecatValidationError
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 
 class BuiltinAgentUnavailableError(TracecatValidationError):
@@ -66,6 +67,7 @@ async def gate_resolved_skills(
     *,
     preset_slug: str | None,
     resolved_skills: list[ResolvedSkillRef],
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> list[ResolvedSkillRef]:
     """Filter a preset's workspace skills through the content pack.
 
@@ -86,7 +88,9 @@ async def gate_resolved_skills(
     ):
         return list(resolved_skills)
 
-    facts = await ContentPackFactsService(session, role=role).connection_facts()
+    facts = await ContentPackFactsService(session, role=role).connection_facts(
+        environment=environment
+    )
     hidden = inactive_skill_slugs(manifest, connected_ids(manifest, facts))
     visible_resolved = [ref for ref in resolved_skills if ref.skill_name not in hidden]
     if agent is None:

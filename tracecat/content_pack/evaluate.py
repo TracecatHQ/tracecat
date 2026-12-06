@@ -213,6 +213,7 @@ def evaluate_content_pack(
             s.slug for s in manifest.skills if s.connection == connection.id
         ]
     active = active_skill_slugs(manifest, connected)
+    installed_skills = set(install.skill_ids)
     workflows = [
         WorkflowStatusRead(
             alias=workflow.alias,
@@ -242,7 +243,9 @@ def evaluate_content_pack(
             evaluate_agent(
                 manifest,
                 agent,
-                active,
+                active & installed_skills
+                if agent.slug in install.agent_ids
+                else active,
                 model_ready=model.ready,
                 installed=agent.slug in install.agent_ids,
             )

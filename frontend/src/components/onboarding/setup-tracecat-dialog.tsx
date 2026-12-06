@@ -529,7 +529,10 @@ function OrgModelConfigSection({
         ["workspace", workspaceId, "agent-models"],
         workspaceModels
       )
-      if (!workspaceModels.default_catalog_id) {
+      if (
+        !workspaceModels.default_catalog_id &&
+        !workspaceModels.has_org_default
+      ) {
         const preferred = pickPreferredDefaultModel(
           workspaceModels.items,
           selectedProvider

@@ -23,7 +23,9 @@ class ContentPackFactsService(BaseWorkspaceService):
 
     service_name = "content_pack_facts"
 
-    async def connection_facts(self) -> ConnectionFacts:
+    async def connection_facts(
+        self, *, environment: str = DEFAULT_SECRETS_ENVIRONMENT
+    ) -> ConnectionFacts:
         manifest = load_manifest()
         secret_names: set[str] = set()
         oauth_providers: set[str] = set()
@@ -38,21 +40,25 @@ class ContentPackFactsService(BaseWorkspaceService):
             if connection.settings is not None:
                 variable_names.add(connection.settings.variable)
         return ConnectionFacts(
-            populated_secret_keys=await self._populated_secret_keys(secret_names),
+            populated_secret_keys=await self._populated_secret_keys(
+                secret_names, environment=environment
+            ),
             connected_oauth_providers=await self._connected_oauth_providers(
                 oauth_providers
             ),
-            set_variable_keys=await self._set_variable_keys(variable_names),
+            set_variable_keys=await self._set_variable_keys(
+                variable_names, environment=environment
+            ),
         )
 
     async def _populated_secret_keys(
-        self, names: set[str]
+        self, names: set[str], *, environment: str = DEFAULT_SECRETS_ENVIRONMENT
     ) -> dict[str, frozenset[str]]:
         secrets = (
             await self.session.execute(
                 select(Secret).where(
                     Secret.workspace_id == self.workspace_id,
-                    Secret.environment == DEFAULT_SECRETS_ENVIRONMENT,
+                    Secret.environment == environment,
                     Secret.name.in_(names),
                 )
             )
@@ -88,12 +94,14 @@ class ContentPackFactsService(BaseWorkspaceService):
             if integration.status == IntegrationStatus.CONNECTED
         )
 
-    async def _set_variable_keys(self, names: set[str]) -> dict[str, frozenset[str]]:
+    async def _set_variable_keys(
+        self, names: set[str], *, environment: str = DEFAULT_SECRETS_ENVIRONMENT
+    ) -> dict[str, frozenset[str]]:
         rows = (
             await self.session.execute(
                 select(WorkspaceVariable.name, WorkspaceVariable.values).where(
                     WorkspaceVariable.workspace_id == self.workspace_id,
-                    WorkspaceVariable.environment == DEFAULT_SECRETS_ENVIRONMENT,
+                    WorkspaceVariable.environment == environment,
                     WorkspaceVariable.name.in_(names),
                 )
             )
