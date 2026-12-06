@@ -1446,8 +1446,11 @@ async def _run_stdio_mcp_startup_burst_case(
     assert len(message_requests) == 2, message_requests
     assert "Bash" in message_requests[0].get("tools", [])
     # Web tools execute provider-side, so assert that the agent can select them
-    # without miscounting them as jailed NSTUN flows.
-    advertised_tools = json.dumps(message_requests[0].get("messages", []))
+    # without miscounting them as jailed NSTUN flows. They are either sent as
+    # tool definitions or, with tool search, listed as deferred tools.
+    advertised_tools = json.dumps(
+        [message_requests[0].get("tools", []), message_requests[0].get("messages", [])]
+    )
     assert "WebFetch" in advertised_tools
     assert "WebSearch" in advertised_tools
     bash_result = json.dumps(message_requests[1].get("messages", []))
