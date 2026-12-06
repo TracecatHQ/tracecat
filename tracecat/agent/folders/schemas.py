@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
 from tracecat.agent.preset.schemas import AgentPresetToolSummary
 from tracecat.core.schemas import Schema
@@ -59,6 +59,13 @@ class AgentPresetDirectoryItem(BaseModel):
     tool_summary: AgentPresetToolSummary = Field(default_factory=AgentPresetToolSummary)
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> Self:
+        if self.inherit_default_model:
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 DirectoryItem = Annotated[

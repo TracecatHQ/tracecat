@@ -150,6 +150,21 @@ PresetModelWriteField = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
 ]
 
+# Non-null DB sentinel stored in `model_name` / `model_provider` when
+# `inherit_default_model` is true so previous-version pods can keep reading
+# rows during rolling deploys and rollbacks. API responses, Git sync exports,
+# and diffs normalize these back to None whenever `inherit_default_model` is true.
+INHERITED_MODEL_SENTINEL = "__workspace_default__"
+
+
+def exposed_preset_model_field(
+    value: str | None, *, inherit_default_model: bool
+) -> str | None:
+    """Hide the DB compatibility sentinel when ``inherit_default_model`` is true."""
+    if inherit_default_model:
+        return None
+    return value
+
 
 class AgentPresetExecutionConfig(Schema):
     """Execution fields that define a preset version."""
@@ -170,6 +185,13 @@ class AgentPresetExecutionConfig(Schema):
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
     enable_internet_access: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> AgentPresetExecutionConfig:
+        if self.inherit_default_model:
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 class AgentPresetExecutionConfigWrite(Schema):
@@ -213,6 +235,13 @@ class AgentPresetExecutionConfigWrite(Schema):
             raise ValueError(
                 "model_name and model_provider are required when "
                 "inherit_default_model is false"
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
             )
         return self
 
@@ -297,6 +326,13 @@ class AgentPresetUpdate(BaseModel):
                 "model_name, model_provider, catalog_id, and base_url cannot "
                 "be set when inherit_default_model is true"
             )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
+            )
         return self
 
 
@@ -360,6 +396,13 @@ class AgentPresetReadMinimal(Schema):
     )
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> AgentPresetReadMinimal:
+        if self.inherit_default_model:
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 def build_agent_preset_read_minimal(

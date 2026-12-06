@@ -18,6 +18,7 @@ from tracecat.agent.preset.resolver import (
     ResolvedSubagentConfig,
 )
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetCreate,
     AgentPresetRead,
     AgentPresetToolSummary,
@@ -56,8 +57,12 @@ def make_agent_preset(
         description=None,
         use_in_chat=use_in_chat,
         inherit_default_model=inherit_default_model,
-        model_provider=None if inherit_default_model else "openai",
-        model_name=None if inherit_default_model else "gpt-4o-mini",
+        model_provider=(
+            INHERITED_MODEL_SENTINEL if inherit_default_model else "openai"
+        ),
+        model_name=(
+            INHERITED_MODEL_SENTINEL if inherit_default_model else "gpt-4o-mini"
+        ),
         current_version_id=None,
         tool_approvals=tool_approvals,
         agents=agents or {},
@@ -486,6 +491,19 @@ def test_agent_preset_read_minimal_accepts_inherited_model() -> None:
     assert payload.inherit_default_model is True
     assert payload.model_name is None
     assert payload.model_provider is None
+
+
+def test_agent_preset_write_schemas_reject_inherited_model_sentinel() -> None:
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetCreate.model_validate(
+            {
+                "name": "Bad sentinel",
+                "model_name": INHERITED_MODEL_SENTINEL,
+                "model_provider": "openai",
+            }
+        )
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetUpdate.model_validate({"model_provider": INHERITED_MODEL_SENTINEL})
 
 
 @pytest.mark.parametrize(

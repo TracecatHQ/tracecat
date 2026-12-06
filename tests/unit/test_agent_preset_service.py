@@ -30,6 +30,7 @@ from tracecat.agent.channels.legacy.service import (
 from tracecat.agent.preset.resolver import resolve_agents_config
 from tracecat.agent.preset.resources import BEDROCK_MAX_RESOURCE_BINDINGS
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetCreate,
     AgentPresetSkillBindingBase,
     AgentPresetSkillBindingRead,
@@ -5873,8 +5874,8 @@ async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
         )
     )
     assert preset.inherit_default_model is True
-    assert preset.model_name is None
-    assert preset.model_provider is None
+    assert preset.model_name == INHERITED_MODEL_SENTINEL
+    assert preset.model_provider == INHERITED_MODEL_SENTINEL
     assert preset.catalog_id is None
 
     read = await service.build_preset_read(preset)
@@ -5996,9 +5997,14 @@ async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
         pinned, AgentPresetUpdate(inherit_default_model=True)
     )
     assert reinherited.inherit_default_model is True
-    assert reinherited.model_name is None
-    assert reinherited.model_provider is None
+    assert reinherited.model_name == INHERITED_MODEL_SENTINEL
+    assert reinherited.model_provider == INHERITED_MODEL_SENTINEL
     assert reinherited.catalog_id is None
+
+    reinherited_read = await service.build_preset_read(reinherited)
+    assert reinherited_read.inherit_default_model is True
+    assert reinherited_read.model_name is None
+    assert reinherited_read.model_provider is None
 
     versions = (
         await service.list_versions(preset.id, CursorPaginationParams(limit=10))

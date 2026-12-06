@@ -36,6 +36,7 @@ from tracecat.agent.mcp.utils import is_tracecat_registry_server_name
 from tracecat.agent.preset.resolver import resolve_agents_config
 from tracecat.agent.preset.resources import PresetResourceBindingService
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetChannelTool,
     AgentPresetChannelToolGroup,
     AgentPresetChannelToolsRead,
@@ -60,6 +61,7 @@ from tracecat.agent.preset.schemas import (
     build_agent_preset_read_minimal,
     build_agent_preset_tool_summary,
     build_subagent_eligibility,
+    exposed_preset_model_field,
 )
 from tracecat.agent.preset.tool_policy import (
     PresetToolPolicyService,
@@ -585,8 +587,14 @@ class AgentPresetService(BaseWorkspaceService):
             folder_id=preset.folder_id,
             instructions=preset.instructions,
             inherit_default_model=preset.inherit_default_model,
-            model_name=preset.model_name,
-            model_provider=preset.model_provider,
+            model_name=exposed_preset_model_field(
+                preset.model_name,
+                inherit_default_model=preset.inherit_default_model,
+            ),
+            model_provider=exposed_preset_model_field(
+                preset.model_provider,
+                inherit_default_model=preset.inherit_default_model,
+            ),
             catalog_id=preset.catalog_id,
             base_url=preset.base_url,
             output_type=cast(OutputType | None, preset.output_type),
@@ -628,8 +636,14 @@ class AgentPresetService(BaseWorkspaceService):
             version=version.version,
             instructions=version.instructions,
             inherit_default_model=version.inherit_default_model,
-            model_name=version.model_name,
-            model_provider=version.model_provider,
+            model_name=exposed_preset_model_field(
+                version.model_name,
+                inherit_default_model=version.inherit_default_model,
+            ),
+            model_provider=exposed_preset_model_field(
+                version.model_provider,
+                inherit_default_model=version.inherit_default_model,
+            ),
             catalog_id=version.catalog_id,
             base_url=version.base_url,
             output_type=cast(OutputType | None, version.output_type),
@@ -710,21 +724,21 @@ class AgentPresetService(BaseWorkspaceService):
             instructions=params.instructions,
             inherit_default_model=params.inherit_default_model,
             model_name=(
-                None
+                INHERITED_MODEL_SENTINEL
                 if params.inherit_default_model
                 else (
                     catalog_entry.model_name
                     if catalog_entry is not None
-                    else params.model_name
+                    else (params.model_name or INHERITED_MODEL_SENTINEL)
                 )
             ),
             model_provider=(
-                None
+                INHERITED_MODEL_SENTINEL
                 if params.inherit_default_model
                 else (
                     catalog_entry.model_provider
                     if catalog_entry is not None
-                    else params.model_provider
+                    else (params.model_provider or INHERITED_MODEL_SENTINEL)
                 )
             ),
             catalog_id=None if params.inherit_default_model else params.catalog_id,
@@ -1048,8 +1062,8 @@ class AgentPresetService(BaseWorkspaceService):
                     detail={"code": "inherit_default_model_conflict"},
                 )
             set_fields["inherit_default_model"] = True
-            set_fields["model_name"] = None
-            set_fields["model_provider"] = None
+            set_fields["model_name"] = INHERITED_MODEL_SENTINEL
+            set_fields["model_provider"] = INHERITED_MODEL_SENTINEL
             set_fields["catalog_id"] = None
             set_fields["base_url"] = None
         else:
@@ -1064,11 +1078,24 @@ class AgentPresetService(BaseWorkspaceService):
                 )
                 set_fields["model_name"] = catalog_entry.model_name
                 set_fields["model_provider"] = catalog_entry.model_provider
-            final_model_name = set_fields.get("model_name", preset.model_name)
-            final_model_provider = set_fields.get(
-                "model_provider", preset.model_provider
+            existing_model_name = exposed_preset_model_field(
+                preset.model_name,
+                inherit_default_model=preset.inherit_default_model,
             )
-            if not final_model_name or not final_model_provider:
+            existing_model_provider = exposed_preset_model_field(
+                preset.model_provider,
+                inherit_default_model=preset.inherit_default_model,
+            )
+            final_model_name = set_fields.get("model_name", existing_model_name)
+            final_model_provider = set_fields.get(
+                "model_provider", existing_model_provider
+            )
+            if (
+                not final_model_name
+                or not final_model_provider
+                or final_model_name == INHERITED_MODEL_SENTINEL
+                or final_model_provider == INHERITED_MODEL_SENTINEL
+            ):
                 raise TracecatValidationError(
                     "model_name and model_provider (or catalog_id) are required "
                     "when inherit_default_model is false",
@@ -2882,6 +2909,15 @@ class AgentPresetService(BaseWorkspaceService):
         ):
             old_value = getattr(base_version, field)
             new_value = getattr(compare_version, field)
+            if field in ("model_name", "model_provider"):
+                old_value = exposed_preset_model_field(
+                    old_value,
+                    inherit_default_model=base_version.inherit_default_model,
+                )
+                new_value = exposed_preset_model_field(
+                    new_value,
+                    inherit_default_model=compare_version.inherit_default_model,
+                )
             if old_value != new_value:
                 scalar_changes.append(
                     ScalarFieldChange(
@@ -3029,7 +3065,12 @@ class AgentPresetService(BaseWorkspaceService):
                 org_default.id,
                 None,
             )
-        if not version.model_name or not version.model_provider:
+        if (
+            not version.model_name
+            or not version.model_provider
+            or version.model_name == INHERITED_MODEL_SENTINEL
+            or version.model_provider == INHERITED_MODEL_SENTINEL
+        ):
             raise TracecatValidationError(
                 "Agent preset is missing model configuration",
                 detail={"code": "preset_model_missing"},
