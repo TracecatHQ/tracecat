@@ -102,6 +102,7 @@ class BundleAgent(_Model):
     name: str
     description: str
     instructions: str
+    starter_prompt: str = Field(min_length=1)
     slots: list[AgentSlot] = Field(min_length=1)
 
 

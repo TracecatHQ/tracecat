@@ -6,6 +6,7 @@ import {
   ChevronLeftIcon,
   FlagIcon,
   KeyRoundIcon,
+  MessageSquareIcon,
   SearchIcon,
 } from "lucide-react"
 import Link from "next/link"
@@ -65,9 +66,11 @@ import {
   useAppInfo,
   useModelProvidersStatus,
   useProviderCredentialConfigs,
+  useUserScopes,
   useWorkspaceAgentModels,
 } from "@/lib/hooks"
 import { useQueryClient } from "@/lib/query"
+import { hasGrantedScope } from "@/lib/scopes"
 import { cn } from "@/lib/utils"
 
 /** Design sizes: 28px buttons with 12px text, 32px inputs with 13px text. */
@@ -289,6 +292,21 @@ function Footer({
 
 /* ── Step 1: model provider ────────────────────────────────────────────── */
 
+function adminModelAsk(model: BuiltinBundleRead["model"]): string {
+  const modelLabel =
+    model.model_provider && model.model_name
+      ? `${model.model_provider} / ${model.model_name}`
+      : "the organization's default model"
+  switch (model.reason) {
+    case "not_enabled":
+      return `Ask an organization admin to enable ${modelLabel} for this workspace in Organization settings → Agent.`
+    case "no_credentials":
+      return `Ask an organization admin to add provider credentials for ${model.model_provider ?? "the default model"} in Organization settings → Agent.`
+    default:
+      return "Ask an organization admin to add model provider credentials (for example OpenAI or Anthropic) and choose a default model in Organization settings → Agent."
+  }
+}
+
 function ModelStep({
   workspaceId,
   bundle,
@@ -298,6 +316,134 @@ function ModelStep({
   bundle: BuiltinBundleRead
   onContinue: () => void
 }) {
+  const { refetchBundle } = useBuiltinBundle(workspaceId)
+  const { userScopes: orgUserScopes, isLoading: orgScopesLoading } =
+    useUserScopes(undefined)
+  const canConfigureOrgModel =
+    !orgScopesLoading &&
+    hasGrantedScope("agent:update", new Set(orgUserScopes?.scopes ?? []))
+  const { model } = bundle
+
+  const [showProviderForm, setShowProviderForm] = useState(!model.ready)
+
+  return (
+    <>
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <div>
+          <h2 className="text-sm font-semibold">
+            Choose the model your agents use
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Built-in agents use your organization&apos;s default model.{" "}
+            {canConfigureOrgModel
+              ? "Connect a provider below or choose from your enabled models."
+              : "Your organization admin manages model providers and the default model."}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3 rounded-md border px-4 py-3">
+          <span
+            className={cn(
+              "flex size-6 shrink-0 items-center justify-center rounded-full border",
+              model.ready && "border-emerald-600 bg-emerald-600 text-white"
+            )}
+          >
+            {model.ready ? (
+              <CheckIcon className="size-3.5" />
+            ) : (
+              <KeyRoundIcon className="size-3.5" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">
+              {model.ready
+                ? `${model.model_provider} / ${model.model_name}`
+                : "No usable default model"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {model.ready
+                ? "Organization default · enabled for this workspace · credentials set"
+                : model.reason
+                  ? MODEL_REASON[model.reason]
+                  : "Not ready."}
+            </p>
+          </div>
+          {model.ready && canConfigureOrgModel && (
+            <Button
+              size="sm"
+              className={BTN}
+              variant="outline"
+              type="button"
+              onClick={() => setShowProviderForm((open) => !open)}
+            >
+              {showProviderForm ? "Hide provider" : "Change provider"}
+            </Button>
+          )}
+          {!model.ready && !orgScopesLoading && !canConfigureOrgModel && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={BTN}
+              type="button"
+              onClick={() => void refetchBundle()}
+            >
+              Check again
+            </Button>
+          )}
+        </div>
+
+        {orgScopesLoading ? (
+          <div className="flex items-center justify-center py-6">
+            <Spinner className="size-5" />
+          </div>
+        ) : canConfigureOrgModel ? (
+          <OrgModelConfigSection
+            workspaceId={workspaceId}
+            model={model}
+            showProviderForm={showProviderForm}
+            onProviderFormChange={setShowProviderForm}
+          />
+        ) : !model.ready ? (
+          <div className="space-y-1.5 rounded-md border bg-muted/20 px-4 py-3 text-xs">
+            <p className="font-medium text-foreground">
+              Organization admin permission required
+            </p>
+            <p className="text-muted-foreground">{adminModelAsk(model)}</p>
+            <p className="text-muted-foreground">
+              You can still connect your security tools now — agents will turn
+              on as soon as the default model is ready.
+            </p>
+          </div>
+        ) : null}
+      </div>
+      <Footer
+        note={
+          model.ready
+            ? canConfigureOrgModel
+              ? "Default model ready. You can change it anytime in organization settings."
+              : "Default model ready."
+            : "Agents stay unavailable until a default model is ready."
+        }
+      >
+        <Button size="sm" className={BTN} onClick={onContinue}>
+          Continue
+        </Button>
+      </Footer>
+    </>
+  )
+}
+
+function OrgModelConfigSection({
+  workspaceId,
+  model,
+  showProviderForm,
+  onProviderFormChange,
+}: {
+  workspaceId: string
+  model: BuiltinBundleRead["model"]
+  showProviderForm: boolean
+  onProviderFormChange: (open: boolean) => void
+}) {
   const queryClient = useQueryClient()
   const { refetchBundle } = useBuiltinBundle(workspaceId)
   const { providerConfigs, providerConfigsLoading } =
@@ -305,12 +451,10 @@ function ModelStep({
   const { providersStatus } = useModelProvidersStatus()
   const { models, defaultCatalogId } = useWorkspaceAgentModels(workspaceId)
   const { updateDefaultModel, isUpdating } = useAgentDefaultModel()
-  const { model } = bundle
 
   const [selectedProvider, setSelectedProvider] = useState<string>(
     model.model_provider ?? ""
   )
-  const [showProviderForm, setShowProviderForm] = useState(!model.ready)
   const [needsManualModelSetup, setNeedsManualModelSetup] = useState(false)
 
   useEffect(() => {
@@ -392,7 +536,7 @@ function ModelStep({
     }
     const refreshed = (await refetchBundle()).data
     if (refreshed?.model.ready) {
-      setShowProviderForm(false)
+      onProviderFormChange(false)
       toast({
         title: "Model provider configured",
         description: `${refreshed.model.model_provider} / ${refreshed.model.model_name} is ready.`,
@@ -404,199 +548,136 @@ function ModelStep({
 
   return (
     <>
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-        <div>
-          <h2 className="text-sm font-semibold">
-            Choose the model your agents use
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Built-in agents use your organization&apos;s default model. Connect
-            a provider below or choose from your enabled models.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 rounded-md border px-4 py-3">
-          <span
-            className={cn(
-              "flex size-6 shrink-0 items-center justify-center rounded-full border",
-              model.ready && "border-emerald-600 bg-emerald-600 text-white"
-            )}
+      {sortedModels.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium">Default model</p>
+          <Select
+            value={defaultCatalogId ?? ""}
+            disabled={isUpdating}
+            onValueChange={(value) => void handleDefaultModelChange(value)}
           >
-            {model.ready ? (
-              <CheckIcon className="size-3.5" />
-            ) : (
-              <KeyRoundIcon className="size-3.5" />
-            )}
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium">
-              {model.ready
-                ? `${model.model_provider} / ${model.model_name}`
-                : "No usable default model"}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {model.ready
-                ? "Organization default · enabled for this workspace · credentials set"
-                : model.reason
-                  ? MODEL_REASON[model.reason]
-                  : "Not ready."}
-            </p>
-          </div>
-          {model.ready && (
-            <Button
-              size="sm"
-              className={BTN}
-              variant="outline"
-              type="button"
-              onClick={() => setShowProviderForm((open) => !open)}
-            >
-              {showProviderForm ? "Hide provider" : "Change provider"}
-            </Button>
-          )}
+            <SelectTrigger className="h-9 text-xs">
+              <SelectValue placeholder="Choose a default model" />
+            </SelectTrigger>
+            <SelectContent>
+              {sortedModels.map((entry) => {
+                const lifecycleLabel = getModelLifecycleLabel(entry.lifecycle)
+                return (
+                  <SelectItem key={entry.id} value={entry.id}>
+                    <div className="flex items-center gap-2">
+                      <ProviderIcon
+                        className="size-4 shrink-0 rounded-sm"
+                        providerId={getProviderIconId(entry.model_provider)}
+                      />
+                      <span>{entry.model_name}</span>
+                      <span className="text-muted-foreground">
+                        ({entry.custom_provider_name ?? entry.model_provider})
+                      </span>
+                      {lifecycleLabel && (
+                        <span className="text-[10px] text-amber-500">
+                          {lifecycleLabel}
+                        </span>
+                      )}
+                    </div>
+                  </SelectItem>
+                )
+              })}
+            </SelectContent>
+          </Select>
         </div>
+      )}
 
-        {sortedModels.length > 0 && (
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium">Default model</p>
-            <Select
-              value={defaultCatalogId ?? ""}
-              disabled={isUpdating}
-              onValueChange={(value) => void handleDefaultModelChange(value)}
+      {(!model.ready || showProviderForm) && (
+        <div className="space-y-3 rounded-md border p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium">Model provider</p>
+            <Link
+              href="/organization/settings/agent"
+              target="_blank"
+              className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
             >
-              <SelectTrigger className="h-9 text-xs">
-                <SelectValue placeholder="Choose a default model" />
-              </SelectTrigger>
-              <SelectContent>
-                {sortedModels.map((entry) => {
-                  const lifecycleLabel = getModelLifecycleLabel(entry.lifecycle)
-                  return (
-                    <SelectItem key={entry.id} value={entry.id}>
+              Advanced settings
+            </Link>
+          </div>
+          {providerConfigsLoading ? (
+            <div className="flex items-center justify-center py-6">
+              <Spinner className="size-5" />
+            </div>
+          ) : providerConfigs && providerConfigs.length > 0 ? (
+            <>
+              <Select
+                value={selectedProvider}
+                onValueChange={(value) => {
+                  setSelectedProvider(value)
+                  setNeedsManualModelSetup(false)
+                }}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Select a model provider" />
+                </SelectTrigger>
+                <SelectContent>
+                  {providerConfigs.map((cfg) => (
+                    <SelectItem key={cfg.provider} value={cfg.provider}>
                       <div className="flex items-center gap-2">
                         <ProviderIcon
                           className="size-4 shrink-0 rounded-sm"
-                          providerId={getProviderIconId(entry.model_provider)}
+                          providerId={getProviderIconId(cfg.provider)}
                         />
-                        <span>{entry.model_name}</span>
-                        <span className="text-muted-foreground">
-                          ({entry.custom_provider_name ?? entry.model_provider})
-                        </span>
-                        {lifecycleLabel && (
-                          <span className="text-[10px] text-amber-500">
-                            {lifecycleLabel}
+                        <span>{cfg.label}</span>
+                        {providersStatus?.[cfg.provider] && (
+                          <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1 text-[10px] text-emerald-400">
+                            Configured
                           </span>
                         )}
                       </div>
                     </SelectItem>
-                  )
-                })}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {(!model.ready || showProviderForm) && (
-          <div className="space-y-3 rounded-md border p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium">Model provider</p>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selectedProvider && (
+                <AgentCredentialsForm
+                  key={selectedProvider}
+                  layout="inline"
+                  provider={selectedProvider}
+                  providerConfigured={selectedProviderConfigured}
+                  submitLabel={
+                    selectedProviderConfigured
+                      ? "Update credentials"
+                      : "Save credentials"
+                  }
+                  submitClassName={BTN}
+                  onSuccess={handleCredentialsSaved}
+                />
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              No model providers are available. Configure one in{" "}
               <Link
                 href="/organization/settings/agent"
                 target="_blank"
-                className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
+                className="underline"
               >
-                Advanced settings
+                Organization settings
               </Link>
-            </div>
-            {providerConfigsLoading ? (
-              <div className="flex items-center justify-center py-6">
-                <Spinner className="size-5" />
-              </div>
-            ) : providerConfigs && providerConfigs.length > 0 ? (
-              <>
-                <Select
-                  value={selectedProvider}
-                  onValueChange={(value) => {
-                    setSelectedProvider(value)
-                    setNeedsManualModelSetup(false)
-                  }}
-                >
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue placeholder="Select a model provider" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {providerConfigs.map((cfg) => (
-                      <SelectItem key={cfg.provider} value={cfg.provider}>
-                        <div className="flex items-center gap-2">
-                          <ProviderIcon
-                            className="size-4 shrink-0 rounded-sm"
-                            providerId={getProviderIconId(cfg.provider)}
-                          />
-                          <span>{cfg.label}</span>
-                          {providersStatus?.[cfg.provider] && (
-                            <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1 text-[10px] text-emerald-400">
-                              Configured
-                            </span>
-                          )}
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {selectedProvider && (
-                  <AgentCredentialsForm
-                    key={selectedProvider}
-                    layout="inline"
-                    provider={selectedProvider}
-                    providerConfigured={selectedProviderConfigured}
-                    submitLabel={
-                      selectedProviderConfigured
-                        ? "Update credentials"
-                        : "Save credentials"
-                    }
-                    submitClassName={BTN}
-                    onSuccess={handleCredentialsSaved}
-                  />
-                )}
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                No model providers are available. Configure one in{" "}
-                <Link
-                  href="/organization/settings/agent"
-                  target="_blank"
-                  className="underline"
-                >
-                  Organization settings
-                </Link>
-                .
-              </p>
-            )}
-            {needsManualModelSetup && (
-              <p className="text-xs text-muted-foreground">
-                Credentials saved. Add a model for this provider in{" "}
-                <Link
-                  href="/organization/settings/agent"
-                  target="_blank"
-                  className="underline"
-                >
-                  Organization settings
-                </Link>{" "}
-                to set it as default.
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-      <Footer
-        note={
-          model.ready
-            ? "Default model ready. You can change it anytime in organization settings."
-            : "Agents stay unavailable until a default model is ready."
-        }
-      >
-        <Button size="sm" className={BTN} onClick={onContinue}>
-          Continue
-        </Button>
-      </Footer>
+              .
+            </p>
+          )}
+          {needsManualModelSetup && (
+            <p className="text-xs text-muted-foreground">
+              Credentials saved. Add a model for this provider in{" "}
+              <Link
+                href="/organization/settings/agent"
+                target="_blank"
+                className="underline"
+              >
+                Organization settings
+              </Link>{" "}
+              to set it as default.
+            </p>
+          )}
+        </div>
+      )}
     </>
   )
 }
@@ -1209,6 +1290,18 @@ function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
 
 /* ── Step 3: what turned on ────────────────────────────────────────────── */
 
+function tryAgentHref(
+  workspaceId: string,
+  agentId: string,
+  starterPrompt?: string
+): string {
+  const params = new URLSearchParams({ preset: agentId })
+  if (starterPrompt?.trim()) {
+    params.set("prompt", starterPrompt.trim())
+  }
+  return `/workspaces/${workspaceId}/chat?${params.toString()}`
+}
+
 function DoneStep({
   workspaceId,
   bundle,
@@ -1226,6 +1319,10 @@ function DoneStep({
   const skillsOff = bundle.skills.filter((s) => !s.active)
   const agentsReady = bundle.agents.filter((a) => a.ready)
   const agentsOff = bundle.agents.filter((a) => !a.ready)
+  const readyTryableAgents = agentsReady.flatMap((agent) => {
+    const agentId = bundle.install.agent_ids?.[agent.slug]
+    return agentId ? [{ agent, agentId }] : []
+  })
   const idle = connected.filter(
     (c) => !bundle.skills.some((s) => s.connection === c.id)
   )
@@ -1241,6 +1338,24 @@ function DoneStep({
             ? `Connected: ${connected.map((c) => c.name).join(", ")}. Agents can use these skills now.`
             : "Nothing connected yet. Connect a tool to turn on its skills and agents."}
         </p>
+        {readyTryableAgents.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {readyTryableAgents.map(({ agent, agentId }) => (
+              <Button key={agent.slug} size="sm" className={BTN} asChild>
+                <Link
+                  href={tryAgentHref(
+                    workspaceId,
+                    agentId,
+                    agent.starter_prompt
+                  )}
+                >
+                  <MessageSquareIcon className="mr-1.5 size-3.5" />
+                  Try {agent.name}
+                </Link>
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="flex-1 overflow-y-auto">
         {(skillsOn.length > 0 || agentsReady.length > 0) && (

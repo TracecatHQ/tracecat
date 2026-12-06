@@ -7176,6 +7176,11 @@ export const $AgentStatusRead = {
       type: "string",
       title: "Description",
     },
+    starter_prompt: {
+      type: "string",
+      title: "Starter Prompt",
+      default: "",
+    },
     installed: {
       type: "boolean",
       title: "Installed",

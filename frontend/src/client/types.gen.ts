@@ -1971,6 +1971,7 @@ export type AgentStatusRead = {
   slug: string
   name: string
   description: string
+  starter_prompt?: string
   installed?: boolean
   ready: boolean
   slots: Array<AgentSlotRead>

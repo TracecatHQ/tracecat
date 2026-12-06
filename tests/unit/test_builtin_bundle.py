@@ -86,6 +86,12 @@ def test_shipped_manifest_is_valid() -> None:
     validate_manifest(manifest)
     assert manifest.connections
     assert manifest.agents
+    for agent in manifest.agents:
+        assert agent.starter_prompt.strip()
+    bundle = _bundle(_facts())
+    assert {a.slug: a.starter_prompt for a in bundle.agents} == {
+        a.slug: a.starter_prompt for a in manifest.agents
+    }
 
 
 def test_skill_tools_exist_and_use_only_their_connection() -> None:

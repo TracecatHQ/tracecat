@@ -103,6 +103,10 @@ interface ChatInterfaceProps {
   ) => void
   /** Extra slot rendered before the New-chat button in the header. */
   headerActions?: ReactNode
+  /** Optional preset to pre-select for a fresh draft chat. */
+  initialPresetId?: string | null
+  /** Optional starter prompt to pre-fill in a fresh draft chat. */
+  initialPrompt?: string
 }
 
 type PendingFirstMessage = {
@@ -132,6 +136,8 @@ export function ChatInterface({
   onStatusChange,
   onChatChange,
   headerActions,
+  initialPresetId,
+  initialPrompt,
 }: ChatInterfaceProps) {
   const workspaceId = useWorkspaceId()
   const queryClient = useQueryClient()
@@ -247,8 +253,17 @@ export function ChatInterface({
     const base = `/workspaces/${workspaceId}/chat`
     const nextPath = selectedChatId ? `${base}/${selectedChatId}` : base
     if (window.location.pathname !== nextPath) {
-      const nextUrl = `${nextPath}${window.location.search}`
-      window.history.replaceState(window.history.state, "", nextUrl)
+      const url = new URL(window.location.href)
+      url.pathname = nextPath
+      if (selectedChatId) {
+        url.searchParams.delete("preset")
+        url.searchParams.delete("prompt")
+      }
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}`
+      )
     }
   }, [inWorkspaceChat, workspaceId, selectedChatId])
 
@@ -271,6 +286,7 @@ export function ChatInterface({
     isUpdatingChat: isUpdating,
     chatLoading,
     selectedChatId,
+    initialPresetId: !selectedChatId ? initialPresetId : null,
     enabled: presetsEnabled,
   })
   const activePreset = selectedPresetVersionId
@@ -632,6 +648,7 @@ export function ChatInterface({
             deferSessionCreation ? handleCreateSessionOnFirstSend : undefined
           }
           draftInputDisabled={createChatPending || !backendSelectionReady}
+          initialPrompt={initialPrompt}
           pendingMessage={pendingMessageText}
           onPendingMessageSent={handlePendingMessageSent}
           surface={surface}
@@ -712,6 +729,7 @@ interface ChatBodyProps {
     selectedMcpIntegrations?: string[]
   ) => Promise<string | null>
   draftInputDisabled: boolean
+  initialPrompt?: string
   pendingMessage: string | null
   onPendingMessageSent: () => void
   surface: ChatSurface
@@ -739,6 +757,7 @@ function ChatBody({
   presetSelector,
   onCreateSessionBeforeSend,
   draftInputDisabled,
+  initialPrompt,
   pendingMessage,
   onPendingMessageSent,
   surface,
@@ -899,6 +918,8 @@ function ChatBody({
         presetSelector={presetSelector}
         onBeforeSend={onCreateSessionBeforeSend}
         optimisticBeforeSend
+        initialInput={initialPrompt}
+        autoFocusInput={Boolean(initialPrompt)}
         inputDisabled={draftInputDisabled}
         inputDisabledPlaceholder="Creating chat..."
         surface={surface}

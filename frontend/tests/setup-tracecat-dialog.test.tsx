@@ -135,9 +135,14 @@ const OPENAI_PROVIDER_CONFIG = {
 const MOCK_PROVIDER_CONFIGS = [OPENAI_PROVIDER_CONFIG]
 const MOCK_PROVIDERS_STATUS = { openai: false }
 const MOCK_EMPTY_MODELS: never[] = []
+let mockOrgScopes: string[] = ["agent:update", "agent:read"]
 
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => ({ appInfo: mockAppInfo, appInfoIsLoading: false }),
+  useUserScopes: () => ({
+    userScopes: { scopes: mockOrgScopes },
+    isLoading: false,
+  }),
   useProviderCredentialConfigs: () => ({
     providerConfigs: MOCK_PROVIDER_CONFIGS,
     providerConfigsLoading: false,
@@ -218,6 +223,7 @@ describe("SetupTracecatDialog", () => {
     mockInvalidateQueries.mockReset().mockResolvedValue(undefined)
     mockSetQueryData.mockReset()
     mockAppInfo = { ee_multi_tenant: false }
+    mockOrgScopes = ["agent:update", "agent:read"]
     mockSearchParams = new URLSearchParams("setup=model")
     mockBundle = baseBundle(false)
     mockRefetchBundle.mockReset().mockResolvedValue({ data: baseBundle(true) })
@@ -293,5 +299,88 @@ describe("SetupTracecatDialog", () => {
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
     expect(screen.queryByText("Add built-in resources")).not.toBeInTheDocument()
+  })
+
+  it("shows clear org-admin guidance instead of a broken form for non-admin workspace users", () => {
+    mockOrgScopes = ["agent:read"]
+    mockSearchParams = new URLSearchParams("setup=model")
+    mockBundle = baseBundle(false)
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(
+      screen.getByText("Organization admin permission required")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Ask an organization admin to add model provider/i)
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByPlaceholderText("Enter your api key")
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Check again" })
+    ).toBeInTheDocument()
+  })
+
+  it("renders a Try <agent> chat link per ready builtin agent with its starter prompt and leaves not-ready agents in the list", () => {
+    mockSearchParams = new URLSearchParams("setup=done")
+    mockBundle = {
+      ...baseBundle(true),
+      agents: [
+        {
+          slug: "tc-identity-agent",
+          name: "Identity agent",
+          description: "Investigates identity alerts.",
+          starter_prompt: "Check recent suspicious sign-ins.",
+          installed: true,
+          ready: true,
+          slots: [],
+          missing_slots: [],
+          needs_model: false,
+        },
+        {
+          slug: "tc-detection-agent",
+          name: "Detection agent",
+          description: "Triages SIEM alerts.",
+          starter_prompt: "Summarize recent alerts.",
+          installed: true,
+          ready: false,
+          slots: [
+            {
+              category: "siem",
+              category_name: "SIEM",
+              required: true,
+              active_skills: [],
+              connections: ["Splunk"],
+            },
+          ],
+          missing_slots: ["siem"],
+          needs_model: false,
+        },
+      ],
+      install: {
+        installed: true,
+        agent_ids: {
+          "tc-identity-agent": "11111111-1111-1111-1111-111111111111",
+          "tc-detection-agent": "22222222-2222-2222-2222-222222222222",
+        },
+        skill_slugs: [],
+        table_ids: {},
+      },
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    const tryIdentity = screen.getByRole("link", {
+      name: /Try Identity agent/i,
+    })
+    expect(tryIdentity).toHaveAttribute(
+      "href",
+      "/workspaces/ws-1/chat?preset=11111111-1111-1111-1111-111111111111&prompt=Check+recent+suspicious+sign-ins."
+    )
+    expect(
+      screen.queryByRole("link", { name: /Try Detection agent/i })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText("Detection agent")).toBeInTheDocument()
   })
 })

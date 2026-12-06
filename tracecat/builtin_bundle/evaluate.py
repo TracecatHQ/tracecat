@@ -175,6 +175,7 @@ def evaluate_agent(
         slug=agent.slug,
         name=agent.name,
         description=agent.description,
+        starter_prompt=agent.starter_prompt,
         installed=installed,
         ready=installed and not missing and model_ready,
         slots=slots,

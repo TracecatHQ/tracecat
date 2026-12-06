@@ -76,6 +76,7 @@ class AgentStatusRead(BaseModel):
     slug: str
     name: str
     description: str
+    starter_prompt: str = Field(default="")
     installed: bool = Field(default=False)
     ready: bool
     slots: list[AgentSlotRead]

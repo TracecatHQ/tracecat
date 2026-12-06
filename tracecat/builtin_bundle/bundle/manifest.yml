@@ -180,6 +180,7 @@ agents:
   - slug: tc-detection-agent
     name: Detection agent
     description: Triages SIEM detections and alerts, enriches them with endpoint context, and opens tickets for real incidents.
+    starter_prompt: Summarize the most recent high-severity alerts from my SIEM and tell me which one to triage first.
     instructions: |
       You are a SOC detection analyst. Investigate the alert or detection you are given.
       Use your SIEM skills to pull the alert, related events and the surrounding timeline.
@@ -198,6 +199,7 @@ agents:
   - slug: tc-endpoint-triage-agent
     name: Endpoint triage agent
     description: Investigates endpoint alerts and hosts, and recommends or documents containment.
+    starter_prompt: List the latest endpoint detections and highlight any hosts that look worth investigating.
     instructions: |
       You are a SOC endpoint analyst. Investigate the endpoint alert or host you are given.
       Use your EDR skills to read the alert, host details and online state.
@@ -212,6 +214,7 @@ agents:
   - slug: tc-identity-agent
     name: Identity agent
     description: Investigates suspicious identity activity such as unusual sign-ins and account changes.
+    starter_prompt: Check recent suspicious sign-ins or account changes in my identity provider and summarize what stands out.
     instructions: |
       You are a SOC identity analyst. Investigate the user or identity event you are given.
       Use your identity skills to read the user's profile, groups and recent changes.

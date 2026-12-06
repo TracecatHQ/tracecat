@@ -27,6 +27,7 @@ interface UseChatPresetManagerProps {
   isUpdatingChat: boolean
   chatLoading: boolean
   selectedChatId: string | undefined
+  initialPresetId?: string | null
   enabled?: boolean
 }
 
@@ -37,10 +38,15 @@ export function useChatPresetManager({
   isUpdatingChat,
   chatLoading,
   selectedChatId,
+  initialPresetId = null,
   enabled = true,
 }: UseChatPresetManagerProps) {
   const [draftPresetId, setDraftPresetId] =
-    useState<DraftPresetSelection | null>(null)
+    useState<DraftPresetSelection | null>(() =>
+      !selectedChatId && initialPresetId
+        ? { ownerId: null, value: initialPresetId }
+        : null
+    )
   const [draftPresetVersionId, setDraftPresetVersionId] =
     useState<DraftPresetSelection | null>(null)
 
@@ -82,7 +88,9 @@ export function useChatPresetManager({
 
   useEffect(() => {
     if (!selectedChatId) {
-      setDraftPresetId(null)
+      setDraftPresetId(
+        initialPresetId ? { ownerId: null, value: initialPresetId } : null
+      )
       setDraftPresetVersionId(null)
       return
     }
@@ -94,7 +102,12 @@ export function useChatPresetManager({
       ownerId: selectedChatId,
       value: chat?.agent_preset_version_id ?? null,
     })
-  }, [chat?.agent_preset_id, chat?.agent_preset_version_id, selectedChatId])
+  }, [
+    chat?.agent_preset_id,
+    chat?.agent_preset_version_id,
+    initialPresetId,
+    selectedChatId,
+  ])
 
   const { preset: selectedPreset, presetIsLoading: selectedPresetLoading } =
     useAgentPreset(workspaceId, effectivePresetId, {
