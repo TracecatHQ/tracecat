@@ -844,11 +844,19 @@ class WorkflowsManagementService(BaseWorkspaceService):
 
     @require_scope("workflow:delete")
     @audit_log(resource_type="workflow", action="delete")
-    async def delete_workflow(self, workflow_id: WorkflowID) -> None:
+    async def delete_workflow(
+        self, workflow_id: WorkflowID, *, check_references: bool = True
+    ) -> None:
         """Delete a workflow and clean up associated resources.
 
         This method ensures that Temporal schedules are properly deleted
         before the database cascade deletion occurs.
+
+        Args:
+            check_references: Refuse while a case type or another response
+                action needs the workflow's response action. A caller that
+                deletes several workflows checks them together first and
+                passes ``False``.
         """
         workflow_uuid = WorkflowUUID.new(workflow_id)
         await ensure_unmanaged(
@@ -864,12 +872,13 @@ class WorkflowsManagementService(BaseWorkspaceService):
         result = await self.session.execute(statement)
         workflow = result.scalar_one()
 
-        await ensure_workflows_not_referenced(
-            self.session,
-            self.workspace_id,
-            [workflow_uuid],
-            show_names=has_scope(self.role.scopes or frozenset(), "case:read"),
-        )
+        if check_references:
+            await ensure_workflows_not_referenced(
+                self.session,
+                self.workspace_id,
+                [workflow_uuid],
+                show_names=has_scope(self.role.scopes or frozenset(), "case:read"),
+            )
 
         # Clean up Temporal schedules before cascade deletion
         # This prevents orphaned schedules in Temporal
