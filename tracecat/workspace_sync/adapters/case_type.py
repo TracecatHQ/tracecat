@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -11,7 +10,6 @@ from sqlalchemy import select
 from tracecat.case_types.schemas import (
     CaseTypeCreate,
     CaseTypeDefinition,
-    CaseTypeTask,
     CaseTypeUpdate,
 )
 from tracecat.case_types.service import CaseTypesService
@@ -43,7 +41,9 @@ class CaseTypeAdapter(FlatManifestAdapter):
     """Sync adapter for case types.
 
     A file holds the latest version of a case type. Fields and tables are
-    written by name and response actions by their Git source id. A pull whose
+    written by name and response actions by their ref. A pull also reads a
+    response action named by its Git source id, as files from before refs
+    do. A pull whose
     definition differs from the latest version saves a new version, so cases
     keep the version they were created with.
     """
@@ -77,20 +77,22 @@ class CaseTypeAdapter(FlatManifestAdapter):
             )
         ).tuples()
         mapped = await self.source_ids_by_local_id(workspace_service)
-        action_source_ids = await _RESPONSE_ACTION_MAPPINGS.source_ids_by_local_id(
-            workspace_service
+        rows = list(rows)
+        action_rows = await workspace_service.session.execute(
+            select(ResponseAction.id, ResponseAction.ref).where(
+                ResponseAction.workspace_id == workspace_service.workspace_id
+            )
         )
-
-        def to_source_id(action_id: uuid.UUID) -> uuid.UUID:
-            # An unmapped response action's Git id is its own row id
-            return uuid.UUID(action_source_ids.get(action_id, str(action_id)))
+        action_refs: dict[uuid.UUID | str, uuid.UUID | str] = dict(
+            action_rows.tuples().all()
+        )
 
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
         for case_type, version in rows:
-            definition = _map_response_actions(
-                CaseTypeDefinition.model_validate(version.definition), to_source_id
-            )
+            definition = CaseTypeDefinition.model_validate(
+                version.definition
+            ).with_response_actions(action_refs)
             # An unmapped case type's Git id is its own row id
             source_id = mapped.get(case_type.id) or str(case_type.id)
             specs[source_id] = CaseTypeResourceSpec(
@@ -124,6 +126,9 @@ class CaseTypeAdapter(FlatManifestAdapter):
             return []
         incoming_fields = {field.name for field in spec.case_fields.values()}
         incoming_tables = {table.name for table in spec.tables.values()}
+        incoming_refs = {
+            response_action.ref for response_action in spec.response_actions.values()
+        }
         local_fields = {
             field.id
             for field in await CaseFieldsService(
@@ -153,12 +158,12 @@ class CaseTypeAdapter(FlatManifestAdapter):
                     if name not in incoming_tables and name not in local_tables
                 ),
             ]
-            for action_id in sorted(definition.response_action_ids(), key=str):
-                if str(action_id) in spec.response_actions:
+            for action in sorted(definition.response_actions(), key=str):
+                if str(action) in spec.response_actions or action in incoming_refs:
                     continue
-                if await _local_response_action_id(workspace_service, action_id):
+                if await _local_response_action_id(workspace_service, action):
                     continue
-                missing.append(f"response action {str(action_id)!r}")
+                missing.append(f"response action {str(action)!r}")
             if not missing:
                 continue
             diagnostics.append(
@@ -187,18 +192,16 @@ class CaseTypeAdapter(FlatManifestAdapter):
         service = CaseTypesService(session, role=workspace_service.role)
         imported: list[ImportedResource] = []
         for source_id, spec in sorted(workspace_spec.case_types.items()):
-            local_actions: dict[uuid.UUID, uuid.UUID] = {}
-            for action_id in spec.definition().response_action_ids():
-                local_id = await _local_response_action_id(workspace_service, action_id)
+            local_actions: dict[uuid.UUID | str, uuid.UUID | str] = {}
+            for action in spec.definition().response_actions():
+                local_id = await _local_response_action_id(workspace_service, action)
                 if local_id is None:
                     raise TracecatValidationError(
                         f"Case type {spec.ref!r} references response action "
-                        f"{str(action_id)!r}, which does not exist in this workspace"
+                        f"{str(action)!r}, which does not exist in this workspace"
                     )
-                local_actions[action_id] = local_id
-            definition = _map_response_actions(
-                spec.definition(), local_actions.__getitem__
-            )
+                local_actions[action] = local_id
+            definition = spec.definition().with_response_actions(local_actions)
             mapped = await self._row_by_source_id(
                 workspace_service, source_id=source_id, model=CaseType
             ) or await session.scalar(
@@ -245,44 +248,28 @@ class CaseTypeAdapter(FlatManifestAdapter):
         return imported
 
 
-def _map_response_actions(
-    definition: CaseTypeDefinition, to_id: Callable[[uuid.UUID], uuid.UUID]
-) -> CaseTypeDefinition:
-    """Return ``definition`` with every task's response action ID translated."""
-
-    def translate(task: CaseTypeTask) -> CaseTypeTask:
-        if task.response_action is None:
-            return task
-        return task.model_copy(update={"response_action": to_id(task.response_action)})
-
-    return definition.model_copy(
-        update={
-            "task_groups": [
-                group.model_copy(
-                    update={"tasks": [translate(task) for task in group.tasks]}
-                )
-                for group in definition.task_groups
-            ],
-            "tasks": [translate(task) for task in definition.tasks],
-        }
-    )
-
-
 async def _local_response_action_id(
-    workspace_service: SyncMappingService, source_id: uuid.UUID
+    workspace_service: SyncMappingService, name: uuid.UUID | str
 ) -> uuid.UUID | None:
-    """Resolve a response action's Git source id to its row in the workspace.
+    """Resolve the ref or Git source id a file names to a row in the workspace.
 
-    Falls back to the row whose own id is the source id: the id a first push
+    A source id falls back to the row whose own id it is: the id a first push
     mints, before any mapping exists.
     """
+    if isinstance(name, str):
+        return await workspace_service.session.scalar(
+            select(ResponseAction.id).where(
+                ResponseAction.workspace_id == workspace_service.workspace_id,
+                ResponseAction.ref == name,
+            )
+        )
     if local_id := await _RESPONSE_ACTION_MAPPINGS.local_id_for_source_id(
-        workspace_service, str(source_id)
+        workspace_service, str(name)
     ):
         return local_id
     return await workspace_service.session.scalar(
         select(ResponseAction.id).where(
             ResponseAction.workspace_id == workspace_service.workspace_id,
-            ResponseAction.id == source_id,
+            ResponseAction.id == name,
         )
     )

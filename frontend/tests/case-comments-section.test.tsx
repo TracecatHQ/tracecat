@@ -320,6 +320,7 @@ function makeResponseAction(
 ): ResponseActionRead {
   return {
     id: "response-action",
+    ref: "response_action",
     kind: "workflow",
     title: "Response action",
     workflow_id: "wf_123",

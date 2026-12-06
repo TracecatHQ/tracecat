@@ -16,6 +16,7 @@ from tracecat.core.schemas import Schema
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
 from tracecat.response_actions.enums import DefendTactic, ResponseActionKind
+from tracecat.response_actions.refs import ResponseActionRef, looks_like_uuid
 
 DEFEND_TECHNIQUE_ID_PATTERN = r"^D3-[A-Z0-9]+$"
 DEFEND_TECHNIQUE_ID_MAX_LENGTH = 16
@@ -65,9 +66,20 @@ ResponseActionDescription = Annotated[
 _TITLE_DESCRIPTION = (
     "Display title. Defaults to the title of the workflow or registry action."
 )
+_REF_DESCRIPTION = (
+    "Slug that case types, case tasks and API calls name the response action "
+    "by, for example `isolate_host`. Unique in the workspace."
+)
 _DESCRIPTION_DESCRIPTION = (
     "Description. Defaults to the description of the workflow or registry action."
 )
+
+
+def _check_ref(value: str | None) -> str | None:
+    # An identifier is read as an ID first, so such a ref could not be looked up
+    if value is not None and looks_like_uuid(value):
+        raise ValueError("ref must not be a UUID")
+    return value
 
 
 class DefendTechniqueRead(Schema):
@@ -135,6 +147,7 @@ class ResponseActionRead(Schema):
     """A workflow or registry action that case tasks and comment commands may run."""
 
     id: uuid.UUID
+    ref: str = Field(..., description=_REF_DESCRIPTION)
     kind: ResponseActionKind
     title: str
     description: str | None = None
@@ -191,6 +204,11 @@ class ResponseActionCreate(Schema):
             "the base of its trigger payload."
         ),
     )
+    ref: ResponseActionRef | None = Field(
+        default=None,
+        description=_REF_DESCRIPTION
+        + " Defaults to one built from the workflow's alias or the title.",
+    )
     title: ResponseActionTitle | None = Field(
         default=None, description=_TITLE_DESCRIPTION
     )
@@ -206,6 +224,11 @@ class ResponseActionCreate(Schema):
         description=_CLASSIFICATION_DESCRIPTION
         + " D3FEND IDs must be in the bundled catalog.",
     )
+
+    @field_validator("ref")
+    @classmethod
+    def ref_is_not_an_id(cls, value: str | None) -> str | None:
+        return _check_ref(value)
 
     @model_validator(mode="after")
     def exactly_one_target(self) -> Self:
@@ -223,6 +246,12 @@ class ResponseActionCreate(Schema):
 class ResponseActionUpdate(Schema):
     """Fields left out of the request keep their current value."""
 
+    ref: ResponseActionRef | None = Field(
+        default=None,
+        description=_REF_DESCRIPTION
+        + " Changing it fails with 409 while a case type or case task uses "
+        "the response action.",
+    )
     title: ResponseActionTitle | None = Field(
         default=None,
         description=_TITLE_DESCRIPTION + " Null restores the default.",
@@ -243,6 +272,11 @@ class ResponseActionUpdate(Schema):
         "an empty list clears it. Frameworks left out keep their value. Null "
         "clears every framework.",
     )
+
+    @field_validator("ref")
+    @classmethod
+    def ref_is_not_an_id(cls, value: str | None) -> str | None:
+        return _check_ref(value)
 
 
 class ResponseActionRunCreate(Schema):

@@ -32,6 +32,7 @@ from tracecat.cases.schemas import (
 )
 from tracecat.dsl.common import DSLInput
 from tracecat.query.filters import Filter
+from tracecat.response_actions.refs import ResponseActionRef
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
     ResponseActionClassification,
@@ -671,6 +672,14 @@ class ResponseActionResourceSpec(BaseModel):
             "Stable UUID. It identifies the response action; its title and path do not."
         ),
     )
+    ref: ResponseActionRef | None = Field(
+        default=None,
+        description=(
+            "Slug case types name the response action by. It cannot change "
+            "while a case type or case task uses the response action. A file "
+            "without one gets a ref built from its workflow alias or title."
+        ),
+    )
     title: str | None = Field(
         default=None,
         min_length=1,
@@ -817,7 +826,7 @@ class CaseTypeResourceSpec(BaseModel):
         return self
 
     def definition(self) -> CaseTypeDefinition:
-        """Return the definition; response actions are still Git source ids."""
+        """Return the definition; response actions are refs or Git source ids."""
         return CaseTypeDefinition(
             fields=self.fields,
             tables=self.tables,

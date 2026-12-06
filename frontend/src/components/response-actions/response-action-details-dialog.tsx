@@ -24,6 +24,21 @@ import {
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const FORM_ID = "response-action-details-form"
+const REF_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
+/** 32 hex digits read as a response action ID, so they cannot be a ref. */
+const UUID_LIKE_PATTERN = /^[0-9a-f]{32}$/
+
+function errorMessage(error: ApiError): string {
+  const body = error.body as { detail?: unknown } | undefined
+  const detail = body?.detail
+  if (typeof detail === "string") {
+    return detail
+  }
+  if (typeof detail === "object" && detail !== null && "message" in detail) {
+    return String(detail.message)
+  }
+  return error.message
+}
 
 /** Props for {@link ResponseActionDetailsDialog}. */
 export interface ResponseActionDetailsDialogProps {
@@ -32,7 +47,7 @@ export interface ResponseActionDetailsDialogProps {
   onClose: () => void
 }
 
-/** Edit the title, description and D3FEND techniques of a response action. */
+/** Edit the ref, title, description and D3FEND techniques of a response action. */
 export function ResponseActionDetailsDialog({
   responseAction,
   onClose,
@@ -40,6 +55,8 @@ export function ResponseActionDetailsDialog({
   const workspaceId = useWorkspaceId()
   const { updateResponseActionDetails } =
     useResponseActionMutations(workspaceId)
+  const [ref, setRef] = useState(responseAction.ref)
+  const [refError, setRefError] = useState<string | null>(null)
   const [title, setTitle] = useState(responseAction.title)
   const [description, setDescription] = useState(
     responseAction.description ?? ""
@@ -54,9 +71,20 @@ export function ResponseActionDetailsDialog({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!REF_PATTERN.test(ref)) {
+      setRefError(
+        "Use lowercase letters, digits and underscores, starting with a letter."
+      )
+      return
+    }
+    if (UUID_LIKE_PATTERN.test(ref)) {
+      setRefError("A reference cannot be 32 hex digits, which read as an ID.")
+      return
+    }
     updateResponseActionDetails.mutate(
       {
         responseActionId: responseAction.id,
+        ref: ref === responseAction.ref ? undefined : ref,
         title: title.trim() || null,
         description: description.trim() || null,
         defendTechniques,
@@ -67,9 +95,13 @@ export function ResponseActionDetailsDialog({
           onClose()
         },
         onError: (error: ApiError) => {
+          if (error.status === 409) {
+            setRefError(errorMessage(error))
+            return
+          }
           toast({
             title: "Failed to save response action",
-            description: error.message,
+            description: errorMessage(error),
             variant: "destructive",
           })
         },
@@ -103,6 +135,34 @@ export function ResponseActionDetailsDialog({
                 maxLength={255}
                 onChange={(event) => setTitle(event.target.value)}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="response-action-ref" className="text-xs">
+                Reference
+              </Label>
+              <Input
+                id="response-action-ref"
+                value={ref}
+                maxLength={64}
+                className="font-mono text-xs"
+                aria-invalid={refError !== null}
+                aria-describedby="response-action-ref-help"
+                onChange={(event) => {
+                  setRef(event.target.value)
+                  setRefError(null)
+                }}
+              />
+              <p
+                id="response-action-ref-help"
+                className={
+                  refError
+                    ? "text-xs text-destructive"
+                    : "text-xs text-muted-foreground"
+                }
+              >
+                {refError ??
+                  "Case types, Git sync and the API name the response action by its reference. It cannot change while a case type or case task uses it."}
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="response-action-description" className="text-xs">

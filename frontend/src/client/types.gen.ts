@@ -2999,7 +2999,7 @@ export type CaseCommentCreate = {
    */
   workflow_id?: string | null
   /**
-   * Response action to run. Takes precedence over workflow_id.
+   * Ref or ID of the response action to run. Takes precedence over workflow_id.
    */
   response_action_id?: string | null
 }
@@ -4228,7 +4228,7 @@ export type CaseTaskCreate = {
    */
   workflow_id?: string | null
   /**
-   * Response action to attach. Takes precedence over workflow_id.
+   * Ref or ID of the response action to attach. Takes precedence over workflow_id.
    */
   response_action_id?: string | null
   default_trigger_values?: {
@@ -4295,7 +4295,7 @@ export type CaseTaskUpdate = {
    */
   workflow_id?: string | null
   /**
-   * Response action to attach. Takes precedence over workflow_id.
+   * Ref or ID of the response action to attach. Takes precedence over workflow_id.
    */
   response_action_id?: string | null
   default_trigger_values?: {
@@ -4524,7 +4524,7 @@ export type CaseTypeTask = {
   description?: string | null
   priority?: CasePriority
   /**
-   * ID of the response action the task runs.
+   * Ref or ID of the response action the task runs. A saved definition reads back with the ref.
    */
   response_action?: string | null
   /**
@@ -4567,7 +4567,14 @@ export type CaseTypeTaskPreview = {
   title: PreviewText
   description?: PreviewText | null
   priority: CasePriority
+  /**
+   * Ref of the response action the task runs.
+   */
   response_action?: string | null
+  /**
+   * ID of that response action. Null when it does not exist.
+   */
+  response_action_id?: string | null
 }
 
 export type CaseTypeUpdate = {
@@ -11633,6 +11640,10 @@ export type ResponseActionCreate = {
     [key: string]: unknown
   } | null
   /**
+   * Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Defaults to one built from the workflow's alias or the title.
+   */
+  ref?: string | null
+  /**
    * Display title. Defaults to the title of the workflow or registry action.
    */
   title?: string | null
@@ -11664,6 +11675,10 @@ export type ResponseActionKind = "workflow" | "action"
  */
 export type ResponseActionRead = {
   id: string
+  /**
+   * Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace.
+   */
+  ref: string
   kind: ResponseActionKind
   title: string
   description?: string | null
@@ -11720,6 +11735,10 @@ export type ResponseActionSortBy = "name" | "created_at" | "updated_at"
  * Fields left out of the request keep their current value.
  */
 export type ResponseActionUpdate = {
+  /**
+   * Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Changing it fails with 409 while a case type or case task uses the response action.
+   */
+  ref?: string | null
   /**
    * Display title. Defaults to the title of the workflow or registry action. Null restores the default.
    */
@@ -21813,6 +21832,9 @@ export type ResponseActionsCreateResponseActionResponse = ResponseActionRead
 
 export type ResponseActionsUpdateResponseActionData = {
   requestBody: ResponseActionUpdate
+  /**
+   * The response action's ref or ID.
+   */
   responseActionId: string
   workspaceId: string
 }
@@ -21820,6 +21842,9 @@ export type ResponseActionsUpdateResponseActionData = {
 export type ResponseActionsUpdateResponseActionResponse = ResponseActionRead
 
 export type ResponseActionsDeleteResponseActionData = {
+  /**
+   * The response action's ref or ID.
+   */
   responseActionId: string
   workspaceId: string
 }
@@ -21828,6 +21853,9 @@ export type ResponseActionsDeleteResponseActionResponse = void
 
 export type ResponseActionsCreateResponseActionRunData = {
   requestBody: ResponseActionRunCreate
+  /**
+   * The response action's ref or ID.
+   */
   responseActionId: string
   workspaceId: string
 }

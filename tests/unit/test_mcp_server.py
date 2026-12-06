@@ -5281,6 +5281,7 @@ async def test_response_action_tools_call_service(monkeypatch):
     response_action_id = uuid.uuid4()
     read = mcp_server.ResponseActionRead(
         id=response_action_id,
+        ref="reshape",
         kind=mcp_server.ResponseActionKind.ACTION,
         title="Reshape",
         action_name="core.transform.reshape",
@@ -5339,8 +5340,30 @@ async def test_response_action_tools_call_service(monkeypatch):
         )
     )
     assert created["id"] == str(response_action_id)
+    assert created["ref"] == "reshape"
     assert calls["create"].action_name == "core.transform.reshape"
     assert calls["create"].classification is None
+    assert calls["create"].ref is None
+
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        ref="reshape_case",
+    )
+    assert calls["create"].ref == "reshape_case"
+
+    # A response action is named by its ref or its ID
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id="reshape", ref="reshape_v2"
+    )
+    name, update = calls["update"]
+    assert name == "reshape"
+    assert update.model_fields_set == {"ref"}
+    assert update.ref == "reshape_v2"
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id, response_action_id="reshape", ref="Not A Ref"
+        )
 
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
@@ -5370,7 +5393,7 @@ async def test_response_action_tools_call_service(monkeypatch):
         workspace_id=workspace_id, response_action_id=str(response_action_id), args={}
     )
     updated_id, update = calls["update"]
-    assert updated_id == response_action_id
+    assert updated_id == str(response_action_id)
     assert update.model_fields_set == {"args"}
     assert update.args is None
 

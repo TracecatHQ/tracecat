@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -354,17 +354,8 @@ class CaseTypesService(BaseWorkspaceService):
                 for index, name in enumerate(definition.tables)
                 if name not in known_tables
             )
-        if wanted := definition.response_action_ids():
-            known_actions = set(
-                (
-                    await self.session.scalars(
-                        select(ResponseAction.id).where(
-                            ResponseAction.workspace_id == self.workspace_id,
-                            ResponseAction.id.in_(wanted),
-                        )
-                    )
-                ).all()
-            )
+        if definition.response_actions():
+            known_actions = await self._response_action_ids(definition)
             located: list[tuple[list[str | int], CaseTypeTask]] = [
                 (["task_groups", group_index, "tasks", task_index], task)
                 for group_index, group in enumerate(definition.task_groups)
@@ -385,11 +376,75 @@ class CaseTypesService(BaseWorkspaceService):
             )
         return problems
 
-    async def _validate(self, definition: CaseTypeDefinition) -> None:
+    async def _response_action_ids(
+        self, definition: CaseTypeDefinition
+    ) -> dict[uuid.UUID | str, uuid.UUID]:
+        """Map each ref or ID the definition names to the response action's ID.
+
+        A name with no response action in the workspace is left out.
+        """
+        names = definition.response_actions()
+        if not names:
+            return {}
+        rows = (
+            await self.session.execute(
+                select(ResponseAction.id, ResponseAction.ref).where(
+                    ResponseAction.workspace_id == self.workspace_id,
+                    sa.or_(
+                        ResponseAction.id.in_(
+                            [name for name in names if isinstance(name, uuid.UUID)]
+                        ),
+                        ResponseAction.ref.in_(
+                            [name for name in names if isinstance(name, str)]
+                        ),
+                    ),
+                )
+            )
+        ).tuples()
+        found: dict[uuid.UUID | str, uuid.UUID] = {}
+        for action_id, ref in rows:
+            if action_id in names:
+                found[action_id] = action_id
+            if ref in names:
+                found[ref] = action_id
+        return found
+
+    async def _response_action_refs(
+        self, action_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID | str, uuid.UUID | str]:
+        """Map response action IDs to their refs."""
+        if not action_ids:
+            return {}
+        rows = await self.session.execute(
+            select(ResponseAction.id, ResponseAction.ref).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.id.in_(action_ids),
+            )
+        )
+        return dict(rows.tuples().all())
+
+    async def _with_refs(self, definition: CaseTypeDefinition) -> CaseTypeDefinition:
+        """Return a stored definition as it is read: response actions by ref."""
+        return definition.with_response_actions(
+            await self._response_action_refs(definition.response_action_ids())
+        )
+
+    async def _to_stored(self, definition: CaseTypeDefinition) -> CaseTypeDefinition:
+        """Check a definition and return it as it is saved: response actions by ID.
+
+        A response action keeps its ID when its ref is renamed, and case tasks
+        link to the ID, so the ID is what a version stores.
+
+        Raises:
+            TracecatValidationError: If the definition names something missing.
+        """
         if problems := await self.find_problems(definition):
             raise TracecatValidationError(
                 "; ".join(problem.message for problem in problems)
             )
+        return definition.with_response_actions(
+            await self._response_action_ids(definition)
+        )
 
     async def _to_read(self, pinned: PinnedCaseType) -> CaseTypeRead:
         allowed = set(pinned.definition.fields)
@@ -408,7 +463,7 @@ class CaseTypesService(BaseWorkspaceService):
             icon_color=case_type.icon_color,
             version=pinned.version.version,
             latest_version=case_type.latest_version,
-            definition=pinned.definition,
+            definition=await self._with_refs(pinned.definition),
             eligible_fields=eligible,
             created_at=case_type.created_at,
             updated_at=case_type.updated_at,
@@ -510,7 +565,7 @@ class CaseTypesService(BaseWorkspaceService):
             TracecatValidationError: If the definition names something missing.
             TracecatConflictError: If the ref is taken.
         """
-        await self._validate(params.definition)
+        definition = await self._to_stored(params.definition)
         taken = await self.session.scalar(
             select(CaseType.id).where(
                 CaseType.workspace_id == self.workspace_id,
@@ -534,12 +589,12 @@ class CaseTypesService(BaseWorkspaceService):
             workspace_id=self.workspace_id,
             case_type_id=case_type.id,
             version=1,
-            definition=params.definition.model_dump(mode="json"),
+            definition=definition.model_dump(mode="json"),
         )
         self.session.add(version)
         await self.session.flush()
         return PinnedCaseType(
-            case_type=case_type, version=version, definition=params.definition
+            case_type=case_type, version=version, definition=definition
         )
 
     async def change_case_type(
@@ -570,15 +625,15 @@ class CaseTypesService(BaseWorkspaceService):
             case_type.icon_color = params.icon_color
         if params.definition is not None:
             latest = await get_case_type_version(self.session, self.workspace_id, ref)
-            if params.definition != latest.definition:
-                await self._validate(params.definition)
+            definition = await self._to_stored(params.definition)
+            if definition != latest.definition:
                 case_type.latest_version += 1
                 self.session.add(
                     CaseTypeVersion(
                         workspace_id=self.workspace_id,
                         case_type_id=case_type.id,
                         version=case_type.latest_version,
-                        definition=params.definition.model_dump(mode="json"),
+                        definition=definition.model_dump(mode="json"),
                     )
                 )
         await self.session.flush()
@@ -690,6 +745,9 @@ class CaseTypesService(BaseWorkspaceService):
                 },
             )
 
+        action_ids = await self._response_action_ids(definition)
+        action_refs = await self._response_action_refs(set(action_ids.values()))
+
         def text(raw: str, *, markdown: bool) -> PreviewText:
             expressions: list[PreviewExpression] = []
             for reference in dict.fromkeys(parse_references(raw, allow_tables=True)):
@@ -715,6 +773,11 @@ class CaseTypesService(BaseWorkspaceService):
             )
 
         def task_preview(position: int, task: CaseTypeTask) -> CaseTypeTaskPreview:
+            action_id = (
+                action_ids.get(task.response_action)
+                if task.response_action is not None
+                else None
+            )
             return CaseTypeTaskPreview(
                 position=position,
                 title=text(task.title, markdown=False),
@@ -722,7 +785,10 @@ class CaseTypesService(BaseWorkspaceService):
                 if task.description is None
                 else text(task.description, markdown=True),
                 priority=task.priority,
-                response_action=task.response_action,
+                response_action=action_refs.get(action_id, task.response_action)
+                if action_id is not None
+                else task.response_action,
+                response_action_id=action_id,
             )
 
         position = 0

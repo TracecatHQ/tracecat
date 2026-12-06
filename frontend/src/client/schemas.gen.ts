@@ -10304,11 +10304,16 @@ export const $CaseCommentCreate = {
           format: "uuid",
         },
         {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
           type: "null",
         },
       ],
       title: "Response Action Id",
-      description: "Response action to run. Takes precedence over workflow_id.",
+      description:
+        "Ref or ID of the response action to run. Takes precedence over workflow_id.",
     },
   },
   type: "object",
@@ -14868,12 +14873,16 @@ export const $CaseTaskCreate = {
           format: "uuid",
         },
         {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
           type: "null",
         },
       ],
       title: "Response Action Id",
       description:
-        "Response action to attach. Takes precedence over workflow_id.",
+        "Ref or ID of the response action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -15144,12 +15153,16 @@ export const $CaseTaskUpdate = {
           format: "uuid",
         },
         {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
           type: "null",
         },
       ],
       title: "Response Action Id",
       description:
-        "Response action to attach. Takes precedence over workflow_id.",
+        "Ref or ID of the response action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -15919,11 +15932,16 @@ export const $CaseTypeTask = {
           format: "uuid",
         },
         {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
           type: "null",
         },
       ],
       title: "Response Action",
-      description: "ID of the response action the task runs.",
+      description:
+        "Ref or ID of the response action the task runs. A saved definition reads back with the ref.",
     },
     args: {
       anyOf: [
@@ -16042,10 +16060,27 @@ export const $CaseTypeTaskPreview = {
           format: "uuid",
         },
         {
+          type: "string",
+        },
+        {
           type: "null",
         },
       ],
       title: "Response Action",
+      description: "Ref of the response action the task runs.",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description: "ID of that response action. Null when it does not exist.",
     },
   },
   type: "object",
@@ -37063,6 +37098,20 @@ export const $ResponseActionCreate = {
       description:
         "Inputs the response action runs with. For an action they are its arguments, and values may be expressions over `TRIGGER`, the inputs the task or comment runs it with. For a workflow they are the base of its trigger payload.",
     },
+    ref: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ref",
+      description:
+        "Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Defaults to one built from the workflow's alias or the title.",
+    },
     title: {
       anyOf: [
         {
@@ -37152,6 +37201,12 @@ export const $ResponseActionRead = {
       type: "string",
       format: "uuid",
       title: "Id",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+      description:
+        "Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace.",
     },
     kind: {
       $ref: "#/components/schemas/ResponseActionKind",
@@ -37306,7 +37361,7 @@ export const $ResponseActionRead = {
     },
   },
   type: "object",
-  required: ["id", "kind", "title", "created_at", "updated_at"],
+  required: ["id", "ref", "kind", "title", "created_at", "updated_at"],
   title: "ResponseActionRead",
   description:
     "A workflow or registry action that case tasks and comment commands may run.",
@@ -37350,6 +37405,20 @@ export const $ResponseActionSortBy = {
 
 export const $ResponseActionUpdate = {
   properties: {
+    ref: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ref",
+      description:
+        "Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Changing it fails with 409 while a case type or case task uses the response action.",
+    },
     title: {
       anyOf: [
         {

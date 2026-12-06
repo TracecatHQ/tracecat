@@ -19,7 +19,7 @@ Create and edit case types in the console, through the API, the MCP server, or [
 | `tasks` | Tasks outside any group, after the groups. |
 
 A task has a `title`, and optionally a `description`, a `priority`, a `response_action`, and static `args` for it.
-The response action is the ID of a [response action](/automations/cases/response-actions).
+The response action is the ref of a [response action](/automations/cases/response-actions), such as `lookup_ip_address`. Its ID also works.
 
 ```json
 {
@@ -36,7 +36,7 @@ The response action is the ID of a [response action](/automations/cases/response
             "title": "Check reputation of ${{ case.fields.sender_domain }}",
             "description": "Reporter: ${{ case.fields.reporter_email }}\n\n${{ case.tables.iocs }}",
             "priority": "high",
-            "response_action": "6f1c2a54-9b0e-4c57-8a3d-2e7f41c0b9d2"
+            "response_action": "lookup_ip_address"
           }
         ]
       }
@@ -79,7 +79,8 @@ Each change to a type's fields, tables, or tasks saves a new version.
 A case keeps the version of its type it was created with; new cases use the latest.
 Changing the name or description does not create a version.
 
-You cannot delete or rename a custom field, table, or response action while the latest version of a case type uses it.
+You cannot delete a custom field, table, or response action while the latest version of a case type uses it.
+You also cannot rename the field or table, or change the response action's ref.
 
 ## Preview
 

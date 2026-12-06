@@ -7,9 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
+from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
+from tracecat.cases.service import CasesService, CaseTasksService
 from tracecat.db.models import ResponseAction, Workflow
-from tracecat.exceptions import TracecatValidationError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.response_actions.enums import ResponseActionErrorCode
 from tracecat.workspace_sync.adapters.base import SyncMappingService
 from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapter
 from tracecat.workspace_sync.schemas import (
@@ -104,6 +108,7 @@ async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
         workspace_id=svc_role.workspace_id,
         kind="workflow",
         workflow_id=with_alias.id,
+        ref="contain_host",
         title="Contain Host",
         description="Network-isolate the host.",
         args={"severity": "high"},
@@ -115,11 +120,13 @@ async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
         workspace_id=svc_role.workspace_id,
         kind="workflow",
         workflow_id=without_alias.id,
+        ref="reset_credentials",
     )
     reshape = ResponseAction(
         workspace_id=svc_role.workspace_id,
         kind="action",
         action_name=ACTION_NAME,
+        ref="reshape",
         title="Reshape",
         args={"value": "${{ TRIGGER.case_id }}"},
     )
@@ -142,6 +149,7 @@ async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
             "version": 1,
             "type": "response_action",
             "id": str(isolate.id),
+            "ref": "contain_host",
             "title": "Contain Host",
             "description": "Network-isolate the host.",
             "workflow_alias": "isolate",
@@ -154,6 +162,7 @@ async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
             "version": 1,
             "type": "response_action",
             "id": str(reset.id),
+            "ref": "reset_credentials",
             "title": "Reset credentials",
             "workflow_id": WorkflowUUID.new(without_alias.id).short(),
         },
@@ -161,6 +170,7 @@ async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
             "version": 1,
             "type": "response_action",
             "id": str(reshape.id),
+            "ref": "reshape",
             "title": "Reshape",
             "action": ACTION_NAME,
             "args": {"value": "${{ TRIGGER.case_id }}"},
@@ -219,6 +229,9 @@ async def test_parse_and_import_creates_then_updates_in_place(
     assert by_source[action_ra_id].classification == {}
     assert by_source[action_ra_id].action_name == ACTION_NAME
     assert by_source[action_ra_id].args == {"value": 1}
+    # A file from before refs gets one from its workflow alias or title
+    assert by_source[workflow_ra_id].ref == "isolate"
+    assert by_source[action_ra_id].ref == "reshape"
 
     # The same target under the same id updates the row; the workflow's own
     # title is stored as no override
@@ -239,6 +252,8 @@ async def test_parse_and_import_creates_then_updates_in_place(
     updated = next(row for row in rows_after if row.workflow_id == workflow.id)
     assert (updated.title, updated.icon) == (None, None)
     assert updated.classification == {}
+    # A file without a ref keeps the one the workspace has
+    assert updated.ref == "isolate"
 
 
 async def test_missing_workflow_blocks_the_pull(
@@ -283,3 +298,85 @@ async def test_referenced_workflow_ids_cover_the_selected_response_actions(
 
     assert await adapter.referenced_workflow_ids(sync, {rows[0].id}) == {first.id}
     assert await adapter.referenced_workflow_ids(sync, set()) == {first.id, second.id}
+
+
+async def test_pull_renames_a_ref_only_while_the_response_action_is_unused(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    source_id, other_id = str(uuid.uuid4()), str(uuid.uuid4())
+    paths = {
+        adapter.resource_type: {
+            source_id: "response_actions/reshape.yml",
+            other_id: "response_actions/other.yml",
+        }
+    }
+
+    def spec(ref: str) -> WorkspaceSpec:
+        return WorkspaceSpec(
+            response_actions={
+                source_id: ResponseActionResourceSpec(
+                    id=source_id, ref=ref, title="Reshape", action=ACTION_NAME
+                )
+            }
+        )
+
+    session.add(
+        ResponseAction(
+            id=uuid.UUID(source_id),
+            workspace_id=svc_role.workspace_id,
+            kind="action",
+            action_name=ACTION_NAME,
+            ref="reshape",
+        )
+    )
+    await session.flush()
+    assert await adapter.ref_diagnostics(sync, spec("reshape_case"), paths=paths) == []
+    await adapter.import_specs(sync, spec("reshape_case"))
+    (row,) = await _response_actions(session, svc_role)
+    assert row.ref == "reshape_case"
+
+    case = await CasesService(session=session, role=svc_role).create_case(
+        CaseCreate(
+            summary="Case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    await CaseTasksService(session=session, role=svc_role).create_task(
+        case.id, CaseTaskCreate(title="Run it", response_action_id="reshape_case")
+    )
+
+    (diagnostic,) = await adapter.ref_diagnostics(sync, spec("renamed"), paths=paths)
+    assert diagnostic.workflow_path == "response_actions/reshape.yml"
+    assert diagnostic.error_type == "conflict"
+    assert diagnostic.details["code"] == ResponseActionErrorCode.IN_USE.value
+    with pytest.raises(TracecatConflictError):
+        await adapter.import_specs(sync, spec("renamed"))
+    # The rest of the file still syncs while the ref stays
+    assert await adapter.ref_diagnostics(sync, spec("reshape_case"), paths=paths) == []
+
+    # A new file cannot take a ref the workspace already uses
+    taken = WorkspaceSpec(
+        response_actions={
+            other_id: ResponseActionResourceSpec(
+                id=other_id,
+                ref="reshape_case",
+                title="Other",
+                action="core.http_request",
+            )
+        }
+    )
+    (diagnostic,) = await adapter.ref_diagnostics(sync, taken, paths=paths)
+    assert diagnostic.details["code"] == ResponseActionErrorCode.REF_TAKEN.value
+
+    # Two files cannot claim one ref
+    clash = spec("reshape_case")
+    clash.response_actions[other_id] = ResponseActionResourceSpec(
+        id=other_id, ref="reshape_case", title="Other", action="core.http_request"
+    )
+    (diagnostic,) = await adapter.ref_diagnostics(sync, clash, paths=paths)
+    assert diagnostic.details["code"] == ResponseActionErrorCode.REF_TAKEN.value

@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
+from typing import Any, cast
 
 from pydantic import BaseModel
 from slugify import slugify
 from sqlalchemy import select
 
 from tracecat.db.models import ResponseAction, Workflow
-from tracecat.exceptions import TracecatValidationError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.response_actions.enums import ResponseActionKind
+from tracecat.response_actions.enums import (
+    ResponseActionErrorCode,
+    ResponseActionKind,
+)
 from tracecat.response_actions.schemas import ResponseActionClassification
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.sync import PullDiagnostic
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
@@ -42,6 +46,8 @@ class ResponseActionAdapter(FlatManifestAdapter):
     A response action's Git identity is a UUID, minted from its own row id on
     first push. Its file is named after its title. A workflow target is
     written as the workflow's alias, or its Git source id when it has none.
+    Case type files name it by its ref, so a pull does not rename the ref of
+    one that is in use.
     """
 
     resource_type = SyncResourceType.RESPONSE_ACTION
@@ -103,6 +109,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     continue
                 spec = ResponseActionResourceSpec(
                     id=source_id,
+                    ref=response_action.ref,
                     title=response_action.title or response_action.action_name,
                     description=response_action.description,
                     action=response_action.action_name,
@@ -114,6 +121,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             else:
                 spec = ResponseActionResourceSpec(
                     id=source_id,
+                    ref=response_action.ref,
                     title=response_action.title or workflow.title,
                     description=response_action.description
                     or workflow.description
@@ -201,6 +209,49 @@ class ResponseActionAdapter(FlatManifestAdapter):
             )
         return diagnostics
 
+    async def ref_diagnostics(
+        self,
+        workspace_service: SyncMappingService,
+        spec: WorkspaceSpec,
+        *,
+        paths: PathsByType,
+    ) -> list[PullDiagnostic]:
+        """Block pulls that reuse a ref or rename the ref of one in use."""
+        service = _refs_service(workspace_service)
+        diagnostics: list[PullDiagnostic] = []
+        seen: dict[str, str] = {}
+        for source_id, response_action in sorted(spec.response_actions.items()):
+            if (ref := response_action.ref) is None:
+                continue
+            message: str | None = None
+            details: dict[str, Any] = {}
+            if ref in seen:
+                message = f"Ref {ref!r} is used by more than one response action"
+                details = {"code": ResponseActionErrorCode.REF_TAKEN.value}
+            else:
+                row = await self._row_for_source_id(workspace_service, source_id)
+                try:
+                    if row is None:
+                        await service.check_ref_free(ref)
+                    else:
+                        await service.check_ref_change(row, ref)
+                except TracecatConflictError as e:
+                    message = str(e)
+                    details = dict(e.detail or {})
+            seen.setdefault(ref, source_id)
+            if message is None:
+                continue
+            diagnostics.append(
+                PullDiagnostic(
+                    workflow_path=self.path_in(paths, source_id),
+                    workflow_title=self.display_name(response_action),
+                    error_type="conflict",
+                    message=message,
+                    details=details,
+                )
+            )
+        return diagnostics
+
     async def import_specs(
         self,
         workspace_service: SyncMappingService,
@@ -208,6 +259,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
     ) -> list[ImportedResource]:
         """Reconcile response action specs. Runs after workflows are imported."""
         session = workspace_service.session
+        refs = _refs_service(workspace_service)
         imported: list[ImportedResource] = []
         for source_id, spec in sorted(workspace_spec.response_actions.items()):
             workflow: Workflow | None = None
@@ -248,8 +300,15 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     "workflow or action that another response action already runs"
                 )
             if response_action is None:
+                if spec.ref is not None:
+                    await refs.check_ref_free(spec.ref)
                 response_action = ResponseAction(
-                    workspace_id=workspace_service.workspace_id
+                    workspace_id=workspace_service.workspace_id,
+                    # A file from before refs: the workspace names it
+                    ref=spec.ref
+                    or await refs.new_ref(
+                        spec.workflow_alias or self.display_name(spec) or ""
+                    ),
                 )
             if workflow is not None:
                 response_action.kind = ResponseActionKind.WORKFLOW.value
@@ -278,6 +337,8 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 if spec.classification
                 else {}
             )
+            if spec.ref is not None:
+                await refs.change_ref(response_action, spec.ref)
             session.add(response_action)
             await session.flush()
             imported.append(self.imported_resource(source_id, response_action.id))
@@ -301,6 +362,12 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 ResponseAction.id == uuid.UUID(source_id),
             )
         )
+
+
+def _refs_service(workspace_service: SyncMappingService) -> ResponseActionsService:
+    return ResponseActionsService(
+        workspace_service.session, role=workspace_service.role
+    )
 
 
 async def _workflow_source_ids(

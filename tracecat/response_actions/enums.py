@@ -30,3 +30,4 @@ class ResponseActionErrorCode(StrEnum):
     NOT_A_RESPONSE_ACTION = "not_a_response_action"
     ALREADY_EXISTS = "response_action_already_exists"
     IN_USE = "response_action_in_use"
+    REF_TAKEN = "response_action_ref_taken"
