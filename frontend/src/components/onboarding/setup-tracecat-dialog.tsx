@@ -42,10 +42,10 @@ import {
   SETUP_PARAM,
   type SetupStep,
   useBuiltinBundle,
-  useInstallBuiltinBundle,
   useSaveConnection,
 } from "@/hooks/use-builtin-bundle"
 import { useConnectProvider } from "@/hooks/use-integration-actions"
+import { useAppInfo } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
 /** Design sizes: 28px buttons with 12px text, 32px inputs with 13px text. */
@@ -91,22 +91,25 @@ export function useSetupTracecat() {
 
 export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const { step, connectId, open, close } = useSetupTracecat()
+  const { appInfo, appInfoIsLoading } = useAppInfo()
+  const ossSetupEnabled =
+    !appInfoIsLoading && appInfo?.ee_multi_tenant === false
   const { bundle } = useBuiltinBundle(workspaceId)
 
-  // Open once for a workspace with nothing set up yet. Closing it counts as
-  // "skip for now"; the sidebar entry reopens it.
+  // Open once for a fresh OSS workspace with no connections yet. Closing it
+  // counts as "skip for now"; the sidebar entry reopens it.
   useEffect(() => {
-    if (!bundle || step) return
+    if (!ossSetupEnabled || !bundle || step) return
     const key = `tracecat:setup-seen:${workspaceId}`
     if (window.localStorage.getItem(key)) return
-    const untouched =
-      !bundle.install.installed &&
-      bundle.connections.every((c) => c.status === "not_connected")
+    const untouched = bundle.connections.every(
+      (c) => c.status === "not_connected"
+    )
     if (untouched) {
       window.localStorage.setItem(key, "1")
       open(bundle.model.ready ? "tools" : "model")
     }
-  }, [bundle, step, workspaceId, open])
+  }, [ossSetupEnabled, bundle, step, workspaceId, open])
 
   if (!bundle) return null
   const connecting = connectId ? connectionById(bundle, connectId) : undefined
@@ -959,8 +962,6 @@ function DoneStep({
   onConnect: (connectionId: string) => void
   onMoreTools: () => void
 }) {
-  const { installBundle, installPending, installError } =
-    useInstallBuiltinBundle(workspaceId)
   const counts = bundleCounts(bundle)
   const connected = bundle.connections.filter((c) => c.status === "connected")
   const skillsOn = bundle.skills.filter((s) => s.active)
@@ -983,26 +984,6 @@ function DoneStep({
             : "Nothing connected yet. Connect a tool to turn on its skills and agents."}
         </p>
       </div>
-      {!bundle.install.installed && (
-        <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
-          <p className="flex-1 text-xs">
-            Add the built-in skills, agents and tables to this workspace.
-            {installError && (
-              <span className="block text-destructive">
-                {installError.message}
-              </span>
-            )}
-          </p>
-          <Button
-            size="sm"
-            className={BTN}
-            disabled={installPending}
-            onClick={() => installBundle()}
-          >
-            {installPending ? "Adding..." : "Add built-in resources"}
-          </Button>
-        </div>
-      )}
       <div className="flex-1 overflow-y-auto">
         {(skillsOn.length > 0 || agentsReady.length > 0) && (
           <>

@@ -144,11 +144,13 @@ def evaluate_agent(
     active_skills: Iterable[str],
     *,
     model_ready: bool,
+    installed: bool = True,
 ) -> AgentStatusRead:
     """Compute a builtin agent's availability from its slots.
 
-    Ready when every required slot has at least one active skill and the
-    default model is usable. Optional slots only add abilities.
+    Ready when the agent preset exists in the workspace, every required slot
+    has at least one active skill, and the default model is usable. Optional
+    slots only add abilities.
     """
     active = set(active_skills)
     category_names = {category.id: category.name for category in manifest.categories}
@@ -173,7 +175,8 @@ def evaluate_agent(
         slug=agent.slug,
         name=agent.name,
         description=agent.description,
-        ready=not missing and model_ready,
+        installed=installed,
+        ready=installed and not missing and model_ready,
         slots=slots,
         missing_slots=missing,
         needs_model=not model_ready,
@@ -223,7 +226,13 @@ def evaluate_bundle(
             for skill in manifest.skills
         ],
         agents=[
-            evaluate_agent(manifest, agent, active, model_ready=model.ready)
+            evaluate_agent(
+                manifest,
+                agent,
+                active,
+                model_ready=model.ready,
+                installed=agent.slug in install.agent_ids,
+            )
             for agent in manifest.agents
         ],
         workflows=workflows,

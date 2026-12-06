@@ -28,6 +28,7 @@ import {
   useBuiltinBundle,
   useInstallBuiltinBundle,
 } from "@/hooks/use-builtin-bundle"
+import { useAppInfo } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
 type Kind = "skills" | "agents"
@@ -57,6 +58,9 @@ function ResourcesView({
   bundle: BuiltinBundleRead
 }) {
   const setup = useSetupTracecat()
+  const { appInfo, appInfoIsLoading } = useAppInfo()
+  const ossSetupEnabled =
+    !appInfoIsLoading && appInfo?.ee_multi_tenant === false
   const { installBundle, installPending, installError } =
     useInstallBuiltinBundle(workspaceId)
   const [query, setQuery] = useState("")
@@ -175,7 +179,7 @@ function ResourcesView({
           </SelectContent>
         </Select>
       </div>
-      {!bundle.install.installed && (
+      {!bundle.install.installed && ossSetupEnabled && (
         <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
           <p className="flex-1 text-xs">
             These built-in resources aren&apos;t in this workspace yet.
@@ -232,8 +236,8 @@ function ResourcesView({
           </Section>
         )}
         <p className="px-4 py-3 text-xs text-muted-foreground">
-          Built-in resources come from the Tracecat bundle (v{bundle.version}).
-          Locking, upgrades and detached copies come later.
+          Built-in resources come from the Tracecat content pack (v
+          {bundle.version}). Locking, upgrades and detached copies come later.
         </p>
       </div>
     </div>

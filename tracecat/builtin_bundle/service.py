@@ -6,13 +6,16 @@ import uuid
 from collections.abc import Sequence
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
+from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.preset.schemas import AgentPresetCreate
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.skill.library.service import SkillLibraryService
+from tracecat.authz.controls import has_scope
 from tracecat.builtin_bundle.evaluate import evaluate_bundle
 from tracecat.builtin_bundle.facts import BuiltinBundleFactsService
 from tracecat.builtin_bundle.manifest import load_manifest
@@ -23,10 +26,20 @@ from tracecat.builtin_bundle.schemas import (
 )
 from tracecat.builtin_bundle.types import BundleManifest, ModelUnavailableReason
 from tracecat.db.models import AgentPreset, SkillLibraryInstall, Table
+from tracecat.exceptions import (
+    TracecatAuthorizationError,
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.service import BaseWorkspaceService
 from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
+
+
+class BuiltinBundleDisabledError(TracecatAuthorizationError):
+    """Installing the builtin bundle is disabled on multi-tenant deployments."""
 
 
 class BuiltinBundleService(BaseWorkspaceService):
@@ -154,19 +167,99 @@ class BuiltinBundleService(BaseWorkspaceService):
 
     # === Install ===
 
+    def _can_auto_install(self) -> bool:
+        scopes = self.role.scopes
+        if scopes is None:
+            return False
+        return has_scope(scopes, "agent:create") and has_scope(scopes, "table:create")
+
+    async def _has_installed_bundle_resources(self, manifest: BundleManifest) -> bool:
+        """Return True if this workspace has ever had builtin agents or tables.
+
+        Includes soft-deleted builtin presets so intentionally deleted builtin
+        agents are never resurrected on a later ``GET /builtin-bundle``.
+        """
+        agent_slugs = [agent.slug for agent in manifest.agents]
+        if agent_slugs:
+            any_agent = (
+                await self.session.execute(
+                    select(AgentPreset.id)
+                    .where(
+                        AgentPreset.workspace_id == self.workspace_id,
+                        AgentPreset.slug.in_(agent_slugs),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if any_agent is not None:
+                return True
+        table_names = [table.name for table in manifest.tables]
+        if table_names:
+            any_table = (
+                await self.session.execute(
+                    select(Table.id)
+                    .where(
+                        Table.workspace_id == self.workspace_id,
+                        Table.name.in_(table_names),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if any_table is not None:
+                return True
+        return False
+
+    async def ensure_auto_installed(self) -> bool:
+        """Auto-install the builtin bundle once for an untouched OSS workspace.
+
+        No-op when running in multi-tenant mode, when the caller cannot create
+        agents and tables, or when any builtin agent (including soft-deleted) or
+        table already exists in the workspace.
+        """
+        if config.TRACECAT__EE_MULTI_TENANT:
+            return False
+        if not self._can_auto_install():
+            return False
+        manifest = self.manifest
+        if await self._has_installed_bundle_resources(manifest):
+            return False
+        try:
+            await self._install_all(manifest)
+        except (
+            TracecatValidationError,
+            TracecatNotFoundError,
+            TracecatConflictError,
+        ) as exc:
+            await self.session.rollback()
+            self.logger.warning(
+                "Skipped automatic builtin bundle install",
+                error=str(exc),
+            )
+            return False
+        return True
+
     async def install(self) -> BuiltinBundleRead:
         """Install the builtin library skills, agents and tables that don't exist yet.
 
-        Builtin skills reuse the platform skill library install flow. Builtin
-        agents install with ``inherit_default_model=True`` and bind those
-        library skills, so install succeeds even before an organization default
-        model is chosen. Idempotent: skips existing resources.
+        Only enabled on single-tenant (OSS) deployments. Builtin skills reuse
+        the platform skill library install flow. Builtin agents install with
+        ``inherit_default_model=True`` and bind those library skills, so install
+        succeeds even before an organization default model is chosen.
+        Idempotent: skips existing resources.
         """
-        manifest = self.manifest
+        if config.TRACECAT__EE_MULTI_TENANT:
+            raise BuiltinBundleDisabledError(
+                "Built-in content pack installation is only available on "
+                "single-tenant (OSS) deployments.",
+                detail={"code": "builtin_bundle_disabled"},
+            )
+        await self._install_all(self.manifest)
+        return await self.get_status()
+
+    async def _install_all(self, manifest: BundleManifest) -> None:
         await self._install_skills(manifest)
         await self._install_agents(manifest)
         await self._install_tables(manifest)
-        return await self.get_status()
 
     async def _install_skills(self, manifest: BundleManifest) -> None:
         slugs = [skill.slug for skill in manifest.skills]
@@ -184,16 +277,21 @@ class BuiltinBundleService(BaseWorkspaceService):
             library_skills = [
                 skill.slug for skill in manifest.skills if skill.category in categories
             ]
-            await presets.create_preset(
-                AgentPresetCreate(
-                    name=agent.name,
-                    slug=agent.slug,
-                    description=agent.description,
-                    instructions=agent.instructions,
-                    inherit_default_model=True,
-                    library_skills=library_skills,
+            try:
+                await presets.create_preset(
+                    AgentPresetCreate(
+                        name=agent.name,
+                        slug=agent.slug,
+                        description=agent.description,
+                        instructions=agent.instructions,
+                        inherit_default_model=True,
+                        library_skills=library_skills,
+                    )
                 )
-            )
+            except TracecatValidationError:
+                if agent.slug in await self._existing_preset_ids([agent.slug]):
+                    continue
+                raise
 
     async def _install_tables(self, manifest: BundleManifest) -> None:
         existing = await self._existing_table_ids([t.name for t in manifest.tables])
@@ -201,12 +299,18 @@ class BuiltinBundleService(BaseWorkspaceService):
         for table in manifest.tables:
             if table.name in existing:
                 continue
-            await tables.create_table(
-                TableCreate(
-                    name=table.name,
-                    columns=[
-                        TableColumnCreate(name=column.name, type=column.type)
-                        for column in table.columns
-                    ],
+            try:
+                await tables.create_table(
+                    TableCreate(
+                        name=table.name,
+                        columns=[
+                            TableColumnCreate(name=column.name, type=column.type)
+                            for column in table.columns
+                        ],
+                    )
                 )
-            )
+            except (ProgrammingError, IntegrityError):
+                await self.session.rollback()
+                if table.name in await self._existing_table_ids([table.name]):
+                    continue
+                raise

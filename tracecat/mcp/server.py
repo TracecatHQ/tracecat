@@ -142,7 +142,10 @@ from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.builtin_bundle.schemas import BuiltinBundleRead, ConnectionRead
-from tracecat.builtin_bundle.service import BuiltinBundleService
+from tracecat.builtin_bundle.service import (
+    BuiltinBundleDisabledError,
+    BuiltinBundleService,
+)
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -11976,7 +11979,7 @@ async def install_builtin_bundle(workspace_id: uuid.UUID) -> BuiltinBundleRead:
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except TracecatValidationError as e:
+    except (BuiltinBundleDisabledError, TracecatValidationError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to install builtin bundle", error=str(e))

@@ -13200,6 +13200,36 @@ async def test_get_builtin_bundle_status_returns_agents(
 
 
 @pytest.mark.anyio
+async def test_install_builtin_bundle_disabled_in_multi_tenant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.builtin_bundle.service import BuiltinBundleDisabledError
+
+    role = _builtin_bundle_role({"agent:create"})
+
+    class _DisabledBuiltinBundleService:
+        async def install(self) -> Any:
+            raise BuiltinBundleDisabledError(
+                "Built-in content pack installation is only available on single-tenant (OSS) deployments."
+            )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.BuiltinBundleService,
+        "with_session",
+        lambda role: _AsyncContext(_DisabledBuiltinBundleService()),
+    )
+
+    with pytest.raises(ToolError, match="single-tenant"):
+        await _tool(mcp_server.install_builtin_bundle)(
+            workspace_id=str(role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
 async def test_create_agent_preset_with_inherit_default_model_skips_default_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -7,9 +7,13 @@ from fastapi import APIRouter, HTTPException, status
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.builtin_bundle.schemas import BuiltinBundleRead
-from tracecat.builtin_bundle.service import BuiltinBundleService
+from tracecat.builtin_bundle.service import (
+    BuiltinBundleDisabledError,
+    BuiltinBundleService,
+)
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import (
+    TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -19,7 +23,12 @@ router = APIRouter(prefix="/builtin-bundle", tags=["builtin-bundle"])
 
 
 def _error_detail(
-    exc: TracecatValidationError | TracecatConflictError | TracecatNotFoundError,
+    exc: (
+        TracecatAuthorizationError
+        | TracecatValidationError
+        | TracecatConflictError
+        | TracecatNotFoundError
+    ),
 ) -> str | dict[str, object]:
     detail = exc.detail if exc.detail is not None else str(exc)
     if isinstance(detail, dict) and "message" not in detail:
@@ -34,8 +43,14 @@ async def get_builtin_bundle(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
 ) -> BuiltinBundleRead:
-    """Return the builtin bundle with every status computed for this workspace."""
-    return await BuiltinBundleService(session, role=role).get_status()
+    """Return the builtin bundle with every status computed for this workspace.
+
+    On single-tenant (OSS) deployments, auto-installs the bundle once on an
+    untouched workspace when the caller has create scopes.
+    """
+    svc = BuiltinBundleService(session, role=role)
+    await svc.ensure_auto_installed()
+    return await svc.get_status()
 
 
 @router.post(
@@ -52,6 +67,11 @@ async def install_builtin_bundle(
     """Install the builtin resources that don't exist yet. Idempotent."""
     try:
         return await BuiltinBundleService(session, role=role).install()
+    except BuiltinBundleDisabledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_error_detail(exc),
+        ) from exc
     except TracecatValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

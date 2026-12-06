@@ -504,7 +504,7 @@ OAuth integrations and variables in the `default` environment.
 
 - `get_builtin_bundle_status(workspace_id)`: every status, which builtin agents are ready, which connections fill their empty required slots, the default-model check and what is installed. Needs `agent:read`.
 - `list_connections(workspace_id, limit=20, cursor=None)`: connections with status, missing secret keys and settings, and the skills each unlocks. Never returns credential values. Needs `agent:read`.
-- `install_builtin_bundle(workspace_id)`: creates the builtin skills, agents and tables that don't exist yet; idempotent, never overwrites or deletes. Builtin agents inherit the workspace/organization default model at run time. Needs `agent:create`.
+- `install_builtin_bundle(workspace_id)`: creates the builtin skills, agents and tables that don't exist yet on single-tenant (OSS) deployments; idempotent, never overwrites or deletes. Builtin agents inherit the workspace/organization default model at run time. Needs `agent:create`.
 
 ## Integration and agent tools
 

@@ -76,6 +76,7 @@ class AgentStatusRead(BaseModel):
     slug: str
     name: str
     description: str
+    installed: bool = Field(default=False)
     ready: bool
     slots: list[AgentSlotRead]
     missing_slots: list[str] = Field(default_factory=list)

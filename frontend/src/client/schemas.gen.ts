@@ -7176,6 +7176,11 @@ export const $AgentStatusRead = {
       type: "string",
       title: "Description",
     },
+    installed: {
+      type: "boolean",
+      title: "Installed",
+      default: false,
+    },
     ready: {
       type: "boolean",
       title: "Ready",

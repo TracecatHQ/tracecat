@@ -107,7 +107,7 @@ export function turnsOn(
     .filter((skill) => skill.connection === connection.id && !skill.active)
     .map((skill) => ({ kind: "skill", skill }))
   const agents: TurnsOnItem[] = bundle.agents
-    .filter((agent) => !agent.ready)
+    .filter((agent) => agent.installed && !agent.ready)
     .filter((agent) =>
       agent.slots.some(
         (slot) =>
@@ -124,7 +124,10 @@ export function turnsOn(
       return {
         kind: "agent",
         agent,
-        alsoNeeds: stillMissing.map((slot) => slot.connections.join(" or ")),
+        alsoNeeds: [
+          ...stillMissing.map((slot) => slot.connections.join(" or ")),
+          ...(agent.needs_model ? ["a model"] : []),
+        ],
       }
     })
   return [...skills, ...agents]

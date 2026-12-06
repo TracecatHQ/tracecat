@@ -7777,6 +7777,9 @@ export const authGetPublicBranding = (
 /**
  * Get Builtin Bundle
  * Return the builtin bundle with every status computed for this workspace.
+ *
+ * On single-tenant (OSS) deployments, auto-installs the bundle once on an
+ * untouched workspace when the caller has create scopes.
  * @param data The data for the request.
  * @param data.workspaceId
  * @returns BuiltinBundleRead Successful Response

@@ -15,6 +15,10 @@ let mockScopes: Record<string, boolean | undefined> = {}
 let mockEntitlements: Record<string, boolean> = {}
 let mockEntitlementsIsLoading = false
 let mockHasEntitlementData = true
+let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
+  ee_multi_tenant: false,
+}
+let mockAppInfoIsLoading = false
 let mockSearchParams = new URLSearchParams()
 type MockCaseView = { id: string; name: string }
 let mockCaseViews: { builtins: MockCaseView[]; pinned: MockCaseView[] } = {
@@ -177,6 +181,30 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({
+    appInfo: mockAppInfo,
+    appInfoIsLoading: mockAppInfoIsLoading,
+  }),
+}))
+
+jest.mock("@/hooks/use-builtin-bundle", () => ({
+  useBuiltinBundle: () => ({
+    bundle: {
+      connections: [
+        { id: "okta", status: "not_connected" },
+        { id: "jira", status: "not_connected" },
+      ],
+      model: { ready: false },
+    },
+  }),
+}))
+
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  SetupTracecatDialog: () => <div data-testid="setup-tracecat-dialog" />,
+  useSetupTracecat: () => ({ open: jest.fn(), close: jest.fn() }),
+}))
+
 describe("AppSidebar", () => {
   beforeEach(() => {
     mockUseScopeCheck.mockReset()
@@ -191,6 +219,8 @@ describe("AppSidebar", () => {
     }
     mockEntitlementsIsLoading = false
     mockHasEntitlementData = true
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
     mockUseScopeCheck.mockImplementation((scope, anyOf) =>
       scope
         ? (mockScopes[scope] ?? false)
@@ -415,6 +445,47 @@ describe("AppSidebar", () => {
 
     expect(
       screen.queryByRole("link", { name: "Open phishing" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows Set up Tracecat, Resources, and the setup dialog on OSS deployments", () => {
+    mockScopes = { "agent:read": true }
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
+
+    render(<AppSidebar />)
+
+    expect(screen.getByText("Set up Tracecat")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
+    expect(screen.getByTestId("setup-tracecat-dialog")).toBeInTheDocument()
+  })
+
+  it("hides Set up Tracecat, Resources, and the setup dialog on multi-tenant deployments", () => {
+    mockScopes = { "agent:read": true }
+    mockAppInfo = { ee_multi_tenant: true }
+    mockAppInfoIsLoading = false
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Set up Tracecat")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: /Resources/i })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("setup-tracecat-dialog")
+    ).not.toBeInTheDocument()
+  })
+
+  it("does not mount setup entries while app info is still loading", () => {
+    mockScopes = { "agent:read": true }
+    mockAppInfo = undefined
+    mockAppInfoIsLoading = true
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Set up Tracecat")).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("setup-tracecat-dialog")
     ).not.toBeInTheDocument()
   })
 })

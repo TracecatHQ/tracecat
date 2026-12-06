@@ -72,6 +72,7 @@ import { useFormsAccess } from "@/hooks/use-forms-access"
 import { usePendingApprovalsCount } from "@/hooks/use-pending-approvals-count"
 import { SAVED_VIEW_PARAM, useSavedViews } from "@/hooks/use-saved-views"
 import { formatPendingApprovalCount } from "@/lib/approvals"
+import { useAppInfo } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 function SidebarHeaderContent({ workspaceId }: { workspaceId: string }) {
@@ -213,6 +214,9 @@ function SidebarNavGroup({
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  const { appInfo, appInfoIsLoading } = useAppInfo()
+  const ossSetupEnabled =
+    !appInfoIsLoading && appInfo?.ee_multi_tenant === false
   const workspaceId = useWorkspaceId()
   const basePath = `/workspaces/${workspaceId}`
   const [lockedFeatureDialogOpen, setLockedFeatureDialogOpen] = useState(false)
@@ -384,7 +388,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         url: `${basePath}/resources`,
         icon: LibraryIcon,
         isActive: pathname?.startsWith(`${basePath}/resources`),
-        visible: canViewAgents === true,
+        visible: canViewAgents === true && ossSetupEnabled,
         tag: "new",
       },
       {
@@ -418,6 +422,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       entitlementsKnown,
       workspaceChatEnabled,
       canViewAgents,
+      ossSetupEnabled,
     ]
   )
 
@@ -582,7 +587,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         )}
       </SidebarContent>
       <SidebarFooter>
-        {canViewAgents === true && (
+        {canViewAgents === true && ossSetupEnabled && (
           <SetupTracecatEntry workspaceId={workspaceId} />
         )}
         <SidebarUserNav
@@ -638,7 +643,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         />
       </SidebarFooter>
       <SidebarRail />
-      {canViewAgents === true && (
+      {canViewAgents === true && ossSetupEnabled && (
         <SetupTracecatDialog workspaceId={workspaceId} />
       )}
     </Sidebar>

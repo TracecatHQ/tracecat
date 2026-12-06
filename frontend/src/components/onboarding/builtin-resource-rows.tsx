@@ -242,9 +242,11 @@ export function AgentRow({
     .map((slot) => slot.category_name)
   const status = agent.ready
     ? "Ready"
-    : missingSlotNames.length > 0
-      ? `Needs ${missingSlotNames.join(" and ")}`
-      : "Needs a model"
+    : !agent.installed
+      ? "Not installed"
+      : missingSlotNames.length > 0
+        ? `Needs ${missingSlotNames.join(" and ")}`
+        : "Needs a model"
   return (
     <RowShell
       icon={<BotIcon className="size-3" />}

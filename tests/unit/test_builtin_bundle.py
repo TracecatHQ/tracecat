@@ -10,6 +10,7 @@ import pytest
 import yaml
 from fastapi import HTTPException
 
+from tracecat import config
 from tracecat.agent.preset.schemas import AgentPresetCreate
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.auth.types import Role
@@ -28,7 +29,10 @@ from tracecat.builtin_bundle.manifest import (
     validate_manifest,
 )
 from tracecat.builtin_bundle.schemas import InstallStatusRead, ModelStatusRead
-from tracecat.builtin_bundle.service import BuiltinBundleService
+from tracecat.builtin_bundle.service import (
+    BuiltinBundleDisabledError,
+    BuiltinBundleService,
+)
 from tracecat.builtin_bundle.types import (
     BundleManifest,
     ConnectionFacts,
@@ -172,8 +176,27 @@ def test_optional_setting_does_not_gate() -> None:
 # === Agents ===
 
 
-def _bundle(facts: ConnectionFacts, model: ModelStatusRead = READY_MODEL):
-    return evaluate_bundle(load_manifest(), facts, model=model, install=NOT_INSTALLED)
+def _installed_all() -> InstallStatusRead:
+    manifest = load_manifest()
+    return InstallStatusRead(
+        installed=True,
+        agent_ids={agent.slug: uuid.uuid4() for agent in manifest.agents},
+        skill_slugs=[skill.slug for skill in manifest.skills],
+        table_ids={table.name: uuid.uuid4() for table in manifest.tables},
+    )
+
+
+def _bundle(
+    facts: ConnectionFacts,
+    model: ModelStatusRead = READY_MODEL,
+    install: InstallStatusRead | None = None,
+):
+    return evaluate_bundle(
+        load_manifest(),
+        facts,
+        model=model,
+        install=_installed_all() if install is None else install,
+    )
 
 
 def _agent(bundle, slug: str):
@@ -198,8 +221,22 @@ def test_optional_slot_alone_does_not_make_agent_ready() -> None:
 def test_required_slot_makes_agent_ready_without_optional() -> None:
     bundle = _bundle(_facts(secrets=CROWDSTRIKE_SECRETS))
     triage = _agent(bundle, "tc-endpoint-triage-agent")
+    assert triage.installed
     assert triage.ready
     assert not _agent(bundle, "tc-detection-agent").ready
+
+
+def test_uninstalled_agent_is_never_ready() -> None:
+    bundle = _bundle(
+        _facts(secrets=CROWDSTRIKE_SECRETS),
+        model=READY_MODEL,
+        install=NOT_INSTALLED,
+    )
+    triage = _agent(bundle, "tc-endpoint-triage-agent")
+    assert not triage.installed
+    assert not triage.ready
+    assert triage.missing_slots == []
+    assert not triage.needs_model
 
 
 def test_agents_need_the_default_model() -> None:
@@ -444,3 +481,189 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
         "code": expected_code,
         "message": str(exc),
     }
+
+
+# === Auto-install & OSS-only multi-tenant gate ===
+
+
+@pytest.mark.anyio
+async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    installed = False
+    install_calls = 0
+
+    async def _has_resources(self: Any, _manifest: Any) -> bool:
+        return installed
+
+    async def _install_all(self: Any, _manifest: Any) -> None:
+        nonlocal installed, install_calls
+        install_calls += 1
+        installed = True
+
+    async def _get_status(self: Any) -> Any:
+        return evaluate_bundle(
+            load_manifest(),
+            _facts(),
+            model=ModelStatusRead(
+                ready=False, reason=ModelUnavailableReason.NO_DEFAULT
+            ),
+            install=_installed_all() if installed else NOT_INSTALLED,
+        )
+
+    monkeypatch.setattr(
+        bundle_service_module.BuiltinBundleService,
+        "_has_installed_bundle_resources",
+        _has_resources,
+    )
+    monkeypatch.setattr(
+        bundle_service_module.BuiltinBundleService,
+        "_install_all",
+        _install_all,
+    )
+    monkeypatch.setattr(
+        bundle_service_module.BuiltinBundleService,
+        "get_status",
+        _get_status,
+    )
+    scoped_role = workspace_role.model_copy(
+        update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
+    )
+
+    first = await bundle_router.get_builtin_bundle(
+        role=scoped_role, session=cast(Any, None)
+    )
+    second = await bundle_router.get_builtin_bundle(
+        role=scoped_role, session=cast(Any, None)
+    )
+
+    assert install_calls == 1
+    assert first.install.installed is True
+    assert second.install.installed is True
+    assert all(agent.installed for agent in first.agents)
+
+
+@pytest.mark.anyio
+async def test_auto_install_skips_when_caller_lacks_create_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    install_calls = 0
+
+    async def _install_all(self: Any, _manifest: Any) -> None:
+        nonlocal install_calls
+        install_calls += 1
+
+    read_only_role = workspace_role.model_copy(
+        update={"scopes": frozenset({"agent:read"})}
+    )
+    svc = BuiltinBundleService(cast(Any, None), role=read_only_role)
+    monkeypatch.setattr(svc, "_install_all", _install_all)
+
+    ran = await svc.ensure_auto_installed()
+
+    assert ran is False
+    assert install_calls == 0
+
+
+@pytest.mark.anyio
+async def test_auto_install_does_not_resurrect_previously_installed_resources(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    install_calls = 0
+
+    async def _has_resources(_manifest: Any) -> bool:
+        # Simulates a soft-deleted builtin AgentPreset or existing table row.
+        return True
+
+    async def _install_all(_manifest: Any) -> None:
+        nonlocal install_calls
+        install_calls += 1
+
+    scoped_role = workspace_role.model_copy(
+        update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
+    )
+    svc = BuiltinBundleService(cast(Any, None), role=scoped_role)
+    monkeypatch.setattr(svc, "_has_installed_bundle_resources", _has_resources)
+    monkeypatch.setattr(svc, "_install_all", _install_all)
+
+    ran = await svc.ensure_auto_installed()
+
+    assert ran is False
+    assert install_calls == 0
+
+
+@pytest.mark.anyio
+async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_runtime_gate(
+    monkeypatch: pytest.MonkeyPatch,
+    facts_with,
+    workspace_role: Role,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    install_calls = 0
+
+    async def _install_all(self: Any, _manifest: Any) -> None:
+        nonlocal install_calls
+        install_calls += 1
+
+    async def _get_status(self: Any) -> Any:
+        return evaluate_bundle(
+            load_manifest(),
+            _facts(secrets=CROWDSTRIKE_SECRETS),
+            model=READY_MODEL,
+            install=NOT_INSTALLED,
+        )
+
+    monkeypatch.setattr(
+        bundle_service_module.BuiltinBundleService,
+        "_install_all",
+        _install_all,
+    )
+    monkeypatch.setattr(
+        bundle_service_module.BuiltinBundleService,
+        "get_status",
+        _get_status,
+    )
+    scoped_role = workspace_role.model_copy(
+        update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
+    )
+
+    # 1. GET /builtin-bundle skips auto-install and never reports uninstalled agents ready.
+    status_read = await bundle_router.get_builtin_bundle(
+        role=scoped_role, session=cast(Any, None)
+    )
+    assert install_calls == 0
+    assert status_read.install.installed is False
+    assert all(not agent.installed and not agent.ready for agent in status_read.agents)
+
+    # 2. Direct service.install() refuses on multi-tenant.
+    svc = BuiltinBundleService(cast(Any, None), role=scoped_role)
+    with pytest.raises(BuiltinBundleDisabledError):
+        await svc.install()
+    assert install_calls == 0
+
+    # 3. POST /builtin-bundle/installation returns 403 Forbidden.
+    with pytest.raises(HTTPException) as http_exc:
+        await bundle_router.install_builtin_bundle(
+            role=scoped_role, session=cast(Any, None)
+        )
+    assert http_exc.value.status_code == 403
+    detail: Any = http_exc.value.detail
+    assert isinstance(detail, dict)
+    assert detail["code"] == "builtin_bundle_disabled"
+
+    # 4. Run-time gate stays on in multi-tenant mode.
+    facts_with(_facts(secrets=JIRA_SECRETS, variables={"jira": {"base_url"}}))
+    with pytest.raises(BuiltinAgentUnavailableError):
+        await gate_resolved_skills(
+            session=cast(Any, None),
+            role=scoped_role,
+            preset_slug="tc-endpoint-triage-agent",
+            resolved_skills=[],
+            library_skills=["tc-edr-crowdstrike", "tc-ticketing-jira"],
+        )
