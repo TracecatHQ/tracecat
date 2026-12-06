@@ -2425,10 +2425,15 @@ class AgentSessionService(BaseWorkspaceService):
             raise ValueError("Workspace ID is required")
 
         if validated_session is not None:
-            assert validated_session.id == session_id, (
-                f"validated_session.id ({validated_session.id}) does not match "
-                f"session_id ({session_id})"
-            )
+            if (
+                validated_session.id != session_id
+                or validated_session.workspace_id != workspace_id
+            ):
+                raise ValueError(
+                    f"validated_session ({validated_session.id}, workspace "
+                    f"{validated_session.workspace_id}) does not match "
+                    f"session_id ({session_id}) / workspace_id ({workspace_id})"
+                )
             agent_session = validated_session
         else:
             agent_session = await self.validate_turn_request(

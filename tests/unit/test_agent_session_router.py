@@ -1205,11 +1205,22 @@ async def test_run_turn_uses_validated_session_without_revalidating() -> None:
         validate_mock.assert_not_awaited()
 
         other_session = _agent_session_stub(id=uuid.uuid4(), workspace_id=workspace_id)
-        with pytest.raises(AssertionError, match="does not match session_id"):
+        with pytest.raises(ValueError, match="does not match session_id"):
             await svc.run_turn(
                 session_id=session_id,
                 request=request,
                 validated_session=cast(Any, other_session),
+            )
+        validate_mock.assert_not_awaited()
+
+        foreign_workspace_session = _agent_session_stub(
+            id=session_id, workspace_id=uuid.uuid4()
+        )
+        with pytest.raises(ValueError, match="does not match session_id"):
+            await svc.run_turn(
+                session_id=session_id,
+                request=request,
+                validated_session=cast(Any, foreign_workspace_session),
             )
         validate_mock.assert_not_awaited()
 
