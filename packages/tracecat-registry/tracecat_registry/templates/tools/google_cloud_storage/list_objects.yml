@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: List objects
+  description: >-
+    Retrieve a list of objects in a Cloud Storage bucket matching the criteria.
+  display_group: Google Cloud Storage
+  doc_url: https://cloud.google.com/storage/docs/json_api/v1/objects/list
+  namespace: tools.google_cloud_storage
+  name: list_objects
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    bucket:
+      type: str
+      description: Name of the bucket in which to look for objects.
+    prefix:
+      type: str | None
+      description: >-
+        Filter results to objects whose names begin with this prefix.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        Maximum number of items plus prefixes to return in a single page of responses. As
+        duplicate prefixes are omitted, fewer total results may be returned than requested.
+        The service will use this parameter or 1,000 items, whichever is smaller.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        A previously-returned page token representing part of the larger set of results to
+        view.
+      default: null
+  steps:
+    - ref: list_objects
+      action: tools.google_api.call_api
+      args:
+        service_name: storage
+        version: v1
+        resource: objects
+        method_name: list
+        params:
+          bucket: ${{ inputs.bucket }}
+          prefix: ${{ inputs.prefix }}
+          maxResults: ${{ inputs.maxResults }}
+          pageToken: ${{ inputs.pageToken }}
+  returns: ${{ steps.list_objects.result }}

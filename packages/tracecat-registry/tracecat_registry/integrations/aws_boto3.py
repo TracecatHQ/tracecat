@@ -489,6 +489,15 @@ async def _read_streaming_values(obj: Any) -> Any:
     return obj
 
 
+def drop_none_params(params: dict[str, Any] | None) -> dict[str, Any]:
+    """Drop top-level `None` parameters.
+
+    Botocore rejects `None` for every parameter, so an unset optional
+    template input must be omitted rather than forwarded.
+    """
+    return {k: v for k, v in (params or {}).items() if v is not None}
+
+
 @registry.register(
     default_title="Call method",
     description="Instantiate a Boto3 client and call an AWS Boto3 API method.",
@@ -523,7 +532,7 @@ async def call_api(
     external_id: ExternalId = None,
     duration_seconds: DurationSeconds = None,
 ) -> dict[str, Any]:
-    params = params or {}
+    params = drop_none_params(params)
     session = await get_session(
         region_name=region_name,
         role_arn=role_arn,
@@ -570,7 +579,7 @@ async def call_paginated_api(
     external_id: ExternalId = None,
     duration_seconds: DurationSeconds = None,
 ) -> list[dict[str, Any]]:
-    params = params or {}
+    params = drop_none_params(params)
     session = await get_session(
         region_name=region_name,
         role_arn=role_arn,

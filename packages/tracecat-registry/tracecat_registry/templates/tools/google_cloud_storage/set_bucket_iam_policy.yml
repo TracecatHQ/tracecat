@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Set bucket IAM policy
+  description: >-
+    Replace the IAM policy of the specified Cloud Storage bucket, for example with bindings
+    for allUsers and allAuthenticatedUsers removed.
+  display_group: Google Cloud Storage
+  doc_url: https://cloud.google.com/storage/docs/json_api/v1/buckets/setIamPolicy
+  namespace: tools.google_cloud_storage
+  name: set_bucket_iam_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    bucket:
+      type: str
+      description: Name of a bucket.
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `Policy` request body. Only the fields you include are sent. Documented
+        fields include: `bindings`, `etag`, `version`.
+  steps:
+    - ref: set_bucket_iam_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: storage
+        version: v1
+        resource: buckets
+        method_name: setIamPolicy
+        params:
+          bucket: ${{ inputs.bucket }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.set_bucket_iam_policy.result }}

@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Patch bucket
+  description: >-
+    Patch a Cloud Storage bucket, for example to enforce public access prevention, uniform
+    bucket-level access, versioning, or labels.
+  display_group: Google Cloud Storage
+  doc_url: https://cloud.google.com/storage/docs/json_api/v1/buckets/patch
+  namespace: tools.google_cloud_storage
+  name: patch_bucket
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    bucket:
+      type: str
+      description: Name of a bucket.
+    ifMetagenerationMatch:
+      type: str | None
+      description: >-
+        Makes the return of the bucket metadata conditional on whether the bucket's current
+        metageneration matches the given value.
+      default: null
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `Bucket` request body. Only the fields you include are sent. Documented
+        fields include: `iamConfiguration`, `versioning`, `labels`, `logging`, `lifecycle`,
+        `retentionPolicy`, `softDeletePolicy`, `acl`, `defaultObjectAcl`, `encryption`.
+  steps:
+    - ref: patch_bucket
+      action: tools.google_api.call_api
+      args:
+        service_name: storage
+        version: v1
+        resource: buckets
+        method_name: patch
+        params:
+          bucket: ${{ inputs.bucket }}
+          ifMetagenerationMatch: ${{ inputs.ifMetagenerationMatch }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.patch_bucket.result }}

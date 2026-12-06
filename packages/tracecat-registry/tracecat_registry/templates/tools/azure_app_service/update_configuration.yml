@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: Update configuration
+  description: >-
+    Update the configuration of an App Service app, for example to enable HTTP/2, require
+    TLS 1.2, or enforce FTPS only.
+  display_group: Azure App Service
+  doc_url: https://learn.microsoft.com/en-us/rest/api/appservice/web-apps/update-configuration?view=rest-appservice-2026-09-01
+  namespace: tools.azure_app_service
+  name: update_configuration
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    name:
+      type: str
+      description: Name of the app.
+    payload:
+      # Generic: the request body is a partial or nested resource. A literal map would send
+      # unset fields as explicit nulls, which Azure Resource Manager rejects or treats as
+      # clearing the field.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Only the fields you include are sent. Documented fields for
+        PATCH Microsoft.Web/sites/{name}/config/web include: `properties.http20Enabled`, `properties.minTlsVersion`,
+        `properties.scmMinTlsVersion`, `properties.ftpsState`, `properties.remoteDebuggingEnabled`,
+        `properties.publicNetworkAccess`, `properties.ipSecurityRestrictions`.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-09-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: update_configuration
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Web/sites/${{ FN.url_encode(inputs.name) }}/config/web
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.update_configuration.result }}

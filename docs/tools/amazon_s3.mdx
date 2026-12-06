@@ -162,6 +162,102 @@ Default: `null`.
 
 </ParamField>
 
+## Delete bucket policy
+
+Action ID: `tools.amazon_s3.delete_bucket_policy`
+
+Delete the bucket policy of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/delete_bucket_policy.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/delete_bucket_policy.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The bucket name.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Delete public access block
+
+Action ID: `tools.amazon_s3.delete_public_access_block`
+
+Remove the Block Public Access configuration of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/delete_public_access_block.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/delete_public_access_block.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The Amazon S3 bucket whose PublicAccessBlock configuration you want to delete.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
 ## Delete S3 object
 
 Action ID: `tools.amazon_s3.delete_object`
@@ -233,6 +329,342 @@ Default: `null`.
 <ParamField path="role_session_name" type="string | null">
 
 Session name recorded in CloudTrail for the chained AssumeRole. Defaults to a Tracecat workspace/run derived name.
+
+Default: `null`.
+
+</ParamField>
+
+## Get bucket ACL
+
+Action ID: `tools.amazon_s3.get_bucket_acl`
+
+Get the access control list (ACL) of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_acl.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_acl.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+Specifies the S3 bucket whose ACL is being requested.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get bucket lifecycle configuration
+
+Action ID: `tools.amazon_s3.get_bucket_lifecycle_configuration`
+
+Get the lifecycle configuration of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_lifecycle_configuration.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_lifecycle_configuration.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the bucket for which to get the lifecycle information.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get bucket logging
+
+Action ID: `tools.amazon_s3.get_bucket_logging`
+
+Get the server access logging status of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_logging.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_logging.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The bucket name for which to get the logging information.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get bucket policy
+
+Action ID: `tools.amazon_s3.get_bucket_policy`
+
+Get the bucket policy of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_policy.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_policy.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The bucket name to get the bucket policy for.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get bucket policy status
+
+Action ID: `tools.amazon_s3.get_bucket_policy_status`
+
+Get the policy status of an S3 bucket, indicating whether the bucket is public.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_policy_status.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_policy_status.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the Amazon S3 bucket whose policy status you want to retrieve.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get bucket versioning
+
+Action ID: `tools.amazon_s3.get_bucket_versioning`
+
+Get the versioning state of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_versioning.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_versioning.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the bucket for which to get the versioning information.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get public access block
+
+Action ID: `tools.amazon_s3.get_public_access_block`
+
+Get the Block Public Access configuration of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_public_access_block.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_public_access_block.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the Amazon S3 bucket whose PublicAccessBlock configuration you want to retrieve.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
 
 Default: `null`.
 
@@ -502,6 +934,342 @@ Optional secrets:
 
 <ParamField path="uri" type="string" required>
 
+
+</ParamField>
+
+## Put bucket ACL
+
+Action ID: `tools.amazon_s3.put_bucket_acl`
+
+Set the access control list (ACL) of an S3 bucket using a canned ACL or an access control policy.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_acl.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_acl.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The bucket to which to apply the ACL.
+
+</ParamField>
+
+<ParamField path="ACL" type="string | null">
+
+The canned ACL to apply to the bucket.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="AccessControlPolicy" type="object | null">
+
+Contains the elements that set the ACL permissions for an object per grantee. Fields: `Grants`, `Owner`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Put bucket lifecycle configuration
+
+Action ID: `tools.amazon_s3.put_bucket_lifecycle_configuration`
+
+Create or replace the lifecycle configuration of an S3 bucket, for example to abort incomplete multipart uploads.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_lifecycle_configuration.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_lifecycle_configuration.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the bucket for which to set the configuration.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="LifecycleConfiguration" type="object | null">
+
+Container for lifecycle rules. You can add as many as 1,000 rules. Fields: `Rules`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Put bucket logging
+
+Action ID: `tools.amazon_s3.put_bucket_logging`
+
+Set the server access logging parameters of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_logging.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_logging.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the bucket for which to set the logging parameters.
+
+</ParamField>
+
+<ParamField path="BucketLoggingStatus" type="object" required>
+
+Container for logging status information. Fields: `LoggingEnabled`.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Put bucket policy
+
+Action ID: `tools.amazon_s3.put_bucket_policy`
+
+Apply a bucket policy to an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_policy.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_policy.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the bucket.
+
+</ParamField>
+
+<ParamField path="Policy" type="string" required>
+
+The bucket policy as a JSON document.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Put bucket versioning
+
+Action ID: `tools.amazon_s3.put_bucket_versioning`
+
+Set the versioning state of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_versioning.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_bucket_versioning.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The bucket name.
+
+</ParamField>
+
+<ParamField path="VersioningConfiguration" type="object" required>
+
+Container for setting the versioning state. Fields: `MFADelete`, `Status`.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Put public access block
+
+Action ID: `tools.amazon_s3.put_public_access_block`
+
+Create or modify the Block Public Access configuration of an S3 bucket.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_public_access_block.html](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/put_public_access_block.html)
+
+### Input fields
+
+<ParamField path="Bucket" type="string" required>
+
+The name of the Amazon S3 bucket whose PublicAccessBlock configuration you want to set.
+
+</ParamField>
+
+<ParamField path="PublicAccessBlockConfiguration" type="object" required>
+
+The PublicAccessBlock configuration that you want to apply to this Amazon S3 bucket. You can enable the configuration options in any combination. Fields: `BlockPublicAcls`, `IgnorePublicAcls`, `BlockPublicPolicy`, `RestrictPublicBuckets`.
+
+</ParamField>
+
+<ParamField path="ExpectedBucketOwner" type="string | null">
+
+The account ID of the expected bucket owner. If the account ID that you provide does not match the actual owner of the bucket, the request fails with the HTTP status code 403 Forbidden (access denied).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
 
 </ParamField>
 

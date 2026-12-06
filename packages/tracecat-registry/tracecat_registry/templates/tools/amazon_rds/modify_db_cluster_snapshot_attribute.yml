@@ -1,0 +1,60 @@
+type: action
+definition:
+  title: Modify DB cluster snapshot attribute
+  description: >-
+    Add or remove AWS accounts allowed to restore a manual DB cluster snapshot, for example
+    to stop sharing it publicly.
+  display_group: Amazon RDS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/rds/client/modify_db_cluster_snapshot_attribute.html
+  namespace: tools.amazon_rds
+  name: modify_db_cluster_snapshot_attribute
+  expects:
+    DBClusterSnapshotIdentifier:
+      type: str
+      description: >-
+        The identifier for the DB cluster snapshot to modify the attributes for.
+    AttributeName:
+      type: str
+      description: The name of the DB cluster snapshot attribute to modify.
+    ValuesToAdd:
+      type: list[str] | None
+      description: >-
+        A list of DB cluster snapshot attributes to add to the attribute specified by AttributeName.
+      default: null
+    ValuesToRemove:
+      type: list[str] | None
+      description: >-
+        A list of DB cluster snapshot attributes to remove from the attribute specified by
+        AttributeName.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: modify_db_cluster_snapshot_attribute
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: rds
+        method_name: modify_db_cluster_snapshot_attribute
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          DBClusterSnapshotIdentifier: ${{ inputs.DBClusterSnapshotIdentifier }}
+          AttributeName: ${{ inputs.AttributeName }}
+          ValuesToAdd: ${{ inputs.ValuesToAdd }}
+          ValuesToRemove: ${{ inputs.ValuesToRemove }}
+  returns: ${{ steps.modify_db_cluster_snapshot_attribute.result }}

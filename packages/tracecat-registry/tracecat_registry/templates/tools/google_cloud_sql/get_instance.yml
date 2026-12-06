@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: Get instance
+  description: >-
+    Retrieve a resource containing information about a Cloud SQL instance.
+  display_group: Google Cloud SQL
+  doc_url: https://cloud.google.com/sql/docs/mysql/admin-api/rest/v1/instances/get
+  namespace: tools.google_cloud_sql
+  name: get_instance
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: >-
+        Required. Project ID of the project that contains the instance.
+    instance:
+      type: str
+      description: >-
+        Required. Database instance ID. This does not include the project ID.
+  steps:
+    - ref: get_instance
+      action: tools.google_api.call_api
+      args:
+        service_name: sqladmin
+        version: v1
+        resource: instances
+        method_name: get
+        params:
+          project: ${{ inputs.project }}
+          instance: ${{ inputs.instance }}
+  returns: ${{ steps.get_instance.result }}
