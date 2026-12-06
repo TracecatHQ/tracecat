@@ -12281,7 +12281,7 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "agent:create")
+        check_scopes(role, "agent:create", "agent:update", "table:create")
         async with ContentPackService.with_session(role=role) as svc:
             return await svc.install()
     except ScopeDeniedError as e:

@@ -202,6 +202,7 @@ def evaluate_content_pack(
     *,
     model: ModelStatusRead,
     install: InstallStatusRead,
+    agent_bound_skills: Mapping[str, frozenset[str]] | None = None,
 ) -> ContentPackRead:
     """Compute every status in the content pack for one workspace."""
     connections = [evaluate_connection(c, facts) for c in manifest.connections]
@@ -214,6 +215,14 @@ def evaluate_content_pack(
         ]
     active = active_skill_slugs(manifest, connected)
     installed_skills = set(install.skill_ids)
+
+    def _effective_agent_skills(agent_slug: str) -> frozenset[str]:
+        if agent_slug not in install.agent_ids:
+            return active
+        if agent_bound_skills is not None:
+            return active & agent_bound_skills.get(agent_slug, frozenset())
+        return active & installed_skills
+
     workflows = [
         WorkflowStatusRead(
             alias=workflow.alias,
@@ -243,9 +252,7 @@ def evaluate_content_pack(
             evaluate_agent(
                 manifest,
                 agent,
-                active & installed_skills
-                if agent.slug in install.agent_ids
-                else active,
+                _effective_agent_skills(agent.slug),
                 model_ready=model.ready,
                 installed=agent.slug in install.agent_ids,
             )

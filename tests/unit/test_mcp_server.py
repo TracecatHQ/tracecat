@@ -13337,7 +13337,7 @@ async def test_install_content_pack_disabled_in_multi_tenant(
 ) -> None:
     from tracecat.content_pack.service import ContentPackDisabledError
 
-    role = _content_pack_role({"agent:create"})
+    role = _content_pack_role({"agent:create", "agent:update", "table:create"})
 
     class _DisabledContentPackService:
         async def install(self) -> Any:

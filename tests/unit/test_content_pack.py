@@ -570,7 +570,7 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
 
     monkeypatch.setattr(pack_router.ContentPackService, "install", _failing_install)
     scoped_role = workspace_role.model_copy(
-        update={"scopes": frozenset({"agent:create"})}
+        update={"scopes": frozenset({"agent:create", "agent:update", "table:create"})}
     )
 
     with pytest.raises(HTTPException) as http_exc:
@@ -839,6 +839,24 @@ def test_deleted_skill_marks_installed_agent_not_ready() -> None:
             skill_ids={},
             table_ids={table.name: uuid.uuid4() for table in manifest.tables},
         ),
+    )
+    identity = _agent(bundle, "tc-identity-agent")
+    assert identity.installed is True
+    assert identity.ready is False
+    assert identity.missing_slots == ["identity"]
+
+
+def test_detached_skill_binding_marks_installed_agent_not_ready() -> None:
+    manifest = load_manifest()
+    bundle = evaluate_content_pack(
+        manifest,
+        _facts(
+            secrets={"okta": {"OKTA_API_TOKEN"}},
+            variables={"okta": {"base_url"}},
+        ),
+        model=READY_MODEL,
+        install=_installed_all(),
+        agent_bound_skills={"tc-identity-agent": frozenset({"tc-ticketing-jira"})},
     )
     identity = _agent(bundle, "tc-identity-agent")
     assert identity.installed is True

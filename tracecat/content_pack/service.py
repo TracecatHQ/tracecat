@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, ProgrammingError
@@ -33,7 +33,13 @@ from tracecat.content_pack.schemas import (
 from tracecat.content_pack.types import ContentPackManifest, ModelUnavailableReason
 from tracecat.db.engine import get_async_engine
 from tracecat.db.locks import derive_lock_key_from_parts, hold_pg_advisory_xact_lock
-from tracecat.db.models import AgentPreset, Skill, Table
+from tracecat.db.models import (
+    AgentPreset,
+    AgentPresetSkill,
+    Skill,
+    SkillVersion,
+    Table,
+)
 from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -67,11 +73,14 @@ class ContentPackService(BaseWorkspaceService):
         facts = await ContentPackFactsService(
             self.session, role=self.role
         ).connection_facts()
+        install = await self.install_status()
+        agent_bound_skills = await self._existing_agent_skill_names(install.agent_ids)
         pack = evaluate_content_pack(
             self.manifest,
             facts,
             model=await self.model_status(),
-            install=await self.install_status(),
+            install=install,
+            agent_bound_skills=agent_bound_skills,
         )
         counts = await self._action_counts([c.namespace for c in pack.connections])
         for connection in pack.connections:
@@ -173,6 +182,30 @@ class ContentPackService(BaseWorkspaceService):
             )
         ).tuples()
         return dict(rows.all())
+
+    async def _existing_agent_skill_names(
+        self, agent_ids: Mapping[str, uuid.UUID]
+    ) -> dict[str, frozenset[str]]:
+        if not agent_ids:
+            return {}
+        slug_by_id = {preset_id: slug for slug, preset_id in agent_ids.items()}
+        rows = (
+            await self.session.execute(
+                select(AgentPresetSkill.preset_id, SkillVersion.name)
+                .join(Skill, Skill.id == AgentPresetSkill.skill_id)
+                .join(SkillVersion, SkillVersion.id == Skill.current_version_id)
+                .where(
+                    AgentPresetSkill.workspace_id == self.workspace_id,
+                    AgentPresetSkill.preset_id.in_(list(slug_by_id)),
+                    Skill.deleted_at.is_(None),
+                )
+            )
+        ).tuples()
+        bound: dict[str, set[str]] = {slug: set() for slug in agent_ids}
+        for preset_id, skill_name in rows:
+            if (agent_slug := slug_by_id.get(preset_id)) is not None:
+                bound[agent_slug].add(skill_name)
+        return {slug: frozenset(names) for slug, names in bound.items()}
 
     async def _existing_table_ids(self, names: Sequence[str]) -> dict[str, uuid.UUID]:
         rows = (

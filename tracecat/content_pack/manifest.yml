@@ -149,7 +149,7 @@ connections:
       variable: jira
       keys:
         - key: base_url
-          name: Jira site URL
+          name: Jira URL (for OAuth use https://api.atlassian.com/ex/jira/{cloudId})
           required: true
           placeholder: https://example.atlassian.net
 
