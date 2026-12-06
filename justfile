@@ -102,6 +102,10 @@ gen-functions-docs:
 check-pr-title $title:
 	PR_TITLE="$title" uv run python scripts/check_pr_title.py
 
+# Validate the built-in content pack against release rules and baseline
+check-content-pack-release *args:
+	uv run python scripts/check_content_pack_release.py {{args}}
+
 # Report how merged PRs line up with the commit conventions
 # Subcommands: labels, prefixes, backfill, sections, labels-for
 audit-conventions *args:
