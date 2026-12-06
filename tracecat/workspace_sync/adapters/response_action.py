@@ -288,7 +288,17 @@ class ResponseActionAdapter(FlatManifestAdapter):
             if spec.ref is not None
         }
         imported: list[ImportedResource] = []
-        for source_id, spec in sorted(workspace_spec.response_actions.items()):
+        synced = {
+            source_id
+            for source_id in workspace_spec.response_actions
+            if await self._row_for_source_id(workspace_service, source_id)
+        }
+        # Synced rows first: one that moves off a target frees it for a new file
+        ordered = sorted(
+            workspace_spec.response_actions.items(),
+            key=lambda item: (item[0] not in synced, item[0]),
+        )
+        for source_id, spec in ordered:
             workflow: Workflow | None = None
             if spec.action is None:
                 workflow_id = await _local_workflow_id(workspace_service, spec)

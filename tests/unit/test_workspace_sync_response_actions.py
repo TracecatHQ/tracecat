@@ -441,7 +441,8 @@ async def test_preview_allows_a_new_response_action_on_a_vacated_target(
     )
     session.add(moved)
     await session.flush()
-    new_id = str(uuid.uuid4())
+    # Sorts before any other id, so only the import order keeps it second
+    new_id = str(uuid.UUID(int=0))
     spec = WorkspaceSpec(
         response_actions={
             str(moved.id): ResponseActionResourceSpec(
@@ -454,3 +455,10 @@ async def test_preview_allows_a_new_response_action_on_a_vacated_target(
     )
 
     assert await adapter.ref_diagnostics(sync, spec, paths={}) == []
+    await adapter.import_specs(sync, spec)
+
+    rows = await _response_actions(session, svc_role)
+    assert {row.action_name: row.ref for row in rows} == {
+        "core.http_request": "reshape",
+        ACTION_NAME: "reshape_again",
+    }
