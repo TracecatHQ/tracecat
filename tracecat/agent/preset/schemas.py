@@ -536,6 +536,7 @@ class AgentPresetToolPolicyPreview(Schema):
     namespaces: list[str] = Field(default_factory=list)
     mcp_integrations: list[str] = Field(default_factory=list)
     skill_ids: list[uuid.UUID] = Field(default_factory=list)
+    library_skills: list[str] = Field(default_factory=list)
     tool_approvals: dict[str, bool] = Field(default_factory=dict)
     resource_bindings: list[ResourceBinding] = Field(default_factory=list)
 

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import yaml
 
-from tracecat.agent.skill.frontmatter import SkillFrontmatter, parse_skill_markdown
+from tracecat.agent.skill.library.catalog import load_library
+from tracecat.agent.skill.library.types import LibrarySkill
 from tracecat.builtin_bundle.types import (
     BUILTIN_NAME_PREFIX,
     BUILTIN_SLUG_PREFIX,
@@ -17,40 +18,38 @@ from tracecat.builtin_bundle.types import (
 
 BUNDLE_DIR = Path(__file__).parent / "bundle"
 MANIFEST_PATH = BUNDLE_DIR / "manifest.yml"
-SKILL_FILENAME = "SKILL.md"
 
 
 class BundleManifestError(ValueError):
     """The shipped bundle manifest is inconsistent."""
 
 
-def skill_markdown_path(skill: BundleSkill) -> Path:
-    return BUNDLE_DIR / "skills" / skill.path / SKILL_FILENAME
-
-
-def read_skill_markdown(skill: BundleSkill) -> str:
-    return skill_markdown_path(skill).read_text(encoding="utf-8")
-
-
-def skill_frontmatter(skill: BundleSkill) -> SkillFrontmatter:
-    """Parse a builtin skill's SKILL.md frontmatter.
+def library_skill(skill: BundleSkill) -> LibrarySkill:
+    """Resolve a builtin skill from the bundled skill library.
 
     Raises:
-        BundleManifestError: When the file has no frontmatter.
+        BundleManifestError: When the skill slug is missing from the library.
     """
-    frontmatter = parse_skill_markdown(read_skill_markdown(skill))
-    if frontmatter is None:
-        raise BundleManifestError(f"skill {skill.slug!r}: SKILL.md has no frontmatter")
-    return frontmatter
+    entry = load_library().get(skill.slug)
+    if entry is None:
+        raise BundleManifestError(
+            f"skill {skill.slug!r}: not found in bundled skill library"
+        )
+    return entry
+
+
+def skill_description(skill: BundleSkill) -> str:
+    """Return a builtin skill's description from the bundled skill library."""
+    return library_skill(skill).description or ""
 
 
 def skill_tools(skill: BundleSkill) -> list[str]:
     """Return the tool IDs a builtin skill declares in its SKILL.md frontmatter."""
-    return [str(tool) for tool in skill_frontmatter(skill).metadata.tools]
+    return list(library_skill(skill).declared_tools)
 
 
-def validate_manifest(manifest: BundleManifest) -> None:
-    """Check the graph's references, names and skill files.
+def validate_manifest(manifest: BundleManifest, *, check_library: bool = True) -> None:
+    """Check the graph's references, names and bundled library skills.
 
     Raises:
         BundleManifestError: When the manifest is inconsistent.
@@ -59,6 +58,7 @@ def validate_manifest(manifest: BundleManifest) -> None:
     categories = {category.id for category in manifest.categories}
     connections = {connection.id: connection for connection in manifest.connections}
     tables = {table.name for table in manifest.tables}
+    library = load_library() if check_library else None
 
     for connection in manifest.connections:
         if connection.category not in categories:
@@ -67,9 +67,8 @@ def validate_manifest(manifest: BundleManifest) -> None:
             )
 
     for skill in manifest.skills:
-        expected_slug = BUILTIN_SLUG_PREFIX + skill.path.replace("/", "-")
-        if skill.slug != expected_slug:
-            problems.append(f"skill {skill.slug!r}: slug must be {expected_slug!r}")
+        if not skill.slug.startswith(BUILTIN_SLUG_PREFIX):
+            problems.append(f"skill {skill.slug!r}: slug needs {BUILTIN_SLUG_PREFIX!r}")
         if skill.category not in categories:
             problems.append(
                 f"skill {skill.slug!r}: unknown category {skill.category!r}"
@@ -78,27 +77,20 @@ def validate_manifest(manifest: BundleManifest) -> None:
             problems.append(
                 f"skill {skill.slug!r}: unknown connection {skill.connection!r}"
             )
-        if not skill_markdown_path(skill).is_file():
-            problems.append(f"skill {skill.slug!r}: missing {SKILL_FILENAME}")
+        if library is None:
             continue
-        frontmatter = skill_frontmatter(skill)
+        entry = library.get(skill.slug)
+        if entry is None:
+            problems.append(f"skill {skill.slug!r}: not found in bundled skill library")
+            continue
         connection = connections.get(skill.connection)
         if connection is not None:
-            for tool in skill_tools(skill):
+            for tool in entry.declared_tools:
                 if tool.rsplit(".", 1)[0] != connection.namespace:
                     problems.append(
                         f"skill {skill.slug!r}: tool {tool!r} is outside "
                         f"{connection.namespace!r}"
                     )
-        if frontmatter.name != skill.slug:
-            problems.append(
-                f"skill {skill.slug!r}: SKILL.md name is {frontmatter.name!r}"
-            )
-        for tool in frontmatter.metadata.tools:
-            if str(tool).startswith("mcp."):
-                problems.append(
-                    f"skill {skill.slug!r}: MCP tool {tool!r} is not allowed in v1"
-                )
 
     for agent in manifest.agents:
         if not agent.slug.startswith(BUILTIN_SLUG_PREFIX):
@@ -142,5 +134,5 @@ def load_manifest() -> BundleManifest:
     """
     raw = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8"))
     manifest = BundleManifest.model_validate(raw)
-    validate_manifest(manifest)
+    validate_manifest(manifest, check_library=False)
     return manifest

@@ -464,6 +464,7 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=params.mcp_integrations,
             tool_approvals=params.tool_approvals,
             skill_version_ids=[spec.skill_version_id for spec in specs],
+            library_skills=params.library_skills,
         )
         metadata = await self.skill_tools.load_metadata(
             inputs.skill_version_ids, mcp_integration_ids=inputs.mcp_integrations
@@ -3077,14 +3078,20 @@ class AgentPresetService(BaseWorkspaceService):
         preset_slug = await self.session.scalar(
             select(AgentPreset.slug).where(AgentPreset.id == version.preset_id)
         )
-        resolved_skills = await gate_resolved_skills(
+        gated = await gate_resolved_skills(
             self.session,
             self.role,
             preset_slug=preset_slug,
             resolved_skills=resolved_skills,
+            library_skills=version.library_skills or (),
         )
-        inputs = self._tool_inputs(
-            version, [skill.skill_version_id for skill in resolved_skills]
+        resolved_skills = gated.resolved_skills
+        library_skills = gated.library_skills
+        inputs = dataclasses.replace(
+            self._tool_inputs(
+                version, [skill.skill_version_id for skill in resolved_skills]
+            ),
+            library_skills=tuple(library_skills),
         )
         metadata = await self.skill_tools.load_metadata(
             inputs.skill_version_ids, mcp_integration_ids=inputs.mcp_integrations
@@ -3097,7 +3104,7 @@ class AgentPresetService(BaseWorkspaceService):
             resolved_skills=resolved_skills,
             metadata=metadata,
         )
-        await self.library.validate_declared_tools(version.library_skills or [])
+        await self.library.validate_declared_tools(library_skills)
         policy = await self.tool_policy.resolve(inputs, metadata)
         resource_bindings = await self.resources.effective(
             await self.resources.for_version(version.id),
@@ -3168,7 +3175,7 @@ class AgentPresetService(BaseWorkspaceService):
             or policy.requires_internet_access,
             resolved_skills=resolved_skills,
             # Uninstall only blocks new bindings; pinned versions keep theirs.
-            library_skills=version.library_skills or None,
+            library_skills=library_skills or None,
             resource_bindings=resource_bindings or None,
         )
 

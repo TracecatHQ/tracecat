@@ -155,25 +155,25 @@ connections:
 
 skills:
   - slug: tc-siem-splunk
-    path: siem/splunk
+    category: siem
     connection: splunk
   - slug: tc-siem-elastic-security
-    path: siem/elastic-security
+    category: siem
     connection: elastic_security
   - slug: tc-siem-datadog
-    path: siem/datadog
+    category: siem
     connection: datadog
   - slug: tc-edr-crowdstrike
-    path: edr/crowdstrike
+    category: edr
     connection: crowdstrike
   - slug: tc-edr-sentinel-one
-    path: edr/sentinel-one
+    category: edr
     connection: sentinel_one
   - slug: tc-identity-okta
-    path: identity/okta
+    category: identity
     connection: okta
   - slug: tc-ticketing-jira
-    path: ticketing/jira
+    category: ticketing
     connection: jira
 
 agents:

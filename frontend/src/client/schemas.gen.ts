@@ -4306,6 +4306,13 @@ export const $AgentPresetToolPolicyPreview = {
       type: "array",
       title: "Skill Ids",
     },
+    library_skills: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Library Skills",
+    },
     tool_approvals: {
       additionalProperties: {
         type: "boolean",
@@ -27023,13 +27030,12 @@ export const $InstallStatusRead = {
       type: "object",
       title: "Agent Ids",
     },
-    skill_ids: {
-      additionalProperties: {
+    skill_slugs: {
+      items: {
         type: "string",
-        format: "uuid",
       },
-      type: "object",
-      title: "Skill Ids",
+      type: "array",
+      title: "Skill Slugs",
     },
     table_ids: {
       additionalProperties: {
@@ -43363,10 +43369,6 @@ export const $SkillStatusRead = {
       type: "string",
       title: "Description",
     },
-    path: {
-      type: "string",
-      title: "Path",
-    },
     category: {
       type: "string",
       title: "Category",
@@ -43391,7 +43393,6 @@ export const $SkillStatusRead = {
   required: [
     "slug",
     "description",
-    "path",
     "category",
     "connection",
     "tools",

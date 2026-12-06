@@ -13,6 +13,10 @@ description = "Threat intelligence platform. Skills that turn intelligence into 
 summary = "Triage, investigate, hunt, and detect in SecOps"
 description = "Google's SIEM and SOAR platform. Skills for the SOC workflow in SecOps: alert triage, deep entity investigation, proactive threat hunting, and YARA-L detection engineering."
 
+[groups.Tracecat]
+summary = "Built-in SOC skills for connected security tools"
+description = "Tracecat built-in skills for SIEM, EDR, identity, and ticketing integrations. Each skill turns on automatically when its connection is configured."
+
 [[source]]
 kind = "upstream"
 group = "AWS"
@@ -60,6 +64,20 @@ secops-detection-engineering = "skills/cloud/secops-detection-engineering"
 secops-hunt = "skills/cloud/secops-hunt"
 secops-investigate = "skills/cloud/secops-investigate"
 secops-triage = "skills/cloud/secops-triage"
+
+[[source]]
+kind = "local"
+group = "Tracecat"
+license = "AGPL-3.0-only"
+
+[source.skills]
+tc-edr-crowdstrike = "skills/tc-edr-crowdstrike"
+tc-edr-sentinel-one = "skills/tc-edr-sentinel-one"
+tc-identity-okta = "skills/tc-identity-okta"
+tc-siem-datadog = "skills/tc-siem-datadog"
+tc-siem-elastic-security = "skills/tc-siem-elastic-security"
+tc-siem-splunk = "skills/tc-siem-splunk"
+tc-ticketing-jira = "skills/tc-ticketing-jira"
 
 [[source]]
 kind = "upstream"

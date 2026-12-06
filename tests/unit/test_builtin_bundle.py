@@ -79,6 +79,7 @@ def _template_index() -> dict[str, dict[str, Any]]:
 
 def test_shipped_manifest_is_valid() -> None:
     manifest = load_manifest()
+    validate_manifest(manifest)
     assert manifest.connections
     assert manifest.agents
 
@@ -269,8 +270,10 @@ async def test_gate_skips_presets_without_builtin_parts(
         role=workspace_role,
         preset_slug="my-agent",
         resolved_skills=refs,
+        library_skills=["aws-iam"],
     )
-    assert result == refs
+    assert result.resolved_skills == refs
+    assert result.library_skills == ["aws-iam"]
     assert calls == []
 
 
@@ -285,8 +288,13 @@ async def test_gate_hides_inactive_builtin_skills_on_custom_agents(
         role=workspace_role,
         preset_slug="my-copy-of-triage",
         resolved_skills=refs,
+        library_skills=["tc-edr-crowdstrike", "tc-edr-sentinel-one", "aws-iam"],
     )
-    assert [ref.skill_name for ref in result] == ["tc-edr-crowdstrike", "mine"]
+    assert [ref.skill_name for ref in result.resolved_skills] == [
+        "tc-edr-crowdstrike",
+        "mine",
+    ]
+    assert result.library_skills == ["tc-edr-crowdstrike", "aws-iam"]
 
 
 @pytest.mark.anyio
@@ -299,7 +307,8 @@ async def test_gate_refuses_unavailable_builtin_agent(
             session=cast(Any, None),
             role=workspace_role,
             preset_slug="tc-endpoint-triage-agent",
-            resolved_skills=[_ref("tc-edr-crowdstrike"), _ref("tc-ticketing-jira")],
+            resolved_skills=[],
+            library_skills=["tc-edr-crowdstrike", "tc-ticketing-jira"],
         )
     assert str(exc_info.value) == (
         "Endpoint triage agent is unavailable: "
@@ -320,20 +329,16 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
     workspace_role: Role,
 ) -> None:
     created_presets: list[AgentPresetCreate] = []
-    created_skills: dict[str, uuid.UUID] = {}
+    installed_library_batches: list[list[str]] = []
     created_tables: list[str] = []
 
-    class _FakeSkillService:
+    class _FakeSkillLibraryService:
         def __init__(self, session: Any, role: Any) -> None:
             pass
 
-        async def upload_skill(self, upload: Any) -> Any:
-            skill_id = uuid.uuid4()
-            created_skills[upload.name] = skill_id
-            return cast(Any, type("SkillObj", (), {"id": skill_id})())
-
-        async def publish_skill(self, skill_id: uuid.UUID) -> None:
-            assert skill_id in created_skills.values()
+        async def batch_install(self, slugs: list[str]) -> list[Any]:
+            installed_library_batches.append(list(slugs))
+            return []
 
     class _FakePresetService:
         def __init__(self, session: Any, role: Any) -> None:
@@ -364,24 +369,29 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
             install=InstallStatusRead(installed=True),
         )
 
-    monkeypatch.setattr(bundle_service_module, "SkillService", _FakeSkillService)
+    monkeypatch.setattr(
+        bundle_service_module, "SkillLibraryService", _FakeSkillLibraryService
+    )
     monkeypatch.setattr(bundle_service_module, "AgentPresetService", _FakePresetService)
     monkeypatch.setattr(bundle_service_module, "TablesService", _FakeTablesService)
-    monkeypatch.setattr(svc, "_existing_skill_ids", _empty_ids)
     monkeypatch.setattr(svc, "_existing_preset_ids", _empty_ids)
     monkeypatch.setattr(svc, "_existing_table_ids", _empty_ids)
     monkeypatch.setattr(svc, "get_status", _fake_status)
 
     result = await svc.install()
 
+    manifest = load_manifest()
     assert result.install.installed is True
     assert result.model.reason == ModelUnavailableReason.NO_DEFAULT
-    assert len(created_presets) == len(load_manifest().agents)
+    assert installed_library_batches == [[skill.slug for skill in manifest.skills]]
+    assert len(created_presets) == len(manifest.agents)
     for preset in created_presets:
         assert preset.inherit_default_model is True
         assert preset.model_name is None
         assert preset.model_provider is None
         assert preset.catalog_id is None
+        assert preset.skills is None
+        assert preset.library_skills
     assert set(created_tables) == {"tc_devices", "tc_users"}
 
 

@@ -465,6 +465,7 @@ def _policy_inputs(namespaces: list[str]) -> PresetToolInputs:
 def test_tool_policy_grants_library_tools() -> None:
     policy = resolve_tool_policy(_policy_inputs([]), {}, {})
     assert policy.actions == ("core.http_request",)
+    assert policy.skill_actions == ("core.http_request",)
 
 
 def test_tool_policy_blocks_library_tools_outside_namespaces() -> None:

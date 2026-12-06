@@ -160,7 +160,7 @@ def resolve_tool_policy(
             blocked.append(source)
         elif source.tool_id not in EXCLUDED_AGENT_ACTIONS:
             actions[source.tool_id] = None
-            if source.skill_id is not None:
+            if source.skill_id is not None or source.skill_name is not None:
                 skill_actions[source.tool_id] = None
 
     grants: dict[uuid.UUID, set[str] | None] = {}

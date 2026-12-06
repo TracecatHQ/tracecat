@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from tracecat.builtin_bundle.manifest import skill_frontmatter, skill_tools
+from tracecat.builtin_bundle.manifest import skill_description, skill_tools
 from tracecat.builtin_bundle.schemas import (
     AgentSlotRead,
     AgentStatusRead,
@@ -214,8 +214,7 @@ def evaluate_bundle(
         skills=[
             SkillStatusRead(
                 slug=skill.slug,
-                description=skill_frontmatter(skill).description or "",
-                path=skill.path,
+                description=skill_description(skill),
                 category=skill.category,
                 connection=skill.connection,
                 tools=skill_tools(skill),

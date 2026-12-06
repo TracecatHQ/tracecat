@@ -81,15 +81,11 @@ class Connection(_Model):
 
 
 class BundleSkill(_Model):
-    """A builtin skill. Its tools come from the SKILL.md frontmatter."""
+    """A builtin skill from the bundled skill library."""
 
     slug: SkillName
-    path: str
+    category: str
     connection: str
-
-    @property
-    def category(self) -> str:
-        return self.path.split("/", 1)[0]
 
 
 class AgentSlot(_Model):

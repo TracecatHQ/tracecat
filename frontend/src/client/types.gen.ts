@@ -1252,6 +1252,7 @@ export type AgentPresetToolPolicyPreview = {
   namespaces?: Array<string>
   mcp_integrations?: Array<string>
   skill_ids?: Array<string>
+  library_skills?: Array<string>
   tool_approvals?: {
     [key: string]: boolean
   }
@@ -8473,9 +8474,7 @@ export type InstallStatusRead = {
   agent_ids?: {
     [key: string]: string
   }
-  skill_ids?: {
-    [key: string]: string
-  }
+  skill_slugs?: Array<string>
   table_ids?: {
     [key: string]: string
   }
@@ -13442,7 +13441,6 @@ export type SkillResources = {
 export type SkillStatusRead = {
   slug: string
   description: string
-  path: string
   category: string
   connection: string
   tools: Array<string>
