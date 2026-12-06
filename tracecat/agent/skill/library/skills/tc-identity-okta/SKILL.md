@@ -14,3 +14,4 @@ Use Okta to read a user's profile, status and group memberships.
 
 - Confirm the user's identity and status before judging their activity.
 - Don't change users or sessions; recommend the action with your reasons.
+- Never pass `base_url`; the workspace connection supplies the URL automatically.

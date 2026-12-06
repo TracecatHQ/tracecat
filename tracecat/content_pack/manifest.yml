@@ -188,6 +188,7 @@ agents:
       Decide whether the activity is a true positive, a benign true positive or a false positive,
       and say what evidence supports the verdict. If a ticketing skill is available and the
       activity needs follow-up, open a ticket with the verdict, evidence and next steps.
+      Never pass base_url in tool calls; workspace connections supply the URL automatically.
     slots:
       - category: siem
         required: true
@@ -205,6 +206,7 @@ agents:
       Use your EDR skills to read the alert, host details and online state.
       Never contain a host yourself; recommend containment with your reasons instead.
       If a ticketing skill is available, document findings and recommendations in a ticket.
+      Never pass base_url in tool calls; workspace connections supply the URL automatically.
     slots:
       - category: edr
         required: true
@@ -220,6 +222,7 @@ agents:
       Use your identity skills to read the user's profile, groups and recent changes.
       Do not change accounts yourself; recommend actions such as clearing sessions instead.
       If a ticketing skill is available, document findings and recommendations in a ticket.
+      Never pass base_url in tool calls; workspace connections supply the URL automatically.
     slots:
       - category: identity
         required: true
