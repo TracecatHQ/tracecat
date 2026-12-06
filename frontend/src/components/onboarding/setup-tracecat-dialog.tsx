@@ -41,7 +41,12 @@ import {
 import { AgentCredentialsForm } from "@/components/organization/org-agent-credentials-dialog"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -361,7 +366,7 @@ function ModelStep({
 
   return (
     <>
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <DialogBody className="text-[13px]">
         <div>
           <h2 className="text-sm font-semibold">
             Choose the model your agents use
@@ -448,7 +453,7 @@ function ModelStep({
             </p>
           </div>
         ) : null}
-      </div>
+      </DialogBody>
       <Footer
         note={
           model.ready
@@ -778,7 +783,7 @@ function ToolsStep({
           {bundle.connections.length} vendors · {counts.connected} connected
         </span>
       </div>
-      <div className="flex-1 overflow-y-auto">
+      <DialogBody className="gap-0 p-0 text-[13px]">
         {bundle.categories.map((category) => {
           const all = bundle.connections.filter(
             (c) => c.category === category.id
@@ -823,7 +828,7 @@ function ToolsStep({
             </div>
           )
         })}
-      </div>
+      </DialogBody>
       <Footer note="Reopen any time from Set up Tracecat at the bottom of the sidebar.">
         <Button size="sm" variant="outline" className={BTN} onClick={onSkip}>
           Skip for now
@@ -968,7 +973,7 @@ function ConnectView({
     const agents = result.filter((i) => i.kind === "agent")
     return (
       <>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <DialogBody className="gap-0 p-0 text-[13px]">
           <div className="flex max-w-[560px] flex-col gap-3 px-4 py-4">
             <BackLink onBack={onBack} />
             <div className="flex items-center gap-2.5">
@@ -1003,7 +1008,7 @@ function ConnectView({
               </p>
             )}
           </div>
-        </div>
+        </DialogBody>
         <Footer note="Stored like any credential: you can edit it later in Credentials.">
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Back to tools
@@ -1018,7 +1023,7 @@ function ConnectView({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <DialogBody className="gap-0 p-0 text-[13px]">
         <div className="flex max-w-[560px] flex-col gap-3.5 px-4 py-3.5">
           <BackLink onBack={onBack} />
           <div className="flex items-center gap-2.5">
@@ -1118,7 +1123,7 @@ function ConnectView({
           )}
           <TurnsOnBox items={preview} />
         </div>
-      </div>
+      </DialogBody>
       {auth.kind === "secret" ? (
         <Footer note="Stored like any credential: you can edit it later in Credentials.">
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
@@ -1393,7 +1398,7 @@ function DoneStep({
           </div>
         )}
       </div>
-      <div className="flex-1 overflow-y-auto">
+      <DialogBody className="gap-0 p-0 text-[13px]">
         {(skillsOn.length > 0 || agentsReady.length > 0) && (
           <>
             <SectionHeader
@@ -1469,7 +1474,7 @@ function DoneStep({
             ))}
           </>
         )}
-      </div>
+      </DialogBody>
       <Footer note="All of this lives on the Resources page.">
         <Button
           size="sm"
