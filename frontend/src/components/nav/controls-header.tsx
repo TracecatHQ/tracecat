@@ -30,13 +30,7 @@ import {
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react"
+import { type ReactNode, useCallback, useEffect, useState } from "react"
 import {
   type CaseStatus,
   casesAddTag,
@@ -93,7 +87,6 @@ import {
 } from "@/components/nav/folder-path-breadcrumb"
 import { CreateResponseActionButton } from "@/components/response-actions/create-response-action-dialog"
 import { CreateSkillButton } from "@/components/skills/create-skill-button"
-import { SkillLibrarySkillActions } from "@/components/skills/skill-library-skill-view"
 import {
   SkillsCatalogViewMode,
   SkillsCatalogViewToggle,
@@ -115,7 +108,6 @@ import { CreateTriggerButton } from "@/components/triggers/create-trigger-dialog
 import { EventSourcesButton } from "@/components/triggers/object-storage/event-sources-dialog"
 import { CreateTunnelButton } from "@/components/tunnels/workspace-tunnels"
 import { useQueryClient } from "@/lib/query"
-import { groupLibraryProviders } from "@/lib/skill-library"
 
 const SimpleEditor = dynamic(
   () =>
@@ -197,7 +189,6 @@ import {
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormDetail, useUpdateForm } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
-import { useSkillLibrary } from "@/hooks/use-skill-library"
 import { useSkillTagCatalog } from "@/hooks/use-skill-tags"
 import { useSkill } from "@/hooks/use-skills"
 import { useTrigger } from "@/hooks/use-triggers"
@@ -457,12 +448,9 @@ function SkillsActions() {
   let catalogView = SkillsCatalogViewMode.Skills
   if (pathname?.includes("/skills/tags")) {
     catalogView = SkillsCatalogViewMode.Tags
-  } else if (pathname?.includes("/skills/library")) {
-    catalogView = SkillsCatalogViewMode.Library
   }
   const skillsHref = `/workspaces/${workspaceId}/skills`
   const tagsHref = `/workspaces/${workspaceId}/skills/tags`
-  const libraryHref = `/workspaces/${workspaceId}/skills/library`
   const isFoldersView =
     organizationEnabled && searchParams?.get("view") !== "list"
   const currentPath = normalizeAgentActionPath(
@@ -498,21 +486,6 @@ function SkillsActions() {
           ) : null}
         </>
       )
-    } else if (catalogView === SkillsCatalogViewMode.Library) {
-      // Library skills are installed per row; keep a disabled placeholder so
-      // the header doesn't shift when switching tabs.
-      skillActionControls = (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 bg-background"
-          disabled
-        >
-          <Plus className="mr-1 h-3.5 w-3.5" />
-          Create
-          <ChevronDown className="ml-1 h-3.5 w-3.5" />
-        </Button>
-      )
     }
   }
 
@@ -522,7 +495,6 @@ function SkillsActions() {
         view={catalogView}
         skillsHref={skillsHref}
         tagsHref={organizationEnabled ? tagsHref : undefined}
-        libraryHref={libraryHref}
       />
       <WorkspaceResourceSyncActions
         label="skills"
@@ -624,107 +596,6 @@ function SkillsBreadcrumb({
             />
           )}
         </BreadcrumbItem>
-      </BreadcrumbList>
-    </Breadcrumb>
-  )
-}
-
-function SkillLibraryProviderBreadcrumb({
-  workspaceId,
-  providerSlug,
-  skillSlug,
-}: {
-  workspaceId: string
-  /** Omitted on the library index, where Library is the current page. */
-  providerSlug?: string
-  /** Set on a skill preview; the provider crumb then links to its page. */
-  skillSlug?: string
-}) {
-  const canRead = useScopeCheck("agent:read") === true
-  const { librarySkills } = useSkillLibrary(workspaceId, { enabled: canRead })
-  const provider = useMemo(
-    () =>
-      groupLibraryProviders(librarySkills ?? []).find((candidate) =>
-        skillSlug
-          ? candidate.skills.some((skill) => skill.slug === skillSlug)
-          : candidate.slug === providerSlug
-      ),
-    [librarySkills, providerSlug, skillSlug]
-  )
-  // A one-skill entry has no overview page to link back to.
-  const showProviderCrumb =
-    providerSlug !== undefined &&
-    (!skillSlug || (provider?.skills.length ?? 0) > 1)
-  let libraryPage = "Library"
-  if (skillSlug) {
-    libraryPage = skillSlug
-  } else if (providerSlug !== undefined) {
-    libraryPage = provider?.name ?? providerSlug
-  }
-  useDocumentTitle(formatDocumentTitle("Skills", libraryPage))
-
-  return (
-    <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
-        <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
-            <Link href={`/workspaces/${workspaceId}/skills`}>Skills</Link>
-          </BreadcrumbLink>
-        </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
-        <BreadcrumbItem className="gap-1.5">
-          {providerSlug === undefined ? (
-            <BreadcrumbPage className="font-semibold text-muted-foreground">
-              Library
-            </BreadcrumbPage>
-          ) : (
-            <BreadcrumbLink asChild className="text-muted-foreground">
-              <Link href={`/workspaces/${workspaceId}/skills/library`}>
-                Library
-              </Link>
-            </BreadcrumbLink>
-          )}
-          <span className="shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-            Beta
-          </span>
-        </BreadcrumbItem>
-        {showProviderCrumb ? (
-          <>
-            <BreadcrumbSeparator className="shrink-0">
-              <span className="text-muted-foreground">/</span>
-            </BreadcrumbSeparator>
-            <BreadcrumbItem>
-              {skillSlug ? (
-                <BreadcrumbLink asChild className="text-muted-foreground">
-                  <Link
-                    href={`/workspaces/${workspaceId}/skills/library/${providerSlug}`}
-                  >
-                    {provider?.name ?? providerSlug}
-                  </Link>
-                </BreadcrumbLink>
-              ) : (
-                <BreadcrumbEntityPage
-                  label={provider?.name}
-                  skeletonClassName="h-4 w-20"
-                />
-              )}
-            </BreadcrumbItem>
-          </>
-        ) : null}
-        {skillSlug ? (
-          <>
-            <BreadcrumbSeparator className="shrink-0">
-              <span className="text-muted-foreground">/</span>
-            </BreadcrumbSeparator>
-            <BreadcrumbItem>
-              <BreadcrumbPage className="font-semibold text-muted-foreground">
-                {skillSlug}
-              </BreadcrumbPage>
-            </BreadcrumbItem>
-          </>
-        ) : null}
       </BreadcrumbList>
     </Breadcrumb>
   )
@@ -2739,46 +2610,11 @@ function getPageConfig(
   }
 
   if (pagePath.startsWith("/skills")) {
-    if (pagePath === "/skills/library") {
-      return {
-        title: <SkillLibraryProviderBreadcrumb workspaceId={workspaceId} />,
-        actions: <SkillsActions />,
-      }
-    }
-
     if (pagePath === "/skills/tags") {
       return {
         title: "Skills",
         documentTitle: formatDocumentTitle("Skills", "Tags"),
         actions: <SkillsActions />,
-      }
-    }
-
-    const librarySkillMatch = pagePath.match(
-      /^\/skills\/library\/([^/]+)\/([^/]+)$/
-    )
-    if (librarySkillMatch) {
-      return {
-        title: (
-          <SkillLibraryProviderBreadcrumb
-            workspaceId={workspaceId}
-            providerSlug={librarySkillMatch[1]}
-            skillSlug={librarySkillMatch[2]}
-          />
-        ),
-        actions: <SkillLibrarySkillActions slug={librarySkillMatch[2]} />,
-      }
-    }
-
-    const providerMatch = pagePath.match(/^\/skills\/library\/([^/]+)$/)
-    if (providerMatch) {
-      return {
-        title: (
-          <SkillLibraryProviderBreadcrumb
-            workspaceId={workspaceId}
-            providerSlug={providerMatch[1]}
-          />
-        ),
       }
     }
 

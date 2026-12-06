@@ -99,3 +99,16 @@ def test_older_prepared_reference_has_no_permission_metadata():
         summary={},
     )
     assert _prepared_ref(operation).write_scopes is None
+
+
+def test_agent_spec_discards_the_removed_library_skills_key():
+    spec = AgentPresetResourceSpec.model_validate(
+        {
+            "id": "synthetic",
+            "slug": "synthetic",
+            "name": "Synthetic",
+            "library_skills": ["aws-iam"],
+        }
+    )
+
+    assert "library_skills" not in spec.model_dump()

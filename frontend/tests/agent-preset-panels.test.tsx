@@ -56,14 +56,6 @@ jest.mock("@/components/editor/codemirror/code-editor", () => ({
   ),
 }))
 jest.mock("@/hooks/use-skills", () => ({ useSkills: jest.fn() }))
-jest.mock("@/hooks/use-skill-library", () => ({
-  useSkillLibrary: () => ({
-    librarySkills: [],
-    librarySkillsIsLoading: false,
-    librarySkillsError: null,
-  }),
-}))
-
 const preset: AgentPresetReadMinimal = {
   id: "preset-example",
   workspace_id: "workspace-example",
