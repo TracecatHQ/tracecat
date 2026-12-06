@@ -128,6 +128,28 @@ describe("useCases exact-first requests", () => {
     )
   })
 
+  it("sends a tag exclusion as a filter tree", async () => {
+    const { result } = setup()
+    act(() => {
+      result.current.setTagFilter(["synthetic-tag"])
+      result.current.setTagMode("exclude")
+    })
+    await waitFor(() =>
+      expect(casesQueryCases).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          requestBody: expect.objectContaining({
+            filters: {
+              not: { field: "tags", op: "in", value: ["synthetic-tag"] },
+            },
+          }),
+        })
+      )
+    )
+    const request = jest.mocked(casesQueryCases).mock.calls.at(-1)?.[0]
+    expect(request?.requestBody).not.toHaveProperty("tags")
+    expect(result.current.filters.tagMode).toBe("exclude")
+  })
+
   it.each(["CASE-0042", OLD_CASE.id, "42", "CASE-"])(
     "delegates reference recognition for %s to the server with filters intact",
     async (query) => {
