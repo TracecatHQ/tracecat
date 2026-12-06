@@ -285,7 +285,14 @@ def test_read_checkpoint_uses_partial_index_under_rls(db_url: str) -> None:
             assert cross_ws_rows == 0
     finally:
         with engine.begin() as conn:
-            conn.execute(text(f'REVOKE ALL ON agent_session_history FROM "{rls_role}"'))
-            conn.execute(text(f'REVOKE USAGE ON SCHEMA public FROM "{rls_role}"'))
-            conn.execute(text(f'DROP ROLE IF EXISTS "{rls_role}"'))
+            role_exists = conn.execute(
+                text("SELECT 1 FROM pg_roles WHERE rolname = :role"),
+                {"role": rls_role},
+            ).scalar()
+            if role_exists:
+                conn.execute(
+                    text(f'REVOKE ALL ON agent_session_history FROM "{rls_role}"')
+                )
+                conn.execute(text(f'REVOKE USAGE ON SCHEMA public FROM "{rls_role}"'))
+                conn.execute(text(f'DROP ROLE "{rls_role}"'))
         engine.dispose()
