@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils"
 type Kind = "skills" | "agents"
 type StatusFilter = "all" | "on" | "off"
 
+/** Full-page catalog of built-in content-pack agents and skills for a workspace. */
 export function BuiltinResourcesPage({ workspaceId }: { workspaceId: string }) {
   const { contentPack, contentPackLoading, contentPackError } =
     useContentPack(workspaceId)

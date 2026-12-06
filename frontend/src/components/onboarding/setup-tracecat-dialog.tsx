@@ -45,6 +45,8 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
+  DialogFooter,
+  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -119,6 +121,7 @@ export function useSetupTracecat() {
   return { step, connectId, open, close: () => open(null) }
 }
 
+/** Guided onboarding dialog for configuring a default model and connecting tools. */
 export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const pathname = usePathname()
   const { step, connectId, open, close } = useSetupTracecat()
@@ -181,6 +184,12 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   if (!bundle) return null
   const connecting = connectId ? connectionById(bundle, connectId) : undefined
   const connectTo = (id: string) => open("tools", id)
+  let crumb: string | undefined
+  if (connecting) {
+    crumb = `Connect ${connecting.name}`
+  } else if (step === "done") {
+    crumb = "What turned on"
+  }
 
   return (
     <Dialog
@@ -199,13 +208,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
           <>
             <DialogHeaderBar
               step={step}
-              crumb={
-                connecting
-                  ? `Connect ${connecting.name}`
-                  : step === "done"
-                    ? "What turned on"
-                    : undefined
-              }
+              crumb={crumb}
               bundle={bundle}
               onStep={(next) => open(next)}
             />
@@ -220,7 +223,6 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
               <ToolsStep
                 bundle={bundle}
                 onConnect={connectTo}
-                onSkip={close}
                 onContinue={() => open("done")}
               />
             )}
@@ -269,47 +271,51 @@ function DialogHeaderBar({
   onStep: (step: SetupStep) => void
 }) {
   return (
-    <div className="flex items-center gap-4 border-b py-3 pl-4 pr-11">
-      <DialogTitle className="flex min-w-0 items-center gap-2 text-[13px] font-semibold">
-        <FlagIcon className="size-4 shrink-0" />
-        <span className="shrink-0">Set up Tracecat</span>
-        {crumb && (
-          <span className="truncate font-medium">
-            <span className="text-muted-foreground">/</span> {crumb}
-          </span>
-        )}
-      </DialogTitle>
-      <ol className="ml-auto flex shrink-0 items-center gap-2 text-xs">
-        {STEPS.map((item, index) => {
-          const current = item.id === step
-          const done = !current && stepDone(bundle, item.id)
-          return (
-            <li key={item.id} className="flex items-center gap-2">
-              {index > 0 && <span className="h-px w-4 bg-border" />}
-              <button
-                type="button"
-                className={cn(
-                  "flex items-center gap-1.5",
-                  current ? "text-foreground" : "text-muted-foreground"
-                )}
-                onClick={() => onStep(item.id)}
-              >
-                <span
+    <>
+      <DialogHeader>
+        <DialogTitle className="flex min-w-0 items-center gap-2">
+          <FlagIcon className="size-4 shrink-0" />
+          <span className="shrink-0">Set up Tracecat</span>
+          {crumb && (
+            <span className="truncate font-medium">
+              <span className="text-muted-foreground">/</span> {crumb}
+            </span>
+          )}
+        </DialogTitle>
+      </DialogHeader>
+      <nav aria-label="Setup steps" className="shrink-0 border-b px-4 py-2">
+        <ol className="flex flex-wrap items-center gap-2 text-xs">
+          {STEPS.map((item, index) => {
+            const current = item.id === step
+            const done = !current && stepDone(bundle, item.id)
+            return (
+              <li key={item.id} className="flex items-center gap-2">
+                {index > 0 && <span className="h-px w-4 bg-border" />}
+                <button
+                  type="button"
                   className={cn(
-                    "flex size-4 items-center justify-center rounded-full border text-[10px]",
-                    current && "border-indigo-500 bg-indigo-500 text-white",
-                    done && "border-emerald-600 bg-emerald-600 text-white"
+                    "flex items-center gap-1.5",
+                    current ? "text-foreground" : "text-muted-foreground"
                   )}
+                  onClick={() => onStep(item.id)}
                 >
-                  {done ? <CheckIcon className="size-2.5" /> : index + 1}
-                </span>
-                {item.label}
-              </button>
-            </li>
-          )
-        })}
-      </ol>
-    </div>
+                  <span
+                    className={cn(
+                      "flex size-4 items-center justify-center rounded-full border text-[10px]",
+                      current && "border-indigo-500 bg-indigo-500 text-white",
+                      done && "border-emerald-600 bg-emerald-600 text-white"
+                    )}
+                  >
+                    {done ? <CheckIcon className="size-2.5" /> : index + 1}
+                  </span>
+                  {item.label}
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      </nav>
+    </>
   )
 }
 
@@ -321,10 +327,10 @@ function Footer({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1.5 border-t px-4 py-2.5">
-      <p className="flex-1 text-[11px] text-muted-foreground">{note}</p>
+    <DialogFooter>
+      <p className="mr-auto text-[11px] text-muted-foreground">{note}</p>
       {children}
-    </div>
+    </DialogFooter>
   )
 }
 
@@ -363,6 +369,51 @@ function ModelStep({
   const { model } = bundle
 
   const [showProviderForm, setShowProviderForm] = useState(!model.ready)
+  let modelStatusDescription = "Not ready."
+  if (model.ready) {
+    modelStatusDescription =
+      "Organization default · enabled for this workspace · credentials set"
+  } else if (model.reason) {
+    modelStatusDescription = MODEL_REASON[model.reason]
+  }
+  let modelFooterNote =
+    "Agents stay unavailable until a default model is ready."
+  if (model.ready) {
+    modelFooterNote = canConfigureOrgModel
+      ? "Default model ready. You can change it anytime in organization settings."
+      : "Default model ready."
+  }
+
+  let modelConfigBody: React.ReactNode = null
+  if (orgScopesLoading) {
+    modelConfigBody = (
+      <div className="flex items-center justify-center py-6">
+        <Spinner className="size-5" />
+      </div>
+    )
+  } else if (canConfigureOrgModel) {
+    modelConfigBody = (
+      <OrgModelConfigSection
+        workspaceId={workspaceId}
+        model={model}
+        showProviderForm={showProviderForm}
+        onProviderFormChange={setShowProviderForm}
+      />
+    )
+  } else if (!model.ready) {
+    modelConfigBody = (
+      <div className="space-y-1.5 rounded-md border bg-muted/20 px-4 py-3 text-xs">
+        <p className="font-medium text-foreground">
+          Organization admin permission required
+        </p>
+        <p className="text-muted-foreground">{adminModelAsk(model)}</p>
+        <p className="text-muted-foreground">
+          You can still connect your security tools now — agents will turn on as
+          soon as the default model is ready.
+        </p>
+      </div>
+    )
+  }
 
   return (
     <>
@@ -399,11 +450,7 @@ function ModelStep({
                 : "No usable default model"}
             </p>
             <p className="text-xs text-muted-foreground">
-              {model.ready
-                ? "Organization default · enabled for this workspace · credentials set"
-                : model.reason
-                  ? MODEL_REASON[model.reason]
-                  : "Not ready."}
+              {modelStatusDescription}
             </p>
           </div>
           {model.ready && canConfigureOrgModel && (
@@ -430,45 +477,32 @@ function ModelStep({
           )}
         </div>
 
-        {orgScopesLoading ? (
-          <div className="flex items-center justify-center py-6">
-            <Spinner className="size-5" />
-          </div>
-        ) : canConfigureOrgModel ? (
-          <OrgModelConfigSection
-            workspaceId={workspaceId}
-            model={model}
-            showProviderForm={showProviderForm}
-            onProviderFormChange={setShowProviderForm}
-          />
-        ) : !model.ready ? (
-          <div className="space-y-1.5 rounded-md border bg-muted/20 px-4 py-3 text-xs">
-            <p className="font-medium text-foreground">
-              Organization admin permission required
-            </p>
-            <p className="text-muted-foreground">{adminModelAsk(model)}</p>
-            <p className="text-muted-foreground">
-              You can still connect your security tools now — agents will turn
-              on as soon as the default model is ready.
-            </p>
-          </div>
-        ) : null}
+        {modelConfigBody}
       </DialogBody>
-      <Footer
-        note={
-          model.ready
-            ? canConfigureOrgModel
-              ? "Default model ready. You can change it anytime in organization settings."
-              : "Default model ready."
-            : "Agents stay unavailable until a default model is ready."
-        }
-      >
+      <Footer note={modelFooterNote}>
         <Button size="sm" className={BTN} onClick={onContinue}>
           Continue
         </Button>
       </Footer>
     </>
   )
+}
+
+function getCredentialSaveLabel(
+  savePending: boolean,
+  secretExists: boolean
+): string {
+  if (savePending) return "Saving..."
+  if (secretExists) return "Update credential"
+  return "Create credential"
+}
+
+function authChoiceDescription(auth: ConnectionAuthRead): string {
+  if (auth.kind === "oauth") {
+    return "Sign in with your account. Actions run with your permissions."
+  }
+  const noun = auth.keys?.length === 1 ? "a key" : "keys"
+  return `Paste ${noun} from the vendor's console.`
 }
 
 function OrgModelConfigSection({
@@ -587,6 +621,78 @@ function OrgModelConfigSection({
     }
   }
 
+  let providerSectionBody: React.ReactNode
+  if (providerConfigsLoading) {
+    providerSectionBody = (
+      <div className="flex items-center justify-center py-6">
+        <Spinner className="size-5" />
+      </div>
+    )
+  } else if (providerConfigs && providerConfigs.length > 0) {
+    providerSectionBody = (
+      <>
+        <Select
+          value={selectedProvider}
+          onValueChange={(value) => {
+            setSelectedProvider(value)
+            setNeedsManualModelSetup(false)
+          }}
+        >
+          <SelectTrigger className="h-9 text-xs">
+            <SelectValue placeholder="Select a model provider" />
+          </SelectTrigger>
+          <SelectContent>
+            {providerConfigs.map((cfg) => (
+              <SelectItem key={cfg.provider} value={cfg.provider}>
+                <div className="flex items-center gap-2">
+                  <ProviderIcon
+                    className="size-4 shrink-0 rounded-sm"
+                    providerId={getProviderIconId(cfg.provider)}
+                  />
+                  <span>{cfg.label}</span>
+                  {providersStatus?.[cfg.provider] && (
+                    <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1 text-[10px] text-emerald-400">
+                      Configured
+                    </span>
+                  )}
+                </div>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {selectedProvider && (
+          <AgentCredentialsForm
+            key={selectedProvider}
+            layout="inline"
+            provider={selectedProvider}
+            providerConfigured={selectedProviderConfigured}
+            submitLabel={
+              selectedProviderConfigured
+                ? "Update credentials"
+                : "Save credentials"
+            }
+            submitClassName={BTN}
+            onSuccess={handleCredentialsSaved}
+          />
+        )}
+      </>
+    )
+  } else {
+    providerSectionBody = (
+      <p className="text-xs text-muted-foreground">
+        No model providers are available. Configure one in{" "}
+        <Link
+          href="/organization/settings/agent"
+          target="_blank"
+          className="underline"
+        >
+          Organization settings
+        </Link>
+        .
+      </p>
+    )
+  }
+
   return (
     <>
       {sortedModels.length > 0 && (
@@ -640,70 +746,7 @@ function OrgModelConfigSection({
               Advanced settings
             </Link>
           </div>
-          {providerConfigsLoading ? (
-            <div className="flex items-center justify-center py-6">
-              <Spinner className="size-5" />
-            </div>
-          ) : providerConfigs && providerConfigs.length > 0 ? (
-            <>
-              <Select
-                value={selectedProvider}
-                onValueChange={(value) => {
-                  setSelectedProvider(value)
-                  setNeedsManualModelSetup(false)
-                }}
-              >
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="Select a model provider" />
-                </SelectTrigger>
-                <SelectContent>
-                  {providerConfigs.map((cfg) => (
-                    <SelectItem key={cfg.provider} value={cfg.provider}>
-                      <div className="flex items-center gap-2">
-                        <ProviderIcon
-                          className="size-4 shrink-0 rounded-sm"
-                          providerId={getProviderIconId(cfg.provider)}
-                        />
-                        <span>{cfg.label}</span>
-                        {providersStatus?.[cfg.provider] && (
-                          <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1 text-[10px] text-emerald-400">
-                            Configured
-                          </span>
-                        )}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {selectedProvider && (
-                <AgentCredentialsForm
-                  key={selectedProvider}
-                  layout="inline"
-                  provider={selectedProvider}
-                  providerConfigured={selectedProviderConfigured}
-                  submitLabel={
-                    selectedProviderConfigured
-                      ? "Update credentials"
-                      : "Save credentials"
-                  }
-                  submitClassName={BTN}
-                  onSuccess={handleCredentialsSaved}
-                />
-              )}
-            </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              No model providers are available. Configure one in{" "}
-              <Link
-                href="/organization/settings/agent"
-                target="_blank"
-                className="underline"
-              >
-                Organization settings
-              </Link>
-              .
-            </p>
-          )}
+          {providerSectionBody}
           {needsManualModelSetup && (
             <p className="text-xs text-muted-foreground">
               Credentials saved. Add a model for this provider in{" "}
@@ -728,12 +771,10 @@ function OrgModelConfigSection({
 function ToolsStep({
   bundle,
   onConnect,
-  onSkip,
   onContinue,
 }: {
   bundle: ContentPackRead
   onConnect: (connectionId: string) => void
-  onSkip: () => void
   onContinue: () => void
 }) {
   const [query, setQuery] = useState("")
@@ -774,6 +815,7 @@ function ToolsStep({
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <SearchIcon className="size-3.5 text-muted-foreground" />
         <input
+          aria-label="Search vendors"
           className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           placeholder="Search vendors..."
           value={query}
@@ -830,9 +872,6 @@ function ToolsStep({
         })}
       </DialogBody>
       <Footer note="Reopen any time from Set up Tracecat at the bottom of the sidebar.">
-        <Button size="sm" variant="outline" className={BTN} onClick={onSkip}>
-          Skip for now
-        </Button>
         <Button size="sm" className={BTN} onClick={onContinue}>
           Continue
         </Button>
@@ -849,12 +888,12 @@ function VendorRow({
   onConnect: () => void
 }) {
   const actions = actionCountLabel(connection)
-  const state =
-    connection.status === "connected"
-      ? "Connected · default environment"
-      : connection.status === "incomplete"
-        ? "Incomplete"
-        : "Not connected"
+  let state = "Not connected"
+  if (connection.status === "connected") {
+    state = "Connected · default environment"
+  } else if (connection.status === "incomplete") {
+    state = "Incomplete"
+  }
   return (
     <div className="flex items-center gap-3 border-b px-4 py-2">
       <VendorAvatar connection={connection} />
@@ -1127,7 +1166,7 @@ function ConnectView({
       {auth.kind === "secret" ? (
         <Footer note="Stored like any credential: you can edit it later in Credentials.">
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
-            Cancel
+            Back
           </Button>
           <Button
             size="sm"
@@ -1136,17 +1175,13 @@ function ConnectView({
             onClick={onSave}
           >
             <KeyRoundIcon className="mr-1.5 size-3.5" />
-            {savePending
-              ? "Saving..."
-              : secretExists
-                ? "Update credential"
-                : "Create credential"}
+            {getCredentialSaveLabel(savePending, secretExists)}
           </Button>
         </Footer>
       ) : (
         <Footer note={`Saved as the integration ${auth.provider_id}.`}>
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
-            Cancel
+            Back
           </Button>
           <Button
             size="sm"
@@ -1280,9 +1315,7 @@ function AuthChoice({
           )}
         </span>
         <span className="block text-xs text-muted-foreground">
-          {auth.kind === "oauth"
-            ? "Sign in with your account. Actions run with your permissions."
-            : `Paste ${auth.keys?.length === 1 ? "a key" : "keys"} from the vendor's console.`}
+          {authChoiceDescription(auth)}
         </span>
       </span>
     </button>

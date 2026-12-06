@@ -24,10 +24,12 @@ const VENDOR_INITIALS: Record<string, string> = {
   datadog: "DD",
 }
 
+/** Return the badge background color for a vendor connection ID. */
 export function vendorColor(connectionId: string): string {
   return VENDOR_COLORS[connectionId] ?? "#3f3f46"
 }
 
+/** Derive the two-letter initials badge for a vendor connection. */
 export function vendorInitials(connection: ConnectionRead): string {
   const fixed = VENDOR_INITIALS[connection.id]
   if (fixed) return fixed
@@ -44,21 +46,23 @@ export function authLabel(connection: ConnectionRead): string {
     auth.kind === "oauth" ? "OAuth" : auth.name
   )
   const required = (connection.settings ?? []).filter((s) => s.required)
-  const suffix =
-    required.length === 0
-      ? ""
-      : required.every((s) => /url|domain/i.test(`${s.key} ${s.name}`))
-        ? " + URL"
-        : " + settings"
+  let suffix = ""
+  if (required.length > 0) {
+    suffix = required.every((s) => /url|domain/i.test(`${s.key} ${s.name}`))
+      ? " + URL"
+      : " + settings"
+  }
   return methods.join(" or ") + suffix
 }
 
+/** Format the action count label for a connection, or null when unavailable. */
 export function actionCountLabel(connection: ConnectionRead): string | null {
   const count = connection.action_count
   if (count === null || count === undefined) return null
   return `${count} action${count === 1 ? "" : "s"}`
 }
 
+/** Look up the display name for a content-pack category ID. */
 export function categoryName(
   pack: ContentPackRead,
   categoryId: string
@@ -66,6 +70,7 @@ export function categoryName(
   return pack.categories.find((c) => c.id === categoryId)?.name ?? categoryId
 }
 
+/** Look up a connection by its display name. */
 export function connectionByName(
   pack: ContentPackRead,
   name: string
@@ -73,6 +78,7 @@ export function connectionByName(
   return pack.connections.find((c) => c.name === name)
 }
 
+/** Look up a connection by its manifest identifier. */
 export function connectionById(
   pack: ContentPackRead,
   id: string
@@ -95,6 +101,7 @@ export function agentMissingConnections(
     )
 }
 
+/** Skill or agent preview entry shown when connecting a vendor. */
 export type TurnsOnItem =
   | { kind: "skill"; skill: SkillStatusRead }
   | { kind: "agent"; agent: AgentStatusRead; alsoNeeds: string[] }
@@ -165,6 +172,7 @@ export function pickPreferredDefaultModel(
   return pool[0]
 }
 
+/** Summarize active/inactive skills, ready/off agents, and connected vendors. */
 export function contentPackCounts(pack: ContentPackRead) {
   const skillsOn = pack.skills.filter((s) => s.active).length
   const agentsReady = pack.agents.filter((a) => a.ready).length

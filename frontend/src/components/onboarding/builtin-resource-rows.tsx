@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 
+/** Render a colored initials avatar for a content-pack vendor connection. */
 export function VendorAvatar({
   connection,
   size = "md",
@@ -55,6 +56,7 @@ export function VendorAvatar({
   )
 }
 
+/** Render the badge marking a resource as shipped with the built-in content pack. */
 export function BuiltInPill() {
   return (
     <span className="inline-flex items-center gap-1 rounded border bg-muted/20 px-1.5 text-[11px] leading-[18px] text-muted-foreground">
@@ -167,6 +169,7 @@ function RowMenu({ href, label }: { href: string | undefined; label: string }) {
   )
 }
 
+/** Render a single built-in skill row with its vendor status and optional connect CTA. */
 export function SkillRow({
   workspaceId,
   bundle,
@@ -217,6 +220,19 @@ export function SkillRow({
   )
 }
 
+function agentStatusText(
+  agent: AgentStatusRead,
+  missingSlotNames: string[]
+): string {
+  if (agent.ready) return "Ready"
+  if (!agent.installed) return "Not installed"
+  if (missingSlotNames.length > 0) {
+    return `Needs ${missingSlotNames.join(" and ")}`
+  }
+  return "Needs a model"
+}
+
+/** Render a single built-in agent row with active vendors, readiness pill, and optional connect CTA. */
 export function AgentRow({
   workspaceId,
   bundle,
@@ -238,13 +254,7 @@ export function AgentRow({
   const missingSlotNames = agent.slots
     .filter((slot) => (agent.missing_slots ?? []).includes(slot.category))
     .map((slot) => slot.category_name)
-  const status = agent.ready
-    ? "Ready"
-    : !agent.installed
-      ? "Not installed"
-      : missingSlotNames.length > 0
-        ? `Needs ${missingSlotNames.join(" and ")}`
-        : "Needs a model"
+  const status = agentStatusText(agent, missingSlotNames)
   return (
     <RowShell
       icon={<MousePointerClickIcon className="size-3" />}
@@ -289,6 +299,7 @@ export function AgentRow({
   )
 }
 
+/** Return all manifest connections referenced by an agent's slots. */
 export function connectionsUsedBy(
   bundle: ContentPackRead,
   agent: AgentStatusRead
@@ -299,6 +310,7 @@ export function connectionsUsedBy(
     .filter((c): c is ConnectionRead => c !== undefined)
 }
 
+/** Render a section header strip inside built-in resource lists. */
 export function SectionHeader({
   title,
   detail,

@@ -23,6 +23,7 @@ function contentPackQueryKey(workspaceId: string) {
   return ["workspace", workspaceId, "content-pack"] as const
 }
 
+/** Fetch the workspace's built-in content pack status and connections. */
 export function useContentPack(workspaceId: string) {
   const {
     data: contentPack,
@@ -42,6 +43,7 @@ export function useContentPack(workspaceId: string) {
   }
 }
 
+/** Mutation hook to install missing built-in content-pack resources in a workspace. */
 export function useInstallContentPack(workspaceId: string) {
   const queryClient = useQueryClient()
   const {
@@ -63,6 +65,7 @@ export function useInstallContentPack(workspaceId: string) {
   return { installContentPack, installPending, installError }
 }
 
+/** Payload for saving one vendor connection's secret keys and settings. */
 export type ConnectionInput = {
   connection: ConnectionRead
   auth: ConnectionAuthRead
@@ -161,6 +164,7 @@ async function saveConnection(
   }
 }
 
+/** Mutation hook to save credentials and settings for a content-pack connection. */
 export function useSaveConnection(workspaceId: string) {
   const queryClient = useQueryClient()
   const {
@@ -195,8 +199,10 @@ export const SETUP_PARAM = "setup"
 /** Search param that opens one vendor's connect view inside the dialog. */
 export const CONNECT_PARAM = "connect"
 
+/** Valid step identifiers for the Set up Tracecat dialog query parameter. */
 export type SetupStep = "model" | "tools" | "done"
 
+/** Type guard checking whether a query param value is a valid setup step. */
 export function isSetupStep(value: string | null): value is SetupStep {
   return value === "model" || value === "tools" || value === "done"
 }
