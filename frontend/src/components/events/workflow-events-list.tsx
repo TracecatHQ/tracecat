@@ -40,7 +40,7 @@ export function WorkflowEventsList({
   return (
     <div className={cn("relative", className)}>
       {rows.length > 0 && (
-        <div className="pointer-events-none absolute bottom-6 left-[22px] top-6 w-px bg-border" />
+        <div className="pointer-events-none absolute bottom-6 left-5 top-6 w-px -translate-x-1/2 bg-border" />
       )}
       {rows.map((row) => {
         const isInteractive = Boolean(row.onSelect)
@@ -71,8 +71,9 @@ export function WorkflowEventsList({
               }
             }}
           >
-            <div className="relative z-10 mr-3 flex size-5 items-center justify-center">
-              {row.icon}
+            <div className="relative z-10 mr-3 flex size-4 shrink-0 items-center justify-center">
+              <span className="absolute inset-px rounded-full bg-background" />
+              <span className="relative flex">{row.icon}</span>
             </div>
             <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2 text-xs">

@@ -139,8 +139,8 @@ export function WorkflowExecutionEventHistory({
           loopTooltip ? (
             <Tooltip>
               <TooltipTrigger asChild>
-                <div className="relative flex size-5 items-center justify-center">
-                  {getWorkflowEventIcon(aggregateStatus)}
+                <div className="relative flex size-4 items-center justify-center">
+                  {getWorkflowEventIcon(aggregateStatus, "size-4")}
                   <Repeat2Icon className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-sm bg-orange-100 text-orange-700 ring-1 ring-orange-200" />
                 </div>
               </TooltipTrigger>
@@ -149,13 +149,13 @@ export function WorkflowExecutionEventHistory({
               </TooltipContent>
             </Tooltip>
           ) : (
-            <div className="relative flex size-5 items-center justify-center">
-              {getWorkflowEventIcon(aggregateStatus)}
+            <div className="relative flex size-4 items-center justify-center">
+              {getWorkflowEventIcon(aggregateStatus, "size-4")}
               <Repeat2Icon className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-sm bg-orange-100 text-orange-700 ring-1 ring-orange-200" />
             </div>
           )
         ) : (
-          getWorkflowEventIcon(aggregateStatus)
+          getWorkflowEventIcon(aggregateStatus, "size-4")
         ),
         selected: selectedActionRef === actionRef,
         count: relatedEvents.length,
