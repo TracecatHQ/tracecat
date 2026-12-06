@@ -500,27 +500,37 @@ function CaseTaskWorkflowRunsList({
 }
 
 /**
- * Runs in list order, with each revert moved under the run it reverts. A
- * revert whose run is not on the page stays where it is.
+ * Runs in list order, with each revert moved under the run it reverts. A reset
+ * run shares its execution ID with the run it reset, so the reverted run is
+ * the one that names the revert, not any run with a matching ID. A revert no
+ * run on the page names stays where it is.
  */
 function groupReverts(
   runs: readonly WorkflowRunReadMinimal[]
 ): { run: WorkflowRunReadMinimal; nested: boolean }[] {
-  const ids = new Set(runs.map((run) => run.id))
-  const reverts = new Map<string, WorkflowRunReadMinimal[]>()
+  const reverts = new Map<string, WorkflowRunReadMinimal>()
   for (const run of runs) {
-    const reverted = run.reverts_wf_exec_id
-    if (reverted && ids.has(reverted)) {
-      reverts.set(reverted, [...(reverts.get(reverted) ?? []), run])
+    if (run.reverts_wf_exec_id) {
+      reverts.set(run.id, run)
     }
   }
+  const nested = new Set<string>()
+  for (const run of runs) {
+    const revert = reverts.get(run.reverted_by_wf_exec_id ?? "")
+    if (revert && revert.reverts_wf_exec_id === run.id) {
+      nested.add(revert.id)
+    }
+  }
+  const placed = new Set<string>()
   const grouped: { run: WorkflowRunReadMinimal; nested: boolean }[] = []
   for (const run of runs) {
-    if (run.reverts_wf_exec_id && ids.has(run.reverts_wf_exec_id)) {
+    if (nested.has(run.id)) {
       continue
     }
     grouped.push({ run, nested: false })
-    for (const revert of reverts.get(run.id) ?? []) {
+    const revert = reverts.get(run.reverted_by_wf_exec_id ?? "")
+    if (revert && placed.has(revert.id) === false && nested.has(revert.id)) {
+      placed.add(revert.id)
       grouped.push({ run: revert, nested: true })
     }
   }

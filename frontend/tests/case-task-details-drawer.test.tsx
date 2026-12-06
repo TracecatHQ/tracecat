@@ -144,6 +144,19 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(screen.queryByRole("button", { name: "Revert" })).toBeNull()
   })
 
+  it("lists a revert once when its run was reset", () => {
+    renderDrawer([
+      makeRun({ run_id: "reset-run", revertible: true }),
+      makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_4" }),
+      makeRun({ id: "wf_def/exec_4", reverts_wf_exec_id: "wf_abc/exec_123" }),
+    ])
+
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).not.toHaveTextContent(/Revert · /)
+    expect(rows[2]).toHaveTextContent(/Revert · /)
+  })
+
   it("lists the revert target of a reversible response action", () => {
     renderDrawer([], {
       id: "ra-1",
