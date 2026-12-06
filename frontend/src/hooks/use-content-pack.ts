@@ -76,9 +76,9 @@ function isNotFound(error: unknown): boolean {
 
 /** Save the entered secret keys and settings for one connection.
  *
- * The secret is written whole: the form asks for every key of the chosen
- * auth alternative. Settings are merged into the existing variable, so
- * keys the form leaves blank keep their current value.
+ * Both secrets and settings merge into any existing default-environment
+ * entry: keys left blank or not present in the form keep their stored value,
+ * and only non-empty values entered in the form are overwritten or added.
  */
 async function saveConnection(
   workspaceId: string,
@@ -94,19 +94,25 @@ async function saveConnection(
         (secret) =>
           secret.name === auth.secret && secret.environment === ENVIRONMENT
       )
-      const secretId = existing?.id ?? null
-      if (secretId) {
-        const missing = new Set(auth.missing_keys ?? [])
+      if (existing) {
         const enteredByKey = new Map(
           enteredKeys.map(({ key, value }) => [key, value])
         )
-        const preservedKeys = (auth.keys ?? [])
-          .filter((key) => !missing.has(key) && !enteredByKey.has(key))
-          .map((key) => ({ key, value: "" }))
+        const existingKeyNames = existing.keys ?? []
+        const existingKeySet = new Set(existingKeyNames)
+        // Preserve every existing key not overwritten by the form so extra
+        // keys stored on the same vendor secret are never dropped.
+        const mergedKeys = [
+          ...existingKeyNames.map((key) => ({
+            key,
+            value: enteredByKey.get(key) ?? "",
+          })),
+          ...enteredKeys.filter(({ key }) => !existingKeySet.has(key)),
+        ]
         await secretsUpdateSecretById({
           workspaceId,
-          secretId,
-          requestBody: { keys: [...preservedKeys, ...enteredKeys] },
+          secretId: existing.id,
+          requestBody: { keys: mergedKeys },
         })
       } else {
         await secretsCreateSecret({

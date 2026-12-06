@@ -44,8 +44,18 @@ describe("useSaveConnection", () => {
 
   it("updates the default-environment secret when the same secret name exists in multiple environments", async () => {
     mockSecretsListSecrets.mockResolvedValue([
-      { id: "sec-prod", name: "okta", environment: "production" },
-      { id: "sec-default", name: "okta", environment: "default" },
+      {
+        id: "sec-prod",
+        name: "okta",
+        environment: "production",
+        keys: ["OKTA_API_TOKEN"],
+      },
+      {
+        id: "sec-default",
+        name: "okta",
+        environment: "default",
+        keys: ["OKTA_API_TOKEN"],
+      },
     ])
     mockVariablesGetVariableByName.mockResolvedValue({
       id: "var-default",
@@ -109,9 +119,14 @@ describe("useSaveConnection", () => {
     })
   })
 
-  it("preserves existing keys left blank when rotating one key of a multi-key secret", async () => {
+  it("preserves all existing keys including extra keys outside the connection manifest when updating a secret", async () => {
     mockSecretsListSecrets.mockResolvedValue([
-      { id: "sec-jira", name: "jira", environment: "default" },
+      {
+        id: "sec-jira",
+        name: "jira",
+        environment: "default",
+        keys: ["JIRA_USEREMAIL", "JIRA_API_TOKEN", "CUSTOM_WORKFLOW_TOKEN"],
+      },
     ])
 
     const queryClient = new QueryClient({
@@ -159,6 +174,7 @@ describe("useSaveConnection", () => {
         keys: [
           { key: "JIRA_USEREMAIL", value: "" },
           { key: "JIRA_API_TOKEN", value: "rotated-token" },
+          { key: "CUSTOM_WORKFLOW_TOKEN", value: "" },
         ],
       },
     })
