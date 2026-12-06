@@ -1,6 +1,8 @@
 import type { LibrarySkillRead } from "@/client"
 import {
   groupLibraryProviders,
+  isBuiltinLibraryProvider,
+  isBuiltinLibrarySkill,
   libraryEntryPath,
   libraryMaintainer,
   libraryProviderMatches,
@@ -240,5 +242,46 @@ describe("librarySkillTitle", () => {
 describe("librarySkillCategory", () => {
   it("leaves an unmapped skill without a category", () => {
     expect(librarySkillCategory("security-audit")).toBeNull()
+  })
+})
+
+describe("isBuiltinLibrarySkill / isBuiltinLibraryProvider", () => {
+  it("flags local Tracecat group skills as built-in and leaves upstream or non-Tracecat skills uninstallable", () => {
+    const builtinSkill: LibrarySkillRead = {
+      slug: "tc-identity-okta",
+      description: "Okta skill",
+      installed: true,
+      source: {
+        group: "Tracecat",
+        provider: "Tracecat",
+        kind: "local",
+        repo: null,
+        commit: null,
+        url: null,
+        license: "AGPL-3.0-only",
+      },
+    }
+    const awsLocalSkill: LibrarySkillRead = {
+      ...builtinSkill,
+      slug: "aws-ir",
+      source: {
+        ...builtinSkill.source!,
+        group: "AWS",
+      },
+    }
+    const upstreamSkill = skill("triage", "Elastic", true)
+
+    expect(isBuiltinLibrarySkill(builtinSkill)).toBe(true)
+    expect(isBuiltinLibrarySkill(awsLocalSkill)).toBe(false)
+    expect(isBuiltinLibrarySkill(upstreamSkill)).toBe(false)
+
+    const [aws, elastic, tracecat] = groupLibraryProviders([
+      builtinSkill,
+      awsLocalSkill,
+      upstreamSkill,
+    ])
+    expect(isBuiltinLibraryProvider(tracecat)).toBe(true)
+    expect(isBuiltinLibraryProvider(aws)).toBe(false)
+    expect(isBuiltinLibraryProvider(elastic)).toBe(false)
   })
 })

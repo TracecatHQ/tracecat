@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import type React from "react"
 import type { LibrarySkillDetailRead } from "@/client"
-import { SkillLibrarySkillView } from "@/components/skills/skill-library-skill-view"
+import {
+  SkillLibrarySkillActions,
+  SkillLibrarySkillView,
+} from "@/components/skills/skill-library-skill-view"
 
 jest.mock("streamdown", () => ({
   Streamdown: ({ children }: { children: React.ReactNode }) => (
@@ -22,6 +25,14 @@ jest.mock("@/components/auth/scope-guard", () => ({
 }))
 
 const mockUseLibrarySkill = jest.fn()
+
+jest.mock("@/components/agents/create-agent-dialog", () => ({
+  CreateAgentDialog: () => null,
+}))
+
+jest.mock("@/hooks/use-agent-presets", () => ({
+  useAgentPresets: () => ({ refetchPresets: jest.fn() }),
+}))
 
 jest.mock("@/hooks/use-skill-library", () => ({
   useLibrarySkill: (...args: unknown[]) => mockUseLibrarySkill(...args),
@@ -152,6 +163,45 @@ describe("SkillLibrarySkillView", () => {
 
     expect(
       screen.getByText("This skill is not in the skill library.")
+    ).toBeInTheDocument()
+  })
+
+  it("hides Uninstall on installed Tracecat built-in skills while keeping it for upstream skills", () => {
+    mockUseLibrarySkill.mockReturnValue({
+      librarySkill: {
+        ...SKILL,
+        slug: "tc-identity-okta",
+        installed: true,
+        source: {
+          group: "Tracecat",
+          provider: "Tracecat",
+          kind: "local",
+          repo: null,
+          commit: null,
+          url: null,
+          license: "AGPL-3.0-only",
+        },
+      },
+      librarySkillIsLoading: false,
+      librarySkillError: null,
+    })
+
+    const { rerender } = render(
+      <SkillLibrarySkillActions slug="tc-identity-okta" />
+    )
+    expect(screen.queryByRole("button", { name: "Uninstall" })).toBeNull()
+    expect(
+      screen.getByRole("button", { name: "Create agent" })
+    ).toBeInTheDocument()
+
+    mockUseLibrarySkill.mockReturnValue({
+      librarySkill: { ...SKILL, installed: true },
+      librarySkillIsLoading: false,
+      librarySkillError: null,
+    })
+    rerender(<SkillLibrarySkillActions slug="security-alert-triage" />)
+    expect(
+      screen.getByRole("button", { name: "Uninstall" })
     ).toBeInTheDocument()
   })
 })

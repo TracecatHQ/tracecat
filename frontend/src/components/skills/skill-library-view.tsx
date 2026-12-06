@@ -31,6 +31,7 @@ import { useSkillLibrary } from "@/hooks/use-skill-library"
 import { uniqueAgentPresetName } from "@/lib/agent-preset-name"
 import {
   groupLibraryProviders,
+  isBuiltinLibraryProvider,
   type LibraryProvider,
   type LibrarySkillCategory,
   libraryEntryPath,
@@ -181,7 +182,7 @@ export function SkillLibraryView() {
         provider={provider}
         href={libraryEntryPath(workspaceId, provider)}
         canCreate={canCreate}
-        canDelete={canDelete}
+        canDelete={canDelete && !isBuiltinLibraryProvider(provider)}
         disabled={isMutating}
         onInstall={() => handleInstall(provider)}
         onUninstall={() => setPendingUninstall(provider)}

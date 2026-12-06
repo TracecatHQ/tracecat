@@ -201,6 +201,31 @@ function libraryEntry(
 }
 
 /**
+ * Return true for Tracecat's built-in content-pack skills (local skills under
+ * the Tracecat group). Uninstalling them breaks built-in agents.
+ */
+export function isBuiltinLibrarySkill(
+  skill: Pick<LibrarySkillRead, "source">
+): boolean {
+  return (
+    skill.source?.kind === "local" &&
+    libraryProviderSlug(skill.source.group ?? "") === "tracecat"
+  )
+}
+
+/**
+ * Return true when every skill in a library group is a Tracecat built-in skill.
+ */
+export function isBuiltinLibraryProvider(
+  provider: Pick<LibraryProvider, "skills">
+): boolean {
+  return (
+    provider.skills.length > 0 &&
+    provider.skills.every((skill) => isBuiltinLibrarySkill(skill))
+  )
+}
+
+/**
  * Check whether a provider or any of its skills matches a search query.
  *
  * @param provider Provider to test.

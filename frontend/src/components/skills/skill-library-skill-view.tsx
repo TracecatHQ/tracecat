@@ -18,6 +18,7 @@ import { useLibrarySkill, useSkillLibrary } from "@/hooks/use-skill-library"
 import { uniqueAgentPresetName } from "@/lib/agent-preset-name"
 import { extractMarkdownFrontmatter } from "@/lib/markdown-frontmatter"
 import {
+  isBuiltinLibrarySkill,
   libraryProviderSlug,
   librarySkillTitle,
   librarySourceRepoUrl,
@@ -63,6 +64,7 @@ export function SkillLibrarySkillActions({ slug }: { slug: string }) {
 
   if (!librarySkill) return null
   const skill = librarySkill
+  const allowUninstall = canDelete && !isBuiltinLibrarySkill(librarySkill)
 
   async function handleCreateAgent() {
     try {
@@ -111,7 +113,7 @@ export function SkillLibrarySkillActions({ slug }: { slug: string }) {
           Fork
         </Button>
       ) : null}
-      {librarySkill.installed && canDelete ? (
+      {librarySkill.installed && allowUninstall ? (
         <SkillLibraryActionButton
           label="Uninstall"
           disabled={isMutating}
@@ -120,7 +122,7 @@ export function SkillLibrarySkillActions({ slug }: { slug: string }) {
           createAgentLabel="Create agent with this skill"
         />
       ) : null}
-      {librarySkill.installed && !canDelete && onCreateAgent ? (
+      {librarySkill.installed && !allowUninstall && onCreateAgent ? (
         <SkillLibraryActionButton
           label="Create agent"
           disabled={isMutating}

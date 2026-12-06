@@ -18,6 +18,8 @@ import { Button } from "@/components/ui/button"
 import { useSkillLibrary } from "@/hooks/use-skill-library"
 import {
   groupLibraryProviders,
+  isBuiltinLibraryProvider,
+  isBuiltinLibrarySkill,
   libraryEntryPath,
   librarySourceRepoUrl,
 } from "@/lib/skill-library"
@@ -101,6 +103,7 @@ export function SkillLibraryProviderView({
   }
 
   const fullyInstalled = provider.installedCount === provider.skills.length
+  const allowUninstallAll = canDelete && !isBuiltinLibraryProvider(provider)
   const missing = provider.skills
     .filter((skill) => !skill.installed)
     .map((skill) => skill.slug)
@@ -143,7 +146,7 @@ export function SkillLibraryProviderView({
                   `Skills for ${provider.name}. Install all of them or only the ones you need, then attach them to agents.`}
               </p>
             </div>
-            {fullyInstalled && canDelete ? (
+            {fullyInstalled && allowUninstallAll ? (
               <Button
                 type="button"
                 variant="outline"
@@ -181,7 +184,7 @@ export function SkillLibraryProviderView({
               workspaceId={workspaceId}
               providerSlug={provider.slug}
               canCreate={canCreate}
-              canDelete={canDelete}
+              canDelete={canDelete && !isBuiltinLibrarySkill(skill)}
               disabled={isMutating}
               onInstall={() => run(() => installLibrarySkill(skill.slug))}
               onUninstall={() => run(() => uninstallLibrarySkill(skill.slug))}
