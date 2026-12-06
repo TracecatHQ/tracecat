@@ -959,9 +959,8 @@ function AgentPresetChatPane({
           <Alert variant="destructive" className="w-full text-xs">
             <AlertTitle>Unable to load workspace models</AlertTitle>
             <AlertDescription>
-              {typeof enabledModelsError.message === "string"
-                ? enabledModelsError.message
-                : "Something went wrong while fetching enabled models."}
+              {getApiErrorDetail(enabledModelsError) ??
+                "Something went wrong while fetching enabled models."}
             </AlertDescription>
           </Alert>
         </div>

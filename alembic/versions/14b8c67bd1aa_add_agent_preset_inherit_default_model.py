@@ -43,5 +43,22 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
+    bind = op.get_bind()
+    for table in ("agent_preset", "agent_preset_version"):
+        incompatible = bind.execute(
+            sa.text(
+                f"SELECT 1 FROM {table} WHERE inherit_default_model IS TRUE LIMIT 1"
+            )
+        ).first()
+        if incompatible is not None:
+            raise NotImplementedError(
+                f"Cannot downgrade while {table} contains rows with "
+                "inherit_default_model = true: dropping the column would leave "
+                "those rows storing the '__workspace_default__' compatibility "
+                "sentinel as a literal model name/provider. Application "
+                "rollback does not require a database downgrade; if a database "
+                "downgrade is required, restore from backup/snapshot or assign "
+                "explicit models to those presets first. No rows were modified."
+            )
     for table in ("agent_preset_version", "agent_preset"):
         op.drop_column(table, "inherit_default_model")

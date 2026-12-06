@@ -494,6 +494,9 @@ def test_agent_preset_read_minimal_accepts_inherited_model() -> None:
 
 
 def test_agent_preset_write_schemas_reject_inherited_model_sentinel() -> None:
+    from tracecat.agent.preset.service import _preset_values
+    from tracecat.workspace_sync.schemas import AgentPresetResourceSpec
+
     with pytest.raises(ValidationError, match="reserved"):
         AgentPresetCreate.model_validate(
             {
@@ -504,6 +507,28 @@ def test_agent_preset_write_schemas_reject_inherited_model_sentinel() -> None:
         )
     with pytest.raises(ValidationError, match="reserved"):
         AgentPresetUpdate.model_validate({"model_provider": INHERITED_MODEL_SENTINEL})
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetResourceSpec(
+            id="p1",
+            slug="bad-sync-preset",
+            name="Bad sync preset",
+            inherit_default_model=False,
+            model_name=INHERITED_MODEL_SENTINEL,
+            model_provider="openai",
+        )
+
+    inheriting = make_agent_preset(
+        name="Managed inheriting",
+        slug="managed-inheriting",
+        inherit_default_model=True,
+    )
+    assert _preset_values(
+        inheriting, ("inherit_default_model", "model_name", "model_provider")
+    ) == {
+        "inherit_default_model": True,
+        "model_name": None,
+        "model_provider": None,
+    }
 
 
 @pytest.mark.parametrize(

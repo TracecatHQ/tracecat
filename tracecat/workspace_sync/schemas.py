@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.agent.preset.schemas import INHERITED_MODEL_SENTINEL
 from tracecat.case_types.schemas import (
     CaseTypeDefinition,
     CaseTypeTask,
@@ -450,7 +451,7 @@ class AgentPresetResourceSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_model_inheritance(self) -> AgentPresetResourceSpec:
-        """Reject explicit model fields when inheriting the workspace default."""
+        """Reject explicit model fields when inheriting, or the reserved sentinel when pinned."""
         if self.inherit_default_model and any(
             value is not None
             for value in (
@@ -463,6 +464,13 @@ class AgentPresetResourceSpec(BaseModel):
             raise ValueError(
                 "Agent preset spec with inherit_default_model=true cannot set "
                 "catalog_id, model_name, model_provider, or base_url."
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models."
             )
         return self
 

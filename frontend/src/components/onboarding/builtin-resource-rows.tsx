@@ -1,10 +1,10 @@
 "use client"
 
 import {
-  BotIcon,
   DiamondIcon,
   LockIcon,
   MoreHorizontalIcon,
+  MousePointerClickIcon,
 } from "lucide-react"
 import Link from "next/link"
 import type {
@@ -247,7 +247,7 @@ export function AgentRow({
         : "Needs a model"
   return (
     <RowShell
-      icon={<BotIcon className="size-3" />}
+      icon={<MousePointerClickIcon className="size-3" />}
       on={agent.ready}
       name={agent.name}
       mono={false}

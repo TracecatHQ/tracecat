@@ -185,12 +185,8 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
       }}
     >
       <DialogContent
-        className={cn(
-          "flex max-h-[min(calc(100dvh-5rem),760px)] max-w-[800px] flex-col gap-0 overflow-hidden p-0 text-[13px]",
-          // Pin to the top like the design, so steps of different heights
-          // don't make the dialog jump.
-          "top-10 translate-y-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2"
-        )}
+        size="lg"
+        className="max-w-[800px] text-[13px]"
         title="Set up Tracecat"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >

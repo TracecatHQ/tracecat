@@ -171,12 +171,25 @@ _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
     """Return the preset's stored value for each update field it has a column for.
 
-    A field without a column is left out, so it counts as changed.
+    A field without a column is left out, so it counts as changed. Model
+    columns are normalized via ``exposed_preset_model_field`` so inheriting
+    presets compare ``None`` rather than the DB compatibility sentinel.
     """
     columns = sa.inspect(AgentPreset).column_attrs.keys()
     # getattr: the names come from the update schema and are checked against
     # the mapped columns first.
-    return {field: getattr(preset, field) for field in fields if field in columns}
+    values: dict[str, object] = {}
+    for field in fields:
+        if field not in columns:
+            continue
+        value = getattr(preset, field)
+        if field in ("model_name", "model_provider"):
+            value = exposed_preset_model_field(
+                value,
+                inherit_default_model=preset.inherit_default_model,
+            )
+        values[field] = value
+    return values
 
 
 class AgentPresetService(BaseWorkspaceService):
