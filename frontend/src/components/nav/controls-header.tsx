@@ -1,11 +1,9 @@
 "use client"
 
-import { formatDistanceToNow } from "date-fns"
 import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ClockPlus,
   ExternalLinkIcon,
   FileText,
   FileUpIcon,
@@ -19,7 +17,6 @@ import {
   MessageSquare,
   MousePointerClickIcon,
   PanelRight,
-  PenLine,
   Plus,
   TagsIcon,
   Trash2,
@@ -50,6 +47,7 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
 import { AddCaseTag } from "@/components/cases/add-case-tag"
+import { AddCaseType } from "@/components/cases/add-case-type"
 import { AddCustomField } from "@/components/cases/add-custom-field"
 import {
   getCategoryTextClass,
@@ -202,7 +200,7 @@ import {
   useGetCase,
   useGetTable,
 } from "@/lib/hooks"
-import { capitalizeFirst, cn } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface PageConfig {
@@ -811,17 +809,19 @@ function CasesActions() {
   const workspaceId = useWorkspaceId()
   const [dialogOpen, setDialogOpen] = useState(false)
 
-  const view = pathname?.includes("/cases/custom-fields")
-    ? CasesViewMode.CustomFields
-    : pathname?.includes("/cases/closure-requirements")
-      ? CasesViewMode.ClosureRequirements
-      : pathname?.includes("/cases/durations")
-        ? CasesViewMode.Durations
-        : pathname?.includes("/cases/tags")
-          ? CasesViewMode.Tags
-          : pathname?.includes("/cases/dropdowns")
-            ? CasesViewMode.Dropdowns
-            : CasesViewMode.Cases
+  const view = pathname?.includes("/cases/case-types")
+    ? CasesViewMode.CaseTypes
+    : pathname?.includes("/cases/custom-fields")
+      ? CasesViewMode.CustomFields
+      : pathname?.includes("/cases/closure-requirements")
+        ? CasesViewMode.ClosureRequirements
+        : pathname?.includes("/cases/durations")
+          ? CasesViewMode.Durations
+          : pathname?.includes("/cases/tags")
+            ? CasesViewMode.Tags
+            : pathname?.includes("/cases/dropdowns")
+              ? CasesViewMode.Dropdowns
+              : CasesViewMode.Cases
 
   const casesHref = workspaceId ? `/workspaces/${workspaceId}/cases` : undefined
   const tagsHref = workspaceId
@@ -839,8 +839,19 @@ function CasesActions() {
   const durationsHref = workspaceId
     ? `/workspaces/${workspaceId}/cases/durations`
     : undefined
+  const caseTypesHref = workspaceId
+    ? `/workspaces/${workspaceId}/cases/case-types`
+    : undefined
   let syncActions: ReactNode = null
-  if (view === CasesViewMode.CustomFields) {
+  if (view === CasesViewMode.CaseTypes) {
+    syncActions = (
+      <WorkspaceResourceSyncActions
+        label="case types"
+        branchSlug="case-types"
+        resources={["case_type"]}
+      />
+    )
+  } else if (view === CasesViewMode.CustomFields) {
     syncActions = (
       <WorkspaceResourceSyncActions
         label="case custom fields"
@@ -900,6 +911,7 @@ function CasesActions() {
       <CasesViewToggle
         view={view}
         casesHref={casesHref}
+        caseTypesHref={caseTypesHref}
         tagsHref={tagsHref}
         customFieldsHref={customFieldsHref}
         dropdownsHref={dropdownsHref}
@@ -907,7 +919,9 @@ function CasesActions() {
         durationsHref={durationsHref}
       />
       {syncActions}
-      {view === CasesViewMode.CustomFields ? (
+      {view === CasesViewMode.CaseTypes ? (
+        <AddCaseType />
+      ) : view === CasesViewMode.CustomFields ? (
         <AddCustomField />
       ) : view === CasesViewMode.Durations ? (
         <AddCaseDuration />
@@ -2034,53 +2048,6 @@ function CaseBreadcrumb({
   )
 }
 
-function CaseTimestamp({
-  caseId,
-  workspaceId,
-  className,
-}: {
-  caseId: string
-  workspaceId: string
-  className?: string
-}) {
-  const { caseData } = useGetCase({ caseId, workspaceId })
-
-  if (!caseData) {
-    return null
-  }
-
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-2 text-xs text-muted-foreground min-w-0",
-        className
-      )}
-    >
-      <span className="hidden sm:flex items-center gap-1 min-w-0">
-        <ClockPlus className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.created_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-      <span className="hidden sm:inline flex-shrink-0">•</span>
-      <span className="flex items-center gap-1 min-w-0">
-        <PenLine className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.updated_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-    </div>
-  )
-}
-
 function CaseDetailActions({
   caseId,
   workspaceId,
@@ -2401,6 +2368,7 @@ function AgentPresetBreadcrumb({
 }
 
 const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
+  "/cases/case-types": "Case types",
   "/cases/custom-fields": "Custom fields",
   "/cases/dropdowns": "Dropdowns",
   "/cases/closure-requirements": "Closure requirements",
@@ -2852,18 +2820,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">
         <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
-        {caseId ? (
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="min-w-0">{titleContent}</div>
-            <CaseTimestamp
-              caseId={caseId}
-              workspaceId={workspaceId}
-              className="ml-3 pl-3"
-            />
-          </div>
-        ) : (
-          titleContent
-        )}
+        {caseId ? <div className="min-w-0">{titleContent}</div> : titleContent}
         {(pagePath === "/sessions" || pagePath === "/runs") && (
           <CaseViewHeaderSlot />
         )}

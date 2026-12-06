@@ -3899,6 +3899,12 @@ class Case(WorkspaceModel):
             "parent_id IS NULL OR parent_id <> id",
             name="parent_not_self",
         ),
+        # Serves the foreign key and the "is this case type in use" check.
+        Index(
+            "ix_case_case_type_version_id",
+            "case_type_version_id",
+            postgresql_where=text("case_type_version_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -3966,6 +3972,12 @@ class Case(WorkspaceModel):
         ForeignKey("case.id", ondelete="SET NULL", use_alter=True),
         nullable=True,
         doc="Parent case ID when this case is grouped as a sub-case.",
+    )
+    case_type_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("case_type_version.id", ondelete="RESTRICT"),
+        nullable=True,
+        doc="Case type version the case was created with. Null is the default type.",
     )
     comments: Mapped[list[CaseComment]] = relationship(
         "CaseComment",
@@ -4387,6 +4399,93 @@ class CaseTriggerOutbox(WorkspaceModel):
     )
 
 
+class CaseType(WorkspaceModel):
+    """A kind of case: its custom fields, always-linked tables and tasks.
+
+    The definition lives on immutable versions; a case keeps the version it was
+    created with. A case with no version is the default type.
+    """
+
+    __tablename__ = "case_type"
+    __table_args__ = (UniqueConstraint("workspace_id", "ref"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    ref: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="Immutable slug that cases are created with."
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False, doc="Display name.")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, doc="Custom icon: `lucide:<name>`."
+    )
+    icon_color: Mapped[str | None] = mapped_column(
+        String(7), nullable=True, doc="Hex color of the icon."
+    )
+    latest_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, doc="Number of the version new cases are created with."
+    )
+
+
+class CaseTypeVersion(WorkspaceModel):
+    """An immutable definition of a case type. Rows are never updated."""
+
+    __tablename__ = "case_type_version"
+    __table_args__ = (UniqueConstraint("case_type_id", "version"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    case_type_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("case_type.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    definition: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        doc="Fields, tables, task groups and tasks; see CaseTypeDefinition.",
+    )
+
+
+class CaseTaskRun(WorkspaceModel):
+    """The text of a case type task when one of its runs started.
+
+    A case type task's title and description are rendered from the case's
+    current values, so a run keeps what they read when it was started.
+    """
+
+    __tablename__ = "case_task_run"
+    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("case_task.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class ResponseAction(WorkspaceModel):
     """A workflow or registry action that case tasks and comment commands may run."""
 
@@ -4498,6 +4597,14 @@ class CaseTask(WorkspaceModel):
         JSONB,
         nullable=True,
         doc="The default trigger values for the task.",
+    )
+    position: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        doc=(
+            "Index of the task in its case type version's task list. Null for a "
+            "task of a default-type case."
+        ),
     )
 
     case: Mapped[Case] = relationship("Case", back_populates="tasks")

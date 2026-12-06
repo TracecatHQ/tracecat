@@ -546,6 +546,7 @@ async def test_case_task_run_continues_the_request_chain() -> None:
         workflow_id=wf_id,
         default_trigger_values=None,
         response_action=None,
+        position=None,
     )
     definition = SimpleNamespace(
         content={

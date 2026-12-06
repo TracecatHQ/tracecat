@@ -15,6 +15,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 import { invalidateCaseFieldQueries } from "@/lib/cases/invalidation"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useCaseFields } from "@/lib/hooks"
 import { useMutation, useQueryClient } from "@/lib/query"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -46,7 +47,9 @@ export function CustomFieldsView() {
         console.error("Failed to delete case field", error)
         toast({
           title: "Error deleting field",
-          description: "Failed to delete the case field. Please try again.",
+          description:
+            getApiErrorDetail(error) ??
+            "Failed to delete the case field. Please try again.",
           variant: "destructive",
         })
       },

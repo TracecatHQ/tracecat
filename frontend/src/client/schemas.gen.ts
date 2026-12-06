@@ -10703,6 +10703,19 @@ export const $CaseCreate = {
       title: "Parent Id",
       description: "Create the case as a sub-case of this top-level case.",
     },
+    case_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Type",
+      description:
+        "Ref of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.",
+    },
   },
   type: "object",
   required: ["summary", "description", "status", "priority", "severity"],
@@ -13175,7 +13188,7 @@ export const $CaseLinkedTableRead = {
   type: "object",
   required: ["table_id", "row_count", "columns"],
   title: "CaseLinkedTableRead",
-  description: `One table with at least one row linked to a case.
+  description: `One table linked to a case, or always shown by the case type with no rows.
 
 \`\`row_count\`\` counts links, including links whose source row was deleted.
 
@@ -13709,6 +13722,16 @@ export const $CaseRead = {
     num_sub_cases: {
       type: "integer",
       title: "Num Sub Cases",
+    },
+    case_type: {
+      $ref: "#/components/schemas/CaseTypeRef",
+      description:
+        "The case's type, pinned to the version it was created with.",
+      default: {
+        ref: "default",
+        name: "Default",
+        version: 1,
+      },
     },
   },
   type: "object",
@@ -14870,6 +14893,25 @@ export const $CaseTaskCreate = {
   title: "CaseTaskCreate",
 } as const
 
+export const $CaseTaskGroupRead = {
+  properties: {
+    index: {
+      type: "integer",
+      title: "Index",
+      description: "Position of the group in the case type.",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "Group title with expressions rendered.",
+    },
+  },
+  type: "object",
+  required: ["index", "title"],
+  title: "CaseTaskGroupRead",
+  description: "The case type task group a task belongs to.",
+} as const
+
 export const $CaseTaskRead = {
   properties: {
     id: {
@@ -14971,6 +15013,30 @@ export const $CaseTaskRead = {
         },
       ],
       title: "Default Trigger Values",
+    },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Order of a task that comes from the case's type. Null for a task of a default-type case.",
+    },
+    group: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseTaskGroupRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Case type task group the task belongs to.",
     },
   },
   type: "object",
@@ -15237,6 +15303,826 @@ export const $CaseTriggerUpdate = {
   },
   type: "object",
   title: "CaseTriggerUpdate",
+} as const
+
+export const $CaseTypeCreate = {
+  properties: {
+    ref: {
+      type: "string",
+      pattern: "^[a-z][a-z0-9_]{0,63}$",
+      title: "Ref",
+      description: "Immutable slug used to create cases of this type.",
+    },
+    name: {
+      type: "string",
+      maxLength: 64,
+      minLength: 1,
+      title: "Name",
+      description: "Display name.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 5000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^lucide:[a-z0-9-]+$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color of the icon, such as `#ef4444`.",
+    },
+    definition: {
+      $ref: "#/components/schemas/CaseTypeDefinition-Input",
+    },
+  },
+  type: "object",
+  required: ["ref", "name"],
+  title: "CaseTypeCreate",
+} as const
+
+export const $CaseTypeDefinition_Input = {
+  properties: {
+    fields: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      maxItems: 200,
+      title: "Fields",
+      description: "IDs of the custom fields a case of this type has.",
+    },
+    tables: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      maxItems: 20,
+      title: "Tables",
+      description:
+        "Names of the tables always shown on the case, even with no rows.",
+    },
+    task_groups: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTaskGroup-Input",
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Task Groups",
+    },
+    tasks: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTask",
+      },
+      type: "array",
+      title: "Tasks",
+      description: "Tasks outside any group, after the groups.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "CaseTypeDefinition",
+  description: "What one version of a case type defines.",
+} as const
+
+export const $CaseTypeDefinition_Output = {
+  properties: {
+    fields: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      maxItems: 200,
+      title: "Fields",
+      description: "IDs of the custom fields a case of this type has.",
+    },
+    tables: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      maxItems: 20,
+      title: "Tables",
+      description:
+        "Names of the tables always shown on the case, even with no rows.",
+    },
+    task_groups: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTaskGroup-Output",
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Task Groups",
+    },
+    tasks: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTask",
+      },
+      type: "array",
+      title: "Tasks",
+      description: "Tasks outside any group, after the groups.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "CaseTypeDefinition",
+  description: "What one version of a case type defines.",
+} as const
+
+export const $CaseTypePreviewCreate = {
+  properties: {
+    ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ref",
+      description: "A saved case type to render.",
+    },
+    version: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Version",
+      description: "Version of the saved type. Defaults to the latest.",
+    },
+    definition: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseTypeDefinition-Input",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "An unsaved definition to render.",
+    },
+    case_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Id",
+      description:
+        "Render with this case's field and linked table values. Without it, each expression renders as a {name} placeholder.",
+    },
+  },
+  type: "object",
+  title: "CaseTypePreviewCreate",
+  description: `Render a saved case type or an unsaved definition.
+
+Give exactly one of \`\`ref\`\` or \`\`definition\`\`.`,
+} as const
+
+export const $CaseTypePreviewRead = {
+  properties: {
+    case_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Id",
+    },
+    fields: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Fields",
+    },
+    tables: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tables",
+    },
+    task_groups: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTaskGroupPreview",
+      },
+      type: "array",
+      title: "Task Groups",
+    },
+    tasks: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTaskPreview",
+      },
+      type: "array",
+      title: "Tasks",
+    },
+    problems: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeProblem",
+      },
+      type: "array",
+      title: "Problems",
+      description:
+        "References that do not exist in the workspace: unknown fields, tables or response actions. Empty when the type can be saved.",
+    },
+  },
+  type: "object",
+  required: ["fields", "tables", "task_groups", "tasks", "problems"],
+  title: "CaseTypePreviewRead",
+} as const
+
+export const $CaseTypeProblem = {
+  properties: {
+    message: {
+      type: "string",
+      title: "Message",
+    },
+    path: {
+      items: {
+        anyOf: [
+          {
+            type: "string",
+          },
+          {
+            type: "integer",
+          },
+        ],
+      },
+      type: "array",
+      title: "Path",
+      description:
+        "Where it is in the definition, e.g. ['tasks', 0, 'response_action'].",
+    },
+  },
+  type: "object",
+  required: ["message", "path"],
+  title: "CaseTypeProblem",
+  description:
+    "A reference in a definition that does not exist in the workspace.",
+} as const
+
+export const $CaseTypeRead = {
+  properties: {
+    id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description: "Null for the default type.",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+    },
+    version: {
+      type: "integer",
+      title: "Version",
+      description: "The version this definition belongs to.",
+    },
+    case_count: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Count",
+      description: "Cases of this type, across its versions.",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created At",
+    },
+    updated_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Updated At",
+    },
+    latest_version: {
+      type: "integer",
+      title: "Latest Version",
+    },
+    definition: {
+      $ref: "#/components/schemas/CaseTypeDefinition-Output",
+    },
+    eligible_fields: {
+      items: {
+        $ref: "#/components/schemas/CaseFieldReadMinimal",
+      },
+      type: "array",
+      title: "Eligible Fields",
+      description:
+        "Definitions of the custom fields a case of this type can set. The default type allows every field.",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "ref",
+    "name",
+    "version",
+    "latest_version",
+    "definition",
+    "eligible_fields",
+  ],
+  title: "CaseTypeRead",
+  description:
+    "One version of a case type with the field definitions it allows.",
+} as const
+
+export const $CaseTypeReadMinimal = {
+  properties: {
+    id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description: "Null for the default type.",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+    },
+    version: {
+      type: "integer",
+      title: "Version",
+      description: "Latest version; new cases are created with it.",
+    },
+    case_count: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Count",
+      description: "Cases of this type, across its versions.",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created At",
+    },
+    updated_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "ref", "name", "version"],
+  title: "CaseTypeReadMinimal",
+} as const
+
+export const $CaseTypeRef = {
+  properties: {
+    ref: {
+      type: "string",
+      title: "Ref",
+      description: `\`default\` for a case with no case type.`,
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    version: {
+      type: "integer",
+      title: "Version",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^lucide:[a-z0-9-]+$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color of the icon, such as `#ef4444`.",
+    },
+  },
+  type: "object",
+  required: ["ref", "name", "version"],
+  title: "CaseTypeRef",
+  description: "The type of a case.",
+} as const
+
+export const $CaseTypeTask = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+      description: "May hold ${{ case.fields.<field> }} expressions.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+      description:
+        "Markdown. May hold ${{ case.fields.<field> }} and ${{ case.tables.<table> }} expressions.",
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+      default: "unknown",
+    },
+    response_action: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action",
+      description: "ID of the response action the task runs.",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+      description:
+        "Static inputs for the response action. Expressions are not rendered here.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["title"],
+  title: "CaseTypeTask",
+  description: "A task every case of the type is created with.",
+} as const
+
+export const $CaseTypeTaskGroup_Input = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+      description: "May hold ${{ case.fields.<field> }} expressions.",
+    },
+    tasks: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTask",
+      },
+      type: "array",
+      title: "Tasks",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["title"],
+  title: "CaseTypeTaskGroup",
+  description: "A titled, ordered group of tasks.",
+} as const
+
+export const $CaseTypeTaskGroup_Output = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+      description: "May hold ${{ case.fields.<field> }} expressions.",
+    },
+    tasks: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTask",
+      },
+      type: "array",
+      title: "Tasks",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["title"],
+  title: "CaseTypeTaskGroup",
+  description: "A titled, ordered group of tasks.",
+} as const
+
+export const $CaseTypeTaskGroupPreview = {
+  properties: {
+    title: {
+      $ref: "#/components/schemas/PreviewText",
+    },
+    tasks: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeTaskPreview",
+      },
+      type: "array",
+      title: "Tasks",
+    },
+  },
+  type: "object",
+  required: ["title", "tasks"],
+  title: "CaseTypeTaskGroupPreview",
+} as const
+
+export const $CaseTypeTaskPreview = {
+  properties: {
+    position: {
+      type: "integer",
+      title: "Position",
+    },
+    title: {
+      $ref: "#/components/schemas/PreviewText",
+    },
+    description: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/PreviewText",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+    },
+    response_action: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action",
+    },
+  },
+  type: "object",
+  required: ["position", "title", "priority"],
+  title: "CaseTypeTaskPreview",
+} as const
+
+export const $CaseTypeUpdate = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 5000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^lucide:[a-z0-9-]+$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`. Null clears it.",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color of the icon, such as `#ef4444`. Null clears it.",
+    },
+    definition: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseTypeDefinition-Input",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "A definition that differs from the latest version creates a new version. Existing cases keep the version they were created with.",
+    },
+  },
+  type: "object",
+  title: "CaseTypeUpdate",
 } as const
 
 export const $CaseUpdate = {
@@ -22802,6 +23688,12 @@ export const $ExprValidationResult = {
   required: ["status", "expression_type"],
   title: "ExprValidationResult",
   description: "Result of visiting an expression node.",
+} as const
+
+export const $ExpressionKind = {
+  type: "string",
+  enum: ["fields", "tables"],
+  title: "ExpressionKind",
 } as const
 
 export const $ExpressionValidationRequest = {
@@ -32369,6 +33261,45 @@ export const $PackageResourceStatus = {
   enum: ["explicit", "implied", "excluded"],
 } as const
 
+export const $Page_CaseTypeReadMinimal_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/CaseTypeReadMinimal",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[CaseTypeReadMinimal]",
+} as const
+
 export const $Page_DetachedCopyRead_ = {
   properties: {
     items: {
@@ -33711,6 +34642,55 @@ export const $PresetToolSourceRead = {
   required: ["tool_id"],
   title: "PresetToolSourceRead",
   description: "The authored or skill origin of a policy-affected tool.",
+} as const
+
+export const $PreviewExpression = {
+  properties: {
+    expression: {
+      type: "string",
+      title: "Expression",
+      description: "For example case.fields.sender_domain.",
+    },
+    kind: {
+      $ref: "#/components/schemas/ExpressionKind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    resolved: {
+      type: "boolean",
+      title: "Resolved",
+      description:
+        "False when no case was given or the case has no value for it.",
+    },
+  },
+  type: "object",
+  required: ["expression", "kind", "name", "resolved"],
+  title: "PreviewExpression",
+} as const
+
+export const $PreviewText = {
+  properties: {
+    raw: {
+      type: "string",
+      title: "Raw",
+    },
+    rendered: {
+      type: "string",
+      title: "Rendered",
+    },
+    expressions: {
+      items: {
+        $ref: "#/components/schemas/PreviewExpression",
+      },
+      type: "array",
+      title: "Expressions",
+    },
+  },
+  type: "object",
+  required: ["raw", "rendered", "expressions"],
+  title: "PreviewText",
 } as const
 
 export const $PriorityChangedEventRead = {
@@ -44038,6 +45018,7 @@ export const $SyncResourceType = {
     "variable",
     "secret_metadata",
     "response_action",
+    "case_type",
     "trigger",
     "event_source",
   ],
@@ -54194,6 +55175,32 @@ export const $WorkflowRunReadMinimal = {
       title: "Workflow Alias",
       description:
         "Workflow alias from workspace metadata or execution search attributes.",
+    },
+    case_task_title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Task Title",
+      description:
+        "Title of the case type task as it read when this run started. Set when filtering by `case_task_id` on a task that comes from a case type.",
+    },
+    case_task_description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Task Description",
+      description:
+        "Description of the case type task as it read when this run started.",
     },
   },
   type: "object",

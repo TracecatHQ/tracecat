@@ -799,7 +799,7 @@ async def test_create_workflow_execution_tags_case_task_runs(
     mock_defn.content = _workflow_definition_content()
     mock_defn.registry_lock = None
     mock_session = await _mock_db_session()
-    mock_session.scalar = AsyncMock(return_value=task_id)
+    mock_session.scalar = AsyncMock(return_value=Mock(id=task_id, position=None))
     mock_exec_service = AsyncMock()
     mock_exec_service.create_workflow_execution_nowait = Mock(
         return_value={

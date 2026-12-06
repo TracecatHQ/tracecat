@@ -1271,6 +1271,7 @@ async def test_full_export_skips_unentitled_resource_types() -> None:
 
     assert SyncResourceType.CASE_DROPDOWN not in resource_types
     assert SyncResourceType.CASE_DURATION not in resource_types
+    assert SyncResourceType.CASE_TYPE in resource_types
     assert SyncResourceType.CASE_FIELD in resource_types
 
 
@@ -2097,17 +2098,16 @@ async def test_github_write_files_splits_tree_chunks_by_payload_size(
 ) -> None:
     files = {
         MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
-        "workflows/a/definition.yml": "a" * 300,
-        "workflows/b/definition.yml": "b" * 300,
-        "workflows/c/definition.yml": "c" * 300,
+        "workflows/a/definition.yml": "a" * 500,
+        "workflows/b/definition.yml": "b" * 500,
+        "workflows/c/definition.yml": "c" * 500,
     }
     repo = _FakeGitHubRepo(files={}, branch_exists=True, ahead_by=0)
 
-    # Every element stays under the 760-byte cap individually (manifest ~643,
-    # workflow entries ~387 serialized, plus a ~69-byte tree envelope), but no
-    # two fit a chunk together, so the packer must emit one chunk per element
-    # despite the 128-entry limit.
-    with patch("tracecat.workspace_sync.transport._GITHUB_TREE_CHUNK_MAX_BYTES", 760):
+    # Every element stays under the 1000-byte cap individually (manifest ~750,
+    # workflow entries ~587 serialized), but no two fit a chunk together, so
+    # the packer must emit one chunk per element despite the 128-entry limit.
+    with patch("tracecat.workspace_sync.transport._GITHUB_TREE_CHUNK_MAX_BYTES", 1000):
         result = await _write_files_with_fake_repo(
             repo,
             service=workspace_sync_service,

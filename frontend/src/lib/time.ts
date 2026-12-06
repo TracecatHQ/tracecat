@@ -20,6 +20,42 @@ export function formatRelative(
   }
 }
 
+/** The date, 24-hour time with seconds, and zone abbreviation of a moment. */
+export interface ClockTimeParts {
+  date: string
+  time: string
+  zone: string
+}
+
+/** Split ``date`` into ``Sep 23, 2026`` / ``14:05:09`` / ``UTC`` in ``timeZone`` (default: local). */
+export function clockTimeParts(date: Date, timeZone?: string): ClockTimeParts {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  }).formatToParts(date)
+  function part(type: Intl.DateTimeFormatPartTypes): string {
+    return parts.find((p) => p.type === type)?.value ?? ""
+  }
+  return {
+    date: `${part("month")} ${part("day")}, ${part("year")}`,
+    time: `${part("hour")}:${part("minute")}:${part("second")}`,
+    zone: part("timeZoneName"),
+  }
+}
+
+/** Format ``date`` as ``Sep 23, 2026, 14:05:09 (UTC)`` in ``timeZone`` (default: local). */
+export function formatClockTime(date: Date, timeZone?: string): string {
+  const { date: day, time, zone } = clockTimeParts(date, timeZone)
+  return `${day}, ${time} (${zone})`
+}
+
 // Ensure all values are positive
 // Finally validate that at least one component is present
 export const durationSchema = z

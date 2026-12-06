@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from tracecat.auth.types import Role
+from tracecat.case_types.store import get_pinned_case_type
 from tracecat.cases.event_schemas import (
     TableRowLinkedEvent,
     TableRowUnlinkedEvent,
@@ -386,7 +387,51 @@ class CaseTableRowsService(BaseWorkspaceService):
                     columns=columns,
                 )
             )
+        linked_ids = {table_id for table_id, _, _ in rows}
+        linked_tables.extend(
+            CaseLinkedTableRead(
+                table_id=table.id,
+                table_name=table.name,
+                row_count=0,
+                columns=[
+                    TableColumnRead.model_validate(column, from_attributes=True)
+                    for column in table.columns
+                ],
+            )
+            for table in await self._case_type_tables(case_id)
+            if table.id not in linked_ids
+        )
+        linked_tables.sort(
+            key=lambda linked: (linked.table_name is None, linked.table_name or "")
+        )
         return linked_tables
+
+    async def _case_type_tables(self, case_id: uuid.UUID) -> Sequence[Table]:
+        """Tables the case's type always shows, even with no linked rows.
+
+        Empty for a default-type case. A type's table that has since been
+        deleted is left out.
+        """
+        version_id = await self.session.scalar(
+            select(Case.case_type_version_id).where(
+                Case.workspace_id == self.workspace_id, Case.id == case_id
+            )
+        )
+        if version_id is None:
+            return []
+        pinned = await get_pinned_case_type(self.session, self.workspace_id, version_id)
+        if not pinned.definition.tables:
+            return []
+        return (
+            await self.session.scalars(
+                select(Table)
+                .where(
+                    Table.workspace_id == self.workspace_id,
+                    Table.name.in_(pinned.definition.tables),
+                )
+                .options(selectinload(Table.columns))
+            )
+        ).all()
 
     async def link_row(
         self, *, case: Case, params: CaseTableRowLinkCreate

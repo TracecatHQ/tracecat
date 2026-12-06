@@ -117,6 +117,7 @@
               "automations/cases/tasks",
               "automations/cases/response-actions",
               "automations/cases/correlations",
+              "automations/cases/case-types",
               "automations/cases/agent-mentions",
               "automations/cases/workflow-triggers",
               "automations/cases/views"
