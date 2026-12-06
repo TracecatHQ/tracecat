@@ -1142,7 +1142,7 @@ class BaseTablesService(BaseWorkspaceService):
                 raise ValueError(f"Invalid type: {new_type}")
 
             # Build ALTER COLUMN statement using safe DDL construction
-            if "name" in set_fields:
+            if "name" in set_fields and new_name != old_name:
                 await conn.execute(
                     sa.DDL(
                         "ALTER TABLE %s RENAME COLUMN %s TO %s",
@@ -2849,6 +2849,7 @@ class TableEditorService(BaseWorkspaceService):
             else:
                 self._assert_user_column_name_allowed(requested_name)
                 new_name = validate_identifier(requested_name)
+            if new_name != sanitized_column_name:
                 await conn.execute(
                     sa.DDL(
                         "ALTER TABLE %s RENAME COLUMN %s TO %s",

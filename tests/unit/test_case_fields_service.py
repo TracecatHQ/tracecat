@@ -412,6 +412,24 @@ class TestCaseFieldsService:
         assert default_sql is not None
         assert '["beta", "gamma"]' in default_sql or '["beta","gamma"]' in default_sql
 
+    async def test_update_field_accepts_unchanged_name(
+        self, case_fields_service: CaseFieldsService
+    ) -> None:
+        """A PATCH that resends the field's current name must not try to rename it."""
+        await case_fields_service.create_field(
+            CaseFieldCreate(name="round_trip_field", type=SqlType.TEXT)
+        )
+
+        await case_fields_service.update_field(
+            "round_trip_field",
+            CaseFieldUpdate(name="round_trip_field", display_name="Round trip"),
+        )
+
+        field_schema = await case_fields_service.get_field_schema()
+        assert field_schema["round_trip_field"]["display_name"] == "Round trip"
+        columns = await case_fields_service.editor.get_columns()
+        assert any(c["name"] == "round_trip_field" for c in columns)
+
     async def test_field_defaults_round_trip_quotes_and_backslashes(
         self, case_fields_service: CaseFieldsService, test_case: Case
     ) -> None:
