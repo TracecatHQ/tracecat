@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
-from sqlalchemy import select
 
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
@@ -13,7 +12,6 @@ from tracecat.case_types.service import (
     render_case_task_run_text,
 )
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import CaseTask
 from tracecat.exceptions import (
     TracecatConflictError,
     TracecatNotFoundError,
@@ -25,6 +23,10 @@ from tracecat.response_actions.enums import (
     DefendTactic,
     ResponseActionKind,
     ResponseActionSortBy,
+)
+from tracecat.response_actions.preview_runs import (
+    build_run_inputs,
+    start_preview_run,
 )
 from tracecat.response_actions.refs import ResponseActionIdentifier
 from tracecat.response_actions.revert_runs import start_revert_run
@@ -193,39 +195,7 @@ async def create_response_action_run(
     service = ResponseActionsService(session, role=role)
     try:
         response_action = await service.get_response_action(response_action_id)
-        correlation_id: str | None = None
-        task: CaseTask | None = None
-        inputs = params.inputs if isinstance(params.inputs, dict) else None
-        payload = params.inputs
-        # A workflow's saved args are the base of its trigger payload; an
-        # action's are its arguments and stay out of TRIGGER
-        base: dict[str, Any] = (
-            dict(response_action.args or {})
-            if response_action.kind == ResponseActionKind.WORKFLOW.value
-            else {}
-        )
-        if base and (inputs is not None or params.inputs is None):
-            payload = {**base, **(inputs or {})}
-        if params.case_task_id is not None:
-            task = await session.scalar(
-                select(CaseTask).where(
-                    CaseTask.workspace_id == role.workspace_id,
-                    CaseTask.id == params.case_task_id,
-                    CaseTask.response_action_id == response_action.id,
-                )
-            )
-            if task is None:
-                raise TracecatNotFoundError("Case task not found")
-            correlation_id = build_case_task_correlation_id(task.id)
-            # Same as running the task: its saved values are the base, and the
-            # run sees the case and task it belongs to under TRIGGER
-            payload = {
-                **base,
-                **(task.default_trigger_values or {}),
-                **(inputs or {}),
-                "case_id": str(task.case_id),
-                "task_id": str(task.id),
-            }
+        payload, task = await build_run_inputs(service, response_action, params)
         target = await service.build_run_target(response_action)
         run_text = (
             await render_case_task_run_text(session, role, task)
@@ -238,11 +208,48 @@ async def create_response_action_run(
             wf_id=target.wf_id,
             payload=payload,
             registry_lock=target.registry_lock,
-            correlation_id=correlation_id,
+            correlation_id=(
+                build_case_task_correlation_id(task.id) if task is not None else None
+            ),
         )
         if task is not None:
             await record_case_task_run(session, task, response["wf_exec_id"], run_text)
         return response
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "type": "TracecatValidationError",
+                "message": str(e),
+                "detail": e.detail,
+            },
+        ) from e
+
+
+@router.post("/{response_action_id}/preview-runs", status_code=status.HTTP_202_ACCEPTED)
+@require_scope("workflow:execute")
+async def create_response_action_preview_run(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    response_action_id: ResponseActionPathIdentifier,
+    params: ResponseActionRunCreate,
+) -> WorkflowExecutionCreateResponse:
+    """Start the preview of a run of a response action.
+
+    The preview is the workflow or action the response action names as its
+    preview, such as a check that the target exists. It gets the inputs the
+    run would start with: a preview action reads them from `TRIGGER` in its
+    arguments, and a preview workflow starts with its arguments evaluated
+    against them, or with the inputs themselves when it has none. The run
+    itself is not started. With `case_task_id`, the preview is listed under
+    that case task.
+    """
+    service = ResponseActionsService(session, role=role)
+    try:
+        executions = await WorkflowExecutionsService.connect(role=role)
+        return await start_preview_run(service, executions, response_action_id, params)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatValidationError as e:
@@ -263,11 +270,12 @@ async def create_response_action_revert_run(
     session: AsyncDBSession,
     params: ResponseActionRevertRunCreate,
 ) -> WorkflowExecutionCreateResponse:
-    """Revert a completed run of a response action by running its revert action.
+    """Revert a completed run of a response action by running its revert.
 
-    The revert starts with the response action's revert args, evaluated against
-    the run: `RUN.inputs` is what it was started with and `RUN.result` is what
-    it returned. Without revert args it starts with the run's inputs. A run
+    The revert is the workflow or action the response action names as its
+    revert. Its arguments read the run: `RUN.inputs` is what it was started
+    with and `RUN.result` is what it returned. A revert workflow without
+    arguments starts with the run's inputs. A run
     started from a case task is reverted on that task. Returns 409 when the
     run is already reverted or being reverted.
     """

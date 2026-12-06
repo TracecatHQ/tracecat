@@ -36,10 +36,13 @@ import {
   DEFEND_TACTIC_ICONS,
   DEFEND_TACTICS,
 } from "@/components/response-actions/defend-techniques"
+import {
+  ResponseActionCallDialog,
+  type ResponseActionCallKind,
+} from "@/components/response-actions/response-action-call-dialog"
 import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
-import { ResponseActionRevertInputsDialog } from "@/components/response-actions/response-action-revert-inputs-dialog"
 import { ResponseActionsTable } from "@/components/response-actions/response-actions-table"
 import {
   AlertDialog,
@@ -100,8 +103,10 @@ export function ResponseActionsDashboard() {
   )
   const [editingDetails, setEditingDetails] =
     useState<ResponseActionRead | null>(null)
-  const [editingRevertInputs, setEditingRevertInputs] =
-    useState<ResponseActionRead | null>(null)
+  const [editingCall, setEditingCall] = useState<{
+    responseAction: ResponseActionRead
+    kind: ResponseActionCallKind
+  } | null>(null)
   const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
     null
   )
@@ -180,13 +185,8 @@ export function ResponseActionsDashboard() {
       onError: (deleteError: ApiError) => {
         let description = deleteError.message
         if (deleteError.status === 409) {
-          const detail = (
-            deleteError.body as { detail?: { code?: string } } | undefined
-          )?.detail
           description =
-            detail?.code === "response_action_reverts_another"
-              ? "It is the revert action of another response action. Remove it there first."
-              : "Case tasks still use it. Detach it from those tasks first."
+            "Case tasks still use it. Detach it from those tasks first."
         }
         toast({
           title: "Could not remove response action",
@@ -265,7 +265,9 @@ export function ResponseActionsDashboard() {
             onSortChange={setSort}
             onDelete={setPendingDelete}
             onEditInputs={setEditingInputs}
-            onEditRevertInputs={setEditingRevertInputs}
+            onEditCall={(responseAction, kind) =>
+              setEditingCall({ responseAction, kind })
+            }
             onEditIcon={setEditingIcon}
             onEditDetails={setEditingDetails}
             hasNextPage={hasNextPage}
@@ -289,11 +291,12 @@ export function ResponseActionsDashboard() {
           onClose={() => setEditingDetails(null)}
         />
       ) : null}
-      {editingRevertInputs ? (
-        <ResponseActionRevertInputsDialog
-          key={editingRevertInputs.id}
-          responseAction={editingRevertInputs}
-          onClose={() => setEditingRevertInputs(null)}
+      {editingCall ? (
+        <ResponseActionCallDialog
+          key={`${editingCall.responseAction.id}:${editingCall.kind}`}
+          responseAction={editingCall.responseAction}
+          kind={editingCall.kind}
+          onClose={() => setEditingCall(null)}
         />
       ) : null}
       {editingInputs ? (

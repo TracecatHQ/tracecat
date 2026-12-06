@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.db.models import ResponseAction, Workflow, WorkflowFolder, Workspace
+from tracecat.db.models import Workflow, WorkflowFolder, Workspace
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowID, WorkflowUUID
 from tracecat.workflow.management.folders.schemas import WorkflowFolderCreate
@@ -340,55 +340,6 @@ class TestWorkflowFolderService:
         assert remaining_workflow is None
         assert await folder_service.get_folder(parent.id) is None
         assert await folder_service.get_folder(child.id) is None
-
-    async def test_delete_folder_deletes_workflows_that_revert_each_other(
-        self,
-        folder_service: WorkflowFolderService,
-        session: AsyncSession,
-        svc_workspace: Workspace,
-    ) -> None:
-        """Workflows whose response actions revert each other go together."""
-        folder = await folder_service.create_folder(name="parent", parent_path="/")
-        workflows = [
-            Workflow(
-                title=title,
-                workspace_id=svc_workspace.id,
-                description="",
-                status="active",
-                entrypoint=None,
-                returns=None,
-                folder_id=folder.id,
-            )
-            for title in ("Isolate host", "Unisolate host")
-        ]
-        session.add_all(workflows)
-        await session.flush()
-        isolate, unisolate = (
-            ResponseAction(
-                workspace_id=svc_workspace.id,
-                kind="workflow",
-                workflow_id=workflow.id,
-                ref=ref,
-            )
-            for workflow, ref in zip(
-                workflows, ("isolate_host", "unisolate_host"), strict=True
-            )
-        )
-        session.add_all([isolate, unisolate])
-        await session.flush()
-        isolate.revert_action_id = unisolate.id
-        unisolate.revert_action_id = isolate.id
-        await session.commit()
-        workflow_ids = [workflow.id for workflow in workflows]
-
-        await folder_service.delete_folder(
-            folder.id, recursive=True, delete_workflows=True
-        )
-
-        remaining = await session.scalars(
-            select(Workflow.id).where(Workflow.id.in_(workflow_ids))
-        )
-        assert remaining.all() == []
 
     async def test_workflows_in_folder(
         self,

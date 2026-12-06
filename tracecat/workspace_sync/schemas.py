@@ -653,6 +653,45 @@ class CaseDurationResourceSpec(BaseModel):
     )
 
 
+class ResponseActionCallSpec(BaseModel):
+    """A workflow or registry action a response action calls, and its arguments.
+
+    Exactly one of ``action``, ``workflow_alias`` or ``workflow_id`` names it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Registry action to run, e.g. `core.http_request`.",
+    )
+    workflow_alias: str | None = Field(
+        default=None, min_length=1, description="Alias of the workflow to run."
+    )
+    workflow_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Git source id of the workflow to run, for one with no alias.",
+    )
+    args: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "An action's arguments, or a workflow's trigger inputs. A workflow "
+            "with none starts with the inputs of the run it is called for."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_target(self) -> ResponseActionCallSpec:
+        """Require exactly one target."""
+        targets = [self.action, self.workflow_alias, self.workflow_id]
+        if sum(target is not None for target in targets) != 1:
+            raise ValueError("Set exactly one of action, workflow_alias or workflow_id")
+        return self
+
+
 class ResponseActionResourceSpec(BaseModel):
     """Canonical Git-owned desired state for a response action.
 
@@ -726,18 +765,20 @@ class ResponseActionResourceSpec(BaseModel):
             "are kept as written."
         ),
     )
-    revert_action: ResponseActionRef | None = Field(
+    preview: ResponseActionCallSpec | None = Field(
         default=None,
         description=(
-            "Ref of the response action that undoes this one, such as "
-            "`unisolate_host` for `isolate_host`."
+            "Workflow or action that checks a run before it starts, such as "
+            "one that looks the target up. Its `args` read the inputs the run "
+            "would start with from `TRIGGER`."
         ),
     )
-    revert_args: dict[str, Any] | None = Field(
+    revert: ResponseActionCallSpec | None = Field(
         default=None,
         description=(
-            "Inputs a revert run starts with, as expressions over the run it "
-            "reverts, such as `${{ RUN.result.snapshot_id }}`."
+            "Workflow or action that undoes a run. Its `args` read the run "
+            "from `RUN.inputs` and `RUN.result`, such as "
+            "`${{ RUN.result.snapshot_id }}`."
         ),
     )
 

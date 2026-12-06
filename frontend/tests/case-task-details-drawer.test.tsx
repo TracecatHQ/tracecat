@@ -3,7 +3,11 @@
  */
 
 import { fireEvent, render, screen } from "@testing-library/react"
-import type { CaseTaskRead, WorkflowRunReadMinimal } from "@/client"
+import type {
+  CaseTaskRead,
+  ResponseActionRead,
+  WorkflowRunReadMinimal,
+} from "@/client"
 import { CaseTaskDetailsDrawer } from "@/components/cases/case-task-details-drawer"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
 
@@ -12,8 +16,13 @@ jest.mock("@/hooks/use-workflow-runs", () => ({
 }))
 
 const mockRevert = jest.fn()
+const mockPreview = jest.fn()
 jest.mock("@/hooks/use-response-actions", () => ({
   useRevertResponseActionRun: () => ({ mutate: mockRevert, isPending: false }),
+  usePreviewResponseActionRun: () => ({
+    mutate: mockPreview,
+    isPending: false,
+  }),
 }))
 
 jest.mock("@/components/cases/case-value-drawer", () => ({
@@ -48,7 +57,10 @@ function makeRun(
   } as WorkflowRunReadMinimal
 }
 
-function renderDrawer(runs: WorkflowRunReadMinimal[]) {
+function renderDrawer(
+  runs: WorkflowRunReadMinimal[],
+  responseAction: ResponseActionRead | null = null
+) {
   mockUseRuns.mockReturnValue({
     runs,
     isLoading: false,
@@ -71,7 +83,7 @@ function renderDrawer(runs: WorkflowRunReadMinimal[]) {
       status="todo"
       priority="unknown"
       assignee={null}
-      responseAction={null}
+      responseAction={responseAction}
       onRun={jest.fn()}
       runPending={false}
       workspaceId="ws-1"
@@ -127,5 +139,23 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(screen.getByText("Reverted")).toBeInTheDocument()
     expect(screen.getByText("Revert")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Revert" })).toBeNull()
+  })
+
+  it("previews a run of a response action that has a preview", () => {
+    renderDrawer([makeRun({ preview: true })], {
+      id: "ra-1",
+      title: "Isolate endpoint",
+      kind: "action",
+      action_name: "core.transform.reshape",
+      preview: { action_name: "core.transform.reshape" },
+    } as ResponseActionRead)
+
+    expect(screen.getByText("Preview", { selector: "div" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }))
+
+    expect(mockPreview).toHaveBeenCalledWith(
+      { responseActionId: "ra-1", caseTaskId: "task-1" },
+      expect.anything()
+    )
   })
 })

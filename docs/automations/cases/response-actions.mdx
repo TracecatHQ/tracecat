@@ -63,27 +63,43 @@ classification:
 
 A pull keeps IDs that this version's catalog does not list, such as IDs added in a newer D3FEND release, and shows them as unknown.
 
-## Set a revert action
+## Set a revert
 
-A revert action is the response action that undoes another, such as `Unisolate endpoint` for `Isolate endpoint`.
+A revert is the workflow or action that undoes a run of a response action, such as a workflow that releases the host `Isolate endpoint` isolated.
 
-1. Add both response actions.
-2. Open the row menu of the one to undo and select `Edit details`.
-3. Pick the other under `Revert action`.
+1. Open the row menu of the response action and select `Edit revert`.
+2. Under `Runs`, select `Workflow` or `Action`, then pick the workflow or enter the action name.
+3. Enter the inputs as YAML.
 4. Select `Save`.
 
-The `Revertible` column shows `True` for a response action with a revert action. Filter the list with the `Revertible` filter.
-Select `None` to clear it. Tracecat keeps a response action while another names it as its revert action.
+The `Revertible` column shows `True` for a response action with a revert. Filter the list with the `Revertible` filter.
+Select `Nothing` under `Runs` to remove the revert.
 
-Git sync writes the revert action's ref to the response action's YAML file:
+Revert inputs read the run with `RUN` expressions. A workflow's inputs accept `RUN` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+
+| Expression | Value |
+| --- | --- |
+| `${{ RUN.inputs.<field> }}` | A field of the trigger payload the run started with |
+| `${{ RUN.result.<field> }}` | A field of what the run returned: the workflow's output schema, or the action's result |
+
+| Revert target | What the inputs are |
+| --- | --- |
+| Action | The arguments the action runs with |
+| Workflow | The trigger payload the workflow starts with. Leave them empty to reuse the inputs of the run. |
+
+Git sync writes the revert to the response action's YAML file. Set one of `workflow_alias`, `workflow_id`, or `action`:
 
 ```yaml
-revert_action: unisolate_endpoint
+revert:
+  workflow_alias: restore_database
+  args:
+    db_instance_id: ${{ RUN.inputs.db_instance_id }}
+    snapshot_id: ${{ RUN.result.final_snapshot_id }}
 ```
 
 ## Revert a run
 
-Revert a completed run of a response action that has a revert action. Tracecat starts the revert action.
+Revert a completed run of a response action that has a revert. Tracecat starts the revert's workflow or action.
 
 1. Open the case task the run started from.
 2. Under `Runs`, select `Revert` on the run.
@@ -91,31 +107,38 @@ Revert a completed run of a response action that has a revert action. Tracecat s
 The revert run appears in the same list with a `Revert` badge, and the original run shows `Reverted`.
 You can revert a run once. If the revert run fails, select `Retry revert`.
 Revert a run while Tracecat still holds its history, 30 days by default.
+A revert run that reads a field the run lacks does not start.
 
-### Set revert inputs
+## Set a preview
 
-A revert run starts with the inputs of the run it reverts. Set revert inputs when the revert action needs different inputs, such as a value the run returned.
+A preview is the workflow or action that checks a run before you start it, such as a lookup that confirms the target exists.
 
-1. Open the row menu of the response action to undo and select `Edit revert inputs`.
-2. Enter the inputs as YAML.
-3. Select `Save`.
+1. Open the row menu of the response action and select `Edit preview`.
+2. Under `Runs`, select `Workflow` or `Action`, then pick the workflow or enter the action name.
+3. Enter the inputs as YAML.
+4. Select `Save`.
 
-Revert inputs read the run with `RUN` expressions. They accept `RUN` and `FN` expressions only.
-
-| Expression | Value |
-| --- | --- |
-| `${{ RUN.inputs.<field> }}` | A field of the trigger payload the run started with |
-| `${{ RUN.result.<field> }}` | A field of what the run returned: the workflow's output schema, or the action's result |
+Preview inputs read the inputs the run would start with through `TRIGGER` expressions. A workflow's inputs accept `TRIGGER` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+A preview workflow with empty inputs starts with the inputs of the run.
 
 ```yaml
-revert_action: restore_database
-revert_args:
-  db_instance_id: ${{ RUN.inputs.db_instance_id }}
-  snapshot_id: ${{ RUN.result.final_snapshot_id }}
+preview:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: rds
+    method_name: describe_db_instances
+    region_name: ${{ TRIGGER.region }}
+    params:
+      DBInstanceIdentifier: ${{ TRIGGER.db_instance_id }}
 ```
 
-A revert run that reads a field the run lacks does not start.
-The revert action receives the revert inputs the way it receives any run's inputs: a workflow as its trigger payload, an action through `TRIGGER` expressions in its saved inputs.
+## Preview a run
+
+1. Open the case task.
+2. Under `Response action`, select `Preview`.
+
+The preview run appears under `Runs` with a `Preview` badge. Open it to read its result.
+A preview does not start the run, and the run does not depend on it.
 
 ## Set inputs
 

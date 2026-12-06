@@ -4499,7 +4499,14 @@ class ResponseAction(WorkspaceModel):
             " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
             name="kind_target",
         ),
-        CheckConstraint("revert_action_id <> id", name="revert_action_not_self"),
+        CheckConstraint(
+            "revert_workflow_id IS NULL OR revert_action_name IS NULL",
+            name="revert_target",
+        ),
+        CheckConstraint(
+            "preview_workflow_id IS NULL OR preview_action_name IS NULL",
+            name="preview_target",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4554,21 +4561,40 @@ class ResponseAction(WorkspaceModel):
         ),
     )
 
-    revert_action_id: Mapped[uuid.UUID | None] = mapped_column(
+    revert_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
-        # use_alter: the referenced unique index on id is created after the table
-        ForeignKey("response_action.id", ondelete="SET NULL", use_alter=True),
+        ForeignKey("workflow.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
-        doc="The response action that undoes this one.",
+        doc="The workflow that undoes a run of this one, when it is a workflow.",
+    )
+    revert_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The registry action that undoes a run of this one, when it is an action.",
     )
     revert_args: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
+        JSONB, nullable=True, doc="Arguments that workflow or action is called with."
+    )
+    preview_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="SET NULL"),
         nullable=True,
-        doc="Inputs of a revert run, as expressions over the run it reverts.",
+        index=True,
+        doc="The workflow that checks a run of this one before it starts, when it is a workflow.",
+    )
+    preview_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The registry action that checks a run of this one before it starts, when it is an action.",
+    )
+    preview_args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True, doc="Arguments that workflow or action is called with."
     )
 
-    workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+    workflow: Mapped[Workflow | None] = relationship(
+        "Workflow", lazy="selectin", foreign_keys=[workflow_id]
+    )
 
 
 class ResponseActionRevert(WorkspaceModel):
@@ -4600,6 +4626,24 @@ class ResponseActionRevert(WorkspaceModel):
         nullable=True,
         index=True,
         doc="The run that reverts it. Null until that run has started.",
+    )
+
+
+class ResponseActionPreview(WorkspaceModel):
+    """A run that previews a run of a response action."""
+
+    __tablename__ = "response_action_preview"
+    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(
+        String, nullable=False, doc="The preview run."
     )
 
 

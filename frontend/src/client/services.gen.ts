@@ -924,6 +924,8 @@ import type {
   RegistryRepositoriesUpdateRegistryRepositoryData,
   RegistryRepositoriesUpdateRegistryRepositoryResponse,
   ResponseActionsCreateResponseActionData,
+  ResponseActionsCreateResponseActionPreviewRunData,
+  ResponseActionsCreateResponseActionPreviewRunResponse,
   ResponseActionsCreateResponseActionResponse,
   ResponseActionsCreateResponseActionRevertRunData,
   ResponseActionsCreateResponseActionRevertRunResponse,
@@ -14190,12 +14192,49 @@ export const responseActionsCreateResponseActionRun = (
 }
 
 /**
- * Create Response Action Revert Run
- * Revert a completed run of a response action by running its revert action.
+ * Create Response Action Preview Run
+ * Start the preview of a run of a response action.
  *
- * The revert starts with the response action's revert args, evaluated against
- * the run: `RUN.inputs` is what it was started with and `RUN.result` is what
- * it returned. Without revert args it starts with the run's inputs. A run
+ * The preview is the workflow or action the response action names as its
+ * preview, such as a check that the target exists. It gets the inputs the
+ * run would start with: a preview action reads them from `TRIGGER` in its
+ * arguments, and a preview workflow starts with its arguments evaluated
+ * against them, or with the inputs themselves when it has none. The run
+ * itself is not started. With `case_task_id`, the preview is listed under
+ * that case task.
+ * @param data The data for the request.
+ * @param data.responseActionId The response action's ref or ID.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseActionPreviewRun = (
+  data: ResponseActionsCreateResponseActionPreviewRunData
+): CancelablePromise<ResponseActionsCreateResponseActionPreviewRunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/preview-runs",
+    path: {
+      response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action Revert Run
+ * Revert a completed run of a response action by running its revert.
+ *
+ * The revert is the workflow or action the response action names as its
+ * revert. Its arguments read the run: `RUN.inputs` is what it was started
+ * with and `RUN.result` is what it returned. A revert workflow without
+ * arguments starts with the run's inputs. A run
  * started from a case task is reverted on that task. Returns 409 when the
  * run is already reverted or being reverted.
  * @param data The data for the request.

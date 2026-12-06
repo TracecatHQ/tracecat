@@ -5366,45 +5366,45 @@ async def test_response_action_tools_call_service(monkeypatch):
             workspace_id=workspace_id, response_action_id="reshape", ref="Not A Ref"
         )
 
-    # Revert action: filter, set, keep when omitted, clear with an empty string
+    # Revert and preview: filter, set, keep when omitted, remove
     assert calls["list"]["revertible"] is None
     await _tool(mcp_server.list_response_actions)(
         workspace_id=workspace_id, revertible=True
     )
     assert calls["list"]["revertible"] is True
+    revert = {
+        "action_name": "core.http_request",
+        "args": {"url": "https://example.com/${{ RUN.result.host_id }}"},
+    }
+    preview = {"action_name": "core.http_request", "args": {"url": "x"}}
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
         action_name="core.transform.reshape",
-        revert_action="undo_reshape",
+        revert=revert,
+        preview=preview,
     )
-    assert calls["create"].revert_action == "undo_reshape"
+    assert calls["create"].revert.model_dump(exclude_none=True) == revert
+    assert calls["create"].preview.model_dump(exclude_none=True) == preview
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id="reshape", revert=revert
+    )
+    assert calls["update"][1].model_fields_set == {"revert"}
+    assert calls["update"][1].revert.action_name == "core.http_request"
     await _tool(mcp_server.update_response_action)(
         workspace_id=workspace_id,
         response_action_id="reshape",
-        revert_action="undo_reshape",
+        remove_revert=True,
+        remove_preview=True,
     )
-    assert calls["update"][1].model_fields_set == {"revert_action"}
-    assert calls["update"][1].revert_action == "undo_reshape"
-    await _tool(mcp_server.update_response_action)(
-        workspace_id=workspace_id, response_action_id="reshape", revert_action=""
-    )
-    assert calls["update"][1].model_fields_set == {"revert_action"}
-    assert calls["update"][1].revert_action is None
-
-    # Revert args: set with the revert action, clear with an empty object
-    revert_args = {"host_id": "${{ RUN.result.host_id }}"}
-    await _tool(mcp_server.create_response_action)(
-        workspace_id=workspace_id,
-        action_name="core.transform.reshape",
-        revert_action="undo_reshape",
-        revert_args=revert_args,
-    )
-    assert calls["create"].revert_args == revert_args
-    await _tool(mcp_server.update_response_action)(
-        workspace_id=workspace_id, response_action_id="reshape", revert_args={}
-    )
-    assert calls["update"][1].model_fields_set == {"revert_args"}
-    assert calls["update"][1].revert_args is None
+    assert calls["update"][1].model_fields_set == {"revert", "preview"}
+    assert (calls["update"][1].revert, calls["update"][1].preview) == (None, None)
+    with pytest.raises(ToolError, match="not both"):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id="reshape",
+            revert=revert,
+            remove_revert=True,
+        )
 
     # Reverting a run goes through the same service path as the API
     started: dict[str, Any] = {}
@@ -5442,6 +5442,31 @@ async def test_response_action_tools_call_service(monkeypatch):
         await _tool(mcp_server.revert_response_action_run)(
             workspace_id=workspace_id, execution_id="reverted"
         )
+
+    # So does previewing one
+    async def _start_preview_run(svc, executions, response_action_id, params):
+        started["preview"] = (response_action_id, params)
+        return {
+            "message": "started",
+            "wf_id": uuid.uuid4(),
+            "wf_exec_id": "wf_1/exec_3",
+        }
+
+    monkeypatch.setattr(mcp_server, "start_preview_run", _start_preview_run)
+    task_id = uuid.uuid4()
+    previewed = _payload(
+        await _tool(mcp_server.preview_response_action_run)(
+            workspace_id=workspace_id,
+            response_action_id="reshape",
+            inputs={"host_id": "host-1"},
+            case_task_id=task_id,
+        )
+    )
+    assert previewed["execution_id"] == "wf_1/exec_3"
+    assert required_scopes == ["workflow:execute"] * 3
+    assert started["preview"][0] == "reshape"
+    assert started["preview"][1].inputs == {"host_id": "host-1"}
+    assert started["preview"][1].case_task_id == task_id
 
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,

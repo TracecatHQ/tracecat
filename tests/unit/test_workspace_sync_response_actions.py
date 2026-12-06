@@ -20,6 +20,7 @@ from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapt
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
     RESPONSE_ACTION_ROOT,
+    ResponseActionCallSpec,
     ResponseActionResourceSpec,
     WorkspaceManifest,
     WorkspaceSpec,
@@ -301,35 +302,6 @@ async def test_referenced_workflow_ids_cover_the_selected_response_actions(
     assert await adapter.referenced_workflow_ids(sync, set()) == {first.id, second.id}
 
 
-async def test_with_revert_actions_follows_revert_chains(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    rows = [
-        ResponseAction(
-            workspace_id=svc_role.workspace_id,
-            kind="action",
-            action_name=f"core.example.{ref}",
-            ref=ref,
-        )
-        for ref in ("first", "second", "third", "unrelated")
-    ]
-    session.add_all(rows)
-    await session.flush()
-    first, second, third, _ = rows
-    first.revert_action_id = second.id
-    second.revert_action_id = third.id
-    await session.flush()
-    sync = _SyncService(session=session, role=svc_role)
-    adapter = ResponseActionAdapter()
-
-    assert await adapter.with_revert_actions(sync, {first.id}) == {
-        first.id,
-        second.id,
-        third.id,
-    }
-    assert await adapter.with_revert_actions(sync, {third.id}) == {third.id}
-
-
 async def test_pull_renames_a_ref_only_while_the_response_action_is_unused(
     session: AsyncSession, svc_role: Role
 ) -> None:
@@ -494,82 +466,71 @@ async def test_preview_allows_a_new_response_action_on_a_vacated_target(
     }
 
 
-async def test_revert_action_round_trips_by_ref(
+async def test_revert_and_preview_round_trip(
     session: AsyncSession, svc_role: Role
 ) -> None:
     sync = _SyncService(session=session, role=svc_role)
     adapter = ResponseActionAdapter()
-    # The file that names the revert action sorts before the one that creates it
-    isolate_id, unisolate_id = sorted(str(uuid.uuid4()) for _ in range(2))
-    spec = WorkspaceSpec(
-        response_actions={
-            isolate_id: ResponseActionResourceSpec(
-                id=isolate_id,
-                ref="isolate_host",
-                title="Isolate host",
-                action=ACTION_NAME,
-                revert_action="unisolate_host",
-                revert_args={"host_id": "${{ RUN.result.host_id }}"},
-            ),
-            unisolate_id: ResponseActionResourceSpec(
-                id=unisolate_id,
-                ref="unisolate_host",
-                title="Unisolate host",
-                action="core.http_request",
-            ),
-        }
+    restore = await _workflow(session, svc_role, "Restore database", "restore_database")
+    source_id = str(uuid.uuid4())
+    response_action = ResponseActionResourceSpec(
+        id=source_id,
+        ref="delete_database",
+        title="Delete database",
+        action=ACTION_NAME,
+        preview=ResponseActionCallSpec(
+            action="core.http_request",
+            args={"url": "https://example.com/${{ TRIGGER.db_instance_id }}"},
+        ),
+        revert=ResponseActionCallSpec(
+            workflow_alias="restore_database",
+            args={"snapshot_id": "${{ RUN.result.final_snapshot_id }}"},
+        ),
     )
+    spec = WorkspaceSpec(response_actions={source_id: response_action})
+
     await adapter.import_specs(sync, spec)
-    rows = {row.ref: row for row in await _response_actions(session, svc_role)}
-    assert rows["isolate_host"].revert_action_id == rows["unisolate_host"].id
-    assert rows["unisolate_host"].revert_action_id is None
-
-    projected = (await adapter.project(sync)).specs
-    by_ref = {
-        cast(ResponseActionResourceSpec, item).ref: cast(
-            ResponseActionResourceSpec, item
-        )
-        for item in projected.values()
-    }
-    assert by_ref["isolate_host"].revert_action == "unisolate_host"
-    assert by_ref["isolate_host"].revert_args == {
-        "host_id": "${{ RUN.result.host_id }}"
-    }
-    assert by_ref["unisolate_host"].revert_action is None
-
-    # A ref no response action has blocks the pull
-    broken = spec.response_actions[isolate_id].model_copy(
-        update={"revert_action": "missing"}
+    (row,) = await _response_actions(session, svc_role)
+    assert (row.revert_workflow_id, row.revert_action_name) == (restore.id, None)
+    assert (row.preview_workflow_id, row.preview_action_name) == (
+        None,
+        "core.http_request",
     )
-    with pytest.raises(TracecatValidationError, match="not a response action"):
+    # The workflows that revert and preview travel with the response action
+    assert await adapter.referenced_workflow_ids(sync, {row.id}) == {restore.id}
+
+    (projected,) = (await adapter.project(sync)).specs.values()
+    projected = cast(ResponseActionResourceSpec, projected)
+    assert projected.revert == response_action.revert
+    assert projected.preview == response_action.preview
+
+    def with_call(**update: ResponseActionCallSpec | None) -> WorkspaceSpec:
+        return WorkspaceSpec(
+            response_actions={source_id: response_action.model_copy(update=update)}
+        )
+
+    # A workflow found nowhere blocks the pull
+    missing = with_call(revert=ResponseActionCallSpec(workflow_alias="missing"))
+    diagnostics = await adapter.workflow_reference_diagnostics(
+        sync, missing, paths={adapter.resource_type: {source_id: "delete.yml"}}
+    )
+    assert len(diagnostics) == 1
+    with pytest.raises(TracecatValidationError, match="revert workflow"):
+        await adapter.import_specs(sync, missing)
+    # So do args that read a context they may not
+    with pytest.raises(TracecatValidationError, match="RUN"):
         await adapter.import_specs(
-            sync, spec.model_copy(update={"response_actions": {isolate_id: broken}})
+            sync,
+            with_call(
+                preview=ResponseActionCallSpec(
+                    action="core.http_request", args={"url": "${{ RUN.inputs.url }}"}
+                )
+            ),
         )
+    with pytest.raises(ValueError, match="exactly one"):
+        ResponseActionCallSpec(args={})
 
-    # Revert args that read more than the run block the pull
-    leaking = spec.response_actions[isolate_id].model_copy(
-        update={"revert_args": {"token": "${{ SECRETS.edr.TOKEN }}"}}
-    )
-    with pytest.raises(TracecatValidationError, match="RUN and FN"):
-        await adapter.import_specs(
-            sync, spec.model_copy(update={"response_actions": {isolate_id: leaking}})
-        )
-
-    # Revert args without a revert action block the pull
-    orphaned = spec.response_actions[isolate_id].model_copy(
-        update={"revert_action": None}
-    )
-    with pytest.raises(TracecatValidationError, match="need a revert action"):
-        await adapter.import_specs(
-            sync, spec.model_copy(update={"response_actions": {isolate_id: orphaned}})
-        )
-
-    # A file without it removes it
-    cleared = spec.response_actions[isolate_id].model_copy(
-        update={"revert_action": None, "revert_args": None}
-    )
-    await adapter.import_specs(
-        sync, spec.model_copy(update={"response_actions": {isolate_id: cleared}})
-    )
-    assert rows["isolate_host"].revert_action_id is None
-    assert rows["isolate_host"].revert_args is None
+    # A file without them removes them
+    await adapter.import_specs(sync, with_call(revert=None, preview=None))
+    assert (row.revert_workflow_id, row.revert_args) == (None, None)
+    assert (row.preview_action_name, row.preview_args) == (None, None)

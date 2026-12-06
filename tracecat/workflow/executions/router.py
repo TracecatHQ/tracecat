@@ -580,10 +580,8 @@ async def search_workflow_executions(
             state = revert_states[item.id, item.run_id]
             item.reverts_wf_exec_id = state.reverts
             item.reverted_by_wf_exec_id = state.reverted_by
-            if (
-                not state.has_revert_action
-                or item.status != WorkflowExecutionStatus.COMPLETED
-            ):
+            item.preview = state.is_preview
+            if not state.has_revert or item.status != WorkflowExecutionStatus.COMPLETED:
                 continue
             if state.revert_started_at is None:
                 item.revertible = True

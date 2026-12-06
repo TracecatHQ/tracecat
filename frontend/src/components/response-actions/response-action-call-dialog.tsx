@@ -1,0 +1,256 @@
+"use client"
+
+import { useState } from "react"
+import { stringify } from "yaml"
+import type {
+  ApiError,
+  ResponseActionCall,
+  ResponseActionCallRead,
+  ResponseActionRead,
+} from "@/client"
+import { CodeEditor } from "@/components/editor/codemirror/code-editor"
+import { parseResponseActionInputs } from "@/components/response-actions/response-action-inputs-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { toast } from "@/components/ui/use-toast"
+import { useResponseActionMutations } from "@/hooks/use-response-actions"
+import { useWorkflowManager } from "@/lib/hooks"
+import { useWorkspaceId } from "@/providers/workspace-id"
+
+/** A call a response action makes besides its own run. */
+export type ResponseActionCallKind = "revert" | "preview"
+
+type TargetKind = "none" | "workflow" | "action"
+
+const COPY: Record<
+  ResponseActionCallKind,
+  { title: string; description: string; placeholder: string; saved: string }
+> = {
+  revert: {
+    title: "Edit revert",
+    description:
+      "The workflow or action that undoes a run. Its inputs read the run with RUN.inputs and RUN.result expressions. A workflow with no inputs reuses the run's inputs.",
+    placeholder: "host_id: ${{ RUN.result.host_id }}",
+    saved: "Revert saved",
+  },
+  preview: {
+    title: "Edit preview",
+    description:
+      "The workflow or action that checks a run before it starts, such as looking the target up. Its inputs read the inputs of the run with TRIGGER expressions. A workflow with no inputs gets them unchanged.",
+    placeholder: "host_id: ${{ TRIGGER.host_id }}",
+    saved: "Preview saved",
+  },
+}
+
+function targetKindOf(call: ResponseActionCallRead | null | undefined) {
+  if (call?.workflow_id) return "workflow"
+  if (call?.action_name) return "action"
+  return "none"
+}
+
+/** Props for {@link ResponseActionCallDialog}. */
+export interface ResponseActionCallDialogProps {
+  /** The response action being edited. */
+  responseAction: ResponseActionRead
+  /** Which of its calls to edit. */
+  kind: ResponseActionCallKind
+  onClose: () => void
+}
+
+/** Edit the workflow or action that reverts or previews a response action's run. */
+export function ResponseActionCallDialog({
+  responseAction,
+  kind,
+  onClose,
+}: ResponseActionCallDialogProps) {
+  const workspaceId = useWorkspaceId()
+  const copy = COPY[kind]
+  const saved = responseAction[kind]
+  const { updateResponseActionCall } = useResponseActionMutations(workspaceId)
+  const { workflows } = useWorkflowManager()
+  const [targetKind, setTargetKind] = useState<TargetKind>(() =>
+    targetKindOf(saved)
+  )
+  const [workflowId, setWorkflowId] = useState(saved?.workflow_id ?? "")
+  const [actionName, setActionName] = useState(saved?.action_name ?? "")
+  const [source, setSource] = useState(() =>
+    saved?.args && Object.keys(saved.args).length > 0
+      ? stringify(saved.args)
+      : ""
+  )
+  const [error, setError] = useState<string | null>(null)
+
+  function buildCall(): ResponseActionCall | null {
+    if (targetKind === "none") return null
+    const args = parseResponseActionInputs(source)
+    if (targetKind === "workflow") {
+      if (!workflowId) throw new Error("Choose a workflow")
+      return { workflow_id: workflowId, args }
+    }
+    const name = actionName.trim()
+    if (!name) throw new Error("Enter an action name")
+    return { action_name: name, args }
+  }
+
+  function handleSave() {
+    let call: ResponseActionCall | null
+    try {
+      call = buildCall()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Invalid YAML")
+      return
+    }
+    setError(null)
+    updateResponseActionCall.mutate(
+      { responseActionId: responseAction.id, kind, call },
+      {
+        onSuccess: () => {
+          toast({ title: copy.saved, description: responseAction.title })
+          onClose()
+        },
+        onError: (apiError: ApiError) => {
+          toast({
+            title: `Failed to save ${kind}`,
+            description: apiError.message,
+            variant: "destructive",
+          })
+        },
+      }
+    )
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>{copy.title}</DialogTitle>
+          <DialogDescription>{copy.description}</DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="response-action-call-kind" className="text-xs">
+                Runs
+              </Label>
+              <Select
+                value={targetKind}
+                onValueChange={(value) => setTargetKind(value as TargetKind)}
+              >
+                <SelectTrigger
+                  id="response-action-call-kind"
+                  className="text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Nothing</SelectItem>
+                  <SelectItem value="workflow">Workflow</SelectItem>
+                  <SelectItem value="action">Action</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {targetKind === "workflow" ? (
+              <div className="space-y-2">
+                <Label
+                  htmlFor="response-action-call-workflow"
+                  className="text-xs"
+                >
+                  Workflow
+                </Label>
+                <Select value={workflowId} onValueChange={setWorkflowId}>
+                  <SelectTrigger
+                    id="response-action-call-workflow"
+                    className="text-xs"
+                  >
+                    <SelectValue placeholder="Choose a workflow" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {saved?.workflow_id &&
+                    !workflows?.some(
+                      (workflow) => workflow.id === saved.workflow_id
+                    ) ? (
+                      <SelectItem value={saved.workflow_id}>
+                        {saved.workflow_title ?? saved.workflow_id}
+                      </SelectItem>
+                    ) : null}
+                    {workflows?.map((workflow) => (
+                      <SelectItem key={workflow.id} value={workflow.id}>
+                        {workflow.title}
+                        {workflow.alias ? (
+                          <span className="ml-2 text-muted-foreground">
+                            {workflow.alias}
+                          </span>
+                        ) : null}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+            {targetKind === "action" ? (
+              <div className="space-y-2">
+                <Label
+                  htmlFor="response-action-call-action"
+                  className="text-xs"
+                >
+                  Action name
+                </Label>
+                <Input
+                  id="response-action-call-action"
+                  className="text-xs"
+                  value={actionName}
+                  onChange={(event) => setActionName(event.target.value)}
+                  placeholder="core.http_request"
+                />
+              </div>
+            ) : null}
+            {targetKind !== "none" ? (
+              <div className="space-y-2">
+                <Label className="text-xs">Inputs</Label>
+                <CodeEditor
+                  value={source}
+                  onChange={setSource}
+                  language="yaml"
+                  placeholder={copy.placeholder}
+                  className="[&_.cm-editor]:min-h-[220px]"
+                />
+              </div>
+            ) : null}
+            {error ? <p className="text-xs text-destructive">{error}</p> : null}
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            size="sm"
+            disabled={updateResponseActionCall.isPending}
+            onClick={handleSave}
+          >
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

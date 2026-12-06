@@ -4,12 +4,14 @@ import {
   type ApiError,
   type DefendCatalogRead,
   type DefendTactic,
+  type ResponseActionCall,
   type ResponseActionCreate,
   type ResponseActionKind,
   type ResponseActionRead,
   type ResponseActionSortBy,
   type ResponseActionsListResponseActionsResponse,
   responseActionsCreateResponseAction,
+  responseActionsCreateResponseActionPreviewRun,
   responseActionsCreateResponseActionRevertRun,
   responseActionsCreateResponseActionRun,
   responseActionsDeleteResponseAction,
@@ -166,16 +168,21 @@ export function useResponseActionMutations(workspaceId: string) {
       }),
     onSuccess: invalidate,
   })
-  const updateResponseActionRevertArgs = useMutation<
+  const updateResponseActionCall = useMutation<
     ResponseActionRead,
     ApiError,
-    { responseActionId: string; revertArgs: Record<string, unknown> | null }
+    {
+      responseActionId: string
+      kind: "revert" | "preview"
+      /** Null removes it. */
+      call: ResponseActionCall | null
+    }
   >({
-    mutationFn: async ({ responseActionId, revertArgs }) =>
+    mutationFn: async ({ responseActionId, kind, call }) =>
       await responseActionsUpdateResponseAction({
         workspaceId,
         responseActionId,
-        requestBody: { revert_args: revertArgs },
+        requestBody: kind === "revert" ? { revert: call } : { preview: call },
       }),
     onSuccess: invalidate,
   })
@@ -189,8 +196,6 @@ export function useResponseActionMutations(workspaceId: string) {
       title: string | null
       description: string | null
       defendTechniques: string[]
-      /** Ref of the response action that undoes it; null for none. */
-      revertAction: string | null
     }
   >({
     mutationFn: async ({
@@ -199,7 +204,6 @@ export function useResponseActionMutations(workspaceId: string) {
       title,
       description,
       defendTechniques,
-      revertAction,
     }) =>
       await responseActionsUpdateResponseAction({
         workspaceId,
@@ -209,7 +213,6 @@ export function useResponseActionMutations(workspaceId: string) {
           title,
           description,
           classification: { defend: defendTechniques },
-          revert_action: revertAction,
         },
       }),
     onSuccess: invalidate,
@@ -238,7 +241,7 @@ export function useResponseActionMutations(workspaceId: string) {
   return {
     createResponseAction,
     updateResponseActionArgs,
-    updateResponseActionRevertArgs,
+    updateResponseActionCall,
     updateResponseActionDetails,
     updateResponseActionIcon,
     deleteResponseAction,
@@ -255,6 +258,25 @@ export function useRunResponseAction(workspaceId: string) {
   >({
     mutationFn: async ({ responseActionId, caseTaskId }) =>
       await responseActionsCreateResponseActionRun({
+        workspaceId,
+        responseActionId,
+        requestBody: { case_task_id: caseTaskId },
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+  })
+}
+
+/** Start the preview of a run of a response action on behalf of a case task. */
+export function usePreviewResponseActionRun(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation<
+    WorkflowExecutionCreateResponse,
+    ApiError,
+    { responseActionId: string; caseTaskId: string }
+  >({
+    mutationFn: async ({ responseActionId, caseTaskId }) =>
+      await responseActionsCreateResponseActionPreviewRun({
         workspaceId,
         responseActionId,
         requestBody: { case_task_id: caseTaskId },

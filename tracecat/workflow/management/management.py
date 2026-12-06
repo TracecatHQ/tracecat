@@ -844,18 +844,11 @@ class WorkflowsManagementService(BaseWorkspaceService):
 
     @require_scope("workflow:delete")
     @audit_log(resource_type="workflow", action="delete")
-    async def delete_workflow(
-        self, workflow_id: WorkflowID, *, deleted_with: Sequence[uuid.UUID] = ()
-    ) -> None:
+    async def delete_workflow(self, workflow_id: WorkflowID) -> None:
         """Delete a workflow and clean up associated resources.
 
         This method ensures that Temporal schedules are properly deleted
         before the database cascade deletion occurs.
-
-        Args:
-            deleted_with: Workflows the caller deletes along with this one.
-                Their response actions may name this workflow's as their
-                revert action.
         """
         workflow_uuid = WorkflowUUID.new(workflow_id)
         await ensure_unmanaged(
@@ -876,7 +869,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
             self.workspace_id,
             [workflow_uuid],
             show_names=has_scope(self.role.scopes or frozenset(), "case:read"),
-            deleted_with=deleted_with,
         )
 
         # Clean up Temporal schedules before cascade deletion

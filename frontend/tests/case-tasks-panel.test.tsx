@@ -25,6 +25,7 @@ jest.mock("@/lib/hooks", () => ({
 jest.mock("@/hooks/use-response-actions", () => ({
   useAllResponseActions: jest.fn(),
   useRunResponseAction: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  usePreviewResponseActionRun: () => ({ mutate: jest.fn(), isPending: false }),
 }))
 
 jest.mock("@/hooks/use-workflow-runs", () => ({

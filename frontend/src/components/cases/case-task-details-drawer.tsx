@@ -1,7 +1,7 @@
 "use client"
 
 import { formatDistanceToNow } from "date-fns"
-import { Play, Undo2, Workflow } from "lucide-react"
+import { Eye, Play, Undo2, Workflow } from "lucide-react"
 import Link from "next/link"
 import type { ReactNode } from "react"
 import type {
@@ -28,7 +28,10 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/use-toast"
 import UserAvatar from "@/components/user-avatar"
-import { useRevertResponseActionRun } from "@/hooks/use-response-actions"
+import {
+  usePreviewResponseActionRun,
+  useRevertResponseActionRun,
+} from "@/hooks/use-response-actions"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
 import { parseExecutionId } from "@/lib/event-history"
 import { cn, undoSlugify } from "@/lib/utils"
@@ -99,6 +102,8 @@ export function CaseTaskDetailsDrawer({
             responseAction={responseAction}
             onRun={onRun}
             runPending={runPending}
+            taskId={task.id}
+            workspaceId={workspaceId}
           />
           <InputsSection task={task} responseAction={responseAction} />
           <CaseTaskWorkflowRunsList
@@ -207,10 +212,34 @@ function ResponseActionSection({
   responseAction,
   onRun,
   runPending,
+  taskId,
+  workspaceId,
 }: Pick<
   CaseTaskDetailsDrawerProps,
-  "responseAction" | "onRun" | "runPending"
->) {
+  "responseAction" | "onRun" | "runPending" | "workspaceId"
+> & { taskId: string }) {
+  const previewRun = usePreviewResponseActionRun(workspaceId)
+
+  function handlePreview() {
+    if (!responseAction) return
+    previewRun.mutate(
+      { responseActionId: responseAction.id, caseTaskId: taskId },
+      {
+        onSuccess: () =>
+          toast({
+            title: "Preview started",
+            description: responseAction.title,
+          }),
+        onError: (error) =>
+          toast({
+            title: "Could not start preview",
+            description: error.message,
+            variant: "destructive",
+          }),
+      }
+    )
+  }
+
   if (!responseAction) {
     return (
       <DetailCard title="Response action" count={0}>
@@ -253,6 +282,18 @@ function ResponseActionSection({
           ) : null}
         </div>
         <ResponseActionTypeBadge responseAction={responseAction} />
+        {responseAction.preview ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 gap-1.5 px-2 text-xs"
+            disabled={previewRun.isPending}
+            onClick={handlePreview}
+          >
+            <Eye className="size-3.5" />
+            Preview
+          </Button>
+        ) : null}
         <Button
           variant="outline"
           size="sm"
@@ -460,7 +501,13 @@ function WorkflowRunLink({
   }
 
   let revertState: ReactNode = null
-  if (run.reverts_wf_exec_id) {
+  if (run.preview) {
+    revertState = (
+      <Badge variant="secondary" className="mr-3 shrink-0 text-[11px]">
+        Preview
+      </Badge>
+    )
+  } else if (run.reverts_wf_exec_id) {
     revertState = (
       <Badge variant="secondary" className="mr-3 shrink-0 text-[11px]">
         Revert

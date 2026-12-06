@@ -10,6 +10,7 @@ import {
   DefendTacticBadges,
   DefendTechniqueBadges,
 } from "@/components/response-actions/defend-techniques"
+import type { ResponseActionCallKind } from "@/components/response-actions/response-action-call-dialog"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { CreatedAtTimestamp, UpdatedAtTimestamp } from "@/components/timestamps"
@@ -82,7 +83,10 @@ export interface ResponseActionsTableProps {
   onSortChange: (value: ListSortValue<ResponseActionSortBy>) => void
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
-  onEditRevertInputs: (responseAction: ResponseActionRead) => void
+  onEditCall: (
+    responseAction: ResponseActionRead,
+    kind: ResponseActionCallKind
+  ) => void
   onEditIcon: (responseAction: ResponseActionRead) => void
   onEditDetails: (responseAction: ResponseActionRead) => void
   hasNextPage?: boolean
@@ -103,7 +107,7 @@ export function ResponseActionsTable({
   onSortChange,
   onDelete,
   onEditInputs,
-  onEditRevertInputs,
+  onEditCall,
   onEditIcon,
   onEditDetails,
   hasNextPage = false,
@@ -167,7 +171,7 @@ export function ResponseActionsTable({
               canManage={canManage}
               onDelete={onDelete}
               onEditInputs={onEditInputs}
-              onEditRevertInputs={onEditRevertInputs}
+              onEditCall={onEditCall}
               onEditIcon={onEditIcon}
               onEditDetails={onEditDetails}
             />
@@ -246,7 +250,7 @@ function ResponseActionTableRow({
   canManage,
   onDelete,
   onEditInputs,
-  onEditRevertInputs,
+  onEditCall,
   onEditIcon,
   onEditDetails,
 }: {
@@ -255,7 +259,10 @@ function ResponseActionTableRow({
   canManage: boolean
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
-  onEditRevertInputs: (responseAction: ResponseActionRead) => void
+  onEditCall: (
+    responseAction: ResponseActionRead,
+    kind: ResponseActionCallKind
+  ) => void
   onEditIcon: (responseAction: ResponseActionRead) => void
   onEditDetails: (responseAction: ResponseActionRead) => void
 }) {
@@ -328,11 +335,7 @@ function ResponseActionTableRow({
       <div
         role="gridcell"
         className="truncate pr-3 text-xs text-muted-foreground"
-        title={
-          responseAction.revert_action
-            ? `Reverted by ${responseAction.revert_action}`
-            : undefined
-        }
+        title={revertedBy(responseAction)}
       >
         {responseAction.revertible ? "True" : "False"}
       </div>
@@ -381,11 +384,18 @@ function ResponseActionTableRow({
                 Edit inputs
               </DropdownMenuItem>
             ) : null}
-            {canManage && responseAction.revertible ? (
+            {canManage ? (
               <DropdownMenuItem
-                onSelect={() => onEditRevertInputs(responseAction)}
+                onSelect={() => onEditCall(responseAction, "preview")}
               >
-                Edit revert inputs
+                Edit preview
+              </DropdownMenuItem>
+            ) : null}
+            {canManage ? (
+              <DropdownMenuItem
+                onSelect={() => onEditCall(responseAction, "revert")}
+              >
+                Edit revert
               </DropdownMenuItem>
             ) : null}
             {canManage ? (
@@ -402,4 +412,12 @@ function ResponseActionTableRow({
       </div>
     </div>
   )
+}
+
+function revertedBy(responseAction: ResponseActionRead): string | undefined {
+  const revert = responseAction.revert
+  if (!revert) return undefined
+  const target =
+    revert.action_name ?? revert.workflow_title ?? revert.workflow_id
+  return `Reverted by ${target}`
 }

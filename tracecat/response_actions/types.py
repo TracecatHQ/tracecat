@@ -26,8 +26,10 @@ class ResponseActionRunTarget:
 class RunRevertState:
     """How a run relates to reverts."""
 
-    has_revert_action: bool = False
-    """Whether its response action has a revert action."""
+    has_revert: bool = False
+    """Whether its response action has a revert that applies to it."""
+    is_preview: bool = False
+    """Whether it previews a run."""
     revert_started_at: datetime.datetime | None = None
     """When a revert of it was started, even if that run is not known yet."""
     reverted_by: str | None = None

@@ -213,8 +213,8 @@ class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
         default=False,
         description=(
             "Whether the run can be reverted: it completed, its response "
-            "action has a revert action, and it has no running or successful "
-            "revert."
+            "action has a revert, it has no running or successful revert, and "
+            "it is not itself a revert or a preview."
         ),
     )
     reverted_by_wf_exec_id: str | None = Field(
@@ -222,6 +222,10 @@ class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
     )
     reverts_wf_exec_id: str | None = Field(
         default=None, description="The run this run reverts."
+    )
+    preview: bool = Field(
+        default=False,
+        description="Whether the run previews a run of a response action.",
     )
 
     @staticmethod

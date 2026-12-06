@@ -1096,15 +1096,8 @@ class WorkspaceSyncService(SyncMappingService):
             and selection is not None
             and SyncResourceType.RESPONSE_ACTION in selection
         ):
-            # A push of response actions carries their revert actions and the
-            # workflows they run. Read paths (pull previews) project the
-            # response actions alone. An empty selection already means all.
-            if selected_actions := selection[SyncResourceType.RESPONSE_ACTION]:
-                selected_actions.update(
-                    await RESPONSE_ACTION_RESOURCE_ADAPTER.with_revert_actions(
-                        self, selected_actions
-                    )
-                )
+            # A push of response actions carries the workflows they run. Read
+            # paths (pull previews) project the response actions alone.
             referenced = await RESPONSE_ACTION_RESOURCE_ADAPTER.referenced_workflow_ids(
                 self, selection[SyncResourceType.RESPONSE_ACTION]
             )
