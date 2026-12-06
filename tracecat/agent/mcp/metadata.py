@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from tracecat.logger import logger
@@ -87,11 +87,52 @@ def _build_proxy_tool_metadata_schema() -> dict[str, Any]:
     }
 
 
+def strip_tool_call_args(
+    args: Mapping[str, Any] | None,
+    strip_args: Collection[str],
+) -> dict[str, Any]:
+    """Return tool arguments with platform-stripped keys removed."""
+    if not args:
+        return {}
+    if not strip_args:
+        return dict(args)
+    blocked = set(strip_args)
+    return {key: value for key, value in args.items() if key not in blocked}
+
+
+def strip_tool_schema_args(
+    parameters_json_schema: dict[str, Any],
+    strip_args: Collection[str],
+) -> dict[str, Any]:
+    """Return a deep-copied JSON schema with platform-stripped keys removed."""
+    schema: dict[str, Any] = copy.deepcopy(parameters_json_schema)
+    if not strip_args or not schema:
+        return schema
+
+    blocked = set(strip_args)
+    raw_properties = schema.get("properties")
+    if isinstance(raw_properties, dict):
+        for key in blocked:
+            raw_properties.pop(key, None)
+
+    raw_required = schema.get("required")
+    if isinstance(raw_required, list):
+        remaining = [name for name in raw_required if name not in blocked]
+        if remaining:
+            schema["required"] = remaining
+        else:
+            schema.pop("required", None)
+
+    return schema
+
+
 def build_registry_tool_schema(
     parameters_json_schema: dict[str, Any],
+    *,
+    strip_args: Collection[str] = (),
 ) -> dict[str, Any]:
     """Augment a registry tool schema with optional Tracecat metadata."""
-    schema: dict[str, Any] = copy.deepcopy(parameters_json_schema)
+    schema: dict[str, Any] = strip_tool_schema_args(parameters_json_schema, strip_args)
     if not schema:
         schema = {"type": "object"}
 

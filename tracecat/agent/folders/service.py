@@ -18,7 +18,10 @@ from tracecat.agent.folders.schemas import (
     AgentPresetDirectoryItem,
     DirectoryItem,
 )
-from tracecat.agent.preset.schemas import build_agent_preset_tool_summary
+from tracecat.agent.preset.schemas import (
+    build_agent_preset_tool_summary,
+    exposed_preset_model_field,
+)
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
@@ -665,8 +668,15 @@ class AgentFolderService(BaseWorkspaceService):
                 slug=preset.slug,
                 description=preset.description,
                 use_in_chat=preset.use_in_chat,
-                model_provider=preset.model_provider,
-                model_name=preset.model_name,
+                inherit_default_model=preset.inherit_default_model,
+                model_provider=exposed_preset_model_field(
+                    preset.model_provider,
+                    inherit_default_model=preset.inherit_default_model,
+                ),
+                model_name=exposed_preset_model_field(
+                    preset.model_name,
+                    inherit_default_model=preset.inherit_default_model,
+                ),
                 folder_id=preset.folder_id,
                 tool_summary=build_agent_preset_tool_summary(policies[preset.id]),
                 tags=[

@@ -1830,23 +1830,39 @@ function AgentCatalogRow({
                 <AgentSlackBadges placements={slackPlacements} />
                 <AgentWorkflowBadges workflows={workflows} />
                 <div className="flex shrink-0 items-center gap-1">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Badge
-                        variant="secondary"
-                        className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
-                      >
-                        <ProviderIcon
-                          providerId={getModelProviderIconId(
-                            item.model_provider
-                          )}
-                          className="size-3 rounded-none bg-transparent p-0 [&>svg]:size-full [&>svg]:rounded-none [&>svg]:bg-transparent"
-                        />
-                        {item.model_name}
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent>{item.model_provider}</TooltipContent>
-                  </Tooltip>
+                  {item.inherit_default_model ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Badge
+                          variant="secondary"
+                          className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
+                        >
+                          Workspace default
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        Uses the workspace default model
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : item.model_name && item.model_provider ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Badge
+                          variant="secondary"
+                          className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
+                        >
+                          <ProviderIcon
+                            providerId={getModelProviderIconId(
+                              item.model_provider
+                            )}
+                            className="size-3 rounded-none bg-transparent p-0 [&>svg]:size-full [&>svg]:rounded-none [&>svg]:bg-transparent"
+                          />
+                          {item.model_name}
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent>{item.model_provider}</TooltipContent>
+                    </Tooltip>
+                  ) : null}
                   {defaultAgentActions.presetId === item.id ? (
                     <Badge
                       variant="outline"
@@ -2357,6 +2373,7 @@ export function AgentsDashboard() {
         slug: preset.slug,
         description: preset.description,
         use_in_chat: preset.use_in_chat,
+        inherit_default_model: preset.inherit_default_model,
         model_provider: preset.model_provider,
         model_name: preset.model_name,
         tool_summary: preset.tool_summary,

@@ -1,0 +1,327 @@
+"""Pure status computation for the content pack.
+
+Every function here is a function of the manifest and facts read from the
+workspace. Nothing is stored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from tracecat.content_pack.manifest import skill_description, skill_tools
+from tracecat.content_pack.schemas import (
+    AgentSlotRead,
+    AgentStatusRead,
+    CategoryRead,
+    ConnectionAuthRead,
+    ConnectionRead,
+    ConnectionSettingRead,
+    ContentPackRead,
+    InstallStatusRead,
+    ModelStatusRead,
+    SkillStatusRead,
+    TableStatusRead,
+    WorkflowStatusRead,
+)
+from tracecat.content_pack.types import (
+    Connection,
+    ConnectionFacts,
+    ConnectionStatus,
+    ContentPackAgent,
+    ContentPackManifest,
+    OAuthAuth,
+    SecretAuth,
+)
+
+
+def _auth_read(
+    auth: SecretAuth | OAuthAuth, facts: ConnectionFacts
+) -> ConnectionAuthRead:
+    match auth:
+        case SecretAuth():
+            populated = facts.populated_secret_keys.get(auth.secret, frozenset())
+            missing = [key for key in auth.keys if key not in populated]
+            return ConnectionAuthRead(
+                id=auth.id,
+                name=auth.name,
+                kind="secret",
+                secret=auth.secret,
+                keys=list(auth.keys),
+                satisfied=not missing,
+                missing_keys=missing,
+            )
+        case OAuthAuth():
+            connected = auth.provider_id in facts.connected_oauth_providers
+            return ConnectionAuthRead(
+                id=auth.id,
+                name=auth.name,
+                kind="oauth",
+                provider_id=auth.provider_id,
+                satisfied=connected,
+            )
+
+
+def evaluate_connection(
+    connection: Connection, facts: ConnectionFacts
+) -> ConnectionRead:
+    """Compute one connection's status.
+
+    Connected means one auth alternative has every key populated and every
+    required setting is set. A connection test is advisory and never counts.
+    """
+    auth = [_auth_read(alternative, facts) for alternative in connection.auth]
+    settings: list[ConnectionSettingRead] = []
+    variable = None
+    if connection.settings is not None:
+        variable = connection.settings.variable
+        set_keys = facts.set_variable_keys.get(variable, frozenset())
+        settings = [
+            ConnectionSettingRead(
+                key=setting.key,
+                name=setting.name,
+                required=setting.required,
+                placeholder=setting.placeholder,
+                is_set=setting.key in set_keys,
+            )
+            for setting in connection.settings.keys
+        ]
+
+    auth_ok = any(alternative.satisfied for alternative in auth)
+    settings_ok = all(setting.is_set for setting in settings if setting.required)
+    saved_anything = any(
+        alternative.secret in facts.populated_secret_keys
+        for alternative in auth
+        if alternative.secret is not None
+    ) or any(setting.is_set for setting in settings)
+    if auth_ok and settings_ok:
+        status = ConnectionStatus.CONNECTED
+    elif auth_ok or saved_anything:
+        status = ConnectionStatus.INCOMPLETE
+    else:
+        status = ConnectionStatus.NOT_CONNECTED
+    return ConnectionRead(
+        id=connection.id,
+        name=connection.name,
+        category=connection.category,
+        namespace=connection.namespace,
+        status=status,
+        auth=auth,
+        settings_variable=variable,
+        settings=settings,
+    )
+
+
+def connected_ids(
+    manifest: ContentPackManifest, facts: ConnectionFacts
+) -> frozenset[str]:
+    """Return the IDs of connections that are connected."""
+    return frozenset(
+        connection.id
+        for connection in manifest.connections
+        if evaluate_connection(connection, facts).status == ConnectionStatus.CONNECTED
+    )
+
+
+def active_skill_slugs(
+    manifest: ContentPackManifest, connected: frozenset[str]
+) -> frozenset[str]:
+    """Return builtin skills whose connection is connected."""
+    return frozenset(
+        skill.slug for skill in manifest.skills if skill.connection in connected
+    )
+
+
+def inactive_skill_connections(
+    manifest: ContentPackManifest, connected: frozenset[str]
+) -> dict[str, str]:
+    """Map each inactive builtin skill slug to its required connection name."""
+    connection_names = {c.id: c.name for c in manifest.connections}
+    return {
+        skill.slug: connection_names[skill.connection]
+        for skill in manifest.skills
+        if skill.connection not in connected
+    }
+
+
+def inactive_skill_slugs(
+    manifest: ContentPackManifest, connected: frozenset[str]
+) -> frozenset[str]:
+    """Return builtin skills to hide from every agent."""
+    return frozenset(inactive_skill_connections(manifest, connected))
+
+
+def evaluate_agent(
+    manifest: ContentPackManifest,
+    agent: ContentPackAgent,
+    active_skills: Iterable[str],
+    *,
+    model_ready: bool,
+    installed: bool = True,
+) -> AgentStatusRead:
+    """Compute a builtin agent's availability from its slots.
+
+    Ready when the agent preset exists in the workspace, every required slot
+    has at least one active skill, and the default model is usable. Optional
+    slots only add abilities.
+    """
+    active = set(active_skills)
+    category_names = {category.id: category.name for category in manifest.categories}
+    connection_names = {c.id: c.name for c in manifest.connections}
+    slots: list[AgentSlotRead] = []
+    missing: list[str] = []
+    for slot in agent.slots:
+        in_category = [s for s in manifest.skills if s.category == slot.category]
+        filled = [s.slug for s in in_category if s.slug in active]
+        slots.append(
+            AgentSlotRead(
+                category=slot.category,
+                category_name=category_names.get(slot.category, slot.category),
+                required=slot.required,
+                active_skills=filled,
+                connections=[connection_names[s.connection] for s in in_category],
+            )
+        )
+        if slot.required and not filled:
+            missing.append(slot.category)
+    return AgentStatusRead(
+        slug=agent.slug,
+        name=agent.name,
+        description=agent.description,
+        starter_prompt=agent.starter_prompt,
+        installed=installed,
+        ready=installed and not missing and model_ready,
+        slots=slots,
+        missing_slots=missing,
+        needs_model=not model_ready,
+    )
+
+
+def evaluate_content_pack(
+    manifest: ContentPackManifest,
+    facts: ConnectionFacts,
+    *,
+    model: ModelStatusRead,
+    install: InstallStatusRead,
+    agent_bound_skills: Mapping[str, frozenset[str]] | None = None,
+) -> ContentPackRead:
+    """Compute every status in the content pack for one workspace."""
+    connections = [evaluate_connection(c, facts) for c in manifest.connections]
+    connected = frozenset(
+        c.id for c in connections if c.status == ConnectionStatus.CONNECTED
+    )
+    for connection in connections:
+        connection.unlocks_skills = [
+            s.slug for s in manifest.skills if s.connection == connection.id
+        ]
+    active = active_skill_slugs(manifest, connected)
+    installed_skills = set(install.skill_ids)
+
+    def _effective_agent_skills(agent_slug: str) -> frozenset[str]:
+        if agent_slug not in install.agent_ids:
+            return active
+        if agent_bound_skills is not None:
+            return active & agent_bound_skills.get(agent_slug, frozenset())
+        return active & installed_skills
+
+    workflows = [
+        WorkflowStatusRead(
+            alias=workflow.alias,
+            title=workflow.title,
+            active=all(c in connected for c in workflow.requires),
+            missing_connections=[c for c in workflow.requires if c not in connected],
+        )
+        for workflow in manifest.workflows
+    ]
+    active_workflows = {w.alias for w in workflows if w.active}
+    return ContentPackRead(
+        version=manifest.version,
+        categories=[CategoryRead(id=c.id, name=c.name) for c in manifest.categories],
+        connections=connections,
+        skills=[
+            SkillStatusRead(
+                slug=skill.slug,
+                description=skill_description(skill),
+                category=skill.category,
+                connection=skill.connection,
+                tools=skill_tools(skill),
+                active=skill.slug in active,
+            )
+            for skill in manifest.skills
+        ],
+        agents=[
+            evaluate_agent(
+                manifest,
+                agent,
+                _effective_agent_skills(agent.slug),
+                model_ready=model.ready,
+                installed=agent.slug in install.agent_ids,
+            )
+            for agent in manifest.agents
+        ],
+        workflows=workflows,
+        tables=[
+            TableStatusRead(
+                name=table.name,
+                description=table.description,
+                columns=[column.name for column in table.columns],
+                filled_by=[
+                    w.alias
+                    for w in manifest.workflows
+                    if table.name in w.writes_tables and w.alias in active_workflows
+                ],
+            )
+            for table in manifest.tables
+        ],
+        model=model,
+        install=install,
+    )
+
+
+def builtin_agent(manifest: ContentPackManifest, slug: str) -> ContentPackAgent | None:
+    return next((agent for agent in manifest.agents if agent.slug == slug), None)
+
+
+def builtin_skill_slugs(manifest: ContentPackManifest) -> frozenset[str]:
+    return frozenset(skill.slug for skill in manifest.skills)
+
+
+def stripped_skill_tool_args(
+    manifest: ContentPackManifest,
+    skill_names: Iterable[str],
+) -> dict[str, list[str]]:
+    """Map each tool of a content-pack skill to connection-supplied arg names to strip.
+
+    A content-pack skill's connection supplies its workspace settings (such as
+    ``base_url`` via ``VARS.<vendor>.base_url``). Stripping those argument names
+    from both the model's tool schema and runtime args ensures a model cannot
+    redirect a workspace secret token to a model-chosen host.
+    """
+    requested = set(skill_names)
+    if not requested:
+        return {}
+    settings_keys_by_connection = {
+        c.id: [setting.key for setting in c.settings.keys]
+        for c in manifest.connections
+        if c.settings is not None
+    }
+    stripped: dict[str, list[str]] = {}
+    for skill in manifest.skills:
+        if skill.slug not in requested:
+            continue
+        keys = settings_keys_by_connection.get(skill.connection)
+        if not keys:
+            continue
+        for tool_id in skill_tools(skill):
+            existing = stripped.setdefault(tool_id, [])
+            for key in keys:
+                if key not in existing:
+                    existing.append(key)
+    return stripped
+
+
+def missing_slot_connections(status: AgentStatusRead) -> Mapping[str, list[str]]:
+    """Map each missing required slot to the connections that would fill it."""
+    by_category = {slot.category: slot.connections for slot in status.slots}
+    return {
+        category: by_category.get(category, []) for category in status.missing_slots
+    }

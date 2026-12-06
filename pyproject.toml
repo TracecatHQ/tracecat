@@ -160,6 +160,8 @@ allow-direct-references = true
 packages = ["tracecat"]
 artifacts = [
     "tracecat/agent/skill/builtin/**/*.md",
+    "tracecat/content_pack/manifest.yml",
+    "tracecat/content_pack/skills/**/*.md",
 ]
 
 [tool.ruff]

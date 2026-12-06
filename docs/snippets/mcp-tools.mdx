@@ -737,6 +737,24 @@
   List workspace variables.
 </ResponseField>
 
+<ResponseField name="get_content_pack_status" type="tool">
+  Get the built-in SOC content pack's status for a workspace.
+
+  Returns every connection, skill, agent, workflow and table in the content pack with its computed status: which connections are connected, which built-in agents are ready and which tools would fill their empty required slots, whether the default model is usable, and whether the content pack is installed.
+</ResponseField>
+
+<ResponseField name="list_connections" type="tool">
+  List the content pack's connections and their status.
+
+  A connection is one vendor (for example Jira): its auth alternatives and its settings. It is connected when one auth alternative has every key populated and every required setting is set. Each entry lists missing secret keys and settings, and the built-in skills it unlocks. Credential values are never returned.
+</ResponseField>
+
+<ResponseField name="install_content_pack" type="tool">
+  Install the built-in SOC content pack's skills, agents and tables.
+
+  Creates only resources whose reserved name doesn't exist yet, so running it again changes nothing. It never overwrites or deletes anything. Built-in agents inherit the workspace/organization default model at run time.
+</ResponseField>
+
 <ResponseField name="get_variable" type="tool">
   Get a workspace variable.
 </ResponseField>

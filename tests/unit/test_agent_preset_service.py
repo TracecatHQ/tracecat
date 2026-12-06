@@ -30,6 +30,7 @@ from tracecat.agent.channels.legacy.service import (
 from tracecat.agent.preset.resolver import resolve_agents_config
 from tracecat.agent.preset.resources import BEDROCK_MAX_RESOURCE_BINDINGS
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetCreate,
     AgentPresetSkillBindingBase,
     AgentPresetSkillBindingRead,
@@ -88,6 +89,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import (
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -5851,3 +5853,165 @@ async def test_tool_policy_preview_reports_counts_over_the_tool_limit(
 
     assert preview.max_tools == 1
     assert preview.resource_tool_count == 4
+
+
+@pytest.mark.anyio
+async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+) -> None:
+    """Inheriting presets store no model, track org default changes, and fail cleanly when unset or disabled."""
+    service = AgentPresetService(session=session, role=svc_admin_role)
+
+    # Create with inherit_default_model=True when no org default exists at all.
+    preset = await service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    assert preset.inherit_default_model is True
+    assert preset.model_name == INHERITED_MODEL_SENTINEL
+    assert preset.model_provider == INHERITED_MODEL_SENTINEL
+    assert preset.catalog_id is None
+
+    read = await service.build_preset_read(preset)
+    assert read.inherit_default_model is True
+    assert read.model_name is None
+    assert read.model_provider is None
+
+    # Running with no org default raises a coded error naming what to set.
+    with pytest.raises(PresetDefaultModelUnavailableError) as no_default_exc:
+        await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert no_default_exc.value.detail == {"code": "default_model_not_set"}
+    assert "organization agent settings" in str(no_default_exc.value)
+
+    # Seed two org-enabled models, set model_a as org default.
+    model_a = AgentCatalog(
+        organization_id=None,
+        custom_provider_id=None,
+        model_provider="openai",
+        model_name="gpt-5-mini",
+        model_metadata={},
+    )
+    model_b = AgentCatalog(
+        organization_id=None,
+        custom_provider_id=None,
+        model_provider="anthropic",
+        model_name="claude-sonnet-4-6",
+        model_metadata={},
+    )
+    session.add_all([model_a, model_b])
+    await session.flush()
+    session.add_all(
+        [
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=model_a.id,
+            ),
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=model_b.id,
+            ),
+        ]
+    )
+    default_setting = OrganizationSetting(
+        organization_id=svc_organization.id,
+        key="agent_default_model_catalog_id",
+        value=f'"{model_a.id}"'.encode(),
+        value_type="json",
+        is_encrypted=False,
+    )
+    session.add(default_setting)
+    await session.commit()
+
+    # Runtime resolves model_a.
+    resolved_a = await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert resolved_a.model_name == "gpt-5-mini"
+    assert resolved_a.model_provider == "openai"
+    assert resolved_a.catalog_id == model_a.id
+
+    # Restrict workspace access to only model_b -> default model_a is not enabled here.
+    session.add(
+        AgentModelAccess(
+            organization_id=svc_organization.id,
+            workspace_id=svc_workspace.id,
+            catalog_id=model_b.id,
+        )
+    )
+    await session.commit()
+
+    with pytest.raises(PresetDefaultModelUnavailableError) as not_enabled_exc:
+        await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert not_enabled_exc.value.detail is not None
+    assert not_enabled_exc.value.detail["code"] == "default_model_not_enabled"
+    assert "workspace agent model settings" in str(not_enabled_exc.value)
+
+    # Change org default to model_b -> next run picks up model_b automatically.
+    default_setting.value = f'"{model_b.id}"'.encode()
+    await session.commit()
+
+    resolved_b = await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert resolved_b.model_name == "claude-sonnet-4-6"
+    assert resolved_b.model_provider == "anthropic"
+    assert resolved_b.catalog_id == model_b.id
+
+    # Updating explicit model fields without turning inherit off fails.
+    with pytest.raises(TracecatValidationError) as conflict_exc:
+        await service.update_preset(
+            preset,
+            AgentPresetUpdate(
+                model_name="claude-sonnet-4-6", model_provider="anthropic"
+            ),
+        )
+    assert conflict_exc.value.detail == {"code": "inherit_default_model_conflict"}
+
+    # Turning inherit off without supplying a model fails.
+    with pytest.raises(TracecatValidationError) as required_exc:
+        await service.update_preset(
+            preset, AgentPresetUpdate(inherit_default_model=False)
+        )
+    assert required_exc.value.detail == {"code": "preset_model_required"}
+
+    # Switching inherit off with an enabled catalog model cuts version 2.
+    pinned = await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            inherit_default_model=False,
+            catalog_id=model_b.id,
+            model_name=model_b.model_name,
+            model_provider=model_b.model_provider,
+        ),
+    )
+    assert pinned.inherit_default_model is False
+    assert pinned.model_name == "claude-sonnet-4-6"
+    assert pinned.catalog_id == model_b.id
+
+    # Switching back to inherit clears model fields and cuts version 3.
+    reinherited = await service.update_preset(
+        pinned, AgentPresetUpdate(inherit_default_model=True)
+    )
+    assert reinherited.inherit_default_model is True
+    assert reinherited.model_name == INHERITED_MODEL_SENTINEL
+    assert reinherited.model_provider == INHERITED_MODEL_SENTINEL
+    assert reinherited.catalog_id is None
+
+    reinherited_read = await service.build_preset_read(reinherited)
+    assert reinherited_read.inherit_default_model is True
+    assert reinherited_read.model_name is None
+    assert reinherited_read.model_provider is None
+
+    versions = (
+        await service.list_versions(preset.id, CursorPaginationParams(limit=10))
+    ).items
+    assert len(versions) == 3
+    v2 = await service.get_version(versions[1].id)
+    v3 = await service.get_version(versions[0].id)
+    assert v2 is not None and v3 is not None
+    diff = await service.compare_versions(v2, v3)
+    assert any(c.field == "inherit_default_model" for c in diff.scalar_changes)

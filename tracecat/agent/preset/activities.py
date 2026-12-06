@@ -11,6 +11,7 @@ from temporalio import activity
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
     agent_preparation_failed,
     agent_provider_credentials_missing,
     invalid_agent_configuration,
@@ -34,10 +35,12 @@ from tracecat.auth.types import Role
 from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.temporal.errors import raise_application_error_from_classification
 
 
@@ -81,11 +84,13 @@ class ResolveAgentsConfigActivityInput(BaseModel):
     parent_preset_id: uuid.UUID | None = None
     parent_slug: str | None = None
     follow_latest_versions: bool | None = None
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
 
 
 class ResolveAgentConfigActivityInput(BaseModel):
     role: Role
     source: AgentPresetRef | AgentConfigPayload
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
 
 
 async def _apply_model_replacement(
@@ -120,6 +125,7 @@ async def resolve_agent_config_activity(
                         # The workflow may override actions, then prunes tool
                         # tunnels against the final actions itself.
                         prune_tool_tunnels=False,
+                        environment=args.environment,
                     ) as preset_config:
                         return agent_config_to_payload(preset_config)
                 case AgentConfigPayload() as config:
@@ -131,6 +137,10 @@ async def resolve_agent_config_activity(
     except AgentProviderCredentialsNotFoundError as exc:
         raise_application_error_from_classification(
             agent_provider_credentials_missing(exc)
+        )
+    except PresetDefaultModelUnavailableError as exc:
+        raise_application_error_from_classification(
+            agent_default_model_unavailable(exc)
         )
     except (
         TracecatAuthorizationError,
@@ -181,11 +191,16 @@ async def resolve_agents_config_activity(
                 parent_slug=args.parent_slug,
                 include_runtime_config=True,
                 follow_latest_versions=follow_latest_versions,
+                environment=args.environment,
             )
             return resolved.to_runtime_config()
     except ValidationError as exc:
         raise_application_error_from_classification(
             agent_preparation_failed(exc, retryable=False)
+        )
+    except PresetDefaultModelUnavailableError as exc:
+        raise_application_error_from_classification(
+            agent_default_model_unavailable(exc)
         )
     except (
         TracecatAuthorizationError,

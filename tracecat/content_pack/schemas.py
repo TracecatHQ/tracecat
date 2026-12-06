@@ -1,0 +1,133 @@
+"""API models for the content pack status."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from tracecat.content_pack.types import ConnectionStatus, ModelUnavailableReason
+
+
+class CategoryRead(BaseModel):
+    id: str
+    name: str
+
+
+class ConnectionAuthRead(BaseModel):
+    """One auth alternative and whether it is complete."""
+
+    id: str
+    name: str
+    kind: Literal["secret", "oauth"]
+    secret: str | None = Field(default=None)
+    keys: list[str] = Field(default_factory=list)
+    provider_id: str | None = Field(default=None)
+    satisfied: bool
+    missing_keys: list[str] = Field(default_factory=list)
+
+
+class ConnectionSettingRead(BaseModel):
+    """One key of the connection's workspace variable."""
+
+    key: str
+    name: str
+    required: bool
+    placeholder: str | None = Field(default=None)
+    is_set: bool
+
+
+class ConnectionRead(BaseModel):
+    """A connection's computed status and what it needs."""
+
+    id: str
+    name: str
+    category: str
+    namespace: str
+    action_count: int | None = Field(default=None)
+    """Registry actions in the vendor's namespace; None when not counted."""
+    status: ConnectionStatus
+    auth: list[ConnectionAuthRead]
+    settings_variable: str | None = Field(default=None)
+    settings: list[ConnectionSettingRead] = Field(default_factory=list)
+    unlocks_skills: list[str] = Field(default_factory=list)
+
+
+class SkillStatusRead(BaseModel):
+    slug: str
+    description: str
+    category: str
+    connection: str
+    tools: list[str]
+    active: bool
+
+
+class AgentSlotRead(BaseModel):
+    category: str
+    category_name: str
+    required: bool
+    active_skills: list[str]
+    connections: list[str]
+    """Connections that can fill this slot."""
+
+
+class AgentStatusRead(BaseModel):
+    slug: str
+    name: str
+    description: str
+    starter_prompt: str = Field(default="")
+    installed: bool = Field(default=False)
+    ready: bool
+    slots: list[AgentSlotRead]
+    missing_slots: list[str] = Field(default_factory=list)
+    """Required slot categories with no active skill."""
+    needs_model: bool = Field(default=False)
+
+
+class WorkflowStatusRead(BaseModel):
+    alias: str
+    title: str
+    active: bool
+    missing_connections: list[str] = Field(default_factory=list)
+
+
+class TableStatusRead(BaseModel):
+    name: str
+    description: str
+    columns: list[str]
+    filled_by: list[str] = Field(default_factory=list)
+    """Active workflows that write to this table."""
+
+
+class ModelStatusRead(BaseModel):
+    """Whether builtin agents can use the organization's default model."""
+
+    ready: bool
+    reason: ModelUnavailableReason | None = Field(default=None)
+    model_name: str | None = Field(default=None)
+    model_provider: str | None = Field(default=None)
+
+
+class InstallStatusRead(BaseModel):
+    """Which builtin resources exist in the workspace."""
+
+    installed: bool
+    """Every builtin skill, agent and table exists."""
+    agent_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
+    skill_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
+    table_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
+
+
+class ContentPackRead(BaseModel):
+    """The content pack with every status computed for this workspace."""
+
+    version: str
+    categories: list[CategoryRead]
+    connections: list[ConnectionRead]
+    skills: list[SkillStatusRead]
+    agents: list[AgentStatusRead]
+    workflows: list[WorkflowStatusRead]
+    tables: list[TableStatusRead]
+    model: ModelStatusRead
+    install: InstallStatusRead

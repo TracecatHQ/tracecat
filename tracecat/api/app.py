@@ -169,6 +169,7 @@ from tracecat.cases.tag_definitions.router import (
 )
 from tracecat.cases.tags.router import router as case_tags_router
 from tracecat.cases.versions.router import router as case_versions_router
+from tracecat.content_pack.router import router as content_pack_router
 from tracecat.contexts import ctx_role
 from tracecat.db.dependencies import AsyncDBSessionBypass
 from tracecat.db.engine import (
@@ -877,6 +878,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workspace_secret_stores_router)
     _include_workspace_scoped_router(app, secrets_router)
     _include_workspace_scoped_router(app, variables_router)
+    _include_workspace_scoped_router(app, content_pack_router)
     _include_workspace_scoped_router(app, tunnels_router)
     app.include_router(tunnel_gateway_router)
     _include_workspace_scoped_router(app, schedules_router)

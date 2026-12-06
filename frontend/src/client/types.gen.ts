@@ -1009,8 +1009,9 @@ export type AgentPresetChannelToolsRead = {
  */
 export type AgentPresetCreate = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1045,8 +1046,9 @@ export type AgentPresetDirectoryItem = {
   slug: string
   description: string | null
   use_in_chat?: boolean
-  model_provider: string
-  model_name: string
+  inherit_default_model?: boolean
+  model_provider?: string | null
+  model_name?: string | null
   folder_id: string | null
   tags: Array<TagRead>
   tool_summary?: AgentPresetToolSummary
@@ -1066,8 +1068,9 @@ export type AgentPresetMoveToFolder = {
  */
 export type AgentPresetRead = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1113,8 +1116,9 @@ export type AgentPresetReadMinimal = {
   slug: string
   description: string | null
   use_in_chat?: boolean
-  model_provider: string
-  model_name: string
+  inherit_default_model?: boolean
+  model_provider?: string | null
+  model_name?: string | null
   folder_id?: string | null
   tags?: Array<TagRead>
   current_version_id?: string | null
@@ -1261,6 +1265,12 @@ export type AgentPresetToolPolicyRead = {
    * Effective registry actions granted by attached skills.
    */
   skill_actions?: Array<string>
+  /**
+   * Skill-granted registry actions currently hidden at run time because their required connection is missing, mapped to the vendor display name (e.g. 'Jira').
+   */
+  inactive_skill_actions?: {
+    [key: string]: string
+  }
   max_tools?: number | null
   requires_internet_access?: boolean
   has_approvals?: boolean
@@ -1290,6 +1300,7 @@ export type AgentPresetUpdate = {
   slug?: string | null
   description?: string | null
   instructions?: string | null
+  inherit_default_model?: boolean | null
   model_name?: string | null
   model_provider?: string | null
   catalog_id?: string | null
@@ -1364,8 +1375,9 @@ export type AgentPresetVersionDiff = {
  */
 export type AgentPresetVersionRead = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1946,6 +1958,26 @@ export type AgentSettingsUpdate = {
    * Whether runs on a retired model move to its replacement when that model is enabled.
    */
   agent_auto_migrate_retired_models?: boolean
+}
+
+export type AgentSlotRead = {
+  category: string
+  category_name: string
+  required: boolean
+  active_skills: Array<string>
+  connections: Array<string>
+}
+
+export type AgentStatusRead = {
+  slug: string
+  name: string
+  description: string
+  starter_prompt?: string
+  installed?: boolean
+  ready: boolean
+  slots: Array<AgentSlotRead>
+  missing_slots?: Array<string>
+  needs_model?: boolean
 }
 
 /**
@@ -4919,6 +4951,11 @@ export type CatalogMappingSelection = {
   target_catalog_id: string
 }
 
+export type CategoryRead = {
+  id: string
+  name: string
+}
+
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.
  */
@@ -5617,6 +5654,69 @@ export type Condition_Output = {
   field: string
   op: FilterOp
   value?: FilterValue | null
+}
+
+/**
+ * One auth alternative and whether it is complete.
+ */
+export type ConnectionAuthRead = {
+  id: string
+  name: string
+  kind: "secret" | "oauth"
+  secret?: string | null
+  keys?: Array<string>
+  provider_id?: string | null
+  satisfied: boolean
+  missing_keys?: Array<string>
+}
+
+export type kind3 = "secret" | "oauth"
+
+/**
+ * A connection's computed status and what it needs.
+ */
+export type ConnectionRead = {
+  id: string
+  name: string
+  category: string
+  namespace: string
+  action_count?: number | null
+  status: ConnectionStatus
+  auth: Array<ConnectionAuthRead>
+  settings_variable?: string | null
+  settings?: Array<ConnectionSettingRead>
+  unlocks_skills?: Array<string>
+}
+
+/**
+ * One key of the connection's workspace variable.
+ */
+export type ConnectionSettingRead = {
+  key: string
+  name: string
+  required: boolean
+  placeholder?: string | null
+  is_set: boolean
+}
+
+/**
+ * Computed state of a connection.
+ */
+export type ConnectionStatus = "connected" | "incomplete" | "not_connected"
+
+/**
+ * The content pack with every status computed for this workspace.
+ */
+export type ContentPackRead = {
+  version: string
+  categories: Array<CategoryRead>
+  connections: Array<ConnectionRead>
+  skills: Array<SkillStatusRead>
+  agents: Array<AgentStatusRead>
+  workflows: Array<WorkflowStatusRead>
+  tables: Array<TableStatusRead>
+  model: ModelStatusRead
+  install: InstallStatusRead
 }
 
 /**
@@ -8647,6 +8747,22 @@ export type InlineObject = {
   data: unknown
 }
 
+/**
+ * Which builtin resources exist in the workspace.
+ */
+export type InstallStatusRead = {
+  installed: boolean
+  agent_ids?: {
+    [key: string]: string
+  }
+  skill_ids?: {
+    [key: string]: string
+  }
+  table_ids?: {
+    [key: string]: string
+  }
+}
+
 export type Integer = {
   component_id?: "integer"
   min_val?: number | null
@@ -9912,7 +10028,7 @@ export type MessageOrigin = {
   subkind?: "scheduled-trigger" | "peer-send-message"
 }
 
-export type kind3 =
+export type kind4 =
   | "human"
   | "channel"
   | "peer"
@@ -10018,6 +10134,24 @@ export type ModelSecretConfig = {
   required?: Array<string>
   optional?: Array<string>
 }
+
+/**
+ * Whether builtin agents can use the organization's default model.
+ */
+export type ModelStatusRead = {
+  ready: boolean
+  reason?: ModelUnavailableReason | null
+  model_name?: string | null
+  model_provider?: string | null
+}
+
+/**
+ * Why builtin agents can't use the default model.
+ */
+export type ModelUnavailableReason =
+  | "no_default"
+  | "not_enabled"
+  | "no_credentials"
 
 /**
  * Per-model token usage and cost breakdown.
@@ -13394,7 +13528,7 @@ export type SkillDraftFileRead = {
   download_url?: string | null
 }
 
-export type kind4 = "inline" | "download"
+export type kind5 = "inline" | "download"
 
 /**
  * Move (rename) a draft file to a new path while preserving its blob.
@@ -13553,6 +13687,15 @@ export type SkillReadMinimal = {
 export type SkillResources = {
   tables?: Array<SkillTableResource>
   cases?: Array<SkillCaseResource>
+}
+
+export type SkillStatusRead = {
+  slug: string
+  description: string
+  category: string
+  connection: string
+  tools: Array<string>
+  active: boolean
 }
 
 /**
@@ -14489,6 +14632,13 @@ export type TableSearchSelection = {
  */
 export type TableSearchSelectionErrorResponse = {
   detail: TableSearchErrorRead | Array<TableSearchRequestValidationError>
+}
+
+export type TableStatusRead = {
+  name: string
+  description: string
+  columns: Array<string>
+  filled_by?: Array<string>
 }
 
 /**
@@ -16145,7 +16295,7 @@ export type WebhookStoredObjectDownloadResponse = {
   size_bytes: number
 }
 
-export type kind5 = "download_file" | "download_export"
+export type kind6 = "download_file" | "download_export"
 
 export type WebhookStoredObjectInlineResponse = {
   kind: "value"
@@ -17177,6 +17327,13 @@ export type WorkflowSchedule = {
   start_at?: string | null
   end_at?: string | null
   timeout?: number
+}
+
+export type WorkflowStatusRead = {
+  alias: string
+  title: string
+  active: boolean
+  missing_connections?: Array<string>
 }
 
 /**
@@ -20715,6 +20872,18 @@ export type CasesSetCaseDropdownValueData = {
 }
 
 export type CasesSetCaseDropdownValueResponse = CaseDropdownValueRead
+
+export type ContentPackGetContentPackData = {
+  workspaceId: string
+}
+
+export type ContentPackGetContentPackResponse = ContentPackRead
+
+export type ContentPackInstallContentPackData = {
+  workspaceId: string
+}
+
+export type ContentPackInstallContentPackResponse = ContentPackRead
 
 export type EditorListFunctionsData = {
   workspaceId: string
@@ -28787,6 +28956,36 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseDropdownValueRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack": {
+    get: {
+      req: ContentPackGetContentPackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ContentPackRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack/installation": {
+    post: {
+      req: ContentPackInstallContentPackData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ContentPackRead
         /**
          * Validation Error
          */

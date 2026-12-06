@@ -281,6 +281,10 @@ export interface ChatSessionPaneProps {
    */
   pendingMessage?: string
   /**
+   * Initial text pre-filled in the composer (not auto-sent).
+   */
+  initialInput?: string
+  /**
    * Callback when the pending message has been sent.
    * Used to clear the pending message state in the parent.
    */
@@ -336,6 +340,7 @@ export function ChatSessionPane({
   onBeforeSend,
   optimisticBeforeSend = false,
   pendingMessage,
+  initialInput,
   onPendingMessageSent,
   inputDisabled = false,
   inputDisabledPlaceholder,
@@ -361,7 +366,18 @@ export function ChatSessionPane({
     | undefined
   >(undefined)
 
-  const [input, setInput] = useState<string>("")
+  const [input, setInput] = useState<string>(() => initialInput ?? "")
+  const lastAppliedInitialInputRef = useRef<string | undefined>(initialInput)
+  useEffect(() => {
+    if (initialInput === undefined) {
+      lastAppliedInitialInputRef.current = undefined
+      return
+    }
+    if (initialInput !== lastAppliedInitialInputRef.current) {
+      lastAppliedInitialInputRef.current = initialInput
+      setInput(initialInput)
+    }
+  }, [initialInput])
   const [isInputFocused, setIsInputFocused] = useState(false)
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const getInputText = useCallback(() => input, [input])

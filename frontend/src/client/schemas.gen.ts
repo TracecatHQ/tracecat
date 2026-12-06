@@ -3173,16 +3173,35 @@ export const $AgentPresetCreate = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
-      minLength: 1,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
-      minLength: 1,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -3375,7 +3394,7 @@ export const $AgentPresetCreate = {
     },
   },
   type: "object",
-  required: ["model_name", "model_provider", "name"],
+  required: ["name"],
   title: "AgentPresetCreate",
   description: "Payload for creating a new agent preset.",
 } as const
@@ -3416,12 +3435,31 @@ export const $AgentPresetDirectoryItem = {
       title: "Use In Chat",
       default: false,
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_provider: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     model_name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     folder_id: {
@@ -3464,8 +3502,6 @@ export const $AgentPresetDirectoryItem = {
     "name",
     "slug",
     "description",
-    "model_provider",
-    "model_name",
     "folder_id",
     "tags",
     "created_at",
@@ -3507,14 +3543,33 @@ export const $AgentPresetRead = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -3736,16 +3791,7 @@ export const $AgentPresetRead = {
     },
   },
   type: "object",
-  required: [
-    "model_name",
-    "model_provider",
-    "id",
-    "workspace_id",
-    "name",
-    "slug",
-    "created_at",
-    "updated_at",
-  ],
+  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -3786,12 +3832,31 @@ export const $AgentPresetReadMinimal = {
       title: "Use In Chat",
       default: false,
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_provider: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     model_name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     folder_id: {
@@ -3865,8 +3930,6 @@ export const $AgentPresetReadMinimal = {
     "name",
     "slug",
     "description",
-    "model_provider",
-    "model_name",
     "created_at",
     "updated_at",
   ],
@@ -4250,6 +4313,15 @@ export const $AgentPresetToolPolicyRead = {
       title: "Skill Actions",
       description: "Effective registry actions granted by attached skills.",
     },
+    inactive_skill_actions: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Inactive Skill Actions",
+      description:
+        "Skill-granted registry actions currently hidden at run time because their required connection is missing, mapped to the vendor display name (e.g. 'Jira').",
+    },
     max_tools: {
       anyOf: [
         {
@@ -4388,6 +4460,17 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Instructions",
+    },
+    inherit_default_model: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Inherit Default Model",
     },
     model_name: {
       anyOf: [
@@ -4915,14 +4998,33 @@ export const $AgentPresetVersionRead = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -5122,8 +5224,6 @@ export const $AgentPresetVersionRead = {
   },
   type: "object",
   required: [
-    "model_name",
-    "model_provider",
     "id",
     "preset_id",
     "workspace_id",
@@ -6960,6 +7060,99 @@ export const $AgentSettingsUpdate = {
   },
   type: "object",
   title: "AgentSettingsUpdate",
+} as const
+
+export const $AgentSlotRead = {
+  properties: {
+    category: {
+      type: "string",
+      title: "Category",
+    },
+    category_name: {
+      type: "string",
+      title: "Category Name",
+    },
+    required: {
+      type: "boolean",
+      title: "Required",
+    },
+    active_skills: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Active Skills",
+    },
+    connections: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Connections",
+    },
+  },
+  type: "object",
+  required: [
+    "category",
+    "category_name",
+    "required",
+    "active_skills",
+    "connections",
+  ],
+  title: "AgentSlotRead",
+} as const
+
+export const $AgentStatusRead = {
+  properties: {
+    slug: {
+      type: "string",
+      title: "Slug",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    starter_prompt: {
+      type: "string",
+      title: "Starter Prompt",
+      default: "",
+    },
+    installed: {
+      type: "boolean",
+      title: "Installed",
+      default: false,
+    },
+    ready: {
+      type: "boolean",
+      title: "Ready",
+    },
+    slots: {
+      items: {
+        $ref: "#/components/schemas/AgentSlotRead",
+      },
+      type: "array",
+      title: "Slots",
+    },
+    missing_slots: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Slots",
+    },
+    needs_model: {
+      type: "boolean",
+      title: "Needs Model",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["slug", "name", "description", "ready", "slots"],
+  title: "AgentStatusRead",
 } as const
 
 export const $AgentSteerControl = {
@@ -17231,6 +17424,22 @@ export const $CatalogMappingSelection = {
     "User-selected target catalog row for one source catalog reference.",
 } as const
 
+export const $CategoryRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+  },
+  type: "object",
+  required: ["id", "name"],
+  title: "CategoryRead",
+} as const
+
 export const $ChannelAccessPolicy = {
   type: "string",
   enum: ["linked_only", "linked_approvals", "open"],
@@ -19017,6 +19226,254 @@ export const $Condition_Output = {
   required: ["field", "op"],
   title: "Condition",
   description: "A predicate over one resolver-defined field.",
+} as const
+
+export const $ConnectionAuthRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    kind: {
+      type: "string",
+      enum: ["secret", "oauth"],
+      title: "Kind",
+    },
+    secret: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Secret",
+    },
+    keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Keys",
+    },
+    provider_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Id",
+    },
+    satisfied: {
+      type: "boolean",
+      title: "Satisfied",
+    },
+    missing_keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Keys",
+    },
+  },
+  type: "object",
+  required: ["id", "name", "kind", "satisfied"],
+  title: "ConnectionAuthRead",
+  description: "One auth alternative and whether it is complete.",
+} as const
+
+export const $ConnectionRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    category: {
+      type: "string",
+      title: "Category",
+    },
+    namespace: {
+      type: "string",
+      title: "Namespace",
+    },
+    action_count: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Count",
+    },
+    status: {
+      $ref: "#/components/schemas/ConnectionStatus",
+    },
+    auth: {
+      items: {
+        $ref: "#/components/schemas/ConnectionAuthRead",
+      },
+      type: "array",
+      title: "Auth",
+    },
+    settings_variable: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Settings Variable",
+    },
+    settings: {
+      items: {
+        $ref: "#/components/schemas/ConnectionSettingRead",
+      },
+      type: "array",
+      title: "Settings",
+    },
+    unlocks_skills: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unlocks Skills",
+    },
+  },
+  type: "object",
+  required: ["id", "name", "category", "namespace", "status", "auth"],
+  title: "ConnectionRead",
+  description: "A connection's computed status and what it needs.",
+} as const
+
+export const $ConnectionSettingRead = {
+  properties: {
+    key: {
+      type: "string",
+      title: "Key",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    required: {
+      type: "boolean",
+      title: "Required",
+    },
+    placeholder: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Placeholder",
+    },
+    is_set: {
+      type: "boolean",
+      title: "Is Set",
+    },
+  },
+  type: "object",
+  required: ["key", "name", "required", "is_set"],
+  title: "ConnectionSettingRead",
+  description: "One key of the connection's workspace variable.",
+} as const
+
+export const $ConnectionStatus = {
+  type: "string",
+  enum: ["connected", "incomplete", "not_connected"],
+  title: "ConnectionStatus",
+  description: "Computed state of a connection.",
+} as const
+
+export const $ContentPackRead = {
+  properties: {
+    version: {
+      type: "string",
+      title: "Version",
+    },
+    categories: {
+      items: {
+        $ref: "#/components/schemas/CategoryRead",
+      },
+      type: "array",
+      title: "Categories",
+    },
+    connections: {
+      items: {
+        $ref: "#/components/schemas/ConnectionRead",
+      },
+      type: "array",
+      title: "Connections",
+    },
+    skills: {
+      items: {
+        $ref: "#/components/schemas/SkillStatusRead",
+      },
+      type: "array",
+      title: "Skills",
+    },
+    agents: {
+      items: {
+        $ref: "#/components/schemas/AgentStatusRead",
+      },
+      type: "array",
+      title: "Agents",
+    },
+    workflows: {
+      items: {
+        $ref: "#/components/schemas/WorkflowStatusRead",
+      },
+      type: "array",
+      title: "Workflows",
+    },
+    tables: {
+      items: {
+        $ref: "#/components/schemas/TableStatusRead",
+      },
+      type: "array",
+      title: "Tables",
+    },
+    model: {
+      $ref: "#/components/schemas/ModelStatusRead",
+    },
+    install: {
+      $ref: "#/components/schemas/InstallStatusRead",
+    },
+  },
+  type: "object",
+  required: [
+    "version",
+    "categories",
+    "connections",
+    "skills",
+    "agents",
+    "workflows",
+    "tables",
+    "model",
+    "install",
+  ],
+  title: "ContentPackRead",
+  description:
+    "The content pack with every status computed for this workspace.",
 } as const
 
 export const $ContinueRunRequest = {
@@ -27354,6 +27811,43 @@ export const $InlineObject = {
   description: "Data stored inline (not externalized).",
 } as const
 
+export const $InstallStatusRead = {
+  properties: {
+    installed: {
+      type: "boolean",
+      title: "Installed",
+    },
+    agent_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Agent Ids",
+    },
+    skill_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Skill Ids",
+    },
+    table_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Table Ids",
+    },
+  },
+  type: "object",
+  required: ["installed"],
+  title: "InstallStatusRead",
+  description: "Which builtin resources exist in the workspace.",
+} as const
+
 export const $Integer = {
   properties: {
     component_id: {
@@ -31808,6 +32302,59 @@ export const $ModelSecretConfig = {
   },
   type: "object",
   title: "ModelSecretConfig",
+} as const
+
+export const $ModelStatusRead = {
+  properties: {
+    ready: {
+      type: "boolean",
+      title: "Ready",
+    },
+    reason: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelUnavailableReason",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    model_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Model Name",
+    },
+    model_provider: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Model Provider",
+    },
+  },
+  type: "object",
+  required: ["ready"],
+  title: "ModelStatusRead",
+  description:
+    "Whether builtin agents can use the organization's default model.",
+} as const
+
+export const $ModelUnavailableReason = {
+  type: "string",
+  enum: ["no_default", "not_enabled", "no_credentials"],
+  title: "ModelUnavailableReason",
+  description: "Why builtin agents can't use the default model.",
 } as const
 
 export const $ModelUsage = {
@@ -43427,6 +43974,48 @@ export const $SkillResources = {
   description: "Resources a skill binds; resolved to IDs when an agent runs.",
 } as const
 
+export const $SkillStatusRead = {
+  properties: {
+    slug: {
+      type: "string",
+      title: "Slug",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    category: {
+      type: "string",
+      title: "Category",
+    },
+    connection: {
+      type: "string",
+      title: "Connection",
+    },
+    tools: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tools",
+    },
+    active: {
+      type: "boolean",
+      title: "Active",
+    },
+  },
+  type: "object",
+  required: [
+    "slug",
+    "description",
+    "category",
+    "connection",
+    "tools",
+    "active",
+  ],
+  title: "SkillStatusRead",
+} as const
+
 export const $SkillTableResource = {
   properties: {
     name: {
@@ -46316,6 +46905,36 @@ export const $TableSearchSelectionErrorResponse = {
   required: ["detail"],
   title: "TableSearchSelectionErrorResponse",
   description: "Invalid column selection or malformed request parameters.",
+} as const
+
+export const $TableStatusRead = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    columns: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Columns",
+    },
+    filled_by: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Filled By",
+    },
+  },
+  type: "object",
+  required: ["name", "description", "columns"],
+  title: "TableStatusRead",
 } as const
 
 export const $TableTriggerConfig = {
@@ -55584,6 +56203,33 @@ export const $WorkflowSchedule = {
   },
   type: "object",
   title: "WorkflowSchedule",
+} as const
+
+export const $WorkflowStatusRead = {
+  properties: {
+    alias: {
+      type: "string",
+      title: "Alias",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    active: {
+      type: "boolean",
+      title: "Active",
+    },
+    missing_connections: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Connections",
+    },
+  },
+  type: "object",
+  required: ["alias", "title", "active"],
+  title: "WorkflowStatusRead",
 } as const
 
 export const $WorkflowSummary = {

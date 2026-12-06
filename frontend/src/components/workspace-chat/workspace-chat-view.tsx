@@ -40,6 +40,10 @@ const EMPTY_MESSAGES: UIMessage[] = []
 const EMPTY_ARTIFACTS: WorkspaceChatArtifact[] = []
 const ARTIFACT_QUERY_PARAM = "artifact"
 const ARTIFACT_TAB_QUERY_PARAM = "tab"
+const PRESET_QUERY_PARAM = "preset"
+const PROMPT_QUERY_PARAM = "prompt"
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ARTIFACT_TYPES = new Set<ArtifactType>([
   "case",
   "workflow",
@@ -101,6 +105,11 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
   const initialArtifactTabRef = useRef(
     parseArtifactTabQueryValue(searchParams.get(ARTIFACT_TAB_QUERY_PARAM))
   )
+  const rawPresetParam = !chatId ? searchParams.get(PRESET_QUERY_PARAM) : null
+  const initialPresetId =
+    rawPresetParam && UUID_RE.test(rawPresetParam) ? rawPresetParam : null
+  const rawPromptParam = !chatId ? searchParams.get(PROMPT_QUERY_PARAM) : null
+  const initialPrompt = rawPromptParam?.trim() ? rawPromptParam : undefined
   const canAccessMissionControl = useScopeCheck(
     undefined,
     ["agent:execute", "agent:read"],
@@ -256,6 +265,8 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
               bodyClassName="min-h-0"
               placeholder="Ask Tracecat..."
               surface="workspace-chat"
+              initialPresetId={initialPresetId}
+              initialPrompt={initialPrompt}
               onMessagesChange={setMessages}
               onData={handleStreamData}
               onStatusChange={setChatStatus}

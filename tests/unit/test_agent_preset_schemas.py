@@ -18,6 +18,7 @@ from tracecat.agent.preset.resolver import (
     ResolvedSubagentConfig,
 )
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetCreate,
     AgentPresetRead,
     AgentPresetToolSummary,
@@ -45,6 +46,7 @@ def make_agent_preset(
     agents: dict[str, object] | None = None,
     enable_internet_access: bool = False,
     use_in_chat: bool = False,
+    inherit_default_model: bool = False,
 ) -> AgentPreset:
     timestamp = datetime(2026, 3, 9, tzinfo=UTC)
     return AgentPreset(
@@ -54,8 +56,13 @@ def make_agent_preset(
         slug=slug,
         description=None,
         use_in_chat=use_in_chat,
-        model_provider="openai",
-        model_name="gpt-4o-mini",
+        inherit_default_model=inherit_default_model,
+        model_provider=(
+            INHERITED_MODEL_SENTINEL if inherit_default_model else "openai"
+        ),
+        model_name=(
+            INHERITED_MODEL_SENTINEL if inherit_default_model else "gpt-4o-mini"
+        ),
         current_version_id=None,
         tool_approvals=tool_approvals,
         agents=agents or {},
@@ -425,13 +432,103 @@ def test_build_subagent_eligibility_rejects_nested_subagents() -> None:
 
 
 @pytest.mark.parametrize(
-    "field_name", ["retries", "enable_thinking", "enable_internet_access"]
+    "field_name",
+    [
+        "inherit_default_model",
+        "retries",
+        "enable_thinking",
+        "enable_internet_access",
+    ],
 )
 def test_agent_preset_update_rejects_null_for_non_nullable_fields(
     field_name: str,
 ) -> None:
     with pytest.raises(ValidationError, match="cannot be null"):
         AgentPresetUpdate.model_validate({field_name: None})
+
+
+def test_agent_preset_create_accepts_inherit_default_model_without_model() -> None:
+    payload = AgentPresetCreate.model_validate(
+        {"name": "Builtin triage", "inherit_default_model": True}
+    )
+
+    assert payload.inherit_default_model is True
+    assert payload.model_name is None
+    assert payload.model_provider is None
+    assert payload.catalog_id is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"model_name": "gpt-4o-mini"},
+        {"model_provider": "openai"},
+        {"catalog_id": str(uuid.uuid4())},
+        {"base_url": "https://example.com/v1"},
+    ],
+)
+def test_agent_preset_create_and_update_reject_inherit_with_explicit_model(
+    extra: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError, match="inherit_default_model"):
+        AgentPresetCreate.model_validate(
+            {"name": "Conflict preset", "inherit_default_model": True, **extra}
+        )
+    with pytest.raises(ValidationError, match="inherit_default_model"):
+        AgentPresetUpdate.model_validate({"inherit_default_model": True, **extra})
+
+
+def test_agent_preset_read_minimal_accepts_inherited_model() -> None:
+    payload = build_agent_preset_read_minimal(
+        make_agent_preset(
+            name="Inherited preset",
+            slug="inherited-preset",
+            inherit_default_model=True,
+        ),
+        supports_subagent_approvals=False,
+    )
+
+    assert payload.inherit_default_model is True
+    assert payload.model_name is None
+    assert payload.model_provider is None
+
+
+def test_agent_preset_write_schemas_reject_inherited_model_sentinel() -> None:
+    from tracecat.agent.preset.service import _preset_values
+    from tracecat.workspace_sync.schemas import AgentPresetResourceSpec
+
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetCreate.model_validate(
+            {
+                "name": "Bad sentinel",
+                "model_name": INHERITED_MODEL_SENTINEL,
+                "model_provider": "openai",
+            }
+        )
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetUpdate.model_validate({"model_provider": INHERITED_MODEL_SENTINEL})
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetResourceSpec(
+            id="p1",
+            slug="bad-sync-preset",
+            name="Bad sync preset",
+            inherit_default_model=False,
+            model_name=INHERITED_MODEL_SENTINEL,
+            model_provider="openai",
+        )
+
+    inheriting = make_agent_preset(
+        name="Managed inheriting",
+        slug="managed-inheriting",
+        inherit_default_model=True,
+    )
+    assert _preset_values(
+        inheriting, ("inherit_default_model", "model_name", "model_provider")
+    ) == {
+        "inherit_default_model": True,
+        "model_name": None,
+        "model_provider": None,
+    }
 
 
 @pytest.mark.parametrize(

@@ -171,6 +171,7 @@ export function AgentPresetRailTools({
   isSaving,
   maxTools,
   skillActions,
+  inactiveSkillActions,
   resourceToolCount,
   channelTools = NO_CHANNEL_TOOLS,
   failedChannelPlugins = NO_FAILED_PLUGINS,
@@ -184,6 +185,8 @@ export function AgentPresetRailTools({
   isSaving: boolean
   maxTools?: number | null
   skillActions?: string[] | null
+  /** Skill-granted actions currently hidden at run time -> missing vendor name. */
+  inactiveSkillActions?: Record<string, string> | null
   /** Tools the bound tables and cases add toward `maxTools`. */
   resourceToolCount?: number
   /** Granted by the agent's channel connections; empty when not connected. */
@@ -223,8 +226,10 @@ export function AgentPresetRailTools({
   const approvalCount =
     groupApprovalCount -
     supersededApprovals +
-    grantedKeys.filter((key) =>
-      getToolApproval(value.toolApprovals, key, index)
+    grantedKeys.filter(
+      (key) =>
+        !(inactiveSkillActions && key in inactiveSkillActions) &&
+        getToolApproval(value.toolApprovals, key, index)
     ).length
   const blocked = getBlockedActions(value.actions, value.namespaces)
 
@@ -373,8 +378,16 @@ export function AgentPresetRailTools({
           {skillOnly.map((key) => {
             const ask = getToolApproval(value.toolApprovals, key, index)
             const entry = index.byKey.get(key)
+            const needsVendor = inactiveSkillActions?.[key]
             return (
-              <div key={key} className={cn(RAIL_LIST_ROW, "h-[34px] py-0")}>
+              <div
+                key={key}
+                className={cn(
+                  RAIL_LIST_ROW,
+                  "h-[34px] py-0",
+                  needsVendor && "opacity-75"
+                )}
+              >
                 {entry ? <ToolLogo entry={entry} /> : <LogoTile>?</LogoTile>}
                 <span className="min-w-0 shrink truncate text-[13.5px]">
                   {entry?.title ?? key}
@@ -382,6 +395,14 @@ export function AgentPresetRailTools({
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/70">
                   {key}
                 </span>
+                {needsVendor ? (
+                  <span
+                    className="shrink-0 rounded border px-1.5 text-[11px] leading-[18px] text-muted-foreground"
+                    title={`Hidden at run time until ${needsVendor} is connected`}
+                  >
+                    needs {needsVendor}
+                  </span>
+                ) : null}
                 {/* Pull the label flush with the counts in the group rows. */}
                 <ApprovalButton
                   tool={key}

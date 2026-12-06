@@ -144,10 +144,12 @@ const hasToolsConfig = (preset: AgentPresetTableRow) =>
 function toDuplicateSourcePreset(
   preset: AgentPresetTableRow
 ): AgentPresetRead | null {
+  const inheritDefaultModel = Boolean(preset.inherit_default_model)
   if (
     typeof preset.slug !== "string" ||
-    typeof preset.model_name !== "string" ||
-    typeof preset.model_provider !== "string"
+    (!inheritDefaultModel &&
+      (typeof preset.model_name !== "string" ||
+        typeof preset.model_provider !== "string"))
   ) {
     return null
   }
@@ -162,13 +164,16 @@ function toDuplicateSourcePreset(
     created_at: preset.created_at,
     updated_at: preset.updated_at,
     instructions: preset.instructions ?? null,
-    model_name: preset.model_name,
-    model_provider: preset.model_provider,
+    inherit_default_model: inheritDefaultModel,
+    model_name: preset.model_name ?? null,
+    model_provider: preset.model_provider ?? null,
+    catalog_id: preset.catalog_id ?? null,
     base_url: preset.base_url ?? null,
     output_type: preset.output_type ?? null,
     actions: preset.actions ?? null,
     namespaces: preset.namespaces ?? null,
     tool_approvals: preset.tool_approvals ?? null,
+    tool_tunnels: preset.tool_tunnels ?? null,
     mcp_integrations: preset.mcp_integrations ?? null,
     agents: preset.agents,
     retries: preset.retries,
@@ -548,6 +553,13 @@ export function AgentsTable() {
           />
         ),
         cell: ({ row }) => {
+          if (row.original.inherit_default_model) {
+            return (
+              <span className="block truncate text-xs text-muted-foreground">
+                Workspace default
+              </span>
+            )
+          }
           const provider =
             row.getValue<AgentPresetTableRow["model_provider"]>(
               "model_provider"
@@ -580,6 +592,13 @@ export function AgentsTable() {
           />
         ),
         cell: ({ row }) => {
+          if (row.original.inherit_default_model) {
+            return (
+              <span className="block truncate text-xs text-muted-foreground">
+                Workspace default
+              </span>
+            )
+          }
           const model =
             row.getValue<AgentPresetTableRow["model_name"]>("model_name")
           return model ? (

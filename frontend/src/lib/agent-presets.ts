@@ -45,6 +45,7 @@ export function getAgentPresetErrorMessage(
  */
 export const AGENT_PRESET_PUBLISHING_FIELDS: ReadonlySet<string> = new Set([
   "instructions",
+  "inherit_default_model",
   "model_name",
   "model_provider",
   "catalog_id",
@@ -113,14 +114,19 @@ export function buildDuplicateAgentPresetPayload(
   preset: AgentPresetRead,
   existingSlugs: Iterable<string>
 ): AgentPresetCreate {
+  const inheritDefaultModel = Boolean(preset.inherit_default_model)
   return {
     name: getDuplicateItemName(preset.name, "agent"),
     slug: buildDuplicateAgentSlug(preset.slug || preset.name, existingSlugs),
     description: preset.description ?? null,
     instructions: preset.instructions ?? null,
-    model_name: preset.model_name,
-    model_provider: preset.model_provider,
-    base_url: preset.base_url ?? null,
+    inherit_default_model: inheritDefaultModel,
+    model_name: inheritDefaultModel ? null : (preset.model_name ?? null),
+    model_provider: inheritDefaultModel
+      ? null
+      : (preset.model_provider ?? null),
+    catalog_id: inheritDefaultModel ? null : (preset.catalog_id ?? null),
+    base_url: inheritDefaultModel ? null : (preset.base_url ?? null),
     output_type: preset.output_type ?? null,
     actions: preset.actions ?? null,
     namespaces: preset.namespaces ?? null,
@@ -151,17 +157,19 @@ export function canSubmitAgentPresetForm({
   name,
   modelProvider,
   modelName,
+  inheritDefaultModel = false,
 }: {
   mode: AgentPresetFormMode
   isDirty: boolean
   name: string
   modelProvider: string
   modelName: string
+  inheritDefaultModel?: boolean
 }) {
   const hasRequiredFields =
     name.trim().length > 0 &&
-    modelProvider.trim().length > 0 &&
-    modelName.trim().length > 0
+    (inheritDefaultModel ||
+      (modelProvider.trim().length > 0 && modelName.trim().length > 0))
 
   if (mode === "edit") {
     return isDirty && hasRequiredFields

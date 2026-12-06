@@ -220,6 +220,11 @@ from tracecat.cases.service import (
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.chat.schemas import BasicChatRequest
+from tracecat.content_pack.schemas import ConnectionRead, ContentPackRead
+from tracecat.content_pack.service import (
+    ContentPackDisabledError,
+    ContentPackService,
+)
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
@@ -12204,6 +12209,91 @@ async def list_variables(
         raise ToolError(f"Failed to list variables: {e}") from None
 
 
+@mcp.tool()
+async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
+    """Get the built-in SOC content pack's status for a workspace.
+
+    Returns every connection, skill, agent, workflow and table in the content
+    pack with its computed status: which connections are connected, which
+    built-in agents are ready and which tools would fill their empty required
+    slots, whether the default model is usable, and whether the content pack
+    is installed.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with ContentPackService.with_session(role=role) as svc:
+            return await svc.get_status()
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except Exception as e:
+        logger.error("Failed to get content pack status", error=str(e))
+        raise ToolError(f"Failed to get content pack status: {e}") from None
+
+
+@mcp.tool()
+async def list_connections(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[ConnectionRead]:
+    """List the content pack's connections and their status.
+
+    A connection is one vendor (for example Jira): its auth alternatives and
+    its settings. It is connected when one auth alternative has every key
+    populated and every required setting is set. Each entry lists missing
+    secret keys and settings, and the built-in skills it unlocks. Credential
+    values are never returned.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with ContentPackService.with_session(role=role) as svc:
+            pack = await svc.get_status()
+        return _paginate_items(
+            pack.connections,
+            tool_name="list_connections",
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list connections", error=str(e))
+        raise ToolError(f"Failed to list connections: {e}") from None
+
+
+@mcp.tool()
+async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
+    """Install the built-in SOC content pack's skills, agents and tables.
+
+    Creates only resources whose reserved name doesn't exist yet, so running it
+    again changes nothing. It never overwrites or deletes anything. Built-in
+    agents inherit the workspace/organization default model at run time.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:create", "agent:update", "table:create")
+        async with ContentPackService.with_session(role=role) as svc:
+            return await svc.install()
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (ContentPackDisabledError, TracecatValidationError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to install content pack", error=str(e))
+        raise ToolError(f"Failed to install content pack: {e}") from None
+
+
 def _variable_response(
     variable: WorkspaceVariable, *, include_values: bool = True
 ) -> VariableResponse:
@@ -12679,6 +12769,16 @@ async def create_agent_preset(
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
     instructions: str | None = None,
+    inherit_default_model: Annotated[
+        bool | None,
+        Field(
+            description=(
+                "When true, the preset has no model of its own and resolves the "
+                "workspace/organization default model at run time. Cannot be "
+                "combined with model_name, model_provider, or base_url."
+            )
+        ),
+    ] = None,
     model_name: str | None = None,
     model_provider: str | None = None,
     base_url: str | None = None,
@@ -12726,21 +12826,37 @@ async def create_agent_preset(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        (
-            resolved_model_name,
-            resolved_model_provider,
-            resolved_catalog_id,
-        ) = await _resolve_agent_preset_model(
-            role,
-            model_name=model_name,
-            model_provider=model_provider,
-        )
-        create_data: dict[str, Any] = {
-            "name": name,
-            "model_name": resolved_model_name,
-            "model_provider": resolved_model_provider,
-            "catalog_id": resolved_catalog_id,
-        }
+        if inherit_default_model is True:
+            if (
+                model_name is not None
+                or model_provider is not None
+                or base_url is not None
+            ):
+                raise ToolError(
+                    "Cannot pass model_name, model_provider, or base_url when "
+                    "inherit_default_model is true"
+                )
+            create_data: dict[str, Any] = {
+                "name": name,
+                "inherit_default_model": True,
+            }
+        else:
+            (
+                resolved_model_name,
+                resolved_model_provider,
+                resolved_catalog_id,
+            ) = await _resolve_agent_preset_model(
+                role,
+                model_name=model_name,
+                model_provider=model_provider,
+            )
+            create_data = {
+                "name": name,
+                "inherit_default_model": False,
+                "model_name": resolved_model_name,
+                "model_provider": resolved_model_provider,
+                "catalog_id": resolved_catalog_id,
+            }
         optional_fields = {
             "slug": slug,
             "description": description,
@@ -12801,6 +12917,17 @@ async def update_agent_preset(
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
     instructions: str | None = None,
+    inherit_default_model: Annotated[
+        bool | None,
+        Field(
+            description=(
+                "Set true to clear the preset's explicit model and resolve the "
+                "workspace/organization default at run time, or false with "
+                "model_name and model_provider to pin a specific model. Omit to "
+                "leave unchanged."
+            )
+        ),
+    ] = None,
     model_name: str | None = None,
     model_provider: str | None = None,
     base_url: str | None = None,
@@ -12897,7 +13024,18 @@ async def update_agent_preset(
             raise ToolError("Pass either output_type or clear_output_type, not both")
         if clear_output_type:
             update_data["output_type"] = None
-        if model_name is not None or model_provider is not None:
+        if inherit_default_model is True:
+            if (
+                model_name is not None
+                or model_provider is not None
+                or base_url is not None
+            ):
+                raise ToolError(
+                    "Cannot pass model_name, model_provider, or base_url when "
+                    "inherit_default_model is true"
+                )
+            update_data["inherit_default_model"] = True
+        elif model_name is not None or model_provider is not None:
             (
                 resolved_model_name,
                 resolved_model_provider,
@@ -12907,9 +13045,12 @@ async def update_agent_preset(
                 model_name=model_name,
                 model_provider=model_provider,
             )
+            update_data["inherit_default_model"] = False
             update_data["model_name"] = resolved_model_name
             update_data["model_provider"] = resolved_model_provider
             update_data["catalog_id"] = resolved_catalog_id
+        elif inherit_default_model is False:
+            update_data["inherit_default_model"] = False
         params = AgentPresetUpdate.model_validate(update_data)
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)

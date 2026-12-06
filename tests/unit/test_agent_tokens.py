@@ -365,6 +365,21 @@ def test_mcp_token_round_trips_tool_tunnels(monkeypatch) -> None:
     assert claims.tool_tunnels.get("core.http_request") is None
 
 
+def test_mcp_token_round_trips_stripped_tool_args(monkeypatch) -> None:
+    workspace_id, organization_id, session_id = _setup_service_key(monkeypatch)
+    token = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        allowed_actions=["tools.okta.get_user", "core.http_request"],
+        session_id=session_id,
+        registry_lock=_registry_lock(),
+        stripped_tool_args={"tools__okta__get_user": ["base_url"]},
+    )
+    claims = verify_mcp_token(token)
+    assert claims.stripped_tool_args == {"tools.okta.get_user": ["base_url"]}
+    assert claims.stripped_tool_args.get("core.http_request") is None
+
+
 def _resource_grant() -> ResourceToolGrant:
     return ResourceToolGrant(
         kind=ResourceKind.TABLE, resource_id=uuid.uuid4(), operation="search_rows"

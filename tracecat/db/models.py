@@ -5705,11 +5705,28 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         nullable=True,
         doc="System instructions for the agent",
     )
+    inherit_default_model: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+        doc="Whether this preset inherits the workspace/organization default model at run time",
+    )
     model_name: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="Model name used for execution"
+        String(120),
+        nullable=False,
+        doc=(
+            "Model name used for execution (stores '__workspace_default__' "
+            "sentinel when inherit_default_model is true for rolling-deploy compatibility)"
+        ),
     )
     model_provider: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="LLM provider identifier"
+        String(120),
+        nullable=False,
+        doc=(
+            "LLM provider identifier (stores '__workspace_default__' sentinel "
+            "when inherit_default_model is true for rolling-deploy compatibility)"
+        ),
     )
     catalog_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
@@ -5856,11 +5873,28 @@ class AgentPresetVersion(WorkspaceModel):
         nullable=True,
         doc="System instructions for the agent",
     )
+    inherit_default_model: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+        doc="Whether this preset inherits the workspace/organization default model at run time",
+    )
     model_name: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="Model name used for execution"
+        String(120),
+        nullable=False,
+        doc=(
+            "Model name used for execution (stores '__workspace_default__' "
+            "sentinel when inherit_default_model is true for rolling-deploy compatibility)"
+        ),
     )
     model_provider: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="LLM provider identifier"
+        String(120),
+        nullable=False,
+        doc=(
+            "LLM provider identifier (stores '__workspace_default__' sentinel "
+            "when inherit_default_model is true for rolling-deploy compatibility)"
+        ),
     )
     catalog_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
