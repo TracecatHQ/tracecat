@@ -32,6 +32,22 @@ jest.mock("@/hooks/use-pending-approvals-count", () => ({
 jest.mock("@/hooks/use-case-views", () => ({
   useCaseViews: () => ({ pinned: [] }),
 }))
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: () => ({ data: undefined }),
+}))
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({
+    appInfo: { ee_multi_tenant: false },
+    appInfoIsLoading: false,
+  }),
+}))
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  SetupTracecatDialog: () => null,
+  useSetupTracecat: () => ({
+    open: false,
+    setOpen: jest.fn(),
+  }),
+}))
 let pinnedSessionViews: { id: string; name: string }[] = []
 jest.mock("@/hooks/use-saved-views", () => ({
   SAVED_VIEW_PARAM: "view",
