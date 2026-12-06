@@ -3,6 +3,7 @@ import type {
   BuiltinBundleRead,
   ConnectionRead,
   SkillStatusRead,
+  WorkspaceAgentModelRead,
 } from "@/client"
 
 /** Vendor badge colors; anything unknown falls back to neutral. */
@@ -131,6 +132,38 @@ export function turnsOn(
       }
     })
   return [...skills, ...agents]
+}
+
+const PREFERRED_DEFAULT_MODELS: Record<string, string[]> = {
+  openai: ["gpt-5.4", "gpt-5", "gpt-4o"],
+  anthropic: [
+    "claude-sonnet-4-6",
+    "claude-sonnet-4-5",
+    "claude-4-sonnet-20250514",
+  ],
+  gemini: ["gemini-2.5-pro", "gemini-2.5-flash"],
+  mistral: ["mistral-large-latest", "mistral-medium-latest"],
+}
+
+/**
+ * Pick a sensible default model from newly enabled workspace models for a
+ * provider when the organization does not have a default model yet.
+ */
+export function pickPreferredDefaultModel(
+  models: WorkspaceAgentModelRead[],
+  provider: string
+): WorkspaceAgentModelRead | undefined {
+  const providerModels = models.filter((m) => m.model_provider === provider)
+  const candidates = providerModels.length > 0 ? providerModels : models
+  if (candidates.length === 0) return undefined
+
+  const current = candidates.filter((m) => m.lifecycle === null)
+  const pool = current.length > 0 ? current : candidates
+  for (const preferredName of PREFERRED_DEFAULT_MODELS[provider] ?? []) {
+    const match = pool.find((m) => m.model_name === preferredName)
+    if (match) return match
+  }
+  return pool[0]
 }
 
 export function bundleCounts(bundle: BuiltinBundleRead) {

@@ -1,0 +1,297 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { ReactNode } from "react"
+import type { BuiltinBundleRead } from "@/client"
+import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
+
+const mockRouterReplace = jest.fn()
+const mockAgentCreateProviderCredentials = jest.fn()
+const mockAgentUpdateProviderCredentials = jest.fn()
+const mockGetWorkspaceModels = jest.fn()
+const mockUpdateDefaultModel = jest.fn()
+const mockRefetchBundle = jest.fn()
+const mockInvalidateQueries = jest.fn()
+const mockSetQueryData = jest.fn()
+
+let mockSearchParams = new URLSearchParams()
+let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
+  ee_multi_tenant: false,
+}
+let mockBundle: BuiltinBundleRead
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: mockRouterReplace }),
+  usePathname: () => "/workspaces/ws-1/agents",
+  useSearchParams: () => mockSearchParams,
+}))
+
+jest.mock("@/client", () => ({
+  agentCreateProviderCredentials: (...args: unknown[]) =>
+    mockAgentCreateProviderCredentials(...args),
+  agentUpdateProviderCredentials: (...args: unknown[]) =>
+    mockAgentUpdateProviderCredentials(...args),
+  getWorkspaceModels: (...args: unknown[]) => mockGetWorkspaceModels(...args),
+}))
+
+jest.mock("@/components/icons", () => ({
+  ProviderIcon: () => <span data-testid="provider-icon" />,
+}))
+
+jest.mock("@/components/service-account-json-uploader", () => ({
+  ServiceAccountJsonUploader: () => null,
+}))
+
+jest.mock("@/components/ui/dialog", () => ({
+  Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
+    open ? <div role="dialog">{children}</div> : null,
+  DialogContent: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  DialogTitle: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
+  DialogBody: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DialogDescription: ({ children }: { children: ReactNode }) => (
+    <p>{children}</p>
+  ),
+  DialogFooter: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  DialogHeader: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}))
+
+jest.mock("@/components/ui/select", () => ({
+  Select: ({
+    value,
+    onValueChange,
+    children,
+  }: {
+    value?: string
+    onValueChange?: (value: string) => void
+    children: ReactNode
+  }) => (
+    <div data-testid="select" data-value={value}>
+      {children}
+      <button
+        type="button"
+        data-testid="select-trigger-change"
+        onClick={() => onValueChange?.(value ?? "")}
+      />
+    </div>
+  ),
+  SelectTrigger: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SelectValue: ({ placeholder }: { placeholder?: string }) => (
+    <span>{placeholder}</span>
+  ),
+  SelectContent: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SelectItem: ({ value, children }: { value: string; children: ReactNode }) => (
+    <div data-value={value}>{children}</div>
+  ),
+}))
+
+jest.mock("@/hooks/use-builtin-bundle", () => ({
+  CONNECT_PARAM: "connect",
+  SETUP_PARAM: "setup",
+  isSetupStep: (v: string | null) =>
+    v === "model" || v === "tools" || v === "done",
+  useBuiltinBundle: () => ({
+    bundle: mockBundle,
+    refetchBundle: mockRefetchBundle,
+  }),
+  useSaveConnection: () => ({ saveConnection: jest.fn(), savePending: false }),
+}))
+
+jest.mock("@/hooks/use-integration-actions", () => ({
+  useConnectProvider: () => ({ connect: jest.fn(), isConnecting: false }),
+}))
+
+jest.mock("@/lib/query", () => ({
+  useQueryClient: () => ({
+    invalidateQueries: mockInvalidateQueries,
+    setQueryData: mockSetQueryData,
+  }),
+}))
+
+const OPENAI_PROVIDER_CONFIG = {
+  provider: "openai",
+  label: "OpenAI",
+  fields: [
+    {
+      key: "OPENAI_API_KEY",
+      label: "API Key",
+      type: "password",
+      description: "Your OpenAI API key.",
+      required: true,
+    },
+  ],
+}
+const MOCK_PROVIDER_CONFIGS = [OPENAI_PROVIDER_CONFIG]
+const MOCK_PROVIDERS_STATUS = { openai: false }
+const MOCK_EMPTY_MODELS: never[] = []
+
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({ appInfo: mockAppInfo, appInfoIsLoading: false }),
+  useProviderCredentialConfigs: () => ({
+    providerConfigs: MOCK_PROVIDER_CONFIGS,
+    providerConfigsLoading: false,
+  }),
+  useProviderCredentialConfig: (provider: string | null) => ({
+    providerConfig: provider === "openai" ? OPENAI_PROVIDER_CONFIG : undefined,
+    providerConfigLoading: false,
+    providerConfigError: null,
+  }),
+  useModelProvidersStatus: () => ({ providersStatus: MOCK_PROVIDERS_STATUS }),
+  useWorkspaceAgentModels: () => ({
+    models: MOCK_EMPTY_MODELS,
+    defaultCatalogId: null,
+  }),
+  useAgentDefaultModel: () => ({
+    updateDefaultModel: mockUpdateDefaultModel,
+    isUpdating: false,
+  }),
+}))
+
+function baseBundle(modelReady: boolean): BuiltinBundleRead {
+  return {
+    version: "1",
+    categories: [{ id: "identity", name: "Identity" }],
+    connections: [
+      {
+        id: "okta",
+        name: "Okta",
+        category: "identity",
+        namespace: "okta",
+        status: "not_connected",
+        auth: [],
+      },
+    ],
+    skills: [],
+    agents: [],
+    workflows: [],
+    tables: [],
+    model: modelReady
+      ? {
+          ready: true,
+          model_provider: "openai",
+          model_name: "gpt-5.4",
+        }
+      : { ready: false, reason: "no_default" },
+    install: {
+      installed: true,
+      agent_ids: {},
+      skill_slugs: [],
+      table_ids: {},
+    },
+  }
+}
+
+describe("SetupTracecatDialog", () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    mockRouterReplace.mockReset()
+    mockAgentCreateProviderCredentials.mockReset().mockResolvedValue({})
+    mockAgentUpdateProviderCredentials.mockReset().mockResolvedValue({})
+    mockGetWorkspaceModels.mockReset().mockResolvedValue({
+      items: [
+        {
+          id: "cat-1",
+          custom_provider_id: null,
+          organization_id: null,
+          model_provider: "openai",
+          model_name: "gpt-5.4",
+          model_metadata: null,
+          lifecycle: null,
+        },
+      ],
+      default_catalog_id: null,
+      has_org_default: false,
+      workspace_subset_disabled: false,
+    })
+    mockUpdateDefaultModel.mockReset().mockResolvedValue({})
+    mockInvalidateQueries.mockReset().mockResolvedValue(undefined)
+    mockSetQueryData.mockReset()
+    mockAppInfo = { ee_multi_tenant: false }
+    mockSearchParams = new URLSearchParams("setup=model")
+    mockBundle = baseBundle(false)
+    mockRefetchBundle.mockReset().mockResolvedValue({ data: baseBundle(true) })
+  })
+
+  it("saves provider credentials inline, sets the default model, and continues without putting credentials in the URL", async () => {
+    const { rerender } = render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    const apiKeyInput = screen.getByPlaceholderText("Enter your api key")
+    expect(apiKeyInput).toHaveAttribute("type", "password")
+
+    fireEvent.change(apiKeyInput, {
+      target: { value: "sk-test-secret-value-123" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+
+    await waitFor(() => {
+      expect(mockAgentCreateProviderCredentials).toHaveBeenCalledWith({
+        requestBody: {
+          provider: "openai",
+          credentials: { OPENAI_API_KEY: "sk-test-secret-value-123" },
+        },
+      })
+    })
+    expect(mockUpdateDefaultModel).toHaveBeenCalledWith("cat-1")
+    expect(mockRefetchBundle).toHaveBeenCalled()
+
+    // Re-render with updated ready bundle and advance via Continue.
+    mockBundle = baseBundle(true)
+    rerender(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.getByText("openai / gpt-5.4")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(mockRouterReplace).toHaveBeenCalledWith(
+      "/workspaces/ws-1/agents?setup=tools",
+      { scroll: false }
+    )
+    for (const call of mockRouterReplace.mock.calls) {
+      expect(String(call[0])).not.toContain("sk-test-secret-value-123")
+    }
+  })
+
+  it("auto-opens once on an untouched OSS workspace even after auto-install", () => {
+    mockSearchParams = new URLSearchParams()
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(mockRouterReplace).toHaveBeenCalledWith(
+      "/workspaces/ws-1/agents?setup=model",
+      { scroll: false }
+    )
+  })
+
+  it("does not auto-open on multi-tenant deployments", () => {
+    mockAppInfo = { ee_multi_tenant: true }
+    mockSearchParams = new URLSearchParams()
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(mockRouterReplace).not.toHaveBeenCalled()
+  })
+
+  it("does not show the Add built-in resources banner on the done step", () => {
+    mockSearchParams = new URLSearchParams("setup=done")
+    mockBundle = {
+      ...baseBundle(true),
+      install: {
+        installed: false,
+        agent_ids: {},
+        skill_slugs: [],
+        table_ids: {},
+      },
+    }
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.queryByText("Add built-in resources")).not.toBeInTheDocument()
+  })
+})

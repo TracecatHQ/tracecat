@@ -1,5 +1,12 @@
-import type { BuiltinBundleRead, ConnectionRead } from "@/client"
-import { turnsOn } from "@/components/onboarding/setup-tracecat-model"
+import type {
+  BuiltinBundleRead,
+  ConnectionRead,
+  WorkspaceAgentModelRead,
+} from "@/client"
+import {
+  pickPreferredDefaultModel,
+  turnsOn,
+} from "@/components/onboarding/setup-tracecat-model"
 
 const OKTA: ConnectionRead = {
   id: "okta",
@@ -89,5 +96,49 @@ describe("turnsOn", () => {
       expect.objectContaining({ kind: "skill" }),
       expect.objectContaining({ kind: "agent", alsoNeeds: ["a model"] }),
     ])
+  })
+})
+
+function makeModel(
+  id: string,
+  model_provider: string,
+  model_name: string,
+  deprecated = false
+): WorkspaceAgentModelRead {
+  return {
+    id,
+    custom_provider_id: null,
+    organization_id: null,
+    model_provider,
+    model_name,
+    model_metadata: null,
+    lifecycle: deprecated
+      ? { status: "deprecated", retires_on: "2027-01-01" }
+      : null,
+  }
+}
+
+describe("pickPreferredDefaultModel", () => {
+  it("picks the preferred non-deprecated model for the configured provider", () => {
+    const picked = pickPreferredDefaultModel(
+      [
+        makeModel("m1", "anthropic", "claude-4-opus-20250514"),
+        makeModel("m2", "anthropic", "claude-sonnet-4-6"),
+        makeModel("m3", "openai", "gpt-5.4"),
+      ],
+      "anthropic"
+    )
+    expect(picked?.id).toBe("m2")
+  })
+
+  it("skips deprecated models when a current model is available", () => {
+    const picked = pickPreferredDefaultModel(
+      [
+        makeModel("m1", "openai", "gpt-5.4", true),
+        makeModel("m2", "openai", "gpt-5", false),
+      ],
+      "openai"
+    )
+    expect(picked?.id).toBe("m2")
   })
 })
