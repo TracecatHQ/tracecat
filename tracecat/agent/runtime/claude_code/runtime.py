@@ -291,6 +291,12 @@ CHILD_AGENT_DISALLOWED_TOOLS = [
 
 TOOL_SEARCH_TOOL_NAME = "ToolSearch"
 
+
+def _supports_tool_search(model_provider: str) -> bool:
+    """Return whether the provider's models reliably load deferred tools."""
+    return model_provider == "anthropic"
+
+
 # Tools that require internet access (these bypass sandbox network isolation
 # because they're executed server-side by Anthropic, not in the sandbox)
 INTERNET_TOOLS = [
@@ -1474,7 +1480,7 @@ class ClaudeAgentRuntime:
             )
 
             disallowed_tools = list(CHILD_AGENT_DISALLOWED_TOOLS)
-            if subagent.config.model_provider == "bedrock":
+            if not _supports_tool_search(subagent.config.model_provider):
                 disallowed_tools.append(TOOL_SEARCH_TOOL_NAME)
             if not self._runtime_internet_access_enabled:
                 disallowed_tools.extend(INTERNET_TOOLS)
@@ -1630,12 +1636,13 @@ class ClaudeAgentRuntime:
         # non-Anthropic providers, so turn it off there.
         if payload.config.model_provider != "anthropic":
             env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
-        # Bedrock does not consistently support tool search across APIs, models,
-        # and opaque inference profiles. Explicitly disable it for Bedrock roots
-        # so the CLI sends full tool definitions without tool_reference blocks.
-        # Bedrock subagents are handled through their per-agent disallowed tools.
+        # Tool search defers every MCP tool until the model calls ToolSearch.
+        # Only Anthropic models do that reliably; other models (and Bedrock
+        # inference profiles) can conclude the tools do not exist and end the
+        # turn without calling any. Elsewhere the CLI sends full tool
+        # definitions. Subagents are handled through their disallowed tools.
         env["ENABLE_TOOL_SEARCH"] = (
-            "false" if payload.config.model_provider == "bedrock" else "true"
+            "true" if _supports_tool_search(payload.config.model_provider) else "false"
         )
         # The CLI backgrounds subagents and Bash by default, ending the turn
         # before results arrive. The sandbox never re-invokes the agent, so

@@ -1198,6 +1198,15 @@ class TestClaudeAgentRuntimeRun:
                 id="bedrock",
             ),
             pytest.param(
+                {"model_provider": "openai"},
+                {
+                    "ENABLE_TOOL_SEARCH": "false",
+                    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+                },
+                set(),
+                id="openai",
+            ),
+            pytest.param(
                 {"passthrough": True},
                 {},
                 {"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
@@ -1386,21 +1395,27 @@ class TestClaudeAgentRuntimeRun:
             "ScheduleWakeup",
             "ListAgents",
         }
-        assert "ToolSearch" not in (agent_def.disallowedTools or [])
+        assert "ToolSearch" in (agent_def.disallowedTools or [])
 
-    def test_bedrock_subagent_disallows_tool_search(
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name"),
+        [("bedrock", "bedrock-profile"), ("openai", "gpt-5")],
+    )
+    def test_non_anthropic_subagent_disallows_tool_search(
         self,
         mock_socket_writer: MagicMock,
         sample_init_payload: RuntimeInitPayload,
+        model_provider: str,
+        model_name: str,
     ) -> None:
         child = SandboxSubagentConfig(
             alias="analyst",
-            description="Use for Bedrock analysis.",
+            description="Use for analysis.",
             prompt="Analyze the request.",
             config=sample_init_payload.config.model_copy(
                 update={
-                    "model_name": "bedrock-profile",
-                    "model_provider": "bedrock",
+                    "model_name": model_name,
+                    "model_provider": model_provider,
                 }
             ),
             mcp_auth_token="child-mcp-token",
