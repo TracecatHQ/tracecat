@@ -4578,7 +4578,7 @@ class ResponseActionRevert(WorkspaceModel):
     """
 
     __tablename__ = "response_action_revert"
-    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
+    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id", "run_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,

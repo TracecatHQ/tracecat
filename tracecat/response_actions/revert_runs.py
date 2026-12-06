@@ -71,12 +71,9 @@ async def _replaceable_revert(
         TracecatConflictError: If the run has a revert that is starting,
             running or succeeded.
     """
-    revert = await service.get_revert(wf_exec_id)
+    revert = await service.get_revert(wf_exec_id, run_id)
     if revert is None:
         return None
-    if revert.run_id != run_id:
-        # The run was reset since: the earlier revert is not of this run
-        return revert
     if not await revert_run_failed(
         executions, revert.revert_wf_exec_id, revert.updated_at
     ):

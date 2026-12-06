@@ -64,7 +64,8 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "workspace_id",
             "wf_exec_id",
-            name=op.f("uq_response_action_revert_workspace_id_wf_exec_id"),
+            "run_id",
+            name=op.f("uq_response_action_revert_workspace_id_wf_exec_id_run_id"),
         ),
     )
     op.create_index(op.f("ix_response_action_revert_id"), _TABLE, ["id"], unique=True)

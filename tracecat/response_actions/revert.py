@@ -86,9 +86,10 @@ def reads_run_result(revert_args: Mapping[str, Any] | None) -> bool:
     """Whether revert args read the result of the run they revert."""
     if not revert_args:
         return False
-    prefix = "." + RUN_RESULT_KEY
-    return any(
-        path == prefix or path.startswith((prefix + ".", prefix + "["))
+    # Any path that is not plainly under the inputs may reach the result
+    inputs = "." + RUN_INPUTS_KEY
+    return not all(
+        path == inputs or path.startswith((inputs + ".", inputs + "["))
         for path in _visit_revert_args(revert_args).run_paths
     )
 

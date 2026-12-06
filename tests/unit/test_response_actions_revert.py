@@ -15,7 +15,11 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.response_actions.revert import build_revert_inputs, validate_revert_args
+from tracecat.response_actions.revert import (
+    build_revert_inputs,
+    reads_run_result,
+    validate_revert_args,
+)
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import ResponseActionCreate, ResponseActionUpdate
 from tracecat.response_actions.service import ResponseActionsService
@@ -40,6 +44,23 @@ def test_revert_args_read_the_run_inputs_and_result() -> None:
         inputs={"db_instance_id": "db-1"},
         result={"final_snapshot_id": "snap-1"},
     ) == {"db_instance_id": "db-1", "snapshot_id": "snap-1", "note": "from DB-1"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "reads_result"),
+    [
+        ("${{ RUN.inputs.db_instance_id }}", False),
+        ("${{ RUN.inputs }}", False),
+        ("${{ RUN.result.final_snapshot_id }}", True),
+        ('${{ RUN["result"].final_snapshot_id }}', True),
+        ("${{ RUN.inputs.a + RUN.result.b }}", True),
+    ],
+)
+def test_revert_args_that_read_the_result_are_detected(
+    expression: str, reads_result: bool
+) -> None:
+    assert reads_run_result({"value": expression}) is reads_result
+    assert not reads_run_result(None)
 
 
 def test_without_revert_args_a_revert_gets_the_run_inputs() -> None:
@@ -205,9 +226,8 @@ async def test_revert_runs_the_revert_action_once(
         inputs={"db_instance_id": "db-1", "case_id": "c", "task_id": "t"},
         result={"final_snapshot_id": "snap-1"},
     )
-    assert (await service.revert_states({wf_exec_id: "run-1"}))[
-        wf_exec_id
-    ].has_revert_action
+    run, reset_run = (wf_exec_id, "run-1"), (wf_exec_id, "run-2")
+    assert (await service.revert_states([run]))[run].has_revert_action
 
     revert_exec_id = await _revert(service, executions, wf_exec_id)
 
@@ -221,10 +241,11 @@ async def test_revert_runs_the_revert_action_once(
         "task_id": "t",
     }
     assert started["correlation_id"] == executions.runs[wf_exec_id].correlation_id
-    states = await service.revert_states({wf_exec_id: "run-1", revert_exec_id: "run-1"})
-    assert states[wf_exec_id].reverted_by == revert_exec_id
-    assert states[revert_exec_id].reverts == wf_exec_id
-    assert not states[revert_exec_id].has_revert_action
+    revert_run_key = (revert_exec_id, "run-1")
+    states = await service.revert_states([run, revert_run_key])
+    assert states[run].reverted_by == revert_exec_id
+    assert states[revert_run_key].reverts == wf_exec_id
+    assert not states[revert_run_key].has_revert_action
 
     # Running or completed, the revert blocks another
     for status in (WorkflowExecutionStatus.RUNNING, WorkflowExecutionStatus.COMPLETED):
@@ -239,17 +260,20 @@ async def test_revert_runs_the_revert_action_once(
     # A revert that failed can be retried
     executions.runs[revert_exec_id].status = WorkflowExecutionStatus.FAILED
     retry_exec_id = await _revert(service, executions, wf_exec_id)
-    states = await service.revert_states({wf_exec_id: "run-1"})
-    assert states[wf_exec_id].reverted_by == retry_exec_id
+    states = await service.revert_states([run])
+    assert states[run].reverted_by == retry_exec_id
 
     # A reset gives the run a new run ID, which the earlier revert does not cover
     executions.runs[retry_exec_id].status = WorkflowExecutionStatus.COMPLETED
     executions.runs[wf_exec_id].run_id = "run-2"
-    states = await service.revert_states({wf_exec_id: "run-2"})
-    assert states[wf_exec_id].reverted_by is None
+    states = await service.revert_states([run, reset_run])
+    assert states[run].reverted_by == retry_exec_id
+    assert states[reset_run].reverted_by is None
     reset_revert_exec_id = await _revert(service, executions, wf_exec_id)
-    states = await service.revert_states({wf_exec_id: "run-2"})
-    assert states[wf_exec_id].reverted_by == reset_revert_exec_id
+    # Each run keeps its own revert
+    states = await service.revert_states([run, reset_run])
+    assert states[run].reverted_by == retry_exec_id
+    assert states[reset_run].reverted_by == reset_revert_exec_id
 
 
 async def test_revert_rejects_runs_it_cannot_revert(
@@ -291,7 +315,7 @@ async def test_revert_rejects_runs_it_cannot_revert(
         await _revert(service, executions, wf_exec_id)
 
     assert executions.started == []
-    assert await service.get_revert(wf_exec_id) is None
+    assert await service.get_revert(wf_exec_id, "run-1") is None
 
     # Revert args that read only the inputs do not need the result
     await service.update_response_action(

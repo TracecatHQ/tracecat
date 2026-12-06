@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from typing import Any
 
 import sqlalchemy as sa
@@ -705,26 +705,36 @@ class ResponseActionsService(BaseWorkspaceService):
             ) from e
         return revert
 
-    async def get_revert(self, wf_exec_id: str) -> ResponseActionRevert | None:
-        """The revert of a run, if one was started."""
+    async def get_revert(
+        self, wf_exec_id: str, run_id: str
+    ) -> ResponseActionRevert | None:
+        """The revert of a run, if one was started.
+
+        A reset gives a run a new run ID, and with it a revert of its own.
+        """
         return await self.session.scalar(
             select(ResponseActionRevert).where(
                 ResponseActionRevert.workspace_id == self.workspace_id,
                 ResponseActionRevert.wf_exec_id == wf_exec_id,
+                ResponseActionRevert.run_id == run_id,
             )
         )
 
     async def revert_states(
-        self, run_ids: Mapping[str, str]
-    ) -> dict[str, RunRevertState]:
+        self, runs: Collection[tuple[str, str]]
+    ) -> dict[tuple[str, str], RunRevertState]:
         """What the given runs revert, are reverted by, and whether they can be.
 
         A run can be reverted when its response action has a revert action and
         it has no revert yet. The caller still checks that it completed.
+
+        Args:
+            runs: The execution ID and Temporal run ID of each run.
         """
-        states = {wf_exec_id: RunRevertState() for wf_exec_id in run_ids}
+        states = {run: RunRevertState() for run in runs}
         if not states:
             return states
+        wf_exec_ids = {wf_exec_id for wf_exec_id, _ in states}
         reverts = await self.session.execute(
             select(
                 ResponseActionRevert.wf_exec_id,
@@ -734,22 +744,23 @@ class ResponseActionsService(BaseWorkspaceService):
             ).where(
                 ResponseActionRevert.workspace_id == self.workspace_id,
                 sa.or_(
-                    ResponseActionRevert.wf_exec_id.in_(states),
-                    ResponseActionRevert.revert_wf_exec_id.in_(states),
+                    ResponseActionRevert.wf_exec_id.in_(wf_exec_ids),
+                    ResponseActionRevert.revert_wf_exec_id.in_(wf_exec_ids),
                 ),
             )
         )
         for reverted, run_id, revert, started_at in reverts.tuples().all():
             # A reset run is a new run that the earlier revert does not cover
-            if run_ids.get(reverted) == run_id:
-                states[reverted].revert_started_at = started_at
-                states[reverted].reverted_by = revert
-            if revert in states:
-                states[revert].reverts = reverted
-        workflow_ids: dict[str, uuid.UUID] = {}
-        for wf_exec_id in states:
+            if (state := states.get((reverted, run_id))) is not None:
+                state.revert_started_at = started_at
+                state.reverted_by = revert
+            for run, state in states.items():
+                if run[0] == revert:
+                    state.reverts = reverted
+        workflow_ids: dict[tuple[str, str], uuid.UUID] = {}
+        for run in states:
             try:
-                workflow_ids[wf_exec_id] = exec_id_to_parts(wf_exec_id)[0]
+                workflow_ids[run] = exec_id_to_parts(run[0])[0]
             except ValueError:
                 continue
         revertible = await self.session.execute(
@@ -765,8 +776,8 @@ class ResponseActionsService(BaseWorkspaceService):
         revertible_ids = {
             wf_id for row in revertible.tuples().all() for wf_id in row if wf_id
         }
-        for wf_exec_id, wf_id in workflow_ids.items():
-            states[wf_exec_id].has_revert_action = wf_id in revertible_ids
+        for run, wf_id in workflow_ids.items():
+            states[run].has_revert_action = wf_id in revertible_ids
         return states
 
     async def workflow_trigger_defaults(self, workflow_id: uuid.UUID) -> dict[str, Any]:
