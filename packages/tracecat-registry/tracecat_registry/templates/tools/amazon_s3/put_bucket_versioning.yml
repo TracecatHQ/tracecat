@@ -14,6 +14,13 @@ definition:
       type: dict[str, Any]
       description: >-
         Container for setting the versioning state. Fields: `MFADelete`, `Status`.
+    MFA:
+      type: str | None
+      description: >-
+        The concatenation of the authentication device's serial number, a space, and the
+        value that is displayed on your authentication device. Required to configure MFA
+        delete.
+      default: null
     ExpectedBucketOwner:
       type: str | None
       description: >-
@@ -48,5 +55,6 @@ definition:
         params:
           Bucket: ${{ inputs.Bucket }}
           VersioningConfiguration: ${{ inputs.VersioningConfiguration }}
+          MFA: ${{ inputs.MFA }}
           ExpectedBucketOwner: ${{ inputs.ExpectedBucketOwner }}
   returns: ${{ steps.put_bucket_versioning.result }}
