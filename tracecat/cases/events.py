@@ -430,9 +430,10 @@ class CaseEventsService(BaseWorkspaceService):
         changes (the case, its fields row, a comment, a task). A concurrent
         automated write to the same field holds or waits for that lock, so it
         either committed before this lookup's snapshot and is found, or comes
-        after this line. Writes that only insert or delete link rows (tags,
-        table rows, sub-cases) take no shared lock, so a concurrent write to
-        the same key can be missed; the line then points at the one before.
+        after this line. Tag changes and row links lock the case first, so
+        they take turns the same way. Row unlinks and sub-case changes take
+        no shared lock, so a concurrent write to the same key can be missed;
+        the line then points at the one before.
         """
         keys = {
             (line.case_id, line.field_key) for line in lines if line.field_key != "case"
