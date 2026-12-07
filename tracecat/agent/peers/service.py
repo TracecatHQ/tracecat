@@ -10,6 +10,7 @@ from tracecat.agent.peers.schemas import (
     AgentPeerGroupMemberRead,
 )
 from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.types import is_session_owner
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import AgentPeerGroup, AgentPeerGroupMember, AgentSession
@@ -106,6 +107,9 @@ class AgentPeerGroupService(BaseWorkspaceService):
     ) -> Page[AgentPeerGroupMemberRead]:
         """List a group's sessions, oldest member first.
 
+        A member's title is shown only when the caller may act on its session,
+        since titles carry the session's first prompt.
+
         Raises:
             TracecatNotFoundError: If no such group is in the workspace.
         """
@@ -123,7 +127,7 @@ class AgentPeerGroupService(BaseWorkspaceService):
                 AgentPeerGroupMember.group_id == group_id,
             )
         )
-        return await paginate(
+        result = await paginate(
             self.session,
             statement,
             page=page,
@@ -133,12 +137,30 @@ class AgentPeerGroupService(BaseWorkspaceService):
             ),
             row_factory=_member_read,
         )
+        if not result.items:
+            return result
+        member_sessions = await self.session.scalars(
+            select(AgentSession).where(
+                AgentSession.workspace_id == self.workspace_id,
+                AgentSession.id.in_([m.session_id for m in result.items]),
+            )
+        )
+        access = await AgentSessionService(self.session, self.role).sessions_access(
+            member_sessions.all()
+        )
+        items = [
+            m
+            if (a := access.get(m.session_id)) is not None and a.act
+            else m.model_copy(update={"title": None})
+            for m in result.items
+        ]
+        return result.model_copy(update={"items": items})
 
     @require_scope("agent:execute")
     async def add_member(
         self, group_id: uuid.UUID, session_id: uuid.UUID
     ) -> AgentPeerGroupMemberRead:
-        """Add a root session the caller may act on to a group.
+        """Add a root session the caller may act on to a group the caller owns.
 
         A session is in at most one group. Adding it to its own group again
         returns the existing membership.
@@ -146,10 +168,15 @@ class AgentPeerGroupService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: If the group or session is not in the workspace.
             TracecatValidationError: If the session is a subagent session.
-            TracecatAuthorizationError: If the caller may not act on the session.
+            TracecatAuthorizationError: If the caller does not own the group or
+                may not act on the session.
             TracecatConflictError: If the session is already in another group.
         """
-        await self.get_group(group_id)
+        group = await self.get_group(group_id)
+        if not is_session_owner(self.role, group.created_by):
+            raise TracecatAuthorizationError(
+                "Only the peer group's owner can add sessions to it"
+            )
         agent_session = await self._actable_session(session_id)
         if agent_session.spawned_by_session_id is not None:
             raise TracecatValidationError(
@@ -186,14 +213,16 @@ class AgentPeerGroupService(BaseWorkspaceService):
 
     @require_scope("agent:execute")
     async def remove_member(self, group_id: uuid.UUID, session_id: uuid.UUID) -> None:
-        """Remove a session the caller may act on from a group.
+        """Remove a session from a group the caller owns, or one the caller may act on.
 
         Raises:
             TracecatNotFoundError: If the session is not in this group.
-            TracecatAuthorizationError: If the caller may not act on the session.
+            TracecatAuthorizationError: If the caller neither owns the group nor
+                may act on the session.
         """
-        await self.get_group(group_id)
-        await self._actable_session(session_id)
+        group = await self.get_group(group_id)
+        if not is_session_owner(self.role, group.created_by):
+            await self._actable_session(session_id)
         result = await self.session.execute(
             delete(AgentPeerGroupMember)
             .where(

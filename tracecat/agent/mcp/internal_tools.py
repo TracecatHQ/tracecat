@@ -16,17 +16,17 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal, TypedDict, cast
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 from tracecat import config
 from tracecat.agent.common.types import MCPToolDefinition
 from tracecat.agent.peers.constants import PEER_MESSAGE_MAX_LENGTH
-from tracecat.agent.peers.roster import AgentPeerRosterService
 from tracecat.agent.peers.types import (
     PeerAccessError,
     PeerBudgetExceededError,
     PeerBusyError,
+    PeerDelivery,
 )
 from tracecat.agent.preset.schemas import AgentPresetUpdate
 from tracecat.agent.session.schemas import (
@@ -498,10 +498,10 @@ async def get_session(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
 
 
 def _peer_role(claims: MCPTokenClaims) -> Role:
-    """The role peer tools act as: the workspace's gateway, not the sender's user.
+    """The role peer tools look up sessions as: the workspace's gateway.
 
-    A peer's turn runs as a service, like a trigger's, so it never borrows the
-    identity of whoever started the sending session's turn.
+    It never borrows the identity of whoever started the sending session's
+    turn; delivery itself acts as the sending session's owner.
     """
     return Role(
         type="service",
@@ -514,7 +514,13 @@ def _peer_role(claims: MCPTokenClaims) -> Role:
 
 
 class _SendPeerMessageParams(BaseModel):
-    """Parameters for the peer send_message tool."""
+    """Parameters for the peer send_message tool.
+
+    The sender and hop count never come from here: the sender is the calling
+    token's session, and the hop count is computed server-side.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     session_id: uuid.UUID = Field(
         ..., description="The peer's session ID, from list_peers."
@@ -536,11 +542,13 @@ class _SendPeerMessageParams(BaseModel):
 
 async def list_peers(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str, Any]:
     """List the other sessions in this session's peer group."""
+    from tracecat.agent.session.service import AgentSessionService
+
     role = _peer_role(claims)
     ctx_role.set(role)
     try:
-        async with AgentPeerRosterService.with_session(role=role) as roster:
-            peers = await roster.list_peers(claims.session_id)
+        async with AgentSessionService.with_session(role=role) as service:
+            peers = await service.list_peer_sessions(claims.session_id)
     except PeerAccessError as e:
         raise InternalToolError(str(e)) from e
     return {
@@ -584,11 +592,16 @@ async def send_peer_message(
         TracecatValidationError,
     ) as e:
         raise InternalToolError(str(e)) from e
+    note = (
+        "The outcome was lost and the message may have arrived; do not send it again."
+        if result.delivery is PeerDelivery.UNCERTAIN
+        else "Replies arrive later as new messages; do not wait for one."
+    )
     return {
         "status": result.delivery.value,
         "message_id": str(result.message_id),
         "hop_count": result.hop_count,
-        "note": "Replies arrive later as new messages; do not wait for one.",
+        "note": note,
     }
 
 

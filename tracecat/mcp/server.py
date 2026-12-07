@@ -8724,9 +8724,10 @@ async def list_agent_peer_groups(
     """List the workspace's agent peer groups, newest first.
 
     A peer group lets its root agent sessions find each other and send each
-    other messages. Each group has loop budgets: ``max_hops`` limits how long a
-    message chain between agents may grow, and ``max_turns`` limits how many
-    peer messages the group delivers, both within a rolling hour.
+    other messages. Each group has loop budgets: a message chain between
+    agents is refused once its hop count reaches ``max_hops``, and ``max_turns``
+    limits how many peer messages the group delivers, both within a rolling
+    hour.
 
     Args:
         workspace_id: The workspace ID.
@@ -8773,8 +8774,8 @@ async def create_agent_peer_group(
         workspace_id: The workspace ID.
         name: The group's name, unique in the workspace.
         description: What the group is for.
-        max_hops: Most agent-to-agent hops one message chain may take within
-            an hour (1-50).
+        max_hops: Hop limit for one agent-to-agent message chain within an
+            hour: a message whose hop count reaches it is refused (2-50).
         max_turns: Most peer messages the group may deliver within an hour
             (1-1000).
 

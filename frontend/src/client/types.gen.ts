@@ -909,7 +909,7 @@ export type AgentPeerGroupCreate = {
   name: string
   description?: string | null
   /**
-   * Most peer-to-peer hops one message chain may take in the budget window.
+   * Hop limit for one agent-to-agent message chain in the budget window: a message whose hop count reaches it is refused.
    */
   max_hops?: number
   /**
@@ -931,7 +931,10 @@ export type AgentPeerGroupMemberCreate = {
 export type AgentPeerGroupMemberRead = {
   group_id: string
   session_id: string
-  title: string
+  /**
+   * The session's title; null unless you may act on the session.
+   */
+  title?: string | null
   created_at: string
 }
 

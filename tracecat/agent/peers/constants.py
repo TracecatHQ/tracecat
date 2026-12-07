@@ -2,7 +2,8 @@
 
 from datetime import timedelta
 
-# A message chain A -> B -> A -> ... may take this many hops before delivery stops.
+# A message chain A -> B -> A -> ... is refused once its hop count reaches this, so
+# it delivers at most this many hops minus one.
 DEFAULT_PEER_MAX_HOPS = 6
 # The group may deliver this many peer messages per budget window.
 DEFAULT_PEER_MAX_TURNS = 30

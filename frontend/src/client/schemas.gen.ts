@@ -2972,10 +2972,10 @@ export const $AgentPeerGroupCreate = {
     max_hops: {
       type: "integer",
       maximum: 50,
-      minimum: 1,
+      minimum: 2,
       title: "Max Hops",
       description:
-        "Most peer-to-peer hops one message chain may take in the budget window.",
+        "Hop limit for one agent-to-agent message chain in the budget window: a message whose hop count reaches it is refused.",
       default: 6,
     },
     max_turns: {
@@ -3021,8 +3021,17 @@ export const $AgentPeerGroupMemberRead = {
       title: "Session Id",
     },
     title: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Title",
+      description:
+        "The session's title; null unless you may act on the session.",
     },
     created_at: {
       type: "string",
@@ -3031,7 +3040,7 @@ export const $AgentPeerGroupMemberRead = {
     },
   },
   type: "object",
-  required: ["group_id", "session_id", "title", "created_at"],
+  required: ["group_id", "session_id", "created_at"],
   title: "AgentPeerGroupMemberRead",
   description: "A session in a peer group.",
 } as const

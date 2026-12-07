@@ -5183,7 +5183,7 @@ class AgentPeerGroup(WorkspaceModel):
         UniqueConstraint("workspace_id", "name"),
         # Composite FK target: a membership never crosses workspaces.
         UniqueConstraint("id", "workspace_id"),
-        CheckConstraint("max_hops >= 1", name="max_hops_positive"),
+        CheckConstraint("max_hops >= 2", name="max_hops_min"),
         CheckConstraint("max_turns >= 1", name="max_turns_positive"),
     )
 
@@ -5198,7 +5198,7 @@ class AgentPeerGroup(WorkspaceModel):
     max_hops: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
-        doc="Most peer-to-peer hops one message chain may take in the budget window",
+        doc="Hop count at which a peer message chain is refused in the budget window",
     )
     max_turns: Mapped[int] = mapped_column(
         Integer,

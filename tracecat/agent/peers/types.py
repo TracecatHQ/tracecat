@@ -23,6 +23,9 @@ class PeerDelivery(StrEnum):
     """The recipient was busy; the message waits behind its running turn."""
     STEERED = "steered"
     """The recipient was busy; the message joined its running turn."""
+    UNCERTAIN = "uncertain"
+    """The outcome was lost; the message may have arrived. Sending it again may
+    deliver it twice."""
 
 
 class PeerAccessError(TracecatAuthorizationError):
@@ -64,5 +67,6 @@ class PeerDeliveryResult:
 
     message_id: uuid.UUID
     delivery: PeerDelivery
-    run_id: uuid.UUID
+    run_id: uuid.UUID | None
+    """The run the message started or joined; None when the outcome is unknown."""
     hop_count: int

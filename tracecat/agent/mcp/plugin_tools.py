@@ -238,8 +238,12 @@ def _validated_tools(
 
 
 def plugin_internal_tools() -> Mapping[str, PluginInternalTool]:
-    """Every loaded plugin's tool by name."""
-    return _loaded_plugins().tools
+    """Every loaded plugin's tool by name, and the built-in peer tools.
+
+    Peer tools are granted per session like a plugin's, so the agent runtime
+    authorizes them the same way: a session needs no builder context for them.
+    """
+    return {**_loaded_plugins().tools, **{tool.name: tool for tool in _peer_tools()}}
 
 
 def plugin_internal_tool_handler(name: str) -> InternalToolHandler | None:
@@ -258,6 +262,7 @@ _PEER_TOOL_TITLES = {
 }
 
 
+@lru_cache(maxsize=1)
 def _peer_tools() -> tuple[PluginInternalTool, ...]:
     definitions = get_peer_internal_tool_definitions()
     return tuple(

@@ -51,7 +51,6 @@ from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     InternalToolError,
     get_builder_internal_tool_definitions,
-    get_peer_internal_tool_definitions,
 )
 from tracecat.agent.mcp.metadata import (
     build_registry_tool_schema,
@@ -765,7 +764,6 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
 
     internal_definitions = {
         **get_builder_internal_tool_definitions(),
-        **get_peer_internal_tool_definitions(),
         **plugin_internal_tool_definitions(),
     }
     for tool_name in _internal_tool_names(claims):

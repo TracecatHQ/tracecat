@@ -21,10 +21,11 @@ class AgentPeerGroupCreate(BaseModel):
     description: str | None = Field(default=None, max_length=2_000)
     max_hops: int = Field(
         default=DEFAULT_PEER_MAX_HOPS,
-        ge=1,
+        ge=2,
         le=PEER_MAX_HOPS_LIMIT,
         description=(
-            "Most peer-to-peer hops one message chain may take in the budget window."
+            "Hop limit for one agent-to-agent message chain in the budget window:"
+            " a message whose hop count reaches it is refused."
         ),
     )
     max_turns: int = Field(
@@ -59,5 +60,8 @@ class AgentPeerGroupMemberRead(Schema):
 
     group_id: uuid.UUID
     session_id: uuid.UUID
-    title: str
+    title: str | None = Field(
+        default=None,
+        description="The session's title; null unless you may act on the session.",
+    )
     created_at: datetime

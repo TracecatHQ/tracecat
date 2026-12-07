@@ -48,7 +48,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "max_hops >= 1", name=op.f("ck_agent_peer_group_max_hops_positive")
+            "max_hops >= 2", name=op.f("ck_agent_peer_group_max_hops_min")
         ),
         sa.CheckConstraint(
             "max_turns >= 1", name=op.f("ck_agent_peer_group_max_turns_positive")

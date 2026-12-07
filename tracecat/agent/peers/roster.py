@@ -70,21 +70,14 @@ class AgentPeerRosterService(BaseWorkspaceService):
             for peer_id, title in rows.tuples().all()
         ]
 
-    async def admit(
+    async def shared_group(
         self, *, from_session_id: uuid.UUID, to_session_id: uuid.UUID
-    ) -> PeerTicket:
-        """Check membership and budgets, then record the message in the ledger.
-
-        The message's hop count is one more than the highest hop count of any
-        peer message the sender received in the budget window; a sender no peer
-        has messaged recently starts a new chain at hop 1. The group row is
-        locked while counting, so concurrent senders cannot overrun a budget.
-        Commits, so the caller never awaits delivery mid-transaction.
+    ) -> uuid.UUID:
+        """The group both sessions are in, read fresh on every call.
 
         Raises:
             TracecatValidationError: If the sender messages itself.
             PeerAccessError: If both sessions are not in the same group.
-            PeerBudgetExceededError: If the hop or turn budget is spent.
         """
         if from_session_id == to_session_id:
             raise TracecatValidationError("A session cannot message itself")
@@ -103,7 +96,29 @@ class AgentPeerRosterService(BaseWorkspaceService):
             raise PeerAccessError(
                 f"Session {to_session_id} is not a peer in this session's group"
             )
+        return group_id
 
+    async def admit(
+        self, *, from_session_id: uuid.UUID, to_session_id: uuid.UUID
+    ) -> PeerTicket:
+        """Check membership and budgets, then record the message in the ledger.
+
+        The message's hop count is one more than the highest hop count of any
+        peer message the sender received in the budget window; a sender no peer
+        has messaged recently starts a new chain at hop 1. A hop count at or over
+        the group's ``max_hops`` is refused, so any oversized count fails closed.
+        The group row is
+        locked while counting, so concurrent senders cannot overrun a budget.
+        Commits, so the caller never awaits delivery mid-transaction.
+
+        Raises:
+            TracecatValidationError: If the sender messages itself.
+            PeerAccessError: If both sessions are not in the same group.
+            PeerBudgetExceededError: If the hop or turn budget is spent.
+        """
+        group_id = await self.shared_group(
+            from_session_id=from_session_id, to_session_id=to_session_id
+        )
         try:
             ticket = await self._record(
                 group_id=group_id,
@@ -147,10 +162,10 @@ class AgentPeerRosterService(BaseWorkspaceService):
             )
         )
         hop_count = (received_hops or 0) + 1
-        if hop_count > group.max_hops:
+        if hop_count >= group.max_hops:
             raise PeerBudgetExceededError(
-                f"This message chain reached the group's limit of {group.max_hops}"
-                " hops. Wait for a person to continue the conversation.",
+                f"This message chain reached the group's hop limit of"
+                f" {group.max_hops}. Wait for a person to continue the conversation.",
                 budget=PeerBudget.HOPS,
             )
 
