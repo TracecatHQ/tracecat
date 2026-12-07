@@ -1,6 +1,7 @@
 "use client"
 
 import { MousePointerClickIcon } from "lucide-react"
+import { ExpressionTextArea } from "@/components/editor/expression-input"
 import { Label } from "@/components/ui/label"
 import {
   Select,
@@ -9,7 +10,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -36,6 +36,11 @@ export function parseResponseActionAgent(
   const prompt = value.prompt.trim()
   if (!prompt) {
     throw new Error("Enter a prompt")
+  }
+  if (prompt.length > RESPONSE_ACTION_PROMPT_MAX_LENGTH) {
+    throw new Error(
+      `Prompt is longer than ${RESPONSE_ACTION_PROMPT_MAX_LENGTH.toLocaleString()} characters`
+    )
   }
   return { agent: value.agent, prompt }
 }
@@ -107,19 +112,11 @@ export function ResponseActionAgentFields({
         </p>
       </div>
       <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-prompt`} className="text-xs">
-          Prompt
-        </Label>
-        <Textarea
-          id={`${idPrefix}-prompt`}
+        <Label className="text-xs">Prompt</Label>
+        <ExpressionTextArea
           value={value.prompt}
-          rows={8}
-          maxLength={RESPONSE_ACTION_PROMPT_MAX_LENGTH}
-          className="font-mono text-xs"
           placeholder={placeholder}
-          onChange={(event) =>
-            onChange({ ...value, prompt: event.target.value })
-          }
+          onChange={(prompt) => onChange({ ...value, prompt })}
         />
       </div>
     </>

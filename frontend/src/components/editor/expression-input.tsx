@@ -104,22 +104,47 @@ function SimpleFallbackInput({
   )
 }
 
-// Core ExpressionInput implementation
-function ExpressionInputCore({
+// ExpressionInput inside the workflow builder: completes the workflow's actions.
+function ExpressionInputCore(props: ExpressionInputProps) {
+  const { workflow } = useWorkflow()
+  const methods = useFormContext()
+  const actions = workflow?.actions || ({} as Record<string, ActionRead>)
+  const forEach = useMemo(() => methods.watch("for_each"), [methods])
+  const completion = useMemo(() => ({ actions, forEach }), [actions, forEach])
+  return <ExpressionEditor {...props} completion={completion} />
+}
+
+// Prose sits on the surface it is placed on, at a height that suits a prompt.
+const PROSE_THEME = EditorView.theme({
+  "&.cm-editor": { backgroundColor: "transparent" },
+  "&.cm-editor .cm-content, &.cm-editor .cm-scroller": { minHeight: "160px" },
+  "&.cm-editor .cm-scroller": { maxHeight: "320px" },
+})
+
+interface ExpressionEditorProps extends ExpressionInputProps {
+  /** What "@" completes from the workflow; no completion when unset. */
+  completion?: {
+    actions: Record<string, ActionRead>
+    forEach: string | string[] | null | undefined
+  }
+  /** Wrap long lines for prose instead of scrolling sideways. */
+  wrap?: boolean
+}
+
+// The editor itself, with no dependency on the workflow builder.
+function ExpressionEditor({
   value = "",
   onChange,
   placeholder: placeholderText = "Type @ to begin an expression...",
   className,
   disabled = false,
   defaultHeight = "input",
-}: ExpressionInputProps) {
+  completion,
+  wrap = false,
+}: ExpressionEditorProps) {
   const { resolvedTheme } = useTheme()
   const codeMirrorTheme = resolvedTheme === "dark" ? "dark" : "light"
   const workspaceId = useWorkspaceId()
-  const { workflow } = useWorkflow()
-  const methods = useFormContext()
-  const actions = workflow?.actions || ({} as Record<string, ActionRead>)
-  const forEach = useMemo(() => methods.watch("for_each"), [methods])
 
   // Safe value conversion with error handling
   const safeValue = useMemo(() => {
@@ -252,15 +277,18 @@ function ExpressionInputCore({
       linter(expressionLinter),
       bracketMatching(),
       closeBrackets(),
-      createAutocomplete({ workspaceId, actions, forEach }),
+      ...(completion
+        ? [createAutocomplete({ workspaceId, ...completion })]
+        : []),
       placeholder(placeholderText),
       templatePlugin,
       templatePillTheme,
       editorVisualTheme,
+      ...(wrap ? [EditorView.lineWrapping, PROSE_THEME] : []),
     ]
 
     return baseExtensions.concat([createCoreKeymap()])
-  }, [workspaceId, actions, placeholderText, forEach, defaultHeight])
+  }, [workspaceId, completion, placeholderText, defaultHeight, wrap])
 
   const handleChange = useCallback(
     (val: string) => {
@@ -305,6 +333,26 @@ export function ExpressionInput(props: ExpressionInputProps) {
       fallbackInput={fallbackInput}
     >
       <ExpressionInputCore {...props} />
+    </ExpressionErrorBoundary>
+  )
+}
+
+/**
+ * Multi-line text with `${{ ... }}` expressions shown as pills, the same way
+ * the workflow builder shows them. Works outside the builder, so it does not
+ * complete workflow actions.
+ */
+export function ExpressionTextArea(
+  props: Omit<ExpressionInputProps, "defaultHeight">
+) {
+  return (
+    <ExpressionErrorBoundary
+      fieldName="expression"
+      value={typeof props.value === "string" ? props.value : ""}
+      onChange={props.onChange}
+      fallbackInput={<SimpleFallbackInput {...props} />}
+    >
+      <ExpressionEditor {...props} defaultHeight="text-area" wrap />
     </ExpressionErrorBoundary>
   )
 }
