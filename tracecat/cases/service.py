@@ -1839,6 +1839,9 @@ class CasesService(BaseWorkspaceService):
         Args:
             case: The case object to delete
         """
+        # Lock and reload the row, so a concurrent update either lands before
+        # the final snapshot or waits for the delete.
+        await self.session.refresh(case, with_for_update=True)
         snapshots = await self._snapshots([case])
         await self._record_case_deleted(case, snapshots[case.id])
         await self.session.delete(case)
