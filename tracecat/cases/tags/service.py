@@ -279,6 +279,8 @@ class CaseTagsService(BaseWorkspaceService):
         if locked is None:
             # Deleted concurrently: nothing is left to record or delete.
             return
+        # A concurrent rename committed before the lock; record its ref.
+        await self.session.refresh(tag)
         case_ids = await self.session.scalars(
             select(CaseTagLink.case_id)
             .join(Case, Case.id == CaseTagLink.case_id)

@@ -83,7 +83,11 @@ export function EventActor({ user }: { user: FeedActor }) {
   }
   return (
     <UserHoverCard user={user}>
-      <span className="inline-block cursor-pointer font-medium hover:underline">
+      <span
+        // Focusable, so the hover card also opens from the keyboard.
+        tabIndex={0}
+        className="inline-block cursor-pointer font-medium hover:underline"
+      >
         {user.getDisplayName()}
       </span>
     </UserHoverCard>

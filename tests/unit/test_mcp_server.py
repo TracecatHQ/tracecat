@@ -5690,7 +5690,12 @@ async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None
     event = TableSchemaEventRead(
         id=uuid.uuid4(),
         type=TableSchemaEventType.COLUMN_UPDATED,
-        data=TableSchemaChange(old={"name": "ip"}, new={"name": "source_ip"}),
+        data=TableSchemaChange(
+            column_id=uuid.uuid4(),
+            column_name="source_ip",
+            old={"name": "ip"},
+            new={"name": "source_ip"},
+        ),
         created_at=datetime.now(UTC),
         actor=ChangeSetRead(actor_type=ChangeActorType.USER, actor_id=user_id),
     )

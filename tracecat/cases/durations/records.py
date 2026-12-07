@@ -79,8 +79,12 @@ class CaseDurationRecordsService(CaseDurationService):
         """Update a persisted case duration record."""
 
         case_obj = await self._resolve_case(case)
-        entity = await self._get_case_duration_entity(duration_id, case_obj.id)
+        entity = await self._get_case_duration_entity(
+            duration_id, case_obj.id, for_update=True
+        )
         updates = params.model_dump(exclude_unset=True)
+        if "definition_id" in updates and updates["definition_id"] is None:
+            raise TracecatValidationError("definition_id cannot be null")
         if not updates:
             return self._to_read_model(entity)
 
@@ -136,7 +140,9 @@ class CaseDurationRecordsService(CaseDurationService):
         """Delete a persisted case duration record."""
 
         case_obj = await self._resolve_case(case)
-        entity = await self._get_case_duration_entity(duration_id, case_obj.id)
+        entity = await self._get_case_duration_entity(
+            duration_id, case_obj.id, for_update=True
+        )
         definition = await self.definitions.get_definition(entity.definition_id)
         await self._record_duration_change(
             case_obj,

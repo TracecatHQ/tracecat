@@ -46,6 +46,8 @@ export function CaseUserAvatar({
   return (
     <UserHoverCard user={user}>
       <Avatar
+        tabIndex={0}
+        aria-label={displayName}
         className={cn(
           "cursor-default",
           className,

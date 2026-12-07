@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -370,6 +370,15 @@ class TableSchemaChange(Schema):
 
 type TableSchemaEventData = TableSnapshot | ColumnSnapshot | TableSchemaChange
 
+_SCHEMA_EVENT_DATA: dict[TableSchemaEventType, type[Schema]] = {
+    TableSchemaEventType.TABLE_CREATED: TableSnapshot,
+    TableSchemaEventType.TABLE_DELETED: TableSnapshot,
+    TableSchemaEventType.TABLE_UPDATED: TableSchemaChange,
+    TableSchemaEventType.COLUMN_CREATED: ColumnSnapshot,
+    TableSchemaEventType.COLUMN_DELETED: ColumnSnapshot,
+    TableSchemaEventType.COLUMN_UPDATED: TableSchemaChange,
+}
+
 
 class TableSchemaEventRead(Schema):
     """One change to a table's schema, with who made it."""
@@ -391,6 +400,19 @@ class TableSchemaEventRead(Schema):
         default=None,
         description="Who made the change and how. Null if it was not recorded.",
     )
+
+    @model_validator(mode="after")
+    def _data_matches_type(self) -> Self:
+        expected = _SCHEMA_EVENT_DATA[self.type]
+        if not isinstance(self.data, expected):
+            raise ValueError(f"{self.type} events carry {expected.__name__} data")
+        if (
+            self.type is TableSchemaEventType.COLUMN_UPDATED
+            and isinstance(self.data, TableSchemaChange)
+            and self.data.column_id is None
+        ):
+            raise ValueError("column_updated events name their column")
+        return self
 
 
 class TableSchemaEventsRead(CursorPaginatedResponse[TableSchemaEventRead]):

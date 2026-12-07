@@ -1183,13 +1183,17 @@ class CaseDurationService(BaseWorkspaceService):
             )
 
     async def _get_case_duration_entity(
-        self, duration_id: uuid.UUID, case_id: uuid.UUID
+        self, duration_id: uuid.UUID, case_id: uuid.UUID, *, for_update: bool = False
     ) -> CaseDuration:
         stmt = select(CaseDuration).where(
             CaseDuration.id == duration_id,
             CaseDuration.workspace_id == self.workspace_id,
             CaseDuration.case_id == case_id,
         )
+        if for_update:
+            # Lock and reload, so the caller's before-and-after history
+            # describes the row as no concurrent edit can change it.
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         result = await self.session.execute(stmt)
         entity = result.scalars().first()
         if entity is None:

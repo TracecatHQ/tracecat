@@ -11760,7 +11760,9 @@ async def list_table_schema_events(
     ``old`` and ``new`` values of the settings that changed: a table's
     ``name`` and ``audit_enabled``, and a column's ``name``, ``type``,
     ``nullable``, ``default``, ``options`` and ``is_index`` (a unique index
-    created or dropped). Row values are never recorded here:
+    created or dropped). A ``column_updated`` event's ``data`` also has
+    ``column_id`` and ``column_name`` (the name after the change). Row values
+    are never recorded here:
     dropping a column deletes its current values, and values already in row
     history (see ``list_table_row_history``) stay there until retention
     removes them. A deleted table's history stays readable by its ID.

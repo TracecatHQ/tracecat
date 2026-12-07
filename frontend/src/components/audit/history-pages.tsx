@@ -27,7 +27,8 @@ export function HistoryPagesView<TItem>({
       </div>
     )
   }
-  if (history.error) {
+  // A failed "load more" keeps the pages already shown; see below.
+  if (history.error && history.items.length === 0) {
     return (
       <p className="text-xs text-destructive">
         Couldn&apos;t load the history: {history.error.message}
@@ -50,6 +51,11 @@ export function HistoryPagesView<TItem>({
         >
           {history.isFetchingNextPage ? "Loading..." : "Load more"}
         </Button>
+      )}
+      {history.error && (
+        <p className="self-center text-xs text-destructive">
+          Couldn&apos;t load more: {history.error.message}
+        </p>
       )}
     </div>
   )
