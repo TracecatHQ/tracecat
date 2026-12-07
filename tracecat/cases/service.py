@@ -3761,7 +3761,31 @@ class CaseTasksService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: If the task is not found
         """
-        task = await self.get_task(task_id)
+        case_id = await self.session.scalar(
+            select(CaseTask.case_id).where(
+                CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id
+            )
+        )
+        if case_id is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
+        # The case before the task, as delete_task takes them, so an edit and
+        # a delete of one task can't deadlock. Edits of a case's tasks queue
+        # here too, so each event's old values are the committed ones.
+        case = await self.session.scalar(
+            select(Case)
+            .where(Case.workspace_id == self.workspace_id, Case.id == case_id)
+            .with_for_update(key_share=True)
+        )
+        if case is None:
+            raise TracecatNotFoundError(f"Case {case_id} not found")
+        # Reloaded after the lock: a delete or edit that held it has landed.
+        task = await self.session.scalar(
+            select(CaseTask)
+            .where(CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id)
+            .execution_options(populate_existing=True)
+        )
+        if task is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
         if task.position is not None and (
             locked := sorted(params.model_fields_set & _CASE_TYPE_TASK_LOCKED)
         ):
@@ -3769,16 +3793,6 @@ class CaseTasksService(BaseWorkspaceService):
                 f"{', '.join(locked)} of a case type task cannot be changed; "
                 "only status, assignee and priority can"
             )
-
-        # Load case for event context
-        statement = select(Case).where(
-            Case.workspace_id == self.workspace_id,
-            Case.id == task.case_id,
-        )
-        result = await self.session.execute(statement)
-        case = result.scalars().first()
-        if not case:
-            raise TracecatNotFoundError(f"Case {task.case_id} not found")
 
         events_svc = CaseEventsService(session=self.session, role=self.role)
 

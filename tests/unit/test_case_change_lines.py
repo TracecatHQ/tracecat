@@ -857,6 +857,30 @@ async def test_task_delete_snapshots_the_latest_committed_task(
     assert snapshot["title"] == "Isolate and reimage"
 
 
+async def test_task_update_records_old_values_as_committed(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """An edit whose task object is stale records the committed old values."""
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(_case_create())
+    tasks = CaseTasksService(session=session, role=svc_role)
+    task = await tasks.create_task(case.id, CaseTaskCreate(title="Isolate host"))
+    task_id = task.id
+    await session.commit()
+    await tasks.get_task(task_id)
+    await session.execute(
+        sa.update(CaseTask)
+        .where(CaseTask.id == task_id)
+        .values(title="Isolate and reimage")
+        .execution_options(synchronize_session=False)
+    )
+
+    await tasks.update_task(task_id, CaseTaskUpdate(title="Reimage host"))
+    event_type, field_key, old, new = (await _lines(session, case.id))[-1]
+    assert (event_type, field_key) == ("task_updated", f"task:{task_id}:title")
+    assert (old, new) == ("Isolate and reimage", "Reimage host")
+
+
 async def test_table_delete_follows_a_rename_its_object_missed(
     session: AsyncSession, svc_role: Role
 ) -> None:
