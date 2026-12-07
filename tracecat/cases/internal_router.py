@@ -1149,12 +1149,12 @@ async def _run_response_action(
     response_action: ResponseAction,
     inputs: dict[str, Any] | None,
 ) -> CaseTaskRunResponse:
-    """Run a task's registry action as a one-step workflow run."""
+    """Run a task's registry action or agent as a one-step workflow run."""
     inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
     run_text = await render_case_task_run_text(session, role, task)
     try:
         target = await ResponseActionsService(session, role=role).build_run_target(
-            response_action
+            response_action, case_id=task.case_id
         )
         exec_service = await WorkflowExecutionsService.connect(
             role=role, session=session
@@ -1200,7 +1200,7 @@ async def run_task(
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
     if (
         response_action := task.response_action
-    ) is not None and response_action.action_name:
+    ) is not None and response_action.workflow_id is None:
         return await _run_response_action(
             session=session,
             role=role,

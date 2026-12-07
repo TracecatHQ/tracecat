@@ -6,6 +6,7 @@ class ResponseActionKind(StrEnum):
 
     WORKFLOW = "workflow"
     ACTION = "action"
+    AGENT = "agent"
 
 
 class DefendTactic(StrEnum):

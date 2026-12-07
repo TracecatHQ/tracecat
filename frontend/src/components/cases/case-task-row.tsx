@@ -100,6 +100,12 @@ export interface CaseTaskRowProps {
  * The run chip: a borderless 20px line of the response action's icon and
  * title, thinner than the composer's bordered pills. It fills on hover.
  */
+const RUN_LABELS: Record<ResponseActionRead["kind"], string> = {
+  workflow: "Run workflow",
+  action: "Run action",
+  agent: "Run agent",
+}
+
 const TASK_RESPONSE_CHIP_CLASS =
   "flex h-5 max-w-56 shrink-0 items-center gap-1 rounded px-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
 
@@ -271,8 +277,7 @@ function CaseTaskReadRow({
       : (responseActions.find(
           (item) => item.id === pendingPatch.response_action_id
         ) ?? null)
-  const isActionRun = resolvedResponseAction?.kind === "action"
-  const runLabel = isActionRun ? "Run action" : "Run workflow"
+  const runLabel = RUN_LABELS[resolvedResponseAction?.kind ?? "workflow"]
   const runResponseAction = useRunResponseAction(workspaceId)
 
   const statusDefinition = CASE_TASK_STATUSES[status]

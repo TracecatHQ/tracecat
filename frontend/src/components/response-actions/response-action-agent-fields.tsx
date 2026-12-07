@@ -1,0 +1,127 @@
+"use client"
+
+import { MousePointerClickIcon } from "lucide-react"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
+import { useAgentPresets } from "@/hooks/use-agent-presets"
+import { useWorkspaceId } from "@/providers/workspace-id"
+
+/** Longest prompt the API accepts. */
+export const RESPONSE_ACTION_PROMPT_MAX_LENGTH = 20000
+
+/** An agent a response action runs: the agent's slug and what it is asked to do. */
+export interface ResponseActionAgentValue {
+  agent: string
+  prompt: string
+}
+
+/**
+ * Check an agent and prompt before they are saved.
+ *
+ * Returns the trimmed value, and throws with what is missing.
+ */
+export function parseResponseActionAgent(
+  value: ResponseActionAgentValue
+): ResponseActionAgentValue {
+  if (!value.agent) {
+    throw new Error("Choose an agent")
+  }
+  const prompt = value.prompt.trim()
+  if (!prompt) {
+    throw new Error("Enter a prompt")
+  }
+  return { agent: value.agent, prompt }
+}
+
+/** Props for {@link ResponseActionAgentFields}. */
+export interface ResponseActionAgentFieldsProps {
+  value: ResponseActionAgentValue
+  onChange: (value: ResponseActionAgentValue) => void
+  /** Name of the saved agent, shown when it is no longer in the list. */
+  savedAgentName?: string | null
+  /** Example prompt, with the expressions the prompt may use. */
+  placeholder: string
+  /** Prefix that keeps the field IDs unique on the page. */
+  idPrefix: string
+}
+
+/** The agent a response action runs and the prompt it is given. */
+export function ResponseActionAgentFields({
+  value,
+  onChange,
+  savedAgentName,
+  placeholder,
+  idPrefix,
+}: ResponseActionAgentFieldsProps) {
+  const workspaceId = useWorkspaceId()
+  const { presets, presetsIsLoading } = useAgentPresets(workspaceId)
+  const savedIsListed = presets?.some((preset) => preset.slug === value.agent)
+  let agentPlaceholder = "Choose an agent"
+  if (presetsIsLoading) {
+    agentPlaceholder = "Loading agents…"
+  } else if (!presets?.length) {
+    agentPlaceholder = "No agents in this workspace"
+  }
+  return (
+    <>
+      <div className="space-y-2">
+        <Label htmlFor={`${idPrefix}-agent`} className="text-xs">
+          Agent
+        </Label>
+        <Select
+          value={value.agent}
+          onValueChange={(agent) => onChange({ ...value, agent })}
+        >
+          <SelectTrigger id={`${idPrefix}-agent`} className="text-xs">
+            <SelectValue placeholder={agentPlaceholder} />
+          </SelectTrigger>
+          <SelectContent>
+            {value.agent && !savedIsListed ? (
+              <SelectItem value={value.agent}>
+                {savedAgentName ?? value.agent}
+              </SelectItem>
+            ) : null}
+            {presets?.map((preset) => (
+              <SelectItem key={preset.id} value={preset.slug}>
+                <span className="flex items-center gap-2">
+                  <MousePointerClickIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  {preset.name}
+                  <span className="font-mono text-muted-foreground">
+                    {preset.slug}
+                  </span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          The agent keeps its own instructions, skills, tools and tool
+          approvals.
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`${idPrefix}-prompt`} className="text-xs">
+          Prompt
+        </Label>
+        <Textarea
+          id={`${idPrefix}-prompt`}
+          value={value.prompt}
+          rows={8}
+          maxLength={RESPONSE_ACTION_PROMPT_MAX_LENGTH}
+          className="font-mono text-xs"
+          placeholder={placeholder}
+          onChange={(event) =>
+            onChange({ ...value, prompt: event.target.value })
+          }
+        />
+      </div>
+    </>
+  )
+}

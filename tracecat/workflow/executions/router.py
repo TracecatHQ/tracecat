@@ -27,7 +27,7 @@ from tracecat.case_types.service import (
     render_case_task_run_text,
 )
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import CaseTask, ResponseAction, Workflow
+from tracecat.db.models import AgentPreset, CaseTask, ResponseAction, Workflow
 from tracecat.dsl.common import (
     DSLInput,
     get_execution_type_from_search_attr,
@@ -347,12 +347,16 @@ async def _load_workflow_metadata_map(
 
 @dataclass(frozen=True, slots=True)
 class _ActionRunMetadata:
-    """Names of the actions a response action runs as one-step workflows."""
+    """Names of the actions and agents a response action runs as one-step workflows."""
 
     title: str
     action_name: str | None
     revert_action_name: str | None
     check_action_name: str | None
+    agent: tuple[uuid.UUID, str] | None = None
+    """ID and name of the agent it runs."""
+    revert_agent: tuple[uuid.UUID, str] | None = None
+    check_agent: tuple[uuid.UUID, str] | None = None
 
 
 async def _load_action_run_metadata_map(
@@ -363,38 +367,84 @@ async def _load_action_run_metadata_map(
 ) -> dict[WorkflowIDShort, _ActionRunMetadata]:
     """Names of the response actions behind action runs.
 
-    A registry action that a response action runs, reverts with or checks
-    with runs as a one-step workflow whose workflow ID is the response
-    action's ID.
+    A registry action or an agent that a response action runs, reverts with
+    or checks with runs as a one-step workflow whose workflow ID is the
+    response action's ID.
     """
     if role.workspace_id is None or not workflow_ids:
         return {}
 
-    statement = select(
-        ResponseAction.id,
-        ResponseAction.title,
-        ResponseAction.action_name,
-        ResponseAction.revert_action_name,
-        ResponseAction.check_action_name,
-    ).where(
+    statement = select(ResponseAction).where(
         ResponseAction.workspace_id == role.workspace_id,
         ResponseAction.id.in_(workflow_ids),
         sa.or_(
             ResponseAction.action_name.is_not(None),
             ResponseAction.revert_action_name.is_not(None),
             ResponseAction.check_action_name.is_not(None),
+            ResponseAction.agent_preset_id.is_not(None),
+            ResponseAction.revert_agent_preset_id.is_not(None),
+            ResponseAction.check_agent_preset_id.is_not(None),
         ),
     )
-    rows = (await session.execute(statement)).tuples().all()
-    return {
-        WorkflowUUID.new(action_id).short(): _ActionRunMetadata(
-            title=title or action_name or "",
-            action_name=action_name,
-            revert_action_name=revert_action_name,
-            check_action_name=check_action_name,
+    response_actions = (await session.execute(statement)).scalars().all()
+    agent_ids = {
+        agent_preset_id
+        for response_action in response_actions
+        for agent_preset_id in (
+            response_action.agent_preset_id,
+            response_action.revert_agent_preset_id,
+            response_action.check_agent_preset_id,
         )
-        for action_id, title, action_name, revert_action_name, check_action_name in rows
+        if agent_preset_id is not None
     }
+    agent_names: dict[uuid.UUID, str] = {}
+    if agent_ids:
+        agent_rows = await session.execute(
+            select(AgentPreset.id, AgentPreset.name).where(
+                AgentPreset.workspace_id == role.workspace_id,
+                AgentPreset.id.in_(agent_ids),
+            )
+        )
+        agent_names = dict(agent_rows.tuples().all())
+
+    def agent_of(agent_preset_id: uuid.UUID | None) -> tuple[uuid.UUID, str] | None:
+        if agent_preset_id is None or agent_preset_id not in agent_names:
+            return None
+        return agent_preset_id, agent_names[agent_preset_id]
+
+    return {
+        WorkflowUUID.new(response_action.id).short(): _ActionRunMetadata(
+            title=response_action.title
+            or response_action.action_name
+            or agent_names.get(response_action.agent_preset_id or uuid.UUID(int=0))
+            or "",
+            action_name=response_action.action_name,
+            revert_action_name=response_action.revert_action_name,
+            check_action_name=response_action.check_action_name,
+            agent=agent_of(response_action.agent_preset_id),
+            revert_agent=agent_of(response_action.revert_agent_preset_id),
+            check_agent=agent_of(response_action.check_agent_preset_id),
+        )
+        for response_action in response_actions
+    }
+
+
+def _call_agent(
+    item: WorkflowRunReadMinimal,
+    action_metadata: dict[WorkflowIDShort, _ActionRunMetadata],
+) -> tuple[uuid.UUID, str] | None:
+    """ID and name of the agent a run of a response action ran, if it ran one."""
+    try:
+        wf_id, _ = exec_id_to_parts(item.id)
+    except ValueError:
+        return None
+    if (metadata := action_metadata.get(wf_id.short())) is None:
+        return None
+    if item.check:
+        return metadata.check_agent
+    if item.reverts_wf_exec_id is not None:
+        return metadata.revert_agent
+    return metadata.agent
 
 
 def _call_action_title(
@@ -440,6 +490,8 @@ def _to_workflow_run_read_minimal(
         metadata = action_metadata[workflow_id]
         if metadata.action_name is not None:
             workflow_title, workflow_alias = metadata.title, metadata.action_name
+        elif metadata.agent is not None:
+            workflow_title, workflow_alias = metadata.title, None
         workflow_id = None
     return WorkflowRunReadMinimal.from_dataclass(
         execution,
@@ -629,6 +681,10 @@ async def search_workflow_executions(
             item.check = state.is_check
             if call_title := _call_action_title(item, action_metadata):
                 item.workflow_title = item.workflow_alias = call_title
+            if agent := _call_agent(item, action_metadata):
+                item.agent_preset_id, item.agent_name = agent
+                if item.check or item.reverts_wf_exec_id is not None:
+                    item.workflow_title, item.workflow_alias = item.agent_name, None
             if not state.has_revert or item.status != WorkflowExecutionStatus.COMPLETED:
                 continue
             if state.revert_started_at is None:
@@ -637,6 +693,18 @@ async def search_workflow_executions(
                 # A revert that failed can be tried again
                 item.revertible = await revert_run_failed(
                     service, state.reverted_by, state.revert_started_at
+                )
+        agent_runs = await ResponseActionsService(
+            session, role=role
+        ).agent_run_sessions(
+            [item.id for item in items if item.agent_preset_id is not None]
+        )
+        for item in items:
+            if (agent_run := agent_runs.get(item.id)) is not None:
+                item.agent_session_id = agent_run.session_id
+                item.awaiting_approval = (
+                    agent_run.awaiting_approval
+                    and item.status == WorkflowExecutionStatus.RUNNING
                 )
     if (
         case_task_id is not None

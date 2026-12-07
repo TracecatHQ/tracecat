@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any
@@ -116,6 +117,37 @@ def validate_call_args(
             + ", not "
             + ", ".join(sorted(extra))
         )
+
+
+def validate_prompt(prompt: str, *, context: ExprContext, what: str = "prompt") -> None:
+    """Check that an agent's prompt reads only the context of its call.
+
+    A prompt is sent to a model, so it reads the run's inputs or the reverted
+    run, and never ``SECRETS``.
+
+    Raises:
+        TracecatValidationError: If an expression does not parse, or reads
+            another context.
+    """
+    if extra := _visit(prompt, what=what).found - {context.value}:
+        raise TracecatValidationError(
+            f"{what.capitalize()} can read only "
+            + ", ".join(sorted({context.value, ExprContext.FN.value}))
+            + ", not "
+            + ", ".join(sorted(extra))
+        )
+
+
+def call_context(call: ResponseActionCallKind) -> ExprContext:
+    """The context the arguments or prompt of a revert or a check read."""
+    return ExprContext(_CALL_CONTEXT[call])
+
+
+def agent_call_args(
+    *, agent: str, prompt: str, session_id: uuid.UUID
+) -> dict[str, Any]:
+    """Arguments of the ``ai.preset_agent`` step that runs an agent target."""
+    return {"preset": agent, "user_prompt": prompt, "session_id": str(session_id)}
 
 
 def reads_run_result(revert_args: Mapping[str, Any] | None) -> bool:

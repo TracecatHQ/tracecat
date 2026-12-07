@@ -1071,13 +1071,14 @@ class CaseTriggerOutboxDispatcher:
         registry_lock: RegistryLock | None = None
         trigger_defaults: dict[str, Any] = {}
         if trigger.response_action_id is not None:
-            # A registry action: runs as a one-step workflow
+            # A registry action or an agent: runs as a one-step workflow
             response_actions = ResponseActionsService(session, role=role)
             try:
                 target = await response_actions.build_run_target(
                     await response_actions.get_response_action(
                         trigger.response_action_id
-                    )
+                    ),
+                    case_id=case.id,
                 )
             except (TracecatNotFoundError, TracecatValidationError):
                 log.warning("Comment response action missing or invalid")

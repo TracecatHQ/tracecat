@@ -37053,6 +37053,35 @@ export const $ResponseActionCall = {
       title: "Action Name",
       description: "Registry action to run, for example `core.http_request`.",
     },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description:
+        "Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description: "What the agent is asked to do. Required with `agent`.",
+    },
     args: {
       anyOf: [
         {
@@ -37070,7 +37099,7 @@ export const $ResponseActionCall = {
   type: "object",
   title: "ResponseActionCall",
   description:
-    "A workflow or registry action to call, and the arguments to call it with.",
+    "A workflow, registry action or agent to call, and what to call it with.",
 } as const
 
 export const $ResponseActionCallRead = {
@@ -37119,6 +37148,52 @@ export const $ResponseActionCallRead = {
         },
       ],
       title: "Action Name",
+    },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description: "Slug of the agent. Null when the agent was deleted.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+    },
+    agent_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Name",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
     },
     args: {
       anyOf: [
@@ -37217,6 +37292,36 @@ export const $ResponseActionCreate = {
       title: "Action Name",
       description:
         "Registry action name, for example `tools.slack.post_message`.",
+    },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description:
+        "Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description:
+        "What the agent is asked to do. Required with `agent`. It may read the inputs the task or comment runs it with from `TRIGGER`, for example `${{ TRIGGER.host }}`.",
     },
     args: {
       anyOf: [
@@ -37325,7 +37430,7 @@ export const $ResponseActionCreate = {
         },
       ],
       description:
-        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.",
     },
     check: {
       anyOf: [
@@ -37337,18 +37442,18 @@ export const $ResponseActionCreate = {
         },
       ],
       description:
-        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.",
+        "The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.",
     },
   },
   type: "object",
   title: "ResponseActionCreate",
   description:
-    "Add a workflow or a registry action to the workspace's response actions.",
+    "Add a workflow, a registry action or an agent to the workspace's response actions.",
 } as const
 
 export const $ResponseActionKind = {
   type: "string",
-  enum: ["workflow", "action"],
+  enum: ["workflow", "action", "agent"],
   title: "ResponseActionKind",
   description: "What a response action runs.",
 } as const
@@ -37457,8 +37562,56 @@ export const $ResponseActionRead = {
     available: {
       type: "boolean",
       title: "Available",
-      description: "False when the action is no longer in the registry.",
+      description:
+        "False when the action is no longer in the registry, or the agent was deleted.",
       default: true,
+    },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description: "Slug of the agent. Null unless it runs an agent.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+    },
+    agent_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Name",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description: "What the agent is asked to do.",
     },
     args: {
       anyOf: [
@@ -37511,7 +37664,7 @@ export const $ResponseActionRead = {
         },
       ],
       description:
-        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
     },
     check: {
       anyOf: [
@@ -37523,12 +37676,12 @@ export const $ResponseActionRead = {
         },
       ],
       description:
-        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.",
+        "The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.",
     },
     revertible: {
       type: "boolean",
       title: "Revertible",
-      description: "Whether it has a revert workflow or action.",
+      description: "Whether it has a revert workflow, action or agent.",
       default: false,
     },
     task_count: {
@@ -37552,7 +37705,7 @@ export const $ResponseActionRead = {
   required: ["id", "ref", "kind", "title", "created_at", "updated_at"],
   title: "ResponseActionRead",
   description:
-    "A workflow or registry action that case tasks and comment commands may run.",
+    "A workflow, registry action or agent that case tasks and comment commands may run.",
 } as const
 
 export const $ResponseActionRevertRunCreate = {
@@ -37561,7 +37714,7 @@ export const $ResponseActionRevertRunCreate = {
       type: "string",
       title: "Wf Exec Id",
       description:
-        "Completed run to revert. It must be a run of a response action that has a revert workflow or action.",
+        "Completed run to revert. It must be a run of a response action that has a revert.",
     },
   },
   type: "object",
@@ -37662,6 +37815,36 @@ export const $ResponseActionUpdate = {
       ],
       title: "Args",
     },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description:
+        "Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals. Applies to a response action that runs an agent.",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description:
+        "What the agent is asked to do. Applies to a response action that runs an agent.",
+    },
     icon: {
       anyOf: [
         {
@@ -37712,7 +37895,7 @@ export const $ResponseActionUpdate = {
         },
       ],
       description:
-        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
     },
     check: {
       anyOf: [
@@ -37724,7 +37907,7 @@ export const $ResponseActionUpdate = {
         },
       ],
       description:
-        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.",
+        "The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.",
     },
   },
   type: "object",
@@ -53685,6 +53868,11 @@ export const $WorkflowExecutionCreateResponse = {
     payload: {
       title: "Payload",
     },
+    agent_session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Agent Session Id",
+    },
   },
   type: "object",
   required: ["message", "wf_id", "wf_exec_id"],
@@ -55545,6 +55733,53 @@ export const $WorkflowRunReadMinimal = {
       type: "boolean",
       title: "Check",
       description: "Whether the run checks a run of a response action.",
+      default: false,
+    },
+    agent_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Name",
+      description:
+        "Name of the agent the run ran, when a response action ran, reverted or checked with an agent.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+      description: "ID of the agent the run ran.",
+    },
+    agent_session_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Session Id",
+      description:
+        "The session the agent ran in. Null until the agent starts. The session holds the agent's messages, tool calls and approval requests.",
+    },
+    awaiting_approval: {
+      type: "boolean",
+      title: "Awaiting Approval",
+      description:
+        "Whether the agent waits for a tool call to be approved in its session.",
       default: false,
     },
   },

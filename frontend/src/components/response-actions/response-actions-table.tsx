@@ -83,6 +83,7 @@ export interface ResponseActionsTableProps {
   onSortChange: (value: ListSortValue<ResponseActionSortBy>) => void
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
+  onEditAgent: (responseAction: ResponseActionRead) => void
   onEditCall: (
     responseAction: ResponseActionRead,
     kind: ResponseActionCallKind
@@ -107,6 +108,7 @@ export function ResponseActionsTable({
   onSortChange,
   onDelete,
   onEditInputs,
+  onEditAgent,
   onEditCall,
   onEditIcon,
   onEditDetails,
@@ -171,6 +173,7 @@ export function ResponseActionsTable({
               canManage={canManage}
               onDelete={onDelete}
               onEditInputs={onEditInputs}
+              onEditAgent={onEditAgent}
               onEditCall={onEditCall}
               onEditIcon={onEditIcon}
               onEditDetails={onEditDetails}
@@ -250,6 +253,7 @@ function ResponseActionTableRow({
   canManage,
   onDelete,
   onEditInputs,
+  onEditAgent,
   onEditCall,
   onEditIcon,
   onEditDetails,
@@ -259,6 +263,7 @@ function ResponseActionTableRow({
   canManage: boolean
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
+  onEditAgent: (responseAction: ResponseActionRead) => void
   onEditCall: (
     responseAction: ResponseActionRead,
     kind: ResponseActionCallKind
@@ -267,9 +272,13 @@ function ResponseActionTableRow({
   onEditDetails: (responseAction: ResponseActionRead) => void
 }) {
   const isWorkflow = responseAction.kind === "workflow"
-  const subtitle = isWorkflow
-    ? (responseAction.workflow_alias ?? responseAction.description)
-    : responseAction.action_name
+  const isAgent = responseAction.kind === "agent"
+  let subtitle = responseAction.action_name
+  if (isWorkflow) {
+    subtitle = responseAction.workflow_alias ?? responseAction.description
+  } else if (isAgent) {
+    subtitle = responseAction.agent
+  }
   const techniques = responseAction.classification?.defend ?? []
   const taskCount = responseAction.task_count ?? 0
   const inUse = taskCount > 0
@@ -379,7 +388,21 @@ function ResponseActionTableRow({
                 Edit icon
               </DropdownMenuItem>
             ) : null}
-            {canManage ? (
+            {isAgent && responseAction.agent_preset_id ? (
+              <DropdownMenuItem asChild>
+                <Link
+                  href={`/workspaces/${workspaceId}/agents/${responseAction.agent_preset_id}`}
+                >
+                  Open agent
+                </Link>
+              </DropdownMenuItem>
+            ) : null}
+            {canManage && isAgent ? (
+              <DropdownMenuItem onSelect={() => onEditAgent(responseAction)}>
+                Edit agent
+              </DropdownMenuItem>
+            ) : null}
+            {canManage && !isAgent ? (
               <DropdownMenuItem onSelect={() => onEditInputs(responseAction)}>
                 Edit inputs
               </DropdownMenuItem>
@@ -418,6 +441,10 @@ function revertedBy(responseAction: ResponseActionRead): string | undefined {
   const revert = responseAction.revert
   if (!revert) return undefined
   const target =
-    revert.action_name ?? revert.workflow_title ?? revert.workflow_id
+    revert.action_name ??
+    revert.agent_name ??
+    revert.agent ??
+    revert.workflow_title ??
+    revert.workflow_id
   return `Reverted by ${target}`
 }

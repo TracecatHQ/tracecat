@@ -5,6 +5,7 @@ import {
   CheckIcon,
   ClockPlusIcon,
   ListChecksIcon,
+  MousePointerClickIcon,
   PencilLineIcon,
   ShapesIcon,
   ShieldIcon,
@@ -36,6 +37,7 @@ import {
   DEFEND_TACTIC_ICONS,
   DEFEND_TACTICS,
 } from "@/components/response-actions/defend-techniques"
+import { ResponseActionAgentDialog } from "@/components/response-actions/response-action-agent-dialog"
 import {
   ResponseActionCallDialog,
   type ResponseActionCallKind,
@@ -69,7 +71,7 @@ import {
 } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-type KindFilter = "all" | "workflow" | "action"
+type KindFilter = "all" | "workflow" | "action" | "agent"
 type TacticFilter = "all" | DefendTactic
 type RevertibleFilter = "all" | "true" | "false"
 
@@ -110,6 +112,9 @@ export function ResponseActionsDashboard() {
   const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
     null
   )
+  const [editingAgent, setEditingAgent] = useState<ResponseActionRead | null>(
+    null
+  )
 
   const {
     responseActions,
@@ -140,6 +145,7 @@ export function ResponseActionsDashboard() {
         { value: "all", label: "All types", icon: ShapesIcon },
         { value: "workflow", label: "Workflows", icon: WorkflowIcon },
         { value: "action", label: "Actions", icon: SquareFunctionIcon },
+        { value: "agent", label: "Agents", icon: MousePointerClickIcon },
       ],
       widthClassName: "w-[150px]",
     },
@@ -265,6 +271,7 @@ export function ResponseActionsDashboard() {
             onSortChange={setSort}
             onDelete={setPendingDelete}
             onEditInputs={setEditingInputs}
+            onEditAgent={setEditingAgent}
             onEditCall={(responseAction, kind) =>
               setEditingCall({ responseAction, kind })
             }
@@ -299,6 +306,13 @@ export function ResponseActionsDashboard() {
           onClose={() => setEditingCall(null)}
         />
       ) : null}
+      {editingAgent ? (
+        <ResponseActionAgentDialog
+          key={editingAgent.id}
+          responseAction={editingAgent}
+          onClose={() => setEditingAgent(null)}
+        />
+      ) : null}
       {editingInputs ? (
         <ResponseActionInputsDialog
           key={editingInputs.id}
@@ -318,9 +332,8 @@ export function ResponseActionsDashboard() {
             <AlertDialogTitle>Remove response action</AlertDialogTitle>
             <AlertDialogDescription>
               {pendingDelete?.title} will no longer be available to case tasks
-              and comment commands. The{" "}
-              {pendingDelete?.kind === "workflow" ? "workflow" : "action"}{" "}
-              itself is not deleted.
+              and comment commands. The {pendingDelete?.kind ?? "action"} itself
+              is not deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

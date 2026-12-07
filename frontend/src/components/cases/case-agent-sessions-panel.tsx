@@ -8,13 +8,15 @@ import {
   SparklesIcon,
   XCircleIcon,
 } from "lucide-react"
-import { memo, useCallback, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   type MCPIntegrationRead,
   mcpIntegrationsListMcpIntegrations,
 } from "@/client"
 import { OverflowTooltipList } from "@/components/agents/overflow-tooltip-list"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { CASE_AGENT_SESSION_PARAM } from "@/components/cases/case-panels"
 import {
   TranscriptOutlineContext,
   type TranscriptOutlineEntry,
@@ -337,7 +339,14 @@ export function CaseAgentSessionsPanel({
 
   // Only the selected transcript is mounted, so one chat stream is alive at
   // a time. Until the user picks one, the newest session is shown.
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A link to the panel can name the session to open.
+  const requestedId = useSearchParams()?.get(CASE_AGENT_SESSION_PARAM) ?? null
+  const [selectedId, setSelectedId] = useState<string | null>(requestedId)
+  useEffect(() => {
+    if (requestedId) {
+      setSelectedId(requestedId)
+    }
+  }, [requestedId])
   const selectedSession =
     sessions.find((session) => session.id === selectedId) ?? sessions[0]
   // The outline comes from the mounted transcript, so only the selected

@@ -4497,15 +4497,19 @@ class ResponseAction(WorkspaceModel):
         UniqueConstraint("workspace_id", "ref"),
         CheckConstraint(
             "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
-            " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
+            " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)"
+            " OR (kind = 'agent' AND agent_preset_id IS NOT NULL"
+            " AND workflow_id IS NULL AND action_name IS NULL)",
             name="kind_target",
         ),
         CheckConstraint(
-            "revert_workflow_id IS NULL OR revert_action_name IS NULL",
+            "num_nonnulls(revert_workflow_id, revert_action_name,"
+            " revert_agent_preset_id) <= 1",
             name="revert_target",
         ),
         CheckConstraint(
-            "check_workflow_id IS NULL OR check_action_name IS NULL",
+            "num_nonnulls(check_workflow_id, check_action_name,"
+            " check_agent_preset_id) <= 1",
             name="check_target",
         ),
     )
@@ -4532,6 +4536,18 @@ class ResponseAction(WorkspaceModel):
         index=True,
     )
     action_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("agent_preset.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+        doc="The agent that runs it, when it is an agent.",
+    )
+    prompt: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="What the agent is asked to do; may hold TRIGGER expressions.",
+    )
     title: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
@@ -4577,6 +4593,18 @@ class ResponseAction(WorkspaceModel):
     revert_args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, doc="Arguments that workflow or action is called with."
     )
+    revert_agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("agent_preset.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="The agent that undoes a run of this one, when it is an agent.",
+    )
+    revert_prompt: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="What that agent is asked to do.",
+    )
     check_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="SET NULL"),
@@ -4591,6 +4619,18 @@ class ResponseAction(WorkspaceModel):
     )
     check_args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, doc="Arguments that workflow or action is called with."
+    )
+    check_agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("agent_preset.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="The agent that checks a run of this one before it starts, when it is an agent.",
+    )
+    check_prompt: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="What that agent is asked to do.",
     )
 
     workflow: Mapped[Workflow | None] = relationship(

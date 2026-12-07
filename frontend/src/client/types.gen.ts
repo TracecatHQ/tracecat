@@ -11617,7 +11617,7 @@ export type ResourceRef = {
 }
 
 /**
- * A workflow or registry action to call, and the arguments to call it with.
+ * A workflow, registry action or agent to call, and what to call it with.
  */
 export type ResponseActionCall = {
   /**
@@ -11628,6 +11628,14 @@ export type ResponseActionCall = {
    * Registry action to run, for example `core.http_request`.
    */
   action_name?: string | null
+  /**
+   * Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.
+   */
+  agent?: string | null
+  /**
+   * What the agent is asked to do. Required with `agent`.
+   */
+  prompt?: string | null
   /**
    * An action's arguments, or a workflow's trigger inputs.
    */
@@ -11641,6 +11649,13 @@ export type ResponseActionCallRead = {
   workflow_alias?: string | null
   workflow_title?: string | null
   action_name?: string | null
+  /**
+   * Slug of the agent. Null when the agent was deleted.
+   */
+  agent?: string | null
+  agent_preset_id?: string | null
+  agent_name?: string | null
+  prompt?: string | null
   args?: {
     [key: string]: unknown
   } | null
@@ -11670,7 +11685,7 @@ export type ResponseActionClassificationRead = {
 }
 
 /**
- * Add a workflow or a registry action to the workspace's response actions.
+ * Add a workflow, a registry action or an agent to the workspace's response actions.
  */
 export type ResponseActionCreate = {
   workflow_id?: string | null
@@ -11678,6 +11693,14 @@ export type ResponseActionCreate = {
    * Registry action name, for example `tools.slack.post_message`.
    */
   action_name?: string | null
+  /**
+   * Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.
+   */
+  agent?: string | null
+  /**
+   * What the agent is asked to do. Required with `agent`. It may read the inputs the task or comment runs it with from `TRIGGER`, for example `${{ TRIGGER.host }}`.
+   */
+  prompt?: string | null
   /**
    * Inputs the response action runs with. For an action they are its arguments, and values may be expressions over `TRIGGER`, the inputs the task or comment runs it with. For a workflow they are the base of its trigger payload.
    */
@@ -11709,11 +11732,11 @@ export type ResponseActionCreate = {
    */
   classification?: ResponseActionClassification | null
   /**
-   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.
    */
   revert?: ResponseActionCall | null
   /**
-   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.
+   * The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.
    */
   check?: ResponseActionCall | null
 }
@@ -11721,10 +11744,10 @@ export type ResponseActionCreate = {
 /**
  * What a response action runs.
  */
-export type ResponseActionKind = "workflow" | "action"
+export type ResponseActionKind = "workflow" | "action" | "agent"
 
 /**
- * A workflow or registry action that case tasks and comment commands may run.
+ * A workflow, registry action or agent that case tasks and comment commands may run.
  */
 export type ResponseActionRead = {
   id: string
@@ -11748,9 +11771,19 @@ export type ResponseActionRead = {
   action_type?: string | null
   action_group?: string | null
   /**
-   * False when the action is no longer in the registry.
+   * False when the action is no longer in the registry, or the agent was deleted.
    */
   available?: boolean
+  /**
+   * Slug of the agent. Null unless it runs an agent.
+   */
+  agent?: string | null
+  agent_preset_id?: string | null
+  agent_name?: string | null
+  /**
+   * What the agent is asked to do.
+   */
+  prompt?: string | null
   args?: {
     [key: string]: unknown
   } | null
@@ -11767,15 +11800,15 @@ export type ResponseActionRead = {
    */
   classification?: ResponseActionClassificationRead
   /**
-   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.
    */
   revert?: ResponseActionCallRead | null
   /**
-   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.
+   * The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.
    */
   check?: ResponseActionCallRead | null
   /**
-   * Whether it has a revert workflow or action.
+   * Whether it has a revert workflow, action or agent.
    */
   revertible?: boolean
   /**
@@ -11788,7 +11821,7 @@ export type ResponseActionRead = {
 
 export type ResponseActionRevertRunCreate = {
   /**
-   * Completed run to revert. It must be a run of a response action that has a revert workflow or action.
+   * Completed run to revert. It must be a run of a response action that has a revert.
    */
   wf_exec_id: string
 }
@@ -11823,6 +11856,14 @@ export type ResponseActionUpdate = {
     [key: string]: unknown
   } | null
   /**
+   * Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals. Applies to a response action that runs an agent.
+   */
+  agent?: string | null
+  /**
+   * What the agent is asked to do. Applies to a response action that runs an agent.
+   */
+  prompt?: string | null
+  /**
    * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
    */
   icon?: string | null
@@ -11835,11 +11876,11 @@ export type ResponseActionUpdate = {
    */
   classification?: ResponseActionClassification | null
   /**
-   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.
    */
   revert?: ResponseActionCall | null
   /**
-   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.
+   * The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.
    */
   check?: ResponseActionCall | null
 }
@@ -16646,6 +16687,7 @@ export type WorkflowExecutionCreateResponse = {
   wf_exec_id: string
   trace_id?: string
   payload?: unknown
+  agent_session_id?: string
 }
 
 export type WorkflowExecutionEvent = {
@@ -17217,6 +17259,22 @@ export type WorkflowRunReadMinimal = {
    * Whether the run checks a run of a response action.
    */
   check?: boolean
+  /**
+   * Name of the agent the run ran, when a response action ran, reverted or checked with an agent.
+   */
+  agent_name?: string | null
+  /**
+   * ID of the agent the run ran.
+   */
+  agent_preset_id?: string | null
+  /**
+   * The session the agent ran in. Null until the agent starts. The session holds the agent's messages, tool calls and approval requests.
+   */
+  agent_session_id?: string | null
+  /**
+   * Whether the agent waits for a tool call to be approved in its session.
+   */
+  awaiting_approval?: boolean
 }
 
 export type WorkflowRunViewOrder = "start_time" | "close_time"

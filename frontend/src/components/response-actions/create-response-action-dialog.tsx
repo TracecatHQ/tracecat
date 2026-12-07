@@ -1,9 +1,15 @@
 "use client"
 
-import { Plus, WorkflowIcon } from "lucide-react"
+import { MousePointerClickIcon, Plus, WorkflowIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { ApiError, ResponseActionCreate } from "@/client"
 import { getIcon } from "@/components/icons"
+import { RUN_PROMPT_PLACEHOLDER } from "@/components/response-actions/response-action-agent-dialog"
+import {
+  parseResponseActionAgent,
+  ResponseActionAgentFields,
+  type ResponseActionAgentValue,
+} from "@/components/response-actions/response-action-agent-fields"
 import { Button } from "@/components/ui/button"
 import {
   Command,
@@ -18,6 +24,7 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -30,7 +37,7 @@ import {
 import { useRegistryActions, useWorkflowManager } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-type CandidateKind = "workflow" | "action"
+type CandidateKind = "workflow" | "action" | "agent"
 
 /** Cap on rendered rows; the registry holds thousands of actions. */
 const MAX_VISIBLE_CANDIDATES = 50
@@ -55,7 +62,7 @@ function errorDetail(error: ApiError): string {
   return error.message
 }
 
-/** Header button that opens the dialog for adding a workflow or action to response actions. */
+/** Header button that opens the dialog for adding a workflow, action or agent to response actions. */
 export function CreateResponseActionButton() {
   const [open, setOpen] = useState(false)
   return (
@@ -74,7 +81,7 @@ export function CreateResponseActionButton() {
   )
 }
 
-/** Dialog that searches workflows and registry actions and adds one as a response action. */
+/** Dialog that adds a workflow, registry action or agent as a response action. */
 export function CreateResponseActionDialog({
   open,
   onOpenChange,
@@ -90,7 +97,16 @@ export function CreateResponseActionDialog({
   const { responseActions } = useAllResponseActions(workspaceId)
   const { createResponseAction } = useResponseActionMutations(workspaceId)
 
+  const [agent, setAgent] = useState<ResponseActionAgentValue>({
+    agent: "",
+    prompt: "",
+  })
+  const [agentError, setAgentError] = useState<string | null>(null)
+
   const candidates = useMemo<Candidate[]>(() => {
+    if (kind === "agent") {
+      return []
+    }
     if (kind === "workflow") {
       const added = new Set(responseActions.map((item) => item.workflow_id))
       return (workflows ?? [])
@@ -129,10 +145,26 @@ export function CreateResponseActionDialog({
   )
   const visible = matches.slice(0, MAX_VISIBLE_CANDIDATES)
 
+  function handleAddAgent() {
+    let request: ResponseActionAgentValue
+    try {
+      request = parseResponseActionAgent(agent)
+    } catch (e) {
+      setAgentError(e instanceof Error ? e.message : "Invalid agent")
+      return
+    }
+    setAgentError(null)
+    create(request, request.agent)
+  }
+
   function handleSelect(candidate: Candidate) {
-    createResponseAction.mutate(candidate.request, {
+    create(candidate.request, candidate.title)
+  }
+
+  function create(request: ResponseActionCreate, description: string) {
+    createResponseAction.mutate(request, {
       onSuccess: () => {
-        toast({ title: "Response action added", description: candidate.title })
+        toast({ title: "Response action added", description })
         onOpenChange(false)
       },
       onError: (error) => {
@@ -151,8 +183,8 @@ export function CreateResponseActionDialog({
         <DialogHeader>
           <DialogTitle>New response action</DialogTitle>
           <DialogDescription>
-            Add a workflow or action that case tasks and comment commands can
-            run.
+            Add a workflow, action or agent that case tasks and comment commands
+            can run.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -170,58 +202,89 @@ export function CreateResponseActionDialog({
               <TabsTrigger value="action" className="text-xs">
                 Actions
               </TabsTrigger>
+              <TabsTrigger value="agent" className="gap-1.5 text-xs">
+                <MousePointerClickIcon className="size-3.5" />
+                Agents
+              </TabsTrigger>
             </TabsList>
           </Tabs>
-          <Command shouldFilter={false} className="rounded-md border">
-            <CommandInput
-              value={search}
-              onValueChange={setSearch}
-              placeholder={
-                kind === "workflow"
-                  ? "Search workflows..."
-                  : "Search actions..."
-              }
-            />
-            <CommandList className="max-h-none">
-              <CommandEmpty>
-                {kind === "workflow"
-                  ? "No workflows to add."
-                  : "No actions to add."}
-              </CommandEmpty>
-              <CommandGroup>
-                {visible.map((candidate) => (
-                  <CommandItem
-                    key={candidate.key}
-                    value={candidate.key}
-                    disabled={createResponseAction.isPending}
-                    onSelect={() => handleSelect(candidate)}
-                    className="gap-2"
-                  >
-                    {candidate.actionName ? (
-                      getIcon(candidate.actionName, {
-                        className: "size-5 shrink-0 rounded border",
-                      })
-                    ) : (
-                      <WorkflowIcon className="size-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate text-xs">{candidate.title}</span>
-                    {candidate.subtitle ? (
-                      <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
-                        {candidate.subtitle}
-                      </span>
-                    ) : null}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-              {matches.length > visible.length ? (
-                <div className="px-3 py-2 text-xs text-muted-foreground">
-                  Showing {visible.length} of {matches.length}. Search to narrow
-                  the list.
-                </div>
+          {kind === "agent" ? (
+            <div className="space-y-4">
+              <ResponseActionAgentFields
+                value={agent}
+                onChange={setAgent}
+                placeholder={RUN_PROMPT_PLACEHOLDER}
+                idPrefix="create-response-action"
+              />
+              {agentError ? (
+                <p className="text-xs text-destructive">{agentError}</p>
               ) : null}
-            </CommandList>
-          </Command>
+            </div>
+          ) : (
+            <Command shouldFilter={false} className="rounded-md border">
+              <CommandInput
+                value={search}
+                onValueChange={setSearch}
+                placeholder={
+                  kind === "workflow"
+                    ? "Search workflows..."
+                    : "Search actions..."
+                }
+              />
+              <CommandList className="max-h-none">
+                <CommandEmpty>
+                  {kind === "workflow"
+                    ? "No workflows to add."
+                    : "No actions to add."}
+                </CommandEmpty>
+                <CommandGroup>
+                  {visible.map((candidate) => (
+                    <CommandItem
+                      key={candidate.key}
+                      value={candidate.key}
+                      disabled={createResponseAction.isPending}
+                      onSelect={() => handleSelect(candidate)}
+                      className="gap-2"
+                    >
+                      {candidate.actionName ? (
+                        getIcon(candidate.actionName, {
+                          className: "size-5 shrink-0 rounded border",
+                        })
+                      ) : (
+                        <WorkflowIcon className="size-4 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="truncate text-xs">
+                        {candidate.title}
+                      </span>
+                      {candidate.subtitle ? (
+                        <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
+                          {candidate.subtitle}
+                        </span>
+                      ) : null}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+                {matches.length > visible.length ? (
+                  <div className="px-3 py-2 text-xs text-muted-foreground">
+                    Showing {visible.length} of {matches.length}. Search to
+                    narrow the list.
+                  </div>
+                ) : null}
+              </CommandList>
+            </Command>
+          )}
         </DialogBody>
+        {kind === "agent" ? (
+          <DialogFooter>
+            <Button
+              size="sm"
+              disabled={createResponseAction.isPending}
+              onClick={handleAddAgent}
+            >
+              Add
+            </Button>
+          </DialogFooter>
+        ) : null}
       </DialogContent>
     </Dialog>
   )

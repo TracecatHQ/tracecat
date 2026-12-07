@@ -26,6 +26,26 @@ jest.mock("@/hooks/use-response-actions", () => ({
   }),
 }))
 
+const mockHasEntitlement = jest.fn()
+jest.mock("@/hooks/use-entitlements", () => ({
+  useEntitlements: () => ({ hasEntitlement: mockHasEntitlement }),
+}))
+
+const mockUseExecution = jest.fn()
+jest.mock("@/lib/hooks", () => ({
+  useCompactWorkflowExecution: (id?: string) => mockUseExecution(id),
+}))
+
+jest.mock("@/components/json-viewer", () => ({
+  JsonViewWithControls: ({ src }: { src: unknown }) => (
+    <pre>{JSON.stringify(src)}</pre>
+  ),
+}))
+
+jest.mock("@/components/executions/external-object-result", () => ({
+  ExternalObjectResult: () => <div>Stored result</div>,
+}))
+
 jest.mock("@/components/cases/case-value-drawer", () => ({
   CaseValueDrawer: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
@@ -76,6 +96,7 @@ function renderDrawer(
       task={
         {
           id: "task-1",
+          case_id: "case-1",
           title: "Contain host",
           description: null,
           created_at: "2024-01-01T00:00:00Z",
@@ -100,12 +121,28 @@ function renderDrawer(
   return render(drawer)
 }
 
+function mockExecution(
+  events: Record<string, unknown>[],
+  status = "COMPLETED"
+) {
+  mockUseExecution.mockReturnValue({
+    execution: { status, events },
+    executionIsLoading: false,
+    executionError: null,
+  })
+}
+
 describe("CaseTaskDetailsDrawer", () => {
+  beforeEach(() => {
+    mockHasEntitlement.mockReturnValue(true)
+    mockUseExecution.mockReset()
+  })
+
   it("links a workflow run to its execution view", () => {
     renderDrawer([makeRun({})])
 
     expect(
-      screen.getByRole("link", { name: /isolate endpoint/i })
+      screen.getByRole("link", { name: "Open run: Isolate endpoint" })
     ).toHaveAttribute(
       "href",
       "/workspaces/ws-1/workflows/wf_abc/executions/exec_123"
@@ -124,6 +161,177 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(screen.getByText("Reshape")).toBeInTheDocument()
     expect(screen.queryByText("Untitled workflow")).not.toBeInTheDocument()
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("expands a workflow run in place to its inputs and result", () => {
+    mockExecution([
+      { action_ref: "__workflow_trigger__", action_input: { host_id: "h-1" } },
+      { action_ref: "isolate", action_result: { ignored: true } },
+      {
+        action_ref: "__workflow_completed__",
+        source_event_id: 9,
+        action_result: { isolated: true },
+      },
+    ])
+    renderDrawer([makeRun({})])
+
+    expect(mockUseExecution).not.toHaveBeenCalled()
+    const toggle = screen.getByRole("button", {
+      name: "Show results: Isolate endpoint",
+    })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(toggle)
+
+    expect(mockUseExecution).toHaveBeenCalledWith("wf_abc/exec_123")
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("Inputs")).toBeInTheDocument()
+    expect(screen.getByText('{"host_id":"h-1"}')).toBeInTheDocument()
+    expect(screen.getByText("Result")).toBeInTheDocument()
+    expect(screen.getByText('{"isolated":true}')).toBeInTheDocument()
+    expect(screen.queryByText("Error")).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(screen.queryByText("Inputs")).toBeNull()
+  })
+
+  it("shows the error of a failed action run and no result", () => {
+    mockExecution(
+      [
+        {
+          action_ref: "__workflow_trigger__",
+          action_input: { host_id: "h-1" },
+        },
+        {
+          action_ref: "reshape",
+          action_error: { message: "step failed" },
+        },
+        {
+          action_ref: "__workflow_failure__",
+          action_error: {
+            message: "Workflow failed",
+            root_cause_message: "Host not found",
+          },
+        },
+      ],
+      "FAILED"
+    )
+    renderDrawer([
+      makeRun({
+        id: "wf_synthetic/exec_9",
+        status: "FAILED",
+        workflow_id: null,
+        workflow_title: "Reshape",
+      }),
+    ])
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show results: Reshape" })
+    )
+
+    expect(screen.getByText("Error")).toBeInTheDocument()
+    expect(screen.getByText("Host not found")).toBeInTheDocument()
+    expect(screen.queryByText("Result")).toBeNull()
+  })
+
+  it("says a run that has not returned is still running", () => {
+    mockExecution(
+      [{ action_ref: "__workflow_trigger__", action_input: null }],
+      "RUNNING"
+    )
+    renderDrawer([makeRun({ status: "RUNNING" })])
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show results: Isolate endpoint" })
+    )
+
+    expect(screen.getByText("No inputs")).toBeInTheDocument()
+    expect(screen.getByText("Still running")).toBeInTheDocument()
+  })
+
+  it("reads a result kept in object storage by its event", () => {
+    mockExecution([
+      {
+        action_ref: "__workflow_completed__",
+        source_event_id: 9,
+        action_result: {
+          type: "external",
+          ref: {
+            bucket: "b",
+            key: "k",
+            size_bytes: 1,
+            sha256: "s",
+            backend: "s3",
+          },
+        },
+      },
+    ])
+    renderDrawer([makeRun({})])
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show results: Isolate endpoint" })
+    )
+
+    expect(screen.getByText("Stored result")).toBeInTheDocument()
+  })
+
+  it("links an agent run to its session in the case", () => {
+    renderDrawer([
+      makeRun({
+        id: "wf_synthetic/exec_9",
+        status: "RUNNING",
+        workflow_id: null,
+        workflow_title: null,
+        agent_name: "RDS operator",
+        agent_preset_id: "preset-1",
+        agent_session_id: "session-1",
+        awaiting_approval: true,
+      }),
+    ])
+
+    expect(
+      screen.getByRole("link", { name: "Open session: RDS operator" })
+    ).toHaveAttribute(
+      "href",
+      "/workspaces/ws-1/cases/case-1?tab=agent-sessions&session=session-1"
+    )
+    expect(screen.getByRole("listitem")).toHaveTextContent(/Awaiting approval/)
+    expect(screen.queryByRole("button", { name: /results/i })).toBeNull()
+    expect(screen.queryByRole("link", { name: /open run/i })).toBeNull()
+  })
+
+  it("links an agent run to the case's sessions without case add-ons", () => {
+    mockHasEntitlement.mockReturnValue(false)
+    renderDrawer([
+      makeRun({
+        workflow_id: null,
+        workflow_title: null,
+        agent_name: "RDS operator",
+        agent_preset_id: "preset-1",
+        agent_session_id: "session-1",
+      }),
+    ])
+
+    expect(
+      screen.getByRole("link", { name: "Open session: RDS operator" })
+    ).toHaveAttribute("href", "/workspaces/ws-1/sessions?caseId=case-1")
+  })
+
+  it("lists the prompt and targets of an agent response action", () => {
+    renderDrawer([], {
+      id: "ra-1",
+      title: "Delete database",
+      kind: "agent",
+      agent: "rds-operator",
+      prompt: "Delete ${{ TRIGGER.db_instance_id }}.",
+      revertible: true,
+      revert: { agent: "rds-operator", agent_name: "RDS operator" },
+    } as ResponseActionRead)
+
+    expect(screen.getByText("Prompt")).toBeInTheDocument()
+    expect(
+      screen.getByText("Delete ${{ TRIGGER.db_instance_id }}.")
+    ).toBeInTheDocument()
+    expect(screen.getByText("RDS operator")).toBeInTheDocument()
   })
 
   it("reverts a revertible run", () => {

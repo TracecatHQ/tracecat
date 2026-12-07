@@ -15,6 +15,9 @@ import {
  * Ordered keys for the case panel switcher. `rows` is the Tables panel — the
  * value is live in shared case URLs and chat artifact URLs, so it stays `rows`.
  */
+/** Query parameter naming the session the Agent sessions panel opens on. */
+export const CASE_AGENT_SESSION_PARAM = "session"
+
 export const CASE_PANEL_KEYS = [
   "description",
   "comments",

@@ -196,7 +196,9 @@ async def create_response_action_run(
     try:
         response_action = await service.get_response_action(response_action_id)
         payload, task = await build_run_inputs(service, response_action, params)
-        target = await service.build_run_target(response_action)
+        target = await service.build_run_target(
+            response_action, case_id=task.case_id if task is not None else None
+        )
         run_text = (
             await render_case_task_run_text(session, role, task)
             if task is not None
@@ -214,6 +216,8 @@ async def create_response_action_run(
         )
         if task is not None:
             await record_case_task_run(session, task, response["wf_exec_id"], run_text)
+        if target.agent_session_id is not None:
+            response["agent_session_id"] = target.agent_session_id
         return response
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e

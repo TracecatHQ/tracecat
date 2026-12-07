@@ -1,9 +1,18 @@
 "use client"
 
 import { formatDistanceToNow } from "date-fns"
-import { CircleAlert, CircleCheck, Undo2, Workflow, Zap } from "lucide-react"
+import {
+  ArrowUpRight,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  MousePointerClick,
+  Undo2,
+  Workflow,
+  Zap,
+} from "lucide-react"
 import Link from "next/link"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import type {
   CasePriority,
   CaseTaskRead,
@@ -14,8 +23,10 @@ import type {
 } from "@/client"
 import { PRIORITIES } from "@/components/cases/case-categories"
 import { CaseCommentViewer } from "@/components/cases/case-description-editor"
+import { CASE_AGENT_SESSION_PARAM } from "@/components/cases/case-panels"
 import type { CaseTaskAssigneeDisplay } from "@/components/cases/case-task-fields"
 import { CaseTaskRunConfirmDialog } from "@/components/cases/case-task-run-confirm-dialog"
+import { CaseTaskRunResults } from "@/components/cases/case-task-run-results"
 import {
   CASE_TASK_STATUSES,
   CaseTaskStatusIcon,
@@ -30,6 +41,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/use-toast"
 import UserAvatar from "@/components/user-avatar"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   useCheckResponseActionRun,
   useRevertResponseActionRun,
@@ -110,6 +122,7 @@ export function CaseTaskDetailsDrawer({
           <InputsSection task={task} responseAction={responseAction} />
           <CaseTaskWorkflowRunsList
             taskId={task.id}
+            caseId={task.case_id}
             workspaceId={workspaceId}
           />
         </div>
@@ -253,10 +266,15 @@ function ResponseActionSection({
     )
   }
   const isWorkflow = responseAction.kind === "workflow"
-  const target = isWorkflow
-    ? responseAction.workflow_alias
-    : responseAction.action_name
-  const kind = isWorkflow ? "Workflow" : "Action"
+  let target = responseAction.action_name
+  let kind = "Action"
+  if (isWorkflow) {
+    target = responseAction.workflow_alias
+    kind = "Workflow"
+  } else if (responseAction.kind === "agent") {
+    target = responseAction.agent
+    kind = "Agent"
+  }
   const slots = [responseAction.check, responseAction.revert].filter(
     (slot) => slot != null
   ).length
@@ -369,7 +387,7 @@ function SlotHint({
   )
 }
 
-/** A row naming the workflow or action a response action checks or reverts with. */
+/** A row naming the workflow, action or agent a response action checks or reverts with. */
 function CallRow({
   label,
   call,
@@ -387,21 +405,21 @@ function CallRow({
   children: ReactNode
 }) {
   const isAction = call.action_name != null
-  const name = isAction
-    ? call.action_name
-    : (call.workflow_title ?? call.workflow_alias ?? "Workflow")
+  let name = call.workflow_title ?? call.workflow_alias ?? "Workflow"
+  let icon = <Workflow className="size-4 text-muted-foreground" />
+  if (isAction) {
+    name = call.action_name ?? ""
+    icon = getIcon(name, {
+      className: "size-4 shrink-0 rounded-sm",
+      inline: true,
+    })
+  } else if (call.agent != null) {
+    name = call.agent_name ?? call.agent
+    icon = <MousePointerClick className="size-4 text-muted-foreground" />
+  }
   const content = (
     <>
-      <IconTile>
-        {isAction ? (
-          getIcon(call.action_name ?? "", {
-            className: "size-4 shrink-0 rounded-sm",
-            inline: true,
-          })
-        ) : (
-          <Workflow className="size-4 text-muted-foreground" />
-        )}
-      </IconTile>
+      <IconTile>{icon}</IconTile>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-[11px] text-muted-foreground">{label}</span>
         <span className={cn("truncate text-xs", isAction && "font-mono")}>
@@ -431,12 +449,25 @@ function CallRow({
 
 /**
  * What the run starts with: the response action's saved arguments for an
- * action; for a workflow, its saved inputs overlaid with the task's defaults.
+ * action; for a workflow, its saved inputs overlaid with the task's defaults;
+ * for an agent, its prompt.
  */
 function InputsSection({
   task,
   responseAction,
 }: Pick<CaseTaskDetailsDrawerProps, "task" | "responseAction">) {
+  if (responseAction?.kind === "agent") {
+    if (!responseAction.prompt) {
+      return null
+    }
+    return (
+      <DetailCard title="Prompt">
+        <p className="whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-[11px]">
+          {responseAction.prompt}
+        </p>
+      </DetailCard>
+    )
+  }
   const inputs =
     responseAction?.kind === "action"
       ? responseAction.args
@@ -465,9 +496,11 @@ function InputsSection({
 
 function CaseTaskWorkflowRunsList({
   taskId,
+  caseId,
   workspaceId,
 }: {
   taskId: string
+  caseId: string
   workspaceId: string
 }) {
   const {
@@ -506,10 +539,11 @@ function CaseTaskWorkflowRunsList({
         <ul className="flex flex-col divide-y">
           {groupReverts(runs).map(({ run, nested }) => (
             <li key={`${run.id}:${run.run_id}`}>
-              <WorkflowRunLink
+              <WorkflowRunRow
                 run={run}
                 nested={nested}
                 workspaceId={workspaceId}
+                caseId={caseId}
               />
             </li>
           ))}
@@ -607,21 +641,71 @@ function relativeLabel(timestamp: string): string {
   return formatDistanceToNow(date, { addSuffix: true })
 }
 
-function WorkflowRunLink({
+/**
+ * Where an agent run opens: its session in the case's Agent sessions tab,
+ * which needs the case add-ons. Without them it opens the sessions of the case.
+ */
+function agentSessionHref({
+  workspaceId,
+  caseId,
+  sessionId,
+  caseAddons,
+}: {
+  workspaceId: string
+  caseId: string
+  sessionId: string | null | undefined
+  caseAddons: boolean
+}): string {
+  if (!caseAddons) {
+    return `/workspaces/${workspaceId}/sessions?caseId=${caseId}`
+  }
+  const params = new URLSearchParams({ tab: "agent-sessions" })
+  if (sessionId) {
+    params.set(CASE_AGENT_SESSION_PARAM, sessionId)
+  }
+  return `/workspaces/${workspaceId}/cases/${caseId}?${params.toString()}`
+}
+
+function runStatusLabel(run: WorkflowRunReadMinimal): string {
+  if (run.awaiting_approval && run.status === "RUNNING") {
+    return "Awaiting approval"
+  }
+  return undoSlugify(run.status.toLowerCase())
+}
+
+const RUN_ROW_CONTROL_CLASS =
+  "flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
+
+/**
+ * A run started from the task. A workflow or action run expands in place to
+ * show its inputs, result and error; an agent run opens its session instead.
+ */
+function WorkflowRunRow({
   run,
   nested = false,
   workspaceId,
+  caseId,
 }: {
   run: WorkflowRunReadMinimal
   /** Indents a revert listed under the run it reverts. */
   nested?: boolean
   workspaceId: string
+  caseId: string
 }) {
+  const { hasEntitlement } = useEntitlements()
+  const isAgent = run.agent_preset_id != null || run.agent_session_id != null
   // The API names an action run after the action and gives it no workflow
   // ID. A run with no title has nothing in this workspace left to open.
-  const href =
-    run.workflow_title != null ? executionHref(workspaceId, run) : null
-  const title = run.workflow_title ?? "Untitled workflow"
+  const runHref =
+    !isAgent && run.workflow_title != null
+      ? executionHref(workspaceId, run)
+      : null
+  const title =
+    run.workflow_title ??
+    run.agent_name ??
+    (isAgent ? "Deleted agent" : "Untitled workflow")
+  const [expanded, setExpanded] = useState(false)
+  const resultsId = useId()
   let runKind: string | null = null
   if (run.check) {
     runKind = "Check"
@@ -638,14 +722,13 @@ function WorkflowRunLink({
         <span className="truncate text-xs font-medium">{title}</span>
         <span className="truncate text-[11px] text-muted-foreground">
           {runKind ? `${runKind} · ` : null}
-          {undoSlugify(run.status.toLowerCase())} ·{" "}
-          {relativeLabel(run.start_time)}
+          {runStatusLabel(run)} · {relativeLabel(run.start_time)}
         </span>
       </div>
     </>
   )
   const className = cn(
-    "flex min-w-0 flex-1 items-center gap-3 py-2 pr-3",
+    "flex min-w-0 flex-1 items-center gap-3 py-2 pr-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
     nested ? "pl-10" : "pl-3"
   )
   const revertRun = useRevertResponseActionRun(workspaceId)
@@ -707,7 +790,7 @@ function WorkflowRunLink({
       <button
         ref={revertControlRef}
         type="button"
-        className="mr-2 flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
+        className={cn(RUN_ROW_CONTROL_CLASS, "mr-2")}
         aria-disabled={revertRun.isPending}
         onClick={
           revertRun.isPending ? undefined : () => setRevertConfirmOpen(true)
@@ -730,16 +813,64 @@ function WorkflowRunLink({
     <div
       ref={rowRef}
       tabIndex={-1}
-      className="flex items-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      className="focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      {href ? (
-        <Link href={href} className={`${className} hover:bg-muted/50`}>
-          {content}
-        </Link>
-      ) : (
-        <div className={className}>{content}</div>
-      )}
-      {revertState}
+      <div className="flex items-center">
+        {isAgent ? (
+          <Link
+            href={agentSessionHref({
+              workspaceId,
+              caseId,
+              sessionId: run.agent_session_id,
+              caseAddons: hasEntitlement("case_addons"),
+            })}
+            aria-label={`Open session: ${title}`}
+            className={className}
+          >
+            {content}
+            <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+              <MousePointerClick className="size-3" />
+              Session
+            </span>
+          </Link>
+        ) : (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={resultsId}
+            aria-label={`${expanded ? "Hide" : "Show"} results: ${title}`}
+            onClick={() => setExpanded((prev) => !prev)}
+            className={className}
+          >
+            {content}
+            <ChevronRight
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                expanded && "rotate-90"
+              )}
+            />
+          </button>
+        )}
+        {runHref ? (
+          <Link
+            href={runHref}
+            aria-label={`Open run: ${title}`}
+            className={cn(RUN_ROW_CONTROL_CLASS, "mr-2")}
+          >
+            <ArrowUpRight className="size-3" />
+            Open
+          </Link>
+        ) : null}
+        {revertState}
+      </div>
+      {expanded ? (
+        <div
+          id={resultsId}
+          className={cn("pb-3 pr-3", nested ? "pl-10" : "pl-3")}
+        >
+          <CaseTaskRunResults run={run} />
+        </div>
+      ) : null}
       <CaseTaskRunConfirmDialog
         open={revertConfirmOpen}
         onOpenChange={setRevertConfirmOpen}

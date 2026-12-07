@@ -10,9 +10,19 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
+from tracecat.agent.approvals.enums import ApprovalStatus
+from tracecat.agent.backends.registry import DEFAULT_AGENT_BACKEND
+from tracecat.agent.session.schemas import AgentSessionCreate
+from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.references import CaseTypeErrorCode, response_action_case_types
+from tracecat.cases.agent_sessions.service import CaseAgentSessionInteractionService
+from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.db.models import (
+    AgentPreset,
+    AgentSession,
+    Approval,
     CaseTask,
     ResponseAction,
     ResponseActionCheck,
@@ -20,6 +30,7 @@ from tracecat.db.models import (
     Workflow,
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
+from tracecat.dsl.enums import PlatformAction
 from tracecat.dsl.schemas import ActionStatement
 from tracecat.exceptions import (
     RegistryLockInvalidDataError,
@@ -27,6 +38,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.expressions.common import ExprContext
 from tracecat.identifiers.workflow import (
     AnyWorkflowID,
     WorkflowUUID,
@@ -37,7 +49,12 @@ from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.response_actions.calls import validate_call_args
+from tracecat.response_actions.calls import (
+    agent_call_args,
+    call_context,
+    validate_call_args,
+    validate_prompt,
+)
 from tracecat.response_actions.defend import (
     defend_technique_ids_under,
     normalize_defend_technique_ids,
@@ -60,7 +77,12 @@ from tracecat.response_actions.schemas import (
     ResponseActionRead,
     ResponseActionUpdate,
 )
-from tracecat.response_actions.types import ResponseActionRunTarget, RunRevertState
+from tracecat.response_actions.types import (
+    AgentRunSession,
+    ResponseActionRunTarget,
+    ResponseActionTarget,
+    RunRevertState,
+)
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 
@@ -82,29 +104,59 @@ def _has_call(kind: ResponseActionCallKind) -> sa.ColumnElement[bool]:
         case ResponseActionCallKind.REVERT:
             workflow_id = ResponseAction.revert_workflow_id
             action_name = ResponseAction.revert_action_name
+            agent_preset_id = ResponseAction.revert_agent_preset_id
         case ResponseActionCallKind.CHECK:
             workflow_id = ResponseAction.check_workflow_id
             action_name = ResponseAction.check_action_name
-    return sa.or_(workflow_id.is_not(None), action_name.is_not(None))
+            agent_preset_id = ResponseAction.check_agent_preset_id
+    return sa.or_(
+        workflow_id.is_not(None),
+        action_name.is_not(None),
+        agent_preset_id.is_not(None),
+    )
 
 
-def _call_of(
+def call_of(
     response_action: ResponseAction, kind: ResponseActionCallKind
-) -> tuple[uuid.UUID | None, str | None, dict[str, Any] | None]:
-    """Workflow ID, action name and arguments of a revert or a check."""
+) -> ResponseActionTarget:
+    """What a revert or a check of a response action runs."""
     match kind:
         case ResponseActionCallKind.REVERT:
-            return (
-                response_action.revert_workflow_id,
-                response_action.revert_action_name,
-                response_action.revert_args,
+            return ResponseActionTarget(
+                workflow_id=response_action.revert_workflow_id,
+                action_name=response_action.revert_action_name,
+                agent_preset_id=response_action.revert_agent_preset_id,
+                prompt=response_action.revert_prompt,
+                args=response_action.revert_args,
             )
         case ResponseActionCallKind.CHECK:
-            return (
-                response_action.check_workflow_id,
-                response_action.check_action_name,
-                response_action.check_args,
+            return ResponseActionTarget(
+                workflow_id=response_action.check_workflow_id,
+                action_name=response_action.check_action_name,
+                agent_preset_id=response_action.check_agent_preset_id,
+                prompt=response_action.check_prompt,
+                args=response_action.check_args,
             )
+
+
+def set_call(
+    response_action: ResponseAction,
+    kind: ResponseActionCallKind,
+    target: ResponseActionTarget,
+) -> None:
+    match kind:
+        case ResponseActionCallKind.REVERT:
+            response_action.revert_workflow_id = target.workflow_id
+            response_action.revert_action_name = target.action_name
+            response_action.revert_agent_preset_id = target.agent_preset_id
+            response_action.revert_prompt = target.prompt
+            response_action.revert_args = target.args
+        case ResponseActionCallKind.CHECK:
+            response_action.check_workflow_id = target.workflow_id
+            response_action.check_action_name = target.action_name
+            response_action.check_agent_preset_id = target.agent_preset_id
+            response_action.check_prompt = target.prompt
+            response_action.check_args = target.args
 
 
 def _merge_classification(
@@ -134,7 +186,7 @@ def _merge_classification(
 
 
 class ResponseActionsService(BaseWorkspaceService):
-    """Workflows and registry actions that case tasks and comment commands may run."""
+    """Workflows, registry actions and agents that case tasks and comment commands may run."""
 
     service_name = "response_actions"
 
@@ -254,21 +306,40 @@ class ResponseActionsService(BaseWorkspaceService):
                 for workflow_id, alias, title in workflow_rows.tuples().all()
             }
 
-        def call_read(
-            workflow_id: uuid.UUID | None,
-            action_name: str | None,
-            args: dict[str, Any] | None,
-        ) -> ResponseActionCallRead | None:
-            if workflow_id is not None:
-                alias, title = call_workflows.get(workflow_id, (None, None))
+        agents = await self._agents(
+            {
+                agent_preset_id
+                for response_action in response_actions
+                for agent_preset_id in (
+                    response_action.agent_preset_id,
+                    response_action.revert_agent_preset_id,
+                    response_action.check_agent_preset_id,
+                )
+                if agent_preset_id is not None
+            }
+        )
+
+        def call_read(target: ResponseActionTarget) -> ResponseActionCallRead | None:
+            if target.workflow_id is not None:
+                alias, title = call_workflows.get(target.workflow_id, (None, None))
                 return ResponseActionCallRead(
-                    workflow_id=WorkflowUUID.new(workflow_id).short(),
+                    workflow_id=WorkflowUUID.new(target.workflow_id).short(),
                     workflow_alias=alias,
                     workflow_title=title,
-                    args=args,
+                    args=target.args,
                 )
-            if action_name is not None:
-                return ResponseActionCallRead(action_name=action_name, args=args)
+            if target.action_name is not None:
+                return ResponseActionCallRead(
+                    action_name=target.action_name, args=target.args
+                )
+            if target.agent_preset_id is not None:
+                slug, name = agents.get(target.agent_preset_id, (None, None))
+                return ResponseActionCallRead(
+                    agent=slug,
+                    agent_preset_id=target.agent_preset_id,
+                    agent_name=name,
+                    prompt=target.prompt,
+                )
             return None
 
         items: list[ResponseActionRead] = []
@@ -290,15 +361,11 @@ class ResponseActionsService(BaseWorkspaceService):
                 },
                 "revert": (
                     revert := call_read(
-                        response_action.revert_workflow_id,
-                        response_action.revert_action_name,
-                        response_action.revert_args,
+                        call_of(response_action, ResponseActionCallKind.REVERT)
                     )
                 ),
                 "check": call_read(
-                    response_action.check_workflow_id,
-                    response_action.check_action_name,
-                    response_action.check_args,
+                    call_of(response_action, ResponseActionCallKind.CHECK)
                 ),
                 "revertible": revert is not None,
                 "task_count": counts.get(response_action.id, 0),
@@ -316,6 +383,21 @@ class ResponseActionsService(BaseWorkspaceService):
                         workflow_id=WorkflowUUID.new(workflow.id).short(),
                         workflow_alias=workflow.alias,
                         workflow_published=workflow.version is not None,
+                    )
+                )
+                continue
+            if (agent_preset_id := response_action.agent_preset_id) is not None:
+                slug, name = agents.get(agent_preset_id, (None, None))
+                items.append(
+                    ResponseActionRead(
+                        **common,
+                        title=response_action.title or name or "Agent",
+                        description=response_action.description,
+                        agent=slug,
+                        agent_preset_id=agent_preset_id,
+                        agent_name=name,
+                        prompt=response_action.prompt,
+                        available=slug is not None,
                     )
                 )
                 continue
@@ -337,38 +419,84 @@ class ResponseActionsService(BaseWorkspaceService):
             )
         return items
 
-    async def _resolve_call(
-        self, kind: ResponseActionCallKind, call: ResponseActionCall | None
-    ) -> tuple[uuid.UUID | None, str | None, dict[str, Any] | None]:
-        """Workflow ID, action name and arguments to save for a revert or check.
+    async def _agents(
+        self, agent_preset_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[str, str]]:
+        """Slug and name of these agents, leaving out deleted ones."""
+        if not agent_preset_ids:
+            return {}
+        rows = await self.session.execute(
+            select(AgentPreset.id, AgentPreset.slug, AgentPreset.name).where(
+                AgentPreset.workspace_id == self.workspace_id,
+                AgentPreset.id.in_(agent_preset_ids),
+            )
+        )
+        return {
+            agent_preset_id: (slug, name)
+            for agent_preset_id, slug, name in rows.tuples().all()
+        }
+
+    async def _agent_by_slug(self, slug: str) -> tuple[uuid.UUID, str]:
+        """ID and name of the agent with this slug.
 
         Raises:
-            TracecatValidationError: If the workflow or action does not exist in
-                the workspace, or the arguments read a context they may not.
+            TracecatValidationError: If the workspace has no such agent.
         """
+        row = (
+            await self.session.execute(
+                select(AgentPreset.id, AgentPreset.name).where(
+                    AgentPreset.workspace_id == self.workspace_id,
+                    AgentPreset.slug == slug,
+                )
+            )
+        ).first()
+        if row is None:
+            raise TracecatValidationError(f"Agent {slug!r} not found")
+        return row.id, row.name
+
+    async def _resolve_call(
+        self, kind: ResponseActionCallKind, call: ResponseActionCall | None
+    ) -> ResponseActionTarget:
+        """What to save for a revert or check.
+
+        Raises:
+            TracecatValidationError: If the workflow, action or agent does not
+                exist in the workspace, or the arguments or prompt read a
+                context they may not.
+        """
+        if call is None:
+            return ResponseActionTarget()
+        if call.agent is not None:
+            assert call.prompt is not None
+            agent_preset_id, _ = await self._agent_by_slug(call.agent)
+            validate_prompt(
+                call.prompt, context=call_context(kind), what=f"{kind.value} prompt"
+            )
+            return ResponseActionTarget(
+                agent_preset_id=agent_preset_id, prompt=call.prompt
+            )
         workflow_id: uuid.UUID | None = None
         action_name: str | None = None
-        args: dict[str, Any] | None = None
-        if call is not None:
-            if call.workflow_id is not None:
-                workflow_id = WorkflowUUID.new(call.workflow_id)
-                found = await self.session.scalar(
-                    select(Workflow.id).where(
-                        Workflow.workspace_id == self.workspace_id,
-                        Workflow.id == workflow_id,
-                    )
+        if call.workflow_id is not None:
+            workflow_id = WorkflowUUID.new(call.workflow_id)
+            found = await self.session.scalar(
+                select(Workflow.id).where(
+                    Workflow.workspace_id == self.workspace_id,
+                    Workflow.id == workflow_id,
                 )
-                if found is None:
-                    raise TracecatValidationError(
-                        f"{kind.value.capitalize()} workflow not found"
-                    )
-            else:
-                assert call.action_name is not None
-                action_name = call.action_name
-                await self._resolve_lock(action_name)
-            validate_call_args(call.args, call=kind, is_action=action_name is not None)
-            args = call.args or None
-        return workflow_id, action_name, args
+            )
+            if found is None:
+                raise TracecatValidationError(
+                    f"{kind.value.capitalize()} workflow not found"
+                )
+        else:
+            assert call.action_name is not None
+            action_name = call.action_name
+            await self._resolve_lock(action_name)
+        validate_call_args(call.args, call=kind, is_action=action_name is not None)
+        return ResponseActionTarget(
+            workflow_id=workflow_id, action_name=action_name, args=call.args or None
+        )
 
     async def _index_entries(self, action_names: set[str]) -> dict[str, IndexEntry]:
         """Registry index entries for these actions, keyed by action name."""
@@ -528,7 +656,7 @@ class ResponseActionsService(BaseWorkspaceService):
     async def create_response_action(
         self, params: ResponseActionCreate
     ) -> ResponseAction:
-        """Add a workflow or registry action to the workspace's response actions."""
+        """Add a workflow, registry action or agent to the workspace's response actions."""
         values: dict[str, Any] = {
             "id": uuid.uuid4(),
             "workspace_id": self.workspace_id,
@@ -556,6 +684,18 @@ class ResponseActionsService(BaseWorkspaceService):
                 "icon_color": params.icon_color,
                 "args": params.args,
             }
+        elif params.agent is not None:
+            assert params.prompt is not None
+            agent_preset_id, agent_name = await self._agent_by_slug(params.agent)
+            validate_prompt(params.prompt, context=ExprContext.TRIGGER)
+            title = params.title or agent_name
+            values |= {
+                "kind": ResponseActionKind.AGENT.value,
+                "agent_preset_id": agent_preset_id,
+                "prompt": params.prompt,
+                "title": title,
+            }
+            ref_source = title
         else:
             assert params.action_name is not None
             await self._resolve_lock(params.action_name)
@@ -570,16 +710,18 @@ class ResponseActionsService(BaseWorkspaceService):
                 "args": params.args,
             }
             ref_source = title or params.action_name
-        (
-            values["revert_workflow_id"],
-            values["revert_action_name"],
-            values["revert_args"],
-        ) = await self._resolve_call(ResponseActionCallKind.REVERT, params.revert)
-        (
-            values["check_workflow_id"],
-            values["check_action_name"],
-            values["check_args"],
-        ) = await self._resolve_call(ResponseActionCallKind.CHECK, params.check)
+        for kind, call in (
+            (ResponseActionCallKind.REVERT, params.revert),
+            (ResponseActionCallKind.CHECK, params.check),
+        ):
+            target = await self._resolve_call(kind, call)
+            values |= {
+                f"{kind.value}_workflow_id": target.workflow_id,
+                f"{kind.value}_action_name": target.action_name,
+                f"{kind.value}_agent_preset_id": target.agent_preset_id,
+                f"{kind.value}_prompt": target.prompt,
+                f"{kind.value}_args": target.args,
+            }
         if params.ref is None:
             values["ref"] = await self.new_ref(ref_source or "")
         else:
@@ -610,6 +752,7 @@ class ResponseActionsService(BaseWorkspaceService):
         """
         response_action = await self.get_response_action(response_action_id)
         is_action = response_action.kind == ResponseActionKind.ACTION.value
+        is_agent = response_action.kind == ResponseActionKind.AGENT.value
         fields = params.model_fields_set
         # A value equal to the workflow's own is not an override, so the
         # response action keeps following the workflow when it is renamed
@@ -629,25 +772,44 @@ class ResponseActionsService(BaseWorkspaceService):
                 description = None
             response_action.description = description
         if "args" in fields:
+            if is_agent and params.args:
+                raise TracecatValidationError("An agent takes a prompt, not args")
             response_action.args = params.args
+        if "agent" in fields or "prompt" in fields:
+            if not is_agent:
+                raise TracecatValidationError(
+                    "agent and prompt apply to a response action that runs an agent"
+                )
+            if "agent" in fields:
+                if params.agent is None:
+                    raise TracecatValidationError("agent cannot be null")
+                (
+                    response_action.agent_preset_id,
+                    _,
+                ) = await self._agent_by_slug(params.agent)
+            if "prompt" in fields:
+                if params.prompt is None:
+                    raise TracecatValidationError("prompt cannot be null")
+                validate_prompt(params.prompt, context=ExprContext.TRIGGER)
+                response_action.prompt = params.prompt
         if "classification" in fields:
             response_action.classification = _merge_classification(
                 params.classification, saved=response_action.classification
             )
         if "revert" in fields:
-            (
-                response_action.revert_workflow_id,
-                response_action.revert_action_name,
-                response_action.revert_args,
-            ) = await self._resolve_call(ResponseActionCallKind.REVERT, params.revert)
+            set_call(
+                response_action,
+                ResponseActionCallKind.REVERT,
+                await self._resolve_call(ResponseActionCallKind.REVERT, params.revert),
+            )
         if "check" in fields:
-            (
-                response_action.check_workflow_id,
-                response_action.check_action_name,
-                response_action.check_args,
-            ) = await self._resolve_call(ResponseActionCallKind.CHECK, params.check)
+            set_call(
+                response_action,
+                ResponseActionCallKind.CHECK,
+                await self._resolve_call(ResponseActionCallKind.CHECK, params.check),
+            )
         if "icon" in fields:
-            if is_action and params.icon is not None:
+            if (is_action or is_agent) and params.icon is not None:
                 raise TracecatValidationError("A custom icon applies to workflows only")
             response_action.icon = params.icon
         if "icon_color" in fields:
@@ -661,7 +823,10 @@ class ResponseActionsService(BaseWorkspaceService):
         return response_action
 
     async def _default_title(self, response_action: ResponseAction) -> str | None:
-        """Title stored when no custom one is set: an action's registry title."""
+        """Title stored when no custom one is set: the registry title or agent name."""
+        if (agent_preset_id := response_action.agent_preset_id) is not None:
+            agent = (await self._agents({agent_preset_id})).get(agent_preset_id)
+            return agent[1] if agent else None
         if (action_name := response_action.action_name) is None:
             return None
         entry = (await self._index_entries({action_name})).get(action_name)
@@ -866,22 +1031,77 @@ class ResponseActionsService(BaseWorkspaceService):
                 f"Action {action_name!r} is not available in this workspace"
             ) from e
 
+    async def agent_run_sessions(
+        self, wf_exec_ids: Collection[str]
+    ) -> dict[str, AgentRunSession]:
+        """The session each of these runs ran its agent in.
+
+        A run is missing until its agent starts, which is when the session
+        records the run.
+        """
+        response_action_ids: set[uuid.UUID] = set()
+        for wf_exec_id in wf_exec_ids:
+            try:
+                wf_id, _ = exec_id_to_parts(wf_exec_id)
+            except ValueError:
+                continue
+            response_action_ids.add(wf_id)
+        if not response_action_ids:
+            return {}
+        awaiting_approval = (
+            select(Approval.id)
+            .where(
+                Approval.workspace_id == self.workspace_id,
+                Approval.session_id == AgentSession.id,
+                Approval.status == ApprovalStatus.PENDING,
+            )
+            .exists()
+        )
+        rows = await self.session.execute(
+            select(
+                AgentSession.source_wf_exec_id, AgentSession.id, awaiting_approval
+            ).where(
+                AgentSession.workspace_id == self.workspace_id,
+                # Sessions of a response action are filed under its ID
+                AgentSession.entity_type == AgentSessionEntity.WORKFLOW.value,
+                AgentSession.entity_id.in_(response_action_ids),
+                AgentSession.source_wf_exec_id.in_(wf_exec_ids),
+            )
+        )
+        return {
+            wf_exec_id: AgentRunSession(
+                session_id=session_id, awaiting_approval=is_awaiting
+            )
+            for wf_exec_id, session_id, is_awaiting in rows.tuples().all()
+            if wf_exec_id is not None
+        }
+
     async def build_run_target(
-        self, response_action: ResponseAction
+        self, response_action: ResponseAction, *, case_id: uuid.UUID | None = None
     ) -> ResponseActionRunTarget:
         """Resolve what to start for a run of this response action.
 
-        A workflow runs its published definition. An action runs as a one-step
-        workflow whose ID is the response action's ID, so its runs list and
-        correlate the way workflow runs do. The action's arguments are the
-        response action's saved ``args``, which read the run's inputs from
+        A workflow runs its published definition. An action or an agent runs
+        as a one-step workflow whose ID is the response action's ID, so its
+        runs list and correlate the way workflow runs do. The action's
+        arguments are the response action's saved ``args``, and the agent's
+        prompt is its saved ``prompt``. Both read the run's inputs from
         ``TRIGGER``.
+
+        Args:
+            case_id: The case the run is for. An agent's session is listed
+                under it.
         """
         return await self._build_target(
             response_action,
-            workflow_id=response_action.workflow_id,
-            action_name=response_action.action_name,
-            args=response_action.args,
+            ResponseActionTarget(
+                workflow_id=response_action.workflow_id,
+                action_name=response_action.action_name,
+                agent_preset_id=response_action.agent_preset_id,
+                prompt=response_action.prompt,
+                args=response_action.args,
+            ),
+            case_id=case_id,
         )
 
     async def build_call_target(
@@ -890,36 +1110,81 @@ class ResponseActionsService(BaseWorkspaceService):
         kind: ResponseActionCallKind,
         *,
         action_args: dict[str, Any] | None = None,
+        prompt: str | None = None,
+        case_id: uuid.UUID | None = None,
     ) -> ResponseActionRunTarget:
         """Resolve what to start for a revert or a check of this response action.
 
         Args:
             action_args: Arguments of an action target, in place of the saved
                 ones.
+            prompt: Prompt of an agent target, in place of the saved one.
+            case_id: The case the run is for. An agent's session is listed
+                under it.
 
         Raises:
             TracecatValidationError: If the response action has no such call.
         """
-        workflow_id, action_name, args = _call_of(response_action, kind)
-        if workflow_id is None and action_name is None:
+        target = call_of(response_action, kind)
+        if not target.is_set:
             raise TracecatValidationError(f"The response action has no {kind.value}")
         return await self._build_target(
             response_action,
-            workflow_id=workflow_id,
-            action_name=action_name,
-            args=args if action_args is None else action_args,
+            ResponseActionTarget(
+                workflow_id=target.workflow_id,
+                action_name=target.action_name,
+                agent_preset_id=target.agent_preset_id,
+                prompt=target.prompt if prompt is None else prompt,
+                args=target.args if action_args is None else action_args,
+            ),
+            case_id=case_id,
+            title_suffix=kind.value,
         )
+
+    async def _create_agent_session(
+        self,
+        response_action: ResponseAction,
+        *,
+        agent_preset_id: uuid.UUID,
+        title: str,
+        case_id: uuid.UUID | None,
+    ) -> uuid.UUID:
+        """Create the session an agent target runs in, listed under the case.
+
+        The session exists before the run starts, so the run can be opened
+        from the case while the agent works or waits for an approval.
+        """
+        agent_session = await AgentSessionService(
+            self.session, self.role
+        ).create_session(
+            AgentSessionCreate(
+                title=title[:200],
+                entity_type=AgentSessionEntity.WORKFLOW,
+                entity_id=response_action.id,
+                agent_preset_id=agent_preset_id,
+                # The run continues it in the built-in durable workflow
+                backend_id=DEFAULT_AGENT_BACKEND,
+            )
+        )
+        if case_id is not None:
+            await CaseAgentSessionInteractionService(self.session, self.role).record(
+                case_id=case_id,
+                agent_session_id=agent_session.id,
+                operation=CaseAgentSessionInteractionOperation.UPDATE,
+            )
+            await self.session.commit()
+        return agent_session.id
 
     async def _build_target(
         self,
         response_action: ResponseAction,
+        target: ResponseActionTarget,
         *,
-        workflow_id: uuid.UUID | None,
-        action_name: str | None,
-        args: dict[str, Any] | None,
+        case_id: uuid.UUID | None = None,
+        title_suffix: str | None = None,
     ) -> ResponseActionRunTarget:
-        if workflow_id is not None:
-            wf_id = WorkflowUUID.new(workflow_id)
+        if target.workflow_id is not None:
+            wf_id = WorkflowUUID.new(target.workflow_id)
             defn = await WorkflowDefinitionsService(
                 self.session, role=self.role
             ).get_definition_by_workflow_id(
@@ -940,17 +1205,40 @@ class ResponseActionsService(BaseWorkspaceService):
                 alias=workflow.alias if workflow else None,
             )
 
-        if action_name is None:
+        agent_session_id: uuid.UUID | None = None
+        if target.agent_preset_id is not None:
+            agent = (await self._agents({target.agent_preset_id})).get(
+                target.agent_preset_id
+            )
+            if agent is None:
+                raise TracecatValidationError("The agent no longer exists")
+            slug, name = agent
+            action_name = PlatformAction.AI_PRESET_AGENT.value
+            title = response_action.title or name
+            if title_suffix is not None:
+                title = f"{title} ({title_suffix})"
+            registry_lock = await self._resolve_lock(action_name)
+            agent_session_id = await self._create_agent_session(
+                response_action,
+                agent_preset_id=target.agent_preset_id,
+                title=title,
+                case_id=case_id,
+            )
+            args = agent_call_args(
+                agent=slug, prompt=target.prompt or "", session_id=agent_session_id
+            )
+        elif target.action_name is not None:
+            action_name = title = target.action_name
+            registry_lock = await self._resolve_lock(action_name)
+            args = dict(target.args or {})
+        else:
             raise TracecatValidationError("Response action has no action")
-        registry_lock = await self._resolve_lock(action_name)
         dsl = DSLInput(
-            title=action_name,
+            title=title,
             description=f"Response action run of {action_name}",
             entrypoint=DSLEntrypoint(ref=ACTION_RUN_REF),
             actions=[
-                ActionStatement(
-                    ref=ACTION_RUN_REF, action=action_name, args=dict(args or {})
-                )
+                ActionStatement(ref=ACTION_RUN_REF, action=action_name, args=args)
             ],
             returns=f"${{{{ ACTIONS.{ACTION_RUN_REF}.result }}}}",
         )
@@ -958,6 +1246,7 @@ class ResponseActionsService(BaseWorkspaceService):
             wf_id=WorkflowUUID.new(response_action.id),
             dsl=dsl,
             registry_lock=registry_lock,
-            title=action_name,
+            title=title,
             alias=None,
+            agent_session_id=agent_session_id,
         )
