@@ -37,6 +37,27 @@ def cap_value(value: Any) -> Any:
     return _stub(encoded)
 
 
+def json_equal(a: Any, b: Any) -> bool:
+    """Whether two JSON values are equal, telling booleans from numbers.
+
+    Python's ``==`` treats ``True == 1`` and ``1 == 1.0``, which JSON (and
+    JSONB) keep apart, so types are compared at every level.
+
+    Args:
+        a: A JSON value.
+        b: Another JSON value.
+    """
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(json_equal(a[key], b[key]) for key in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(
+            json_equal(x, y) for x, y in zip(a, b, strict=True)
+        )
+    return a == b
+
+
 def cap_jsonable(value: Any) -> Any:
     """Convert a value to JSON and cap it, or stub it if it is nested too deeply.
 

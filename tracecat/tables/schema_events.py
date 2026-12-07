@@ -13,13 +13,12 @@ import uuid
 from typing import Any
 
 import sqlalchemy as sa
-from pydantic_core import to_jsonable_python
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.change_sets.service import ChangeSetService, with_change_set
-from tracecat.change_sets.values import cap_value
+from tracecat.change_sets.values import cap_jsonable, json_equal
 from tracecat.db.models import ChangeSet, TableColumn, TableSchemaEvent
 from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
@@ -48,14 +47,18 @@ def changed(
         new: Each setting after it.
         column: The column changed, for a column update.
     """
-    keys = [key for key in new if old.get(key) != new[key]]
+    # Compared as JSON, so an enum and its string value are equal, and so
+    # are a number and a boolean only when JSON says so.
+    before = {key: cap_jsonable(old.get(key)) for key in new}
+    after = {key: cap_jsonable(new[key]) for key in new}
+    keys = [key for key in new if not json_equal(before[key], after[key])]
     if not keys:
         return None
     return TableSchemaChange(
         column_id=column.id if column is not None else None,
         column_name=column.name if column is not None else None,
-        old={key: cap_value(to_jsonable_python(old.get(key))) for key in keys},
-        new={key: cap_value(to_jsonable_python(new[key])) for key in keys},
+        old={key: before[key] for key in keys},
+        new={key: after[key] for key in keys},
     )
 
 

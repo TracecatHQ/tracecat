@@ -23,6 +23,7 @@ from tracecat.db.engine import get_async_session
 from tracecat.db.models import Workspace
 from tracecat.tables.enums import SqlType
 from tracecat.tables.router import router as tables_router
+from tracecat.tables.schema_events import changed
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
@@ -203,3 +204,13 @@ async def test_table_schema_changes_record_events(
     assert events[-1]["actor"]["actor_type"] == "agent"
     assert events[-1]["actor"]["via"] == "mcp"
     assert events[-1]["actor"]["on_behalf_of_user_id"] == str(alice_role.user_id)
+
+
+async def test_changed_compares_settings_as_json() -> None:
+    """A default moving between 1 and true is a change; an enum and its value are not."""
+    change = changed({"default": 1}, {"default": True})
+    assert change is not None and change.new == {"default": True}
+    assert changed({"default": {"a": [1]}}, {"default": {"a": [True]}}) is not None
+    assert changed({"default": 1}, {"default": 1.0}) is not None
+    assert changed({"default": {"a": [1]}}, {"default": {"a": [1]}}) is None
+    assert changed({"type": "TEXT"}, {"type": SqlType.TEXT}) is None
