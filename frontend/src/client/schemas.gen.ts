@@ -8181,6 +8181,28 @@ export const $AttachmentDeletedEventRead = {
       type: "string",
       title: "File Name",
     },
+    content_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Content Type",
+    },
+    size: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Size",
+    },
     user_id: {
       anyOf: [
         {
@@ -11525,6 +11547,62 @@ Scalar dropdown/custom-field exclusions retain SQL NULL semantics:
 unset values explicitly with an \`\`or\`\` containing \`\`is_null\`\`.`,
 } as const
 
+export const $CaseDeletedEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    type: {
+      type: "string",
+      const: "case_deleted",
+      title: "Type",
+      default: "case_deleted",
+    },
+    snapshot: {
+      $ref: "#/components/schemas/CaseSnapshot",
+      description: "The case just before deletion.",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+  },
+  type: "object",
+  required: ["snapshot", "created_at", "actor"],
+  title: "CaseDeletedEventRead",
+  description:
+    "Event for when a case is deleted. Kept with the case's other events.",
+} as const
+
 export const $CaseDropdownDefinitionCreate = {
   properties: {
     name: {
@@ -12439,6 +12517,80 @@ export const $CaseDurationRead = {
   description: "Read model for case duration records.",
 } as const
 
+export const $CaseDurationSnapshot = {
+  properties: {
+    definition_id: {
+      type: "string",
+      format: "uuid",
+      title: "Definition Id",
+    },
+    start_event_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Start Event Id",
+    },
+    end_event_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "End Event Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    ended_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ended At",
+    },
+    duration: {
+      anyOf: [
+        {
+          type: "string",
+          format: "duration",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration",
+    },
+  },
+  type: "object",
+  required: ["definition_id"],
+  title: "CaseDurationSnapshot",
+  description: "A per-case duration record's values.",
+} as const
+
 export const $CaseDurationUpdate = {
   properties: {
     definition_id: {
@@ -12623,6 +12775,18 @@ export const $CaseEventRead = {
     {
       $ref: "#/components/schemas/SubCasesRemovedEventRead",
     },
+    {
+      $ref: "#/components/schemas/CaseDeletedEventRead",
+    },
+    {
+      $ref: "#/components/schemas/DescriptionChangedEventRead",
+    },
+    {
+      $ref: "#/components/schemas/TaskUpdatedEventRead",
+    },
+    {
+      $ref: "#/components/schemas/DurationChangedEventRead",
+    },
   ],
   title: "CaseEventRead",
   description: "Base read model for all event types.",
@@ -12634,6 +12798,7 @@ export const $CaseEventRead = {
       attachment_deleted: "#/components/schemas/AttachmentDeletedEventRead",
       case_closed: "#/components/schemas/ClosedEventRead",
       case_created: "#/components/schemas/CreatedEventRead",
+      case_deleted: "#/components/schemas/CaseDeletedEventRead",
       case_reopened: "#/components/schemas/ReopenedEventRead",
       case_updated: "#/components/schemas/UpdatedEventRead",
       case_viewed: "#/components/schemas/CaseViewedEventRead",
@@ -12646,8 +12811,10 @@ export const $CaseEventRead = {
       comment_reply_updated:
         "#/components/schemas/CommentReplyUpdatedEventRead",
       comment_updated: "#/components/schemas/CommentUpdatedEventRead",
+      description_changed: "#/components/schemas/DescriptionChangedEventRead",
       dropdown_value_changed:
         "#/components/schemas/DropdownValueChangedEventRead",
+      duration_changed: "#/components/schemas/DurationChangedEventRead",
       fields_changed: "#/components/schemas/FieldChangedEventRead",
       parent_changed: "#/components/schemas/ParentChangedEventRead",
       payload_changed: "#/components/schemas/PayloadChangedEventRead",
@@ -12667,6 +12834,7 @@ export const $CaseEventRead = {
       task_priority_changed:
         "#/components/schemas/TaskPriorityChangedEventRead",
       task_status_changed: "#/components/schemas/TaskStatusChangedEventRead",
+      task_updated: "#/components/schemas/TaskUpdatedEventRead",
       task_workflow_changed:
         "#/components/schemas/TaskWorkflowChangedEventRead",
       verdict_changed: "#/components/schemas/VerdictChangedEventRead",
@@ -12834,6 +13002,10 @@ export const $CaseEventType = {
     "parent_changed",
     "sub_cases_added",
     "sub_cases_removed",
+    "case_deleted",
+    "description_changed",
+    "task_updated",
+    "duration_changed",
   ],
   title: "CaseEventType",
   description: "Case activity type values.",
@@ -14715,6 +14887,128 @@ Values:
     OTHER (99): The event/finding severity is not mapped`,
 } as const
 
+export const $CaseSnapshot = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    case_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Number",
+      description: "Null when the case is created: it is numbered later.",
+    },
+    summary: {
+      type: "string",
+      title: "Summary",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    status: {
+      $ref: "#/components/schemas/CaseStatus",
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+    },
+    severity: {
+      $ref: "#/components/schemas/CaseSeverity",
+    },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    assignee_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee Id",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+    },
+    case_type_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Type Version Id",
+    },
+    payload: {
+      title: "Payload",
+      description: "The payload, or a truncation stub if too large.",
+    },
+    fields: {
+      additionalProperties: true,
+      type: "object",
+      title: "Fields",
+    },
+    tags: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tags",
+    },
+    dropdowns: {
+      additionalProperties: {
+        anyOf: [
+          {
+            type: "string",
+          },
+          {
+            type: "null",
+          },
+        ],
+      },
+      type: "object",
+      title: "Dropdowns",
+    },
+  },
+  type: "object",
+  required: ["id", "summary", "description", "status", "priority", "severity"],
+  title: "CaseSnapshot",
+  description: `A case's state at one moment, as a case created or deleted event records it.
+
+Tags are refs, and dropdowns map each definition ref to its option ID, the
+same values the \`\`tag:<ref>\`\` and \`\`dropdown:<ref>\`\` change lines use.`,
+} as const
+
 export const $CaseStatus = {
   type: "string",
   enum: [
@@ -15257,6 +15551,84 @@ export const $CaseTaskRead = {
     "workflow_id",
   ],
   title: "CaseTaskRead",
+} as const
+
+export const $CaseTaskSnapshot = {
+  properties: {
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+    },
+    status: {
+      $ref: "#/components/schemas/CaseTaskStatus",
+    },
+    assignee_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee Id",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+    },
+    default_trigger_values: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Trigger Values",
+    },
+  },
+  type: "object",
+  required: ["title", "priority", "status"],
+  title: "CaseTaskSnapshot",
+  description: "A task's state when it was created or deleted.",
 } as const
 
 export const $CaseTaskStatus = {
@@ -19160,6 +19532,30 @@ export const $CommentReplyUpdatedEventRead = {
       title: "Type",
       default: "comment_reply_updated",
     },
+    old_content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Old Content",
+      description: "The text before the edit.",
+    },
+    new_content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "New Content",
+      description: "The text after the edit.",
+    },
     user_id: {
       anyOf: [
         {
@@ -19232,6 +19628,30 @@ export const $CommentUpdatedEventRead = {
       const: "comment_updated",
       title: "Type",
       default: "comment_updated",
+    },
+    old_content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Old Content",
+      description: "The text before the edit.",
+    },
+    new_content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "New Content",
+      description: "The text after the edit.",
     },
     user_id: {
       anyOf: [
@@ -19515,6 +19935,18 @@ export const $CreatedEventRead = {
       const: "case_created",
       title: "Type",
       default: "case_created",
+    },
+    snapshot: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseSnapshot",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The case as created. Tags and dropdowns set in the same request follow as their own events. Null on events recorded before snapshots.",
     },
     user_id: {
       anyOf: [
@@ -22536,6 +22968,105 @@ export const $DeferredToolUse = {
   title: "DeferredToolUse",
 } as const
 
+export const $DescriptionChangedEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    type: {
+      type: "string",
+      const: "description_changed",
+      title: "Type",
+      default: "description_changed",
+    },
+    old: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Old",
+    },
+    new: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "New",
+    },
+    version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Version Id",
+      description: "The case version this change wrote.",
+    },
+    restored_from_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Restored From Version Id",
+      description: "The version restored, if this was a restore.",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+  },
+  type: "object",
+  required: ["old", "new", "created_at", "actor"],
+  title: "DescriptionChangedEventRead",
+  description: "Event for when a case description is edited or restored.",
+} as const
+
 export const $DetachedCopy = {
   properties: {
     resource_type: {
@@ -22741,6 +23272,96 @@ export const $DropdownValueChangedEventRead = {
   ],
   title: "DropdownValueChangedEventRead",
   description: "Event for when a case dropdown value is changed.",
+} as const
+
+export const $DurationChangedEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    type: {
+      type: "string",
+      const: "duration_changed",
+      title: "Type",
+      default: "duration_changed",
+    },
+    duration_id: {
+      type: "string",
+      format: "uuid",
+      title: "Duration Id",
+    },
+    definition_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Definition Name",
+    },
+    old: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseDurationSnapshot",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Null when the duration was added.",
+    },
+    new: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseDurationSnapshot",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Null when the duration was removed.",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+  },
+  type: "object",
+  required: ["duration_id", "created_at", "actor"],
+  title: "DurationChangedEventRead",
+  description:
+    "Event for when a case's duration record is added, edited or removed.",
 } as const
 
 export const $DynamicToolUIPartInputAvailable = {
@@ -28580,6 +29201,27 @@ export const $JoinStrategy = {
   type: "string",
   enum: ["any", "all"],
   title: "JoinStrategy",
+} as const
+
+export const $JsonPatchOperation = {
+  properties: {
+    op: {
+      type: "string",
+      enum: ["add", "remove", "replace"],
+      title: "Op",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    value: {
+      title: "Value",
+    },
+  },
+  type: "object",
+  required: ["op", "path"],
+  title: "JsonPatchOperation",
+  description: "One JSON Patch operation. ``value`` is absent for ``remove``.",
 } as const
 
 export const $JsonValue = {} as const
@@ -34560,6 +35202,25 @@ export const $PayloadChangedEventRead = {
       const: "payload_changed",
       title: "Type",
       default: "payload_changed",
+    },
+    patch: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/JsonPatchOperation",
+          },
+          type: "array",
+        },
+        {
+          $ref: "#/components/schemas/TruncatedValue",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Patch",
+      description:
+        "JSON Patch (RFC 6902) from the old payload to the new one, or a truncation stub if too large. Null on events recorded before patches.",
     },
     user_id: {
       anyOf: [
@@ -48050,6 +48711,77 @@ export const $TaskStatusChangedEventRead = {
   description: "Event for when a task status is changed.",
 } as const
 
+export const $TaskUpdatedEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    type: {
+      type: "string",
+      const: "task_updated",
+      title: "Type",
+      default: "task_updated",
+    },
+    task_id: {
+      type: "string",
+      format: "uuid",
+      title: "Task Id",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "The task's title after the change.",
+    },
+    changes: {
+      items: {
+        $ref: "#/components/schemas/FieldDiff",
+      },
+      type: "array",
+      title: "Changes",
+      description:
+        "Changed task attributes: title, description, response_action_id or default_trigger_values.",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+  },
+  type: "object",
+  required: ["task_id", "title", "changes", "created_at", "actor"],
+  title: "TaskUpdatedEventRead",
+  description:
+    "Event for when a task's title, description or action inputs change.",
+} as const
+
 export const $TaskWorkflowChangedEventRead = {
   properties: {
     wf_exec_id: {
@@ -50143,6 +50875,29 @@ export const $TriggerUpdate = {
   title: "TriggerUpdate",
 } as const
 
+export const $TruncatedValue = {
+  properties: {
+    truncated: {
+      type: "boolean",
+      const: true,
+      title: "Truncated",
+    },
+    sha256: {
+      type: "string",
+      title: "Sha256",
+    },
+    bytes: {
+      type: "integer",
+      title: "Bytes",
+    },
+  },
+  type: "object",
+  required: ["truncated", "sha256", "bytes"],
+  title: "TruncatedValue",
+  description:
+    "The stub ``cap_value`` stores in place of a value that is too large.",
+} as const
+
 export const $TunnelAvailabilityRead = {
   properties: {
     available: {
@@ -50813,6 +51568,32 @@ export const $UpdatedEventRead = {
         },
       ],
       title: "New",
+    },
+    version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Version Id",
+      description: "The case version this change wrote.",
+    },
+    restored_from_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Restored From Version Id",
+      description: "The version restored, if this was a restore.",
     },
     user_id: {
       anyOf: [

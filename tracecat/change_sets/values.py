@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 import orjson
 
 MAX_VALUE_BYTES = 64 * 1024
 """Values whose JSON encoding is larger than this are stored as a stub."""
+
+
+class TruncatedValue(TypedDict):
+    """The stub ``cap_value`` stores in place of a value that is too large."""
+
+    truncated: Literal[True]
+    sha256: str
+    bytes: int
 
 
 def cap_value(value: Any) -> Any:

@@ -4032,10 +4032,13 @@ class Case(WorkspaceModel):
         back_populates="case",
         cascade="all, delete",
     )
+    # A case's events outlive it: there is no foreign key, and deleting a case
+    # neither deletes nor detaches them.
     events: Mapped[list[CaseEvent]] = relationship(
         "CaseEvent",
         back_populates="case",
-        cascade="all, delete",
+        primaryjoin="Case.id == foreign(CaseEvent.case_id)",
+        passive_deletes="all",
     )
     versions: Mapped[list[CaseVersion]] = relationship(
         "CaseVersion",
@@ -4400,11 +4403,92 @@ class CaseEvent(WorkspaceModel):
     )
     case_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
-        ForeignKey("case.id", ondelete="CASCADE"),
         nullable=False,
+        doc=(
+            "The case. No foreign key: a deleted case's events are kept, ending "
+            "with its case deleted event."
+        ),
     )
 
-    case: Mapped[Case] = relationship("Case", back_populates="events")
+    case: Mapped[Case | None] = relationship(
+        "Case",
+        back_populates="events",
+        primaryjoin="Case.id == foreign(CaseEvent.case_id)",
+    )
+
+
+class CaseEventChange(Base):
+    """One field a case event changed, with its value before and after.
+
+    Written in the same flush as its event and never updated, so a case can be
+    rebuilt from its lines at any point in time, even after it is deleted.
+    There are no foreign keys to the case, event or change set, so a write
+    costs no extra lookups and lines outlive what they describe.
+
+    Field keys:
+
+    - ``status``, ``priority``, ``severity``, ``verdict``, ``assignee``,
+      ``summary``, ``description``, ``payload``, ``parent``: fixed fields.
+    - ``case``: the whole case (a snapshot), new on create and old on delete.
+    - ``field:<ref>``: a custom field.
+    - ``dropdown:<ref>``: a dropdown's option ID.
+    - ``tag:<ref>``: whether the tag is on the case (true or false).
+    - ``sub_case:<case_id>``: whether that case is a sub-case of this one.
+    - ``comment:<comment_id>``: the comment's text; null before it is created
+      and after it is deleted.
+    - ``attachment:<attachment_id>``: the file's name, type and size.
+    - ``row:<table_id>:<row_id>``: whether the table row is linked.
+    - ``task:<task_id>``: the whole task, new on create and old on delete.
+    - ``task:<task_id>:<attr>``: one task attribute (``status``, ``priority``,
+      ``assignee``, ``workflow``, ``title``, ``description``,
+      ``response_action_id`` or ``default_trigger_values``).
+    - ``duration:<duration_id>``: a duration record edited by hand.
+
+    Values larger than 64 KB are stored as a truncation stub (see
+    ``tracecat.change_sets.values.cap_value``).
+    """
+
+    __tablename__ = "case_event_change"
+    __table_args__ = (
+        Index(
+            "ix_case_event_change_case_field_created",
+            "case_id",
+            "field_key",
+            "created_at",
+        ),
+        Index(
+            "ix_case_event_change_created_at_brin",
+            "created_at",
+            postgresql_using="brin",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, nullable=False, doc="The case event that made this change."
+    )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="The change set (who and how) of the event."
+    )
+    field_key: Mapped[str] = mapped_column(Text, nullable=False)
+    old_value: Mapped[Any] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, doc="Null when there was no value."
+    )
+    new_value: Mapped[Any] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, doc="Null when there is no value."
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class ChangeSet(WorkspaceModel):

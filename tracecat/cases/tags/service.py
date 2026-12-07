@@ -5,8 +5,11 @@ from slugify import slugify
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import NoResultFound
+from sqlalchemy.orm import raiseload
 
 from tracecat.cases.enums import CaseEventType
+from tracecat.cases.event_schemas import TagAddedEvent, TagRemovedEvent
+from tracecat.cases.events import CaseEventsService
 from tracecat.contexts import ctx_run
 from tracecat.db.models import Case, CaseTag, CaseTagLink, CaseTrigger
 from tracecat.exceptions import TracecatNotFoundError
@@ -42,12 +45,6 @@ class CaseTagsService(BaseWorkspaceService):
         tag: CaseTag,
         event_type: CaseEventType,
     ) -> None:
-        from tracecat.cases.event_schemas import (
-            TagAddedEvent,
-            TagRemovedEvent,
-        )
-        from tracecat.cases.service import CaseEventsService
-
         match event_type:
             case CaseEventType.TAG_ADDED:
                 payload = TagAddedEvent(
@@ -265,12 +262,39 @@ class CaseTagsService(BaseWorkspaceService):
             self.session.add(trigger)
 
     async def delete_tag(self, tag: CaseTag) -> None:
-        """Delete a case tag definition."""
+        """Delete a case tag definition.
+
+        Each case that had the tag gets a tag removed event in the same
+        transaction. These start no case triggers: removing a definition is a
+        configuration change, not a change someone made to the case.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
             resource_type=SyncResourceType.CASE_TAG,
             local_id=tag.id,
+        )
+        cases = await self.session.scalars(
+            select(Case)
+            .options(raiseload("*"))
+            .join(CaseTagLink, CaseTagLink.case_id == Case.id)
+            .where(Case.workspace_id == self.workspace_id, CaseTagLink.tag_id == tag.id)
+        )
+        run_ctx = ctx_run.get()
+        await CaseEventsService(session=self.session, role=self.role).create_events(
+            [
+                (
+                    case,
+                    TagRemovedEvent(
+                        tag_id=tag.id,
+                        tag_ref=tag.ref,
+                        tag_name=tag.name,
+                        wf_exec_id=run_ctx.wf_exec_id if run_ctx else None,
+                    ),
+                )
+                for case in cases
+            ],
+            publish_case_triggers=False,
         )
         await self.session.delete(tag)
         await self.session.commit()

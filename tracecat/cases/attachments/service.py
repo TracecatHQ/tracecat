@@ -557,6 +557,8 @@ class CaseAttachmentService(BaseWorkspaceService):
             AttachmentDeletedEvent(
                 attachment_id=attachment_id,
                 file_name=attachment.file.name,
+                content_type=attachment.file.content_type,
+                size=attachment.file.size,
                 wf_exec_id=None,  # populated by _emit_case_event if run context available
             ),
         )

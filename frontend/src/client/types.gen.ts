@@ -2333,6 +2333,8 @@ export type AttachmentDeletedEventRead = {
   type?: "attachment_deleted"
   attachment_id: string
   file_name: string
+  content_type?: string | null
+  size?: number | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -3274,6 +3276,33 @@ export type CaseCriteria_Output = {
 }
 
 /**
+ * Event for when a case is deleted. Kept with the case's other events.
+ */
+export type CaseDeletedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "case_deleted"
+  /**
+   * The case just before deletion.
+   */
+  snapshot: CaseSnapshot
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
  * Create a new dropdown definition with initial options.
  */
 export type CaseDropdownDefinitionCreate = {
@@ -3560,6 +3589,18 @@ export type CaseDurationRead = {
 }
 
 /**
+ * A per-case duration record's values.
+ */
+export type CaseDurationSnapshot = {
+  definition_id: string
+  start_event_id?: string | null
+  end_event_id?: string | null
+  started_at?: string | null
+  ended_at?: string | null
+  duration?: string | null
+}
+
+/**
  * Patch payload for case duration records.
  */
 export type CaseDurationUpdate = {
@@ -3609,6 +3650,10 @@ export type CaseEventRead =
   | ParentChangedEventRead
   | SubCasesAddedEventRead
   | SubCasesRemovedEventRead
+  | CaseDeletedEventRead
+  | DescriptionChangedEventRead
+  | TaskUpdatedEventRead
+  | DurationChangedEventRead
 
 /**
  * Start the trigger's targets for each case event of the chosen types.
@@ -3707,6 +3752,10 @@ export type CaseEventType =
   | "parent_changed"
   | "sub_cases_added"
   | "sub_cases_removed"
+  | "case_deleted"
+  | "description_changed"
+  | "task_updated"
+  | "duration_changed"
 
 export type CaseEventsWithUsers = {
   /**
@@ -4206,6 +4255,40 @@ export type CaseSeverity =
   | "other"
 
 /**
+ * A case's state at one moment, as a case created or deleted event records it.
+ *
+ * Tags are refs, and dropdowns map each definition ref to its option ID, the
+ * same values the ``tag:<ref>`` and ``dropdown:<ref>`` change lines use.
+ */
+export type CaseSnapshot = {
+  id: string
+  /**
+   * Null when the case is created: it is numbered later.
+   */
+  case_number?: number | null
+  summary: string
+  description: string
+  status: CaseStatus
+  priority: CasePriority
+  severity: CaseSeverity
+  verdict?: CaseVerdict | null
+  assignee_id?: string | null
+  parent_id?: string | null
+  case_type_version_id?: string | null
+  /**
+   * The payload, or a truncation stub if too large.
+   */
+  payload?: unknown
+  fields?: {
+    [key: string]: unknown
+  }
+  tags?: Array<string>
+  dropdowns?: {
+    [key: string]: string | null
+  }
+}
+
+/**
  * Case status values aligned with OCSF Incident Finding status.
  */
 export type CaseStatus =
@@ -4353,6 +4436,22 @@ export type CaseTaskRead = {
    * Case type task group the task belongs to.
    */
   group?: CaseTaskGroupRead | null
+}
+
+/**
+ * A task's state when it was created or deleted.
+ */
+export type CaseTaskSnapshot = {
+  title: string
+  description?: string | null
+  priority: CasePriority
+  status: CaseTaskStatus
+  assignee_id?: string | null
+  workflow_id?: string | null
+  response_action_id?: string | null
+  default_trigger_values?: {
+    [key: string]: unknown
+  } | null
 }
 
 /**
@@ -5689,6 +5788,14 @@ export type CommentReplyUpdatedEventRead = {
   thread_root_id: string
   type?: "comment_reply_updated"
   /**
+   * The text before the edit.
+   */
+  old_content?: string | null
+  /**
+   * The text after the edit.
+   */
+  new_content?: string | null
+  /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
@@ -5714,6 +5821,14 @@ export type CommentUpdatedEventRead = {
   parent_id?: string | null
   thread_root_id: string
   type?: "comment_updated"
+  /**
+   * The text before the edit.
+   */
+  old_content?: string | null
+  /**
+   * The text after the edit.
+   */
+  new_content?: string | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -5820,6 +5935,10 @@ export type CreatedEventRead = {
    */
   wf_exec_id?: string | null
   type?: "case_created"
+  /**
+   * The case as created. Tags and dropdowns set in the same request follow as their own events. Null on events recorded before snapshots.
+   */
+  snapshot?: CaseSnapshot | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -6988,6 +7107,39 @@ export type DeferredToolUse = {
 }
 
 /**
+ * Event for when a case description is edited or restored.
+ */
+export type DescriptionChangedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "description_changed"
+  old: string | null
+  new: string | null
+  /**
+   * The case version this change wrote.
+   */
+  version_id?: string | null
+  /**
+   * The version restored, if this was a restore.
+   */
+  restored_from_version_id?: string | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
  * The copy a detach created.
  */
 export type DetachedCopy = {
@@ -7043,6 +7195,39 @@ export type DropdownValueChangedEventRead = {
   old_option_label?: string | null
   new_option_id?: string | null
   new_option_label?: string | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
+ * Event for when a case's duration record is added, edited or removed.
+ */
+export type DurationChangedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "duration_changed"
+  duration_id: string
+  definition_name?: string | null
+  /**
+   * Null when the duration was added.
+   */
+  old?: CaseDurationSnapshot | null
+  /**
+   * Null when the duration was removed.
+   */
+  new?: CaseDurationSnapshot | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -9092,6 +9277,17 @@ export type IssuedServiceAccountApiKey = {
 
 export type JoinStrategy = "any" | "all"
 
+/**
+ * One JSON Patch operation. ``value`` is absent for ``remove``.
+ */
+export type JsonPatchOperation = {
+  op: "add" | "remove" | "replace"
+  path: string
+  value?: unknown
+}
+
+export type op = "add" | "remove" | "replace"
+
 export type JsonValue = unknown
 
 export type LayoutActionPosition = {
@@ -10858,6 +11054,10 @@ export type PayloadChangedEventRead = {
    */
   wf_exec_id?: string | null
   type?: "payload_changed"
+  /**
+   * JSON Patch (RFC 6902) from the old payload to the new one, or a truncation stub if too large. Null on events recorded before patches.
+   */
+  patch?: Array<JsonPatchOperation> | TruncatedValue | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -12880,8 +13080,6 @@ export type ScimPatchOperation = {
   path?: string | null
   value?: unknown
 }
-
-export type op = "add" | "remove" | "replace"
 
 /**
  * A counted list of people; ``items`` is a preview unless ``full`` was asked.
@@ -15177,6 +15375,38 @@ export type TaskStatusChangedEventRead = {
 }
 
 /**
+ * Event for when a task's title, description or action inputs change.
+ */
+export type TaskUpdatedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "task_updated"
+  task_id: string
+  /**
+   * The task's title after the change.
+   */
+  title: string
+  /**
+   * Changed task attributes: title, description, response_action_id or default_trigger_values.
+   */
+  changes: Array<FieldDiff>
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
  * Event for when a task workflow is changed.
  */
 export type TaskWorkflowChangedEventRead = {
@@ -15823,6 +16053,15 @@ export type TriggerUpdate = {
 }
 
 /**
+ * The stub ``cap_value`` stores in place of a value that is too large.
+ */
+export type TruncatedValue = {
+  truncated: true
+  sha256: string
+  bytes: number
+}
+
+/**
  * Whether this deployment can run tunnel gateways.
  */
 export type TunnelAvailabilityRead = {
@@ -15998,6 +16237,14 @@ export type UpdatedEventRead = {
   field: "summary"
   old: string | null
   new: string | null
+  /**
+   * The case version this change wrote.
+   */
+  version_id?: string | null
+  /**
+   * The version restored, if this was a restore.
+   */
+  restored_from_version_id?: string | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */

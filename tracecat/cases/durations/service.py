@@ -50,7 +50,9 @@ from tracecat.cases.durations.sync_queue import (
     sync_workspace_case_durations_inline,
 )
 from tracecat.cases.enums import CaseEventType
+from tracecat.cases.event_schemas import CaseDurationSnapshot, DurationChangedEvent
 from tracecat.concurrency import cooperative_every
+from tracecat.contexts import ctx_run
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import Case, CaseDuration, CaseEvent
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
@@ -557,13 +559,14 @@ class CaseDurationService(BaseWorkspaceService):
         """Create a persisted case duration record."""
 
         case_obj = await self._resolve_case(case)
-        await self.definitions.get_definition(params.definition_id)
+        definition = await self.definitions.get_definition(params.definition_id)
         await self._ensure_unique_case_duration(case_obj.id, params.definition_id)
         await self._validate_event_references(
             case_obj.id, params.start_event_id, params.end_event_id
         )
 
         entity = CaseDuration(
+            id=uuid.uuid4(),
             workspace_id=self.workspace_id,
             case_id=case_obj.id,
             definition_id=params.definition_id,
@@ -575,6 +578,13 @@ class CaseDurationService(BaseWorkspaceService):
         )
         self.session.add(entity)
         try:
+            await self._record_duration_change(
+                case_obj,
+                entity.id,
+                definition_name=definition.name,
+                old=None,
+                new=CaseDurationSnapshot.model_validate(entity),
+            )
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
@@ -601,6 +611,7 @@ class CaseDurationService(BaseWorkspaceService):
         await self._validate_event_references(
             case_obj.id, updates.get("start_event_id"), updates.get("end_event_id")
         )
+        old = CaseDurationSnapshot.model_validate(entity)
 
         if (definition_id := updates.get("definition_id")) is not None:
             await self.definitions.get_definition(definition_id)
@@ -621,6 +632,16 @@ class CaseDurationService(BaseWorkspaceService):
 
         self.session.add(entity)
         try:
+            new = CaseDurationSnapshot.model_validate(entity)
+            if new != old:
+                definition = await self.definitions.get_definition(new.definition_id)
+                await self._record_duration_change(
+                    case_obj,
+                    entity.id,
+                    definition_name=definition.name,
+                    old=old,
+                    new=new,
+                )
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
@@ -640,8 +661,44 @@ class CaseDurationService(BaseWorkspaceService):
 
         case_obj = await self._resolve_case(case)
         entity = await self._get_case_duration_entity(duration_id, case_obj.id)
+        definition = await self.definitions.get_definition(entity.definition_id)
+        await self._record_duration_change(
+            case_obj,
+            entity.id,
+            definition_name=definition.name,
+            old=CaseDurationSnapshot.model_validate(entity),
+            new=None,
+        )
         await self.session.delete(entity)
         await self.session.commit()
+
+    async def _record_duration_change(
+        self,
+        case: Case,
+        duration_id: uuid.UUID,
+        *,
+        definition_name: str,
+        old: CaseDurationSnapshot | None,
+        new: CaseDurationSnapshot | None,
+    ) -> None:
+        """Record a duration record added, edited or removed by hand."""
+        # Imported here: tracecat.cases.events imports this module (through
+        # duration materialization), so a module-level import would be a cycle.
+        from tracecat.cases.events import CaseEventsService
+
+        run_ctx = ctx_run.get()
+        await CaseEventsService(session=self.session, role=self.role).create_event(
+            case=case,
+            event=DurationChangedEvent(
+                duration_id=duration_id,
+                definition_name=definition_name,
+                old=old,
+                new=new,
+                wf_exec_id=run_ctx.wf_exec_id if run_ctx else None,
+            ),
+            # A recompute would overwrite the record edited by hand.
+            sync_durations=False,
+        )
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def compute_duration(

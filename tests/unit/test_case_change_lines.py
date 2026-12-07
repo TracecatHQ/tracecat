@@ -1,0 +1,404 @@
+"""End to end: every case change writes old and new values a case can be rebuilt from.
+
+Drives the real cases, comments, tags, dropdowns and fields services against
+Postgres, then reads ``case_event_change`` back: one line per changed field,
+in the event's change set, holding both values. Deleting definitions and
+cases keeps the history, and an agent's reply to a mention is credited to the
+agent.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.auth.types import Role
+from tracecat.cases.agent_invocations.completion import (
+    CaseCommentAgentInvocationCompletionService,
+)
+from tracecat.cases.dropdowns.schemas import (
+    CaseDropdownDefinitionCreate,
+    CaseDropdownOptionCreate,
+    CaseDropdownValueInput,
+)
+from tracecat.cases.dropdowns.service import (
+    CaseDropdownDefinitionsService,
+    CaseDropdownValuesService,
+)
+from tracecat.cases.enums import (
+    CaseCommentAgentInvocationStatus,
+    CaseEventType,
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
+)
+from tracecat.cases.event_schemas import CaseViewedEvent
+from tracecat.cases.events import CaseEventsService
+from tracecat.cases.schemas import (
+    CaseCommentCreate,
+    CaseCommentUpdate,
+    CaseCreate,
+    CaseFieldCreate,
+    CaseUpdate,
+)
+from tracecat.cases.service import CaseCommentsService, CaseFieldsService, CasesService
+from tracecat.cases.tags.service import CaseTagsService
+from tracecat.cases.versions.service import CaseVersionsService
+from tracecat.change_sets.enums import ChangeActorType
+from tracecat.db.models import (
+    AgentPreset,
+    AgentSession,
+    Case,
+    CaseCommentAgentInvocation,
+    CaseCommentMention,
+    CaseEvent,
+    CaseEventChange,
+    ChangeSet,
+)
+from tracecat.pagination import PageParams
+from tracecat.tables.enums import SqlType
+from tracecat.tags.schemas import TagCreate
+
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
+
+
+@pytest.fixture(autouse=True)
+def no_after_commit_work() -> Iterator[None]:
+    """Skip duration syncs and agent turns: they run in their own sessions."""
+    with (
+        patch(
+            "tracecat.cases.events.sync_case_duration",
+            new=AsyncMock(return_value=True),
+        ),
+        patch("tracecat.cases.service.invoke_comment_agent_turns_after_commit"),
+    ):
+        yield
+
+
+async def _lines(
+    session: AsyncSession, case_id: uuid.UUID
+) -> list[tuple[str, str, Any, Any]]:
+    """Each line of a case as (event type, field key, old, new), oldest first."""
+    rows = await session.execute(
+        sa.select(
+            CaseEvent.type,
+            CaseEventChange.field_key,
+            CaseEventChange.old_value,
+            CaseEventChange.new_value,
+        )
+        .join(CaseEvent, CaseEvent.id == CaseEventChange.event_id)
+        .where(CaseEventChange.case_id == case_id)
+        .order_by(CaseEvent.surrogate_id, CaseEventChange.field_key)
+    )
+    return [(t.value, key, old, new) for t, key, old, new in rows.tuples()]
+
+
+async def _events(session: AsyncSession, case_id: uuid.UUID) -> list[CaseEvent]:
+    return list(
+        await session.scalars(
+            sa.select(CaseEvent)
+            .where(CaseEvent.case_id == case_id)
+            .order_by(CaseEvent.surrogate_id)
+        )
+    )
+
+
+async def test_case_changes_write_old_and_new_values(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    fields = CaseFieldsService(session=session, role=svc_role)
+    await fields.create_field(CaseFieldCreate(name="hostname", type=SqlType.TEXT))
+    dropdowns = CaseDropdownDefinitionsService(session=session, role=svc_role)
+    definition = await dropdowns.create_definition(
+        CaseDropdownDefinitionCreate(
+            name="Source", ref="source", is_ordered=False, options=[]
+        )
+    )
+    email = await dropdowns.add_option(
+        definition.id, CaseDropdownOptionCreate(label="Email", ref="email")
+    )
+
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(
+        CaseCreate(
+            summary="Phishing",
+            description="First draft",
+            status=CaseStatus.NEW,
+            priority=CasePriority.LOW,
+            severity=CaseSeverity.LOW,
+            payload={"ips": ["10.0.0.1"], "user": "alice"},
+            fields={"hostname": "web-1"},
+            dropdown_values=[
+                CaseDropdownValueInput(definition_ref="source", option_ref="email")
+            ],
+        ),
+        tags=["triage"],
+        create_missing_tags=True,
+    )
+    case_id = case.id
+
+    await cases.update_case(
+        case,
+        CaseUpdate(
+            status=CaseStatus.IN_PROGRESS,
+            description="Second draft",
+            payload={"ips": ["10.0.0.1", "10.0.0.2"], "user": "bob"},
+        ),
+    )
+    versions = await CaseVersionsService(session=session, role=svc_role).list_versions(
+        case_id=case_id, page=PageParams(limit=10)
+    )
+    first_draft = next(v for v in versions.items if v.version == 1)
+    await cases.restore_version(case_id=case_id, version_id=first_draft.id)
+
+    comments = CaseCommentsService(session=session, role=svc_role)
+    comment = await comments.create_comment(
+        case, CaseCommentCreate(content="Looks bad")
+    )
+    await comments.update_comment(comment, CaseCommentUpdate(content="Looks fine"))
+
+    # Setting a dropdown to the option it already has records nothing.
+    await CaseDropdownValuesService(
+        session=session, role=svc_role
+    ).set_value_from_input(
+        case_id, CaseDropdownValueInput(definition_ref="source", option_ref="email")
+    )
+
+    lines = await _lines(session, case_id)
+    [created] = [line for line in lines if line[0] == "case_created"]
+    snapshot = created[3]
+    assert created[1:3] == ("case", None)
+    assert snapshot["summary"] == "Phishing"
+    assert snapshot["payload"] == {"ips": ["10.0.0.1"], "user": "alice"}
+    assert snapshot["fields"] == {"hostname": "web-1"}
+    # The tag and dropdown follow as their own lines in the same change.
+    assert ("tag_added", "tag:triage", False, True) in lines
+    assert (
+        "dropdown_value_changed",
+        "dropdown:source",
+        None,
+        str(email.id),
+    ) in lines
+    assert ("status_changed", "status", "new", "in_progress") in lines
+    assert (
+        "payload_changed",
+        "payload",
+        {"ips": ["10.0.0.1"], "user": "alice"},
+        {"ips": ["10.0.0.1", "10.0.0.2"], "user": "bob"},
+    ) in lines
+    assert [line for line in lines if line[1] == "description"] == [
+        ("description_changed", "description", "First draft", "Second draft"),
+        ("description_changed", "description", "Second draft", "First draft"),
+    ]
+    assert [line[2:] for line in lines if line[1] == f"comment:{comment.id}"] == [
+        (None, "Looks bad"),
+        ("Looks bad", "Looks fine"),
+    ]
+    assert sum(line[0] == "dropdown_value_changed" for line in lines) == 1
+
+    events = await _events(session, case_id)
+    by_type = {event.type: event for event in events}
+    assert by_type[CaseEventType.PAYLOAD_CHANGED].data["patch"] == [
+        {"op": "add", "path": "/ips/1", "value": "10.0.0.2"},
+        {"op": "replace", "path": "/user", "value": "bob"},
+    ]
+    restored = [e for e in events if e.type == CaseEventType.DESCRIPTION_CHANGED][-1]
+    assert restored.data["restored_from_version_id"] == str(first_draft.id)
+    assert restored.data["version_id"] is not None
+    assert by_type[CaseEventType.COMMENT_UPDATED].data["old_content"] == "Looks bad"
+    # Comment text and whole payloads go to the lines only.
+    assert "content" not in by_type[CaseEventType.COMMENT_CREATED].data
+    assert "old" not in by_type[CaseEventType.PAYLOAD_CHANGED].data
+
+    # Every line carries its event's change set; the update shares one.
+    rows = await session.execute(
+        sa.select(CaseEvent.type, CaseEventChange.change_set_id)
+        .join(CaseEvent, CaseEvent.id == CaseEventChange.event_id)
+        .where(CaseEventChange.case_id == case_id)
+    )
+    pairs = rows.tuples().all()
+    assert all(change_set_id is not None for _, change_set_id in pairs)
+    update_sets = {
+        cs
+        for t, cs in pairs
+        if t in (CaseEventType.STATUS_CHANGED, CaseEventType.PAYLOAD_CHANGED)
+    }
+    assert len(update_sets) == 1
+
+    # Viewing a case changes nothing, so it writes no lines.
+    viewed = await CaseEventsService(session=session, role=svc_role).create_event(
+        case, CaseViewedEvent()
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(CaseEventChange)
+            .where(CaseEventChange.event_id == viewed.id)
+        )
+        == 0
+    )
+
+
+async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> None:
+    fields = CaseFieldsService(session=session, role=svc_role)
+    await fields.create_field(CaseFieldCreate(name="host", type=SqlType.TEXT))
+    tags = CaseTagsService(session=session, role=svc_role)
+    tag = await tags.create_tag(TagCreate(name="Noisy"))
+
+    cases = CasesService(session=session, role=svc_role)
+    created: list[Case] = []
+    for summary in ("One", "Two", "Three"):
+        created.append(
+            await cases.create_case(
+                CaseCreate(
+                    summary=summary,
+                    description="",
+                    status=CaseStatus.NEW,
+                    priority=CasePriority.LOW,
+                    severity=CaseSeverity.LOW,
+                    fields={"host": f"{summary.lower()}-host"},
+                ),
+                tags=[tag.ref],
+            )
+        )
+    one, two, three = created
+    ids = [case.id for case in created]
+
+    # Deleting the tag and the field removes their values from every case,
+    # and records that on each case.
+    await tags.delete_tag(tag)
+    await fields.delete_field("host")
+    for case_id, summary in zip(ids, ("one", "two", "three"), strict=True):
+        lines = await _lines(session, case_id)
+        assert lines[-2:] == [
+            ("tag_removed", "tag:noisy", True, False),
+            ("fields_changed", "field:host", f"{summary}-host", None),
+        ]
+    # One change set per request, shared by every case it touched.
+    tag_removed_sets = set(
+        await session.scalars(
+            sa.select(CaseEvent.change_set_id).where(
+                CaseEvent.case_id.in_(ids),
+                CaseEvent.type == CaseEventType.TAG_REMOVED,
+            )
+        )
+    )
+    assert len(tag_removed_sets) == 1
+
+    one_id = one.id
+    await cases.delete_case(one)
+    result = await cases.batch_delete_cases([two.id, three.id])
+    assert result.succeeded == 2
+
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(Case).where(Case.id.in_(ids))
+        )
+        == 0
+    )
+    for case_id in ids:
+        events = await _events(session, case_id)
+        assert events[0].type == CaseEventType.CASE_CREATED
+        assert events[-1].type == CaseEventType.CASE_DELETED
+        lines = await _lines(session, case_id)
+        event_type, field_key, deleted_snapshot, _ = lines[-1]
+        assert (event_type, field_key) == ("case_deleted", "case")
+        assert deleted_snapshot["id"] == str(case_id)
+        assert deleted_snapshot["case_number"] is not None
+        # The tag and field were gone before the case was.
+        assert deleted_snapshot["tags"] == []
+        assert deleted_snapshot["fields"] == {}
+        assert lines[-1][3] is None
+
+    deleted = await _events(session, one_id)
+    assert deleted[-1].data["snapshot"]["summary"] == "One"
+    # The deleted case's events still read through the events API.
+    listed = await CaseEventsService(
+        session=session, role=svc_role
+    ).list_events_with_users(Case(id=one_id, workspace_id=svc_role.workspace_id))
+    assert listed.events[0].root.type == CaseEventType.CASE_DELETED
+
+
+async def test_agent_reply_is_credited_to_the_agent(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(
+        CaseCreate(
+            summary="Mention",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.LOW,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    preset = AgentPreset(
+        workspace_id=svc_role.workspace_id,
+        name="Investigator",
+        slug=f"investigator-{uuid.uuid4().hex[:8]}",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+    )
+    session.add(preset)
+    await session.commit()
+    comments = CaseCommentsService(session=session, role=svc_role)
+    source = await comments.create_comment(
+        case,
+        CaseCommentCreate(content=f"[@Investigator](mention://agent/{preset.id})"),
+    )
+    invocation = await session.scalar(
+        sa.select(CaseCommentAgentInvocation)
+        .join(
+            CaseCommentMention,
+            CaseCommentMention.id == CaseCommentAgentInvocation.mention_id,
+        )
+        .where(CaseCommentMention.comment_id == source.id)
+    )
+    assert invocation is not None
+    agent_session = AgentSession(
+        workspace_id=svc_role.workspace_id,
+        entity_type="case",
+        entity_id=case.id,
+        agent_preset_id=preset.id,
+    )
+    session.add(agent_session)
+    await session.flush()
+    invocation.session_id = agent_session.id
+    invocation.status = CaseCommentAgentInvocationStatus.RUNNING.value
+    await session.commit()
+
+    reply = await CaseCommentAgentInvocationCompletionService(
+        session, svc_role
+    ).create_reply_and_mark_succeeded(agent_session.id, "Nothing malicious")
+    assert reply is not None
+
+    row = (
+        await session.execute(
+            sa.select(CaseEvent, ChangeSet)
+            .join(ChangeSet, ChangeSet.id == CaseEvent.change_set_id)
+            .where(CaseEvent.case_id == case.id)
+            .order_by(CaseEvent.surrogate_id.desc())
+            .limit(1)
+        )
+    ).one()
+    event, change_set = row.tuple()
+    assert event.type == CaseEventType.COMMENT_REPLY_CREATED
+    assert event.user_id is None
+    assert change_set.actor_type == ChangeActorType.AGENT
+    assert change_set.actor_id == agent_session.id
+    assert change_set.on_behalf_of_user_id == svc_role.user_id
+    assert change_set.agent_preset_id == preset.id
+    lines = await _lines(session, case.id)
+    assert lines[-1] == (
+        "comment_reply_created",
+        f"comment:{reply.id}",
+        None,
+        "Nothing malicious",
+    )

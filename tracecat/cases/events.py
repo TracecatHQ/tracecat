@@ -15,6 +15,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.agent_sessions.service import (
     CaseAgentSessionInteractionService,
 )
+from tracecat.cases.change_lines import change_lines
 from tracecat.cases.durations.materialization import sync_case_duration
 from tracecat.cases.durations.sync_queue import (
     enqueue_case_duration_sync_after_commit,
@@ -38,7 +39,8 @@ from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.change_sets.service import ChangeSetService, read_change_set
-from tracecat.db.models import Case, CaseEvent, ChangeSet, User
+from tracecat.change_sets.types import AgentActor
+from tracecat.db.models import Case, CaseEvent, CaseEventChange, ChangeSet, User
 from tracecat.service import BaseWorkspaceService
 
 CASE_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
@@ -151,24 +153,28 @@ class CaseEventsService(BaseWorkspaceService):
         sync_durations: bool = True,
         system_generated: bool = False,
         record_agent_interaction: bool = True,
+        agent: AgentActor | None = None,
     ) -> CaseEvent:
         """Create a non-committing activity record for a case.
 
-        With ``publish_case_trigger``, a case trigger outbox row is added in the
-        same transaction when the event may start a workflow.
+        The event's change lines (``case_event_change``) go out in the same
+        flush. With ``publish_case_trigger``, a case trigger outbox row is added
+        in the same transaction when the event may start a workflow.
         ``comment_workflow`` is the workflow a user picked on a comment; it
-        always gets a row.
+        always gets a row. ``agent`` credits the event to that agent instead of
+        the request's actor.
         """
-        change_set_id = await self.change_sets.current_id(system=system_generated)
-        db_event = CaseEvent(
-            workspace_id=self.workspace_id,
-            case_id=case.id,
-            type=event.type,
-            data=event.model_dump(exclude={"type"}, mode="json"),
-            user_id=None if system_generated else self.role.user_id,
+        change_set_id = await self.change_sets.current_id(
+            system=system_generated, agent=agent
+        )
+        db_event = self._new_event(
+            case,
+            event,
             change_set_id=change_set_id,
+            user_id=None if system_generated else self.role.user_id,
         )
         self.session.add(db_event)
+        self.session.add_all(self._new_lines(db_event, event))
         await self.session.flush()
 
         if (
@@ -208,31 +214,37 @@ class CaseEventsService(BaseWorkspaceService):
         return db_event
 
     async def create_events(
-        self, items: Sequence[tuple[Case, CaseEventVariant]]
+        self,
+        items: Sequence[tuple[Case, CaseEventVariant]],
+        *,
+        publish_case_triggers: bool = True,
     ) -> list[CaseEvent]:
         """Create non-committing activity records for many cases in one flush.
 
-        Publishes case triggers and duration syncs like ``create_event``,
-        checking trigger subscriptions once per event type and syncing each
-        case once per event type. Agent session interactions are not recorded.
+        Writes change lines, publishes case triggers and syncs durations like
+        ``create_event``, checking trigger subscriptions once per event type
+        and syncing each case once per event type. Agent session interactions
+        are not recorded.
+
+        Args:
+            items: The events, each with its case.
+            publish_case_triggers: Add case trigger outbox rows. Off for side
+                effects of a configuration change, such as a deleted tag.
         """
         if not items:
             return []
         change_set_id = await self.change_sets.current_id()
-        db_events = [
-            CaseEvent(
-                workspace_id=self.workspace_id,
-                case_id=case.id,
-                type=event.type,
-                data=event.model_dump(exclude={"type"}, mode="json"),
-                user_id=self.role.user_id,
-                change_set_id=change_set_id,
+        db_events: list[CaseEvent] = []
+        for case, event in items:
+            db_event = self._new_event(
+                case, event, change_set_id=change_set_id, user_id=self.role.user_id
             )
-            for case, event in items
-        ]
-        self.session.add_all(db_events)
+            db_events.append(db_event)
+            self.session.add(db_event)
+            self.session.add_all(self._new_lines(db_event, event))
         await self.session.flush()
-        await enqueue_case_triggers(self.session, events=db_events)
+        if publish_case_triggers:
+            await enqueue_case_triggers(self.session, events=db_events)
 
         synced: set[tuple[uuid.UUID, str]] = set()
         for (case, _), db_event in zip(items, db_events, strict=True):
@@ -254,6 +266,41 @@ class CaseEventsService(BaseWorkspaceService):
                 ),
             )
         return db_events
+
+    def _new_event(
+        self,
+        case: Case,
+        event: CaseEventVariant,
+        *,
+        change_set_id: uuid.UUID,
+        user_id: uuid.UUID | None,
+    ) -> CaseEvent:
+        return CaseEvent(
+            # Set here, not at flush, so change lines can name the event.
+            id=uuid.uuid4(),
+            workspace_id=self.workspace_id,
+            case_id=case.id,
+            type=event.type,
+            data=event.model_dump(exclude={"type"}, mode="json"),
+            user_id=user_id,
+            change_set_id=change_set_id,
+        )
+
+    def _new_lines(
+        self, db_event: CaseEvent, event: CaseEventVariant
+    ) -> list[CaseEventChange]:
+        return [
+            CaseEventChange(
+                workspace_id=self.workspace_id,
+                case_id=db_event.case_id,
+                event_id=db_event.id,
+                change_set_id=db_event.change_set_id,
+                field_key=line.field_key,
+                old_value=line.old,
+                new_value=line.new,
+            )
+            for line in change_lines(event)
+        ]
 
     async def create_case_viewed_event(
         self,

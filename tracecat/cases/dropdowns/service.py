@@ -7,7 +7,7 @@ from slugify import slugify
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import raiseload, selectinload
 
 from tracecat.authz.controls import require_scope
 from tracecat.cases.dropdowns.schemas import (
@@ -19,6 +19,8 @@ from tracecat.cases.dropdowns.schemas import (
     CaseDropdownValueRead,
     CaseDropdownValueSet,
 )
+from tracecat.cases.event_schemas import DropdownValueChangedEvent
+from tracecat.cases.events import CaseEventsService
 from tracecat.contexts import ctx_run
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
@@ -207,15 +209,70 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
     @require_scope("case:delete")
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def delete_definition(self, definition: CaseDropdownDefinition) -> None:
-        """Delete a dropdown definition and all associated options/values."""
+        """Delete a dropdown definition and all associated options/values.
+
+        Each case with a selection gets a dropdown value changed event that
+        clears it, in the same transaction.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
             resource_type=SyncResourceType.CASE_DROPDOWN,
             local_id=definition.id,
         )
+        await self._record_values_cleared(definition)
         await self.session.delete(definition)
         await self.session.commit()
+
+    async def _record_values_cleared(
+        self,
+        definition: CaseDropdownDefinition,
+        option_id: uuid.UUID | None = None,
+    ) -> None:
+        """Record clearing the selections a definition (or one option) delete removes.
+
+        These events start no case triggers: removing a definition or option
+        is a configuration change, not a change someone made to the case.
+
+        Args:
+            definition: The dropdown whose values are going.
+            option_id: Only the cases with this option selected, when one
+                option is deleted.
+        """
+        statement = (
+            select(Case, CaseDropdownOption)
+            .options(raiseload("*"))
+            .join(CaseDropdownValue, CaseDropdownValue.case_id == Case.id)
+            .join(
+                CaseDropdownOption,
+                CaseDropdownOption.id == CaseDropdownValue.option_id,
+            )
+            .where(
+                Case.workspace_id == self.workspace_id,
+                CaseDropdownValue.definition_id == definition.id,
+            )
+        )
+        if option_id is not None:
+            statement = statement.where(CaseDropdownValue.option_id == option_id)
+        rows = await self.session.execute(statement)
+        run_ctx = ctx_run.get()
+        await CaseEventsService(session=self.session, role=self.role).create_events(
+            [
+                (
+                    case,
+                    DropdownValueChangedEvent(
+                        definition_id=str(definition.id),
+                        definition_ref=definition.ref,
+                        definition_name=definition.name,
+                        old_option_id=str(option.id),
+                        old_option_label=option.label,
+                        wf_exec_id=run_ctx.wf_exec_id if run_ctx else None,
+                    ),
+                )
+                for case, option in rows.tuples()
+            ],
+            publish_case_triggers=False,
+        )
 
     # --- Option CRUD ---
 
@@ -321,6 +378,14 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
             local_id=definition_id,
         )
         option = await self._get_option(definition_id, option_id)
+        definition = await self.session.scalar(
+            select(CaseDropdownDefinition).where(
+                CaseDropdownDefinition.id == definition_id,
+                CaseDropdownDefinition.workspace_id == self.workspace_id,
+            )
+        )
+        if definition is not None:
+            await self._record_values_cleared(definition, option.id)
         await self.session.delete(option)
         await self.session.commit()
 
@@ -527,17 +592,26 @@ class CaseDropdownValuesService(BaseWorkspaceService):
 
         old_option_id = row.option.id if row.option else None
         old_option_label = row.option.label if row.option else None
+        result = CaseDropdownValueRead(
+            id=row.id,
+            definition_id=definition_id,
+            definition_ref=definition.ref,
+            definition_name=definition.name,
+            option_id=params.option_id,
+            option_label=new_option_label,
+            option_ref=new_option.ref if new_option else None,
+            option_icon_name=new_option.icon_name if new_option else None,
+            option_color=new_option.color if new_option else None,
+        )
+        if old_option_id == params.option_id:
+            # Already set: nothing changed, so there is no event.
+            return result
         row.option_id = params.option_id
         await self.session.flush()
 
         # Create event
         run_ctx = ctx_run.get()
         wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
-
-        from tracecat.cases.event_schemas import (
-            DropdownValueChangedEvent,
-        )
-        from tracecat.cases.service import CaseEventsService
 
         event = DropdownValueChangedEvent(
             definition_id=str(definition_id),
@@ -555,18 +629,7 @@ class CaseDropdownValuesService(BaseWorkspaceService):
             event=event,
             record_agent_interaction=record_agent_interaction,
         )
-
-        return CaseDropdownValueRead(
-            id=row.id,
-            definition_id=definition_id,
-            definition_ref=definition.ref,
-            definition_name=definition.name,
-            option_id=params.option_id,
-            option_label=new_option_label,
-            option_ref=new_option.ref if new_option else None,
-            option_icon_name=new_option.icon_name if new_option else None,
-            option_color=new_option.color if new_option else None,
-        )
+        return result
 
     @require_scope("case:update")
     @requires_entitlement(Entitlement.CASE_ADDONS)
