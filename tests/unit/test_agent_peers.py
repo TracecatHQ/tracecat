@@ -230,9 +230,11 @@ async def test_membership_rules(session: AsyncSession, role: Role) -> None:
         await groups.remove_member(group_id, member)
 
 
-async def _other_user(session: AsyncSession) -> uuid.UUID:
+async def _other_user(
+    session: AsyncSession, user_id: uuid.UUID | None = None
+) -> uuid.UUID:
     user = User(
-        id=uuid.uuid4(),
+        id=user_id or uuid.uuid4(),
         email=f"peers-other-{uuid.uuid4().hex[:8]}@example.com",
         hashed_password="unused",
         is_active=True,
@@ -789,6 +791,8 @@ async def test_a_demoted_senders_queued_message_runs_with_their_new_role(
     assert args is not None
     sender = args.kwargs["run_as_user_id"]
     assert sender == delivery.owner
+    # The queued turn starts only for an active person.
+    await _other_user(session, sender)
 
     # Between queueing and the turn's start, the sender loses workflow:create.
     scopes = {sender: frozenset({"agent:read", "agent:execute"})}
