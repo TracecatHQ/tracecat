@@ -2614,19 +2614,32 @@ async def test_update_schedule_role_refreshes_embedded_role_without_touching_spe
     monkeypatch: pytest.MonkeyPatch,
     workspace_role: Role,
 ) -> None:
-    """schedules_bridge.update_schedule_role updates only the embedded Role for both
-    direct DSLWorkflow and ScheduleTriggerWorkflow actions, preserving spec/state."""
-    from datetime import timedelta
+    """schedules_bridge.update_schedule_role uses conflict tokens and retries on
+    FAILED_PRECONDITION so a concurrent pause/unpause between describe and update
+    is preserved for both DSLWorkflow and ScheduleTriggerWorkflow actions."""
     from types import SimpleNamespace
 
-    import temporalio.client
+    from temporalio.api.common.v1 import Payloads, WorkflowType
+    from temporalio.api.schedule.v1 import (
+        Schedule as ProtoSchedule,
+    )
+    from temporalio.api.schedule.v1 import (
+        ScheduleAction,
+        ScheduleState,
+    )
+    from temporalio.api.workflow.v1 import NewWorkflowExecutionInfo
+    from temporalio.api.workflowservice.v1 import DescribeScheduleResponse
     from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.service import RPCError, RPCStatusCode
 
     from tracecat.dsl.common import DSLRunArgs
     from tracecat.identifiers import ScheduleUUID
     from tracecat.identifiers.workflow import WorkflowUUID
+    from tracecat.workflow.executions.common import extract_first
     from tracecat.workflow.schedules import bridge as schedules_bridge
     from tracecat.workflow.schedules.schemas import ScheduleTriggerArgs
+
+    monkeypatch.setattr(schedules_bridge, "_ROLE_RETRY_DELAY_SECONDS", 0.0)
 
     schedule_id = ScheduleUUID.new(uuid.uuid4())
     workflow_id = WorkflowUUID.new(uuid.uuid4())
@@ -2652,82 +2665,92 @@ async def test_update_schedule_role_refreshes_embedded_role_without_touching_spe
         }
     )
 
-    payload_converter = pydantic_data_converter.payload_converter
-
     for is_starter in (False, True):
         if is_starter:
-            payload = payload_converter.to_payloads(
+            encoded = await pydantic_data_converter.encode(
                 [ScheduleTriggerArgs(role=old_role, schedule_id=schedule_id)]
             )
-            action = temporalio.client.ScheduleActionStartWorkflow(
-                schedules_bridge.SCHEDULE_TRIGGER_WORKFLOW,
-                args=payload,
-                id=f"sch-{schedule_id.hex}",
-                task_queue="default",
-            )
+            wf_type = schedules_bridge.SCHEDULE_TRIGGER_WORKFLOW
         else:
-            payload = payload_converter.to_payloads(
+            encoded = await pydantic_data_converter.encode(
                 [DSLRunArgs(role=old_role, wf_id=workflow_id, schedule_id=schedule_id)]
             )
-            action = temporalio.client.ScheduleActionStartWorkflow(
-                "DSLWorkflow",
-                args=payload,
-                id=f"sch-{schedule_id.hex}",
-                task_queue="default",
-            )
+            wf_type = "DSLWorkflow"
 
-        spec = temporalio.client.ScheduleSpec(
-            intervals=[temporalio.client.ScheduleIntervalSpec(every=timedelta(hours=1))]
-        )
-        state = temporalio.client.ScheduleState(paused=False)
-        schedule = temporalio.client.Schedule(action=action, spec=spec, state=state)
-        applied_updates: list[temporalio.client.ScheduleUpdate | None] = []
-
-        class _FakeHandle:
-            def __init__(
-                self,
-                sched: temporalio.client.Schedule,
-                updates: list[temporalio.client.ScheduleUpdate | None],
-            ) -> None:
-                self._sched = sched
-                self._updates = updates
-
-            async def update(self, updater: Any) -> None:
-                fake_input = SimpleNamespace(
-                    description=SimpleNamespace(schedule=self._sched)
+        server_schedule = ProtoSchedule(
+            action=ScheduleAction(
+                start_workflow=NewWorkflowExecutionInfo(
+                    workflow_id=f"sch-{schedule_id.hex}",
+                    workflow_type=WorkflowType(name=wf_type),
+                    input=Payloads(payloads=encoded),
                 )
-                self._updates.append(await updater(fake_input))
+            ),
+            state=ScheduleState(paused=False),
+        )
 
-        fake_handle = _FakeHandle(schedule, applied_updates)
+        class _FakeWorkflowService:
+            def __init__(self, sched: ProtoSchedule) -> None:
+                self.schedule = sched
+                self.token = b"tok-1"
+                self.describe_calls = 0
+                self.update_calls = 0
 
-        async def _fake_get_handle(
-            _sid: Any, handle: _FakeHandle = fake_handle
-        ) -> _FakeHandle:
-            return handle
+            async def describe_schedule(
+                self, _req: Any, *, retry: bool = False
+            ) -> DescribeScheduleResponse:
+                self.describe_calls += 1
+                snap = ProtoSchedule()
+                snap.CopyFrom(self.schedule)
+                resp = DescribeScheduleResponse(
+                    schedule=snap, conflict_token=self.token
+                )
+                # Simulate a concurrent user pause landing right after the first describe.
+                if self.describe_calls == 1:
+                    self.schedule.state.paused = True
+                    self.token = b"tok-2"
+                return resp
 
-        monkeypatch.setattr(schedules_bridge, "_get_handle", _fake_get_handle)
+            async def update_schedule(self, req: Any, *, retry: bool = False) -> None:
+                self.update_calls += 1
+                if req.conflict_token != self.token:
+                    raise RPCError(
+                        "conflict token mismatch",
+                        RPCStatusCode.FAILED_PRECONDITION,
+                        b"",
+                    )
+                self.schedule.CopyFrom(req.schedule)
+                self.token = f"tok-{self.update_calls + 2}".encode()
 
-        # Updating to a new role applies an update while preserving spec & paused state.
+        wf_service = _FakeWorkflowService(server_schedule)
+        fake_client = SimpleNamespace(
+            namespace="default",
+            identity="test-worker",
+            data_converter=pydantic_data_converter,
+            workflow_service=wf_service,
+        )
+
+        async def _fake_get_client(client: Any = fake_client) -> Any:
+            return client
+
+        monkeypatch.setattr(schedules_bridge, "get_temporal_client", _fake_get_client)
+
+        # First call hits FAILED_PRECONDITION on tok-1, re-describes tok-2 (paused=True),
+        # applies the new role without reverting the concurrent pause, and confirms on read 3.
         await schedules_bridge.update_schedule_role(schedule_id, new_role)
-        assert len(applied_updates) == 1
-        assert applied_updates[0] is not None
-        updated_schedule = applied_updates[0].schedule
-        assert updated_schedule.state.paused is False
-        assert updated_schedule.spec == spec
-        updated_action = updated_schedule.action
-        assert isinstance(updated_action, temporalio.client.ScheduleActionStartWorkflow)
+        assert wf_service.update_calls == 2
+        assert wf_service.describe_calls == 3
+        assert server_schedule.state.paused is True
+
+        raw_final = await extract_first(server_schedule.action.start_workflow.input)
         if is_starter:
-            assert isinstance(updated_action.args[0], ScheduleTriggerArgs)
-            assert updated_action.args[0].role == new_role
+            assert ScheduleTriggerArgs.model_validate(raw_final).role == new_role
         else:
-            assert isinstance(updated_action.args[0], DSLRunArgs)
-            assert updated_action.args[0].role == new_role
+            assert DSLRunArgs.model_validate(raw_final).role == new_role
 
-        # Re-applying the same role when already matching returns None (no-op).
-        same_payload = payload_converter.to_payloads([updated_action.args[0]])
-        updated_action.args = same_payload
+        # Calling again when the embedded role already matches is a no-op (zero writes).
+        writes_before = wf_service.update_calls
         await schedules_bridge.update_schedule_role(schedule_id, new_role)
-        assert applied_updates[-1] is None
+        assert wf_service.update_calls == writes_before
 
 
 def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_non_upstream_refs() -> (

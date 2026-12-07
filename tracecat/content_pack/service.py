@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
@@ -1173,7 +1174,7 @@ class ContentPackService(BaseWorkspaceService):
                     "secret:read",
                     "variable:read",
                     "integration:read",
-                    # Required by /tables/{name}/rows/batch (`core.table.insert_rows`).
+                    # Matches the scope core.table.insert_rows needs.
                     "table:create",
                     "action:core.*:execute",
                     *action_scopes,
@@ -1256,6 +1257,18 @@ class ContentPackService(BaseWorkspaceService):
                 ) -> None:
                     try:
                         await schedules_bridge.update_schedule_role(sid, role_to_apply)
+                    except RPCError as exc:
+                        if exc.status == RPCStatusCode.NOT_FOUND:
+                            self.logger.warning(
+                                "Temporal schedule missing while refreshing role on content-pack upgrade",
+                                schedule_id=sid,
+                            )
+                        else:
+                            self.logger.error(
+                                "Could not refresh Temporal schedule role on content-pack upgrade",
+                                error=str(exc),
+                                schedule_id=sid,
+                            )
                     except Exception as exc:
                         self.logger.error(
                             "Could not refresh Temporal schedule role on content-pack upgrade",

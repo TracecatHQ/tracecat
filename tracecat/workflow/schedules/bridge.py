@@ -1,10 +1,17 @@
+import asyncio
+import uuid
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 import temporalio.client
 from temporalio.api.common.v1 import Payloads
+from temporalio.api.workflowservice.v1 import (
+    DescribeScheduleRequest,
+    UpdateScheduleRequest,
+)
 from temporalio.common import Priority, TypedSearchAttributes
 from temporalio.exceptions import TemporalError
+from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat import config
 from tracecat.auth.types import Role
@@ -246,43 +253,85 @@ async def use_workflow_action(
     await handle.update(_update)
 
 
+_ROLE_UPDATE_ATTEMPTS = 3
+_ROLE_RETRY_DELAY_SECONDS = 0.25
+
+
 async def update_schedule_role(schedule_id: AnyScheduleID, role: Role) -> None:
     """Refresh the role embedded in a Temporal schedule's action without changing
     its spec, paused state, timeout, or inputs.
 
-    Used during built-in content-pack upgrades so existing schedules pick up
-    action execute scopes added by a newer pack workflow definition.
+    Uses ``describe_schedule`` + ``update_schedule`` with Temporal's
+    ``conflict_token`` (retrying on ``FAILED_PRECONDITION`` or silent drop) so a
+    concurrent pause, unpause, or edit landing between read and write is never
+    reverted.
     """
     from tracecat.workflow.executions.common import extract_first
 
-    async def _update(
-        input: temporalio.client.ScheduleUpdateInput,
-    ) -> temporalio.client.ScheduleUpdate | None:
-        schedule = input.description.schedule
-        action = schedule.action
-        if not isinstance(action, temporalio.client.ScheduleActionStartWorkflow):
+    client = await get_temporal_client()
+    temporal_id = ScheduleUUID.new(schedule_id).to_legacy()
+    sent_update = False
+
+    for attempt in range(_ROLE_UPDATE_ATTEMPTS + 1):
+        if sent_update:
+            await asyncio.sleep(_ROLE_RETRY_DELAY_SECONDS)
+        described = await client.workflow_service.describe_schedule(
+            DescribeScheduleRequest(
+                namespace=client.namespace, schedule_id=temporal_id
+            ),
+            retry=True,
+        )
+        schedule = described.schedule
+        if not schedule.action.HasField("start_workflow"):
             raise NotImplementedError(
-                "Only ScheduleActionStartWorkflow is supported for now."
+                "Only start_workflow schedule actions are supported for now."
             )
-        current_role = await _action_role(action)
-        if current_role == role:
-            return None
-        if is_starter_action(action):
-            schedule.action = _starter_action(
-                schedule_id, role, priority=action.priority
-            )
-        else:
-            raw_args = await extract_first(Payloads(payloads=[action.args[0]]))
-            run_args = DSLRunArgs.model_validate(raw_args).model_copy(
+        start = schedule.action.start_workflow
+        raw_args = await extract_first(start.input)
+        if start.workflow_type.name == SCHEDULE_TRIGGER_WORKFLOW:
+            trigger_args = ScheduleTriggerArgs.model_validate(raw_args)
+            if trigger_args.role == role:
+                return
+            updated_arg: ScheduleTriggerArgs | DSLRunArgs = trigger_args.model_copy(
                 update={"role": role}
             )
-            action.args = [run_args]
-            action.typed_search_attributes = build_schedule_search_attributes(role)
-            action.priority = org_priority(role.organization_id, action.priority)
-        return temporalio.client.ScheduleUpdate(schedule=schedule)
+        else:
+            run_args = DSLRunArgs.model_validate(raw_args)
+            if run_args.role == role:
+                return
+            updated_arg = run_args.model_copy(update={"role": role})
 
-    handle = await _get_handle(schedule_id)
-    await handle.update(_update)
+        if attempt == _ROLE_UPDATE_ATTEMPTS:
+            break
+
+        encoded = await client.data_converter.encode([updated_arg])
+        start.input.ClearField("payloads")
+        start.input.payloads.extend(encoded)
+
+        # A pause, unpause, or edit after describe makes the conflict token
+        # stale; Temporal then drops the write or returns FAILED_PRECONDITION,
+        # so the concurrent change is never overwritten. The next describe
+        # confirms whether our role landed or retries against the fresh state.
+        try:
+            await client.workflow_service.update_schedule(
+                UpdateScheduleRequest(
+                    namespace=client.namespace,
+                    schedule_id=temporal_id,
+                    schedule=schedule,
+                    conflict_token=described.conflict_token,
+                    identity=client.identity,
+                    request_id=str(uuid.uuid4()),
+                ),
+                retry=True,
+            )
+        except RPCError as exc:
+            if exc.status != RPCStatusCode.FAILED_PRECONDITION:
+                raise
+        sent_update = True
+
+    raise RuntimeError(
+        f"Temporal schedule {temporal_id} kept changing during role refresh"
+    )
 
 
 async def delete_schedule(schedule_id: AnyScheduleID) -> None:
