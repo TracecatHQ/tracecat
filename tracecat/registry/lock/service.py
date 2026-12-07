@@ -7,8 +7,7 @@ import threading
 import uuid
 import weakref
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable, Hashable, Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Hashable
 from typing import Any
 
 from pydantic import ValidationError
@@ -33,7 +32,14 @@ from tracecat.exceptions import (
 from tracecat.identifiers import OrganizationID
 from tracecat.registry.actions.schemas import RegistryActionImplValidator
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
-from tracecat.registry.lock.types import RegistryLock
+from tracecat.registry.lock.types import (
+    KeyLock,
+    KeyLockKey,
+    LockIndex,
+    LockRow,
+    RegistryLock,
+    TemplateStep,
+)
 from tracecat.registry.versions.schemas import (
     parse_registry_manifest_json,
     registry_manifest_fingerprint,
@@ -50,53 +56,6 @@ class _RegistryVersionReplaced(RegistryError):
     """A selected registry version row was deleted before its manifest was read."""
 
 
-@dataclass(frozen=True, slots=True)
-class _TemplateStep:
-    ref: str
-    action: str
-
-
-@dataclass(frozen=True, slots=True)
-class _LockIndex:
-    """What lock resolution needs from one immutable registry version.
-
-    A parsed platform manifest takes ~60 MB, so the cache keeps this compact
-    index instead of the manifest.
-    """
-
-    fingerprint: str | None
-    """None when the manifest can't be fingerprinted; see fingerprint_error."""
-    fingerprint_error: str | None
-    """Why fingerprinting failed, e.g. an integer default beyond 64 bits.
-
-    Only versions the lock considers (platform, plus org when the custom
-    registry entitlement is on) are fingerprinted, as before. The error is
-    raised there, so an excluded org registry can't break resolution.
-    """
-    action_names: frozenset[str]
-    template_steps: Mapping[str, tuple[_TemplateStep, ...]]
-    invalid_implementations: Mapping[str, dict[str, Any]]
-    """Raw implementations that fail validation, keyed by action name.
-
-    Kept as the manifest stores them (an untyped dict) so resolving one of
-    these actions raises the original validation error, while actions nobody
-    uses don't break lock resolution for the whole registry.
-    """
-
-    def require_fingerprint(self) -> str:
-        """Return the fingerprint, or raise the error that prevented it."""
-        if self.fingerprint is None:
-            raise TypeError(self.fingerprint_error)
-        return self.fingerprint
-
-
-@dataclass(frozen=True, slots=True)
-class _LockRow:
-    origin: str
-    version: str
-    index: _LockIndex
-
-
 class _LockIndexCache[K: Hashable]:
     """Bounded LRU of lock indexes keyed by immutable registry version row ID.
 
@@ -106,17 +65,17 @@ class _LockIndexCache[K: Hashable]:
 
     def __init__(self, *, maxsize: int) -> None:
         self._maxsize = maxsize
-        self._entries: OrderedDict[K, _LockIndex] = OrderedDict()
+        self._entries: OrderedDict[K, LockIndex] = OrderedDict()
         # Process-wide: guards against event loops running in other threads.
         self._lock = threading.Lock()
 
-    def get(self, key: K) -> _LockIndex | None:
+    def get(self, key: K) -> LockIndex | None:
         with self._lock:
             if (entry := self._entries.get(key)) is not None:
                 self._entries.move_to_end(key)
             return entry
 
-    def put(self, key: K, entry: _LockIndex) -> None:
+    def put(self, key: K, entry: LockIndex) -> None:
         with self._lock:
             self._entries[key] = entry
             self._entries.move_to_end(key)
@@ -151,10 +110,10 @@ def _is_valid_udf_implementation(implementation: dict[str, Any]) -> bool:
     )
 
 
-def _build_lock_index(manifest_json: str) -> _LockIndex:
+def _build_lock_index(manifest_json: str) -> LockIndex:
     """Parse a manifest and keep only what lock resolution reads (CPU-bound)."""
     manifest = parse_registry_manifest_json(manifest_json)
-    template_steps: dict[str, tuple[_TemplateStep, ...]] = {}
+    template_steps: dict[str, tuple[TemplateStep, ...]] = {}
     invalid_implementations: dict[str, dict[str, Any]] = {}
     for action_name, manifest_action in manifest.actions.items():
         if _is_valid_udf_implementation(manifest_action.implementation):
@@ -170,7 +129,7 @@ def _build_lock_index(manifest_json: str) -> _LockIndex:
             continue
         if impl.type == "template":
             template_steps[action_name] = tuple(
-                _TemplateStep(ref=step.ref, action=step.action)
+                TemplateStep(ref=step.ref, action=step.action)
                 for step in impl.template_action.definition.steps
             )
     fingerprint: str | None = None
@@ -179,7 +138,7 @@ def _build_lock_index(manifest_json: str) -> _LockIndex:
         fingerprint = registry_manifest_fingerprint(manifest)
     except TypeError as e:
         fingerprint_error = str(e)
-    return _LockIndex(
+    return LockIndex(
         fingerprint=fingerprint,
         fingerprint_error=fingerprint_error,
         action_names=frozenset(manifest.actions),
@@ -192,17 +151,7 @@ def _build_lock_index(manifest_json: str) -> _LockIndex:
 # Callers that miss on the same version wait on its key lock, then find the
 # index in the cache, or join the running build, instead of fetching and
 # parsing the manifest again.
-@dataclass(slots=True)
-class _KeyLock:
-    lock: asyncio.Lock
-    # Holders and waiters, plus one for a running build.
-    users: int = 0
-    build: asyncio.Task[_LockIndex] | None = None
-
-
-type _KeyLockKey = tuple[asyncio.AbstractEventLoop, Hashable]
-
-_index_key_locks: dict[_KeyLockKey, _KeyLock] = {}
+_index_key_locks: dict[KeyLockKey, KeyLock] = {}
 # One build at a time: a build holds a whole parsed manifest (~60 MB for the
 # platform registry).
 _index_build_locks: weakref.WeakKeyDictionary[
@@ -210,7 +159,7 @@ _index_build_locks: weakref.WeakKeyDictionary[
 ] = weakref.WeakKeyDictionary()
 
 
-def _release_key_lock(lock_key: _KeyLockKey, key_lock: _KeyLock) -> None:
+def _release_key_lock(lock_key: KeyLockKey, key_lock: KeyLock) -> None:
     """Drop the key lock once nobody holds, waits on or builds under it."""
     key_lock.users -= 1
     if key_lock.users == 0:
@@ -221,9 +170,9 @@ async def _build_and_cache[K: Hashable](
     cache: _LockIndexCache[K],
     key: K,
     manifest_json: str,
-    lock_key: _KeyLockKey,
-    key_lock: _KeyLock,
-) -> _LockIndex:
+    lock_key: KeyLockKey,
+    key_lock: KeyLock,
+) -> LockIndex:
     """Build an index under the build lock and cache it.
 
     Runs as its own task, so cancelling a caller doesn't release the build lock
@@ -242,7 +191,7 @@ async def _build_and_cache[K: Hashable](
         _release_key_lock(lock_key, key_lock)
 
 
-def _retrieve_build_error(task: asyncio.Task[_LockIndex]) -> None:
+def _retrieve_build_error(task: asyncio.Task[LockIndex]) -> None:
     # Every caller may have been cancelled: don't log the error as unretrieved.
     if not task.cancelled():
         task.exception()
@@ -253,12 +202,12 @@ async def _get_or_load_lock_index[K: Hashable](
     key: K,
     fetch_manifest_json: Callable[[], Awaitable[str | None]],
     missing_message: str,
-) -> _LockIndex:
+) -> LockIndex:
     """Return the cached index for a version, fetching and building it once."""
     if (index := cache.get(key)) is not None:
         return index
     lock_key = (asyncio.get_running_loop(), key)
-    key_lock = _index_key_locks.setdefault(lock_key, _KeyLock(asyncio.Lock()))
+    key_lock = _index_key_locks.setdefault(lock_key, KeyLock(asyncio.Lock()))
     key_lock.users += 1
     try:
         async with key_lock.lock:
@@ -404,7 +353,7 @@ class RegistryLockService(BaseOrgService):
             )
 
         platform_rows = [
-            _LockRow(
+            LockRow(
                 origin=str(origin),
                 version=str(version),
                 index=await self._get_platform_lock_index(version_id),
@@ -418,7 +367,7 @@ class RegistryLockService(BaseOrgService):
         if custom_registry_enabled:
             rows.extend(
                 [
-                    _LockRow(
+                    LockRow(
                         origin=str(origin),
                         version=str(version),
                         index=await self._get_org_lock_index(version_id),
@@ -430,7 +379,7 @@ class RegistryLockService(BaseOrgService):
         origins: dict[str, str] = {}
         origin_fingerprints: dict[str, str] = {}
         builtin_fingerprint: str | None = None
-        origin_indexes: dict[str, _LockIndex] = {}
+        origin_indexes: dict[str, LockIndex] = {}
 
         for row in rows:
             origins[row.origin] = row.version
@@ -526,7 +475,7 @@ class RegistryLockService(BaseOrgService):
             origin_fingerprints=origin_fingerprints,
         )
 
-    async def _get_platform_lock_index(self, version_id: uuid.UUID) -> _LockIndex:
+    async def _get_platform_lock_index(self, version_id: uuid.UUID) -> LockIndex:
         """Return the lock index for a platform version, loading it on a miss."""
 
         async def fetch() -> str | None:
@@ -542,7 +491,7 @@ class RegistryLockService(BaseOrgService):
             f"Platform registry version {version_id} no longer exists",
         )
 
-    async def _get_org_lock_index(self, version_id: uuid.UUID) -> _LockIndex:
+    async def _get_org_lock_index(self, version_id: uuid.UUID) -> LockIndex:
         """Return the lock index for this org's version, loading it on a miss."""
 
         async def fetch() -> str | None:
