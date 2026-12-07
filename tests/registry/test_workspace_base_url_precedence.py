@@ -163,23 +163,29 @@ def test_sentinel_one_graphql_endpoint_is_a_path(endpoint: str) -> None:
     assert "//" not in resolved.removeprefix("https://")
 
 
+RUN_ENVIRONMENT = "production"
+
+
 class _FakeVariables:
-    def __init__(self, values: dict[tuple[str, str], str]) -> None:
+    """Variable values keyed by `(environment, name, key)`."""
+
+    def __init__(self, values: dict[tuple[str, str, str], str]) -> None:
         self.values = values
 
     async def get_or_default(
-        self, name: str, key: str, default: str | None
+        self, name: str, key: str, default: str | None, *, environment: str
     ) -> str | None:
-        return self.values.get((name, key), default)
+        return self.values.get((environment, name, key), default)
 
 
 class _FakeVariablesClient:
-    def __init__(self, values: dict[tuple[str, str], str]) -> None:
+    def __init__(self, values: dict[tuple[str, str, str], str]) -> None:
         self.aio = _FakeVariables(values)
 
 
 class _FakeContext:
-    def __init__(self, values: dict[tuple[str, str], str]) -> None:
+    def __init__(self, values: dict[tuple[str, str, str], str]) -> None:
+        self.environment = RUN_ENVIRONMENT
         self.variables = _FakeVariablesClient(values)
 
 
@@ -204,21 +210,28 @@ def registry_secrets() -> Iterator[None]:
 
 
 PRECEDENCE_CASES = [
-    pytest.param(True, INPUT_URL, VARIABLE_URL, id="variable-and-input"),
-    pytest.param(True, None, VARIABLE_URL, id="variable-only"),
-    pytest.param(False, INPUT_URL, INPUT_URL, id="input-only"),
+    pytest.param(RUN_ENVIRONMENT, INPUT_URL, VARIABLE_URL, id="variable-and-input"),
+    pytest.param(RUN_ENVIRONMENT, None, VARIABLE_URL, id="variable-only"),
+    pytest.param(None, INPUT_URL, INPUT_URL, id="input-only"),
+    pytest.param("staging", INPUT_URL, INPUT_URL, id="variable-in-other-environment"),
 ]
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("variables", "base_url", "expected"), PRECEDENCE_CASES)
+@pytest.mark.parametrize(
+    ("variable_environment", "base_url", "expected"), PRECEDENCE_CASES
+)
 async def test_falconpy_base_url_precedence(
     monkeypatch: pytest.MonkeyPatch,
-    variables: bool,
+    variable_environment: str | None,
     base_url: str | None,
     expected: str,
 ) -> None:
-    values = {("crowdstrike", "base_url"): VARIABLE_URL} if variables else {}
+    values = (
+        {(variable_environment, "crowdstrike", "base_url"): VARIABLE_URL}
+        if variable_environment
+        else {}
+    )
     monkeypatch.setattr(crowdstrike_falconpy, "ctx", _FakeContext(values))
     seen: list[str | None] = []
 
@@ -237,14 +250,20 @@ async def test_falconpy_base_url_precedence(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("variables", "base_url", "expected"), PRECEDENCE_CASES)
+@pytest.mark.parametrize(
+    ("variable_environment", "base_url", "expected"), PRECEDENCE_CASES
+)
 async def test_splunk_kv_upload_base_url_precedence(
     monkeypatch: pytest.MonkeyPatch,
-    variables: bool,
+    variable_environment: str | None,
     base_url: str | None,
     expected: str,
 ) -> None:
-    values = {("splunk", "base_url"): VARIABLE_URL} if variables else {}
+    values = (
+        {(variable_environment, "splunk", "base_url"): VARIABLE_URL}
+        if variable_environment
+        else {}
+    )
     monkeypatch.setattr(splunk, "ctx", _FakeContext(values))
     seen: list[str] = []
 

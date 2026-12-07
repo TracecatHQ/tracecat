@@ -116,9 +116,12 @@ async def call_command(
     params = params or {}
     extra_kwargs = extra_kwargs or {}
 
-    # The workspace variable takes precedence over the base_url parameter.
+    # The run environment's workspace variable takes precedence over the
+    # base_url parameter.
     resolved_base_url = (
-        await ctx.variables.aio.get_or_default("crowdstrike", "base_url", None)
+        await ctx.variables.aio.get_or_default(
+            "crowdstrike", "base_url", None, environment=ctx.environment
+        )
         or base_url
     )
 

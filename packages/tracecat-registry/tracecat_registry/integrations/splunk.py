@@ -207,9 +207,13 @@ async def upload_csv_to_kv_collection(
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
 
-    # The workspace variable takes precedence over the base_url parameter.
+    # The run environment's workspace variable takes precedence over the
+    # base_url parameter.
     resolved_base_url = (
-        await ctx.variables.aio.get_or_default("splunk", "base_url", None) or base_url
+        await ctx.variables.aio.get_or_default(
+            "splunk", "base_url", None, environment=ctx.environment
+        )
+        or base_url
     )
     if not resolved_base_url:
         raise SplunkKVStoreError(
