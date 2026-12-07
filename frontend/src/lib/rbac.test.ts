@@ -6,6 +6,7 @@ import {
   describePermissionLevel,
   getActionAccessMode,
   getActionScopeGroup,
+  getActionScopeKey,
   getAllActionsScopeIds,
   getCategoryPermissionLevel,
   getCategoryScopes,
@@ -308,5 +309,17 @@ describe("action scopes", () => {
     expect(getActionScopeGroup(okta)).toBe("tools.okta")
     expect(getActionScopeGroup(http)).toBe("core")
     expect(getActionScopeGroup(integrationReadScope)).toBeNull()
+  })
+
+  it("keys a seeded prefix wildcard by its pattern", () => {
+    const coreWildcard: ScopeRead = {
+      ...okta,
+      id: "core-wildcard",
+      name: "action:core.*:execute",
+      resource: "action:core",
+      source_ref: null,
+    }
+    expect(getActionScopeKey(coreWildcard)).toBe("core.*")
+    expect(getActionScopeGroup(coreWildcard)).toBe("core")
   })
 })

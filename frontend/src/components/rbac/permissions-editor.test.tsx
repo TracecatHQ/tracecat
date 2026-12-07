@@ -142,6 +142,29 @@ describe("PermissionsEditor", () => {
     ])
   })
 
+  it("does not submit the surrounding form on Enter in the filter", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn((event: React.FormEvent) => event.preventDefault())
+    function Harness() {
+      const [selected, setSelected] = useState(new Set<string>())
+      return (
+        <form onSubmit={onSubmit}>
+          <PermissionsEditor
+            scopes={SCOPES}
+            selectedScopeIds={selected}
+            onSelectedScopeIdsChange={setSelected}
+          />
+          <button type="submit">Save</button>
+        </form>
+      )
+    }
+    render(<Harness />)
+
+    await user.type(screen.getByLabelText("Filter scopes"), "workflow{Enter}")
+
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it("keeps All when the picker closes with nothing picked", async () => {
     const user = userEvent.setup()
     const latest = renderEditor(["action:*:execute"])

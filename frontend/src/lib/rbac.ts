@@ -10,11 +10,19 @@ export type PermissionLevel =
   | "admin"
   | "mixed"
 
+/** A level the menus can set; "mixed" is only ever read back. */
+export type AssignableLevel = Exclude<PermissionLevel, "mixed">
+
+export const ASSIGNABLE_LEVELS: AssignableLevel[] = [
+  "none",
+  "read",
+  "write",
+  "execute",
+  "admin",
+]
+
 // Actions included at each permission level (cumulative)
-export const LEVEL_ACTIONS: Record<
-  Exclude<PermissionLevel, "mixed">,
-  string[]
-> = {
+export const LEVEL_ACTIONS: Record<AssignableLevel, string[]> = {
   none: [],
   read: ["read"],
   // Git sync mirrors the presets: editors push, admins also pull.
@@ -122,8 +130,8 @@ export function getAvailableLevels(
   categoryKey: string,
   categoryScopes: ScopeRead[],
   currentLevel: PermissionLevel
-): Exclude<PermissionLevel, "mixed">[] {
-  const levels: Exclude<PermissionLevel, "mixed">[] = ["none", "read"]
+): AssignableLevel[] {
+  const levels: AssignableLevel[] = ["none", "read"]
   if (categoryKey !== "organization" || currentLevel === "write") {
     levels.push("write")
   }
@@ -152,7 +160,7 @@ const MAX_DESCRIBED_ACTIONS = 4
 export function describePermissionLevel(
   categoryResources: string[],
   scopes: ScopeRead[],
-  level: Exclude<PermissionLevel, "mixed">
+  level: AssignableLevel
 ): string {
   if (level === "none") return "No access"
   const scopeIds = new Set(getScopesForLevel(categoryResources, scopes, level))
@@ -207,9 +215,14 @@ export function getAllActionsScopeIds(actionScopes: ScopeRead[]): string[] {
   return wildcard ? [wildcard.id] : actionScopes.map((s) => s.id)
 }
 
-/** The registry key an action scope grants, e.g. `tools.okta.list_users`. */
+const WILDCARD_ACTION_SCOPE = /^action:(.+\*):execute$/
+
+/** The registry key an action scope grants, e.g. `tools.okta.list_users` or `core.*`. */
 export function getActionScopeKey(scope: ScopeRead): string | null {
   if (!isActionScopeResource(scope.resource)) return null
+  // Seeded wildcards like `action:core.*:execute` carry only a prefix resource.
+  const wildcard = WILDCARD_ACTION_SCOPE.exec(scope.name)
+  if (wildcard) return wildcard[1]
   return getActionScopeTarget(scope)
 }
 

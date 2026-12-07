@@ -22,7 +22,7 @@ import {
   Table2Icon,
   WorkflowIcon,
 } from "lucide-react"
-import { memo, useCallback, useMemo, useState } from "react"
+import { memo, type ReactNode, useCallback, useMemo, useState } from "react"
 import type { ScopeRead } from "@/client"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -34,15 +34,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  ASSIGNABLE_LEVELS,
+  type AssignableLevel,
   describePermissionLevel,
   getAvailableLevels,
   getCategoryPermissionLevel,
-  getCategoryScopes,
   LEVEL_LABELS,
   type PermissionLevel,
   summarizeNames,
 } from "@/lib/rbac"
-import { cn } from "@/lib/utils"
 
 /** Icons for permission categories, matching the sidebar entries. */
 const CATEGORY_ICONS: Record<string, LucideIcon> = {
@@ -56,7 +56,6 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   gitSync: GitBranchIcon,
   workspace: Settings2Icon,
   organization: Building2Icon,
-  actions: BoxIcon,
 }
 
 /** Icons for permission levels. */
@@ -69,9 +68,37 @@ export const LEVEL_ICONS: Record<PermissionLevel, LucideIcon> = {
   mixed: SlidersHorizontalIcon,
 }
 
-/** Column layout shared by every permissions row: chevron, name, summary, menu. */
-export const PERMISSION_ROW_GRID =
-  "grid grid-cols-[20px_150px_minmax(0,1fr)_132px] items-center gap-2 pl-3 pr-2"
+/** One permissions row: optional chevron, icon and name, summary, access menu. */
+export function PermissionRow({
+  leading,
+  icon: Icon,
+  label,
+  description,
+  summary,
+  menu,
+}: {
+  leading?: ReactNode
+  icon: LucideIcon
+  label: string
+  description: string
+  summary: ReactNode
+  menu: ReactNode
+}) {
+  return (
+    <div className="grid min-h-10 grid-cols-[20px_150px_minmax(0,1fr)_132px] items-center gap-2 pl-3 pr-2">
+      {leading ?? <span />}
+      <span
+        className="flex min-w-0 items-center gap-2 text-sm font-medium"
+        title={description}
+      >
+        <Icon className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">{label}</span>
+      </span>
+      {summary}
+      {menu}
+    </div>
+  )
+}
 
 /** One choice in an access menu; the description shows on hover. */
 export interface AccessOption<T extends string> {
@@ -140,32 +167,24 @@ export function AccessMenu<T extends string>({
   )
 }
 
-type SettableLevel = Exclude<PermissionLevel, "mixed">
-const SETTABLE_LEVELS: SettableLevel[] = [
-  "none",
-  "read",
-  "write",
-  "execute",
-  "admin",
-]
-
 /** Props for one permission category row. */
 interface ScopeCategoryRowProps {
   categoryKey: string
   category: { label: string; description: string; resources: string[] }
-  scopes: ScopeRead[]
+  /** The category's own scopes, from `getCategoryScopes`. */
+  categoryScopes: ScopeRead[]
   selectedScopeIds: Set<string>
   /** Show the scope grid regardless of the row's own toggle, e.g. while filtering. */
   forceExpanded?: boolean
   onScopeToggle: (scopeId: string, checked: boolean) => void
-  onLevelChange: (categoryResources: string[], level: PermissionLevel) => void
+  onLevelChange: (categoryKey: string, level: AssignableLevel) => void
 }
 
 /** A permission category: level menu, scope summary, and a scope grid on expand. */
 export const ScopeCategoryRow = memo(function ScopeCategoryRow({
   categoryKey,
   category,
-  scopes,
+  categoryScopes,
   selectedScopeIds,
   forceExpanded = false,
   onScopeToggle,
@@ -174,11 +193,6 @@ export const ScopeCategoryRow = memo(function ScopeCategoryRow({
   const [isExpanded, setIsExpanded] = useState(false)
   const expanded = isExpanded || forceExpanded
 
-  const categoryScopes = useMemo(
-    () => getCategoryScopes(category.resources, scopes),
-    [scopes, category.resources]
-  )
-  // Level helpers filter by resource, so the category's own scopes suffice.
   const currentLevel = useMemo(
     () =>
       getCategoryPermissionLevel(
@@ -190,8 +204,8 @@ export const ScopeCategoryRow = memo(function ScopeCategoryRow({
   )
   const allLevelOptions = useMemo(
     () =>
-      SETTABLE_LEVELS.map(
-        (level): AccessOption<SettableLevel> => ({
+      ASSIGNABLE_LEVELS.map(
+        (level): AccessOption<AssignableLevel> => ({
           value: level,
           label: LEVEL_LABELS[level],
           description: describePermissionLevel(
@@ -221,51 +235,51 @@ export const ScopeCategoryRow = memo(function ScopeCategoryRow({
   }, [categoryScopes, selectedScopeIds])
 
   const handleLevelChange = useCallback(
-    (level: SettableLevel) => onLevelChange(category.resources, level),
-    [category.resources, onLevelChange]
+    (level: AssignableLevel) => onLevelChange(categoryKey, level),
+    [categoryKey, onLevelChange]
   )
 
   if (categoryScopes.length === 0) return null
 
-  const CategoryIcon = CATEGORY_ICONS[categoryKey] ?? BoxIcon
-
   return (
     <div className="border-b border-border/50 last:border-b-0">
-      <div className={cn(PERMISSION_ROW_GRID, "h-10")}>
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={`Show ${category.label} scopes`}
-          onClick={() => setIsExpanded(!isExpanded)}
-          className="flex items-center text-muted-foreground hover:text-foreground"
-        >
-          {expanded ? (
-            <ChevronDownIcon className="size-4" />
-          ) : (
-            <ChevronRightIcon className="size-4" />
-          )}
-        </button>
-        <span
-          className="flex min-w-0 items-center gap-2 text-sm font-medium"
-          title={category.description}
-        >
-          <CategoryIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{category.label}</span>
-        </span>
-        <span className="truncate font-mono text-[11px] text-muted-foreground">
-          {summary}
-        </span>
-        <AccessMenu
-          ariaLabel={`${category.label} access: ${LEVEL_LABELS[currentLevel]}`}
-          current={{
-            label: LEVEL_LABELS[currentLevel],
-            icon: LEVEL_ICONS[currentLevel],
-          }}
-          value={currentLevel}
-          options={levelOptions}
-          onValueChange={handleLevelChange}
-        />
-      </div>
+      <PermissionRow
+        leading={
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={`Show ${category.label} scopes`}
+            onClick={() => setIsExpanded(!isExpanded)}
+            className="flex items-center text-muted-foreground hover:text-foreground"
+          >
+            {expanded ? (
+              <ChevronDownIcon className="size-4" />
+            ) : (
+              <ChevronRightIcon className="size-4" />
+            )}
+          </button>
+        }
+        icon={CATEGORY_ICONS[categoryKey] ?? BoxIcon}
+        label={category.label}
+        description={category.description}
+        summary={
+          <span className="truncate font-mono text-[11px] text-muted-foreground">
+            {summary}
+          </span>
+        }
+        menu={
+          <AccessMenu
+            ariaLabel={`${category.label} access: ${LEVEL_LABELS[currentLevel]}`}
+            current={{
+              label: LEVEL_LABELS[currentLevel],
+              icon: LEVEL_ICONS[currentLevel],
+            }}
+            value={currentLevel}
+            options={levelOptions}
+            onValueChange={handleLevelChange}
+          />
+        }
+      />
 
       {expanded && (
         <ScopeGrid

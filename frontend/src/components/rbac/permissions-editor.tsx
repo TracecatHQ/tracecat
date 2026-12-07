@@ -8,7 +8,7 @@ import {
   AccessMenu,
   type AccessOption,
   LEVEL_ICONS,
-  PERMISSION_ROW_GRID,
+  PermissionRow,
   ScopeCategoryRow,
 } from "@/components/rbac/scope-category-row"
 import { Button } from "@/components/ui/button"
@@ -16,23 +16,23 @@ import { Input } from "@/components/ui/input"
 import {
   type ActionAccessMode,
   ALL_ACTIONS_SCOPE_NAME,
+  type AssignableLevel,
   getActionAccessMode,
   getActionScopeGroup,
   getActionScopeKey,
   getAllActionsScopeIds,
   getCategoryScopes,
   getScopesForLevel,
-  type PermissionLevel,
   RESOURCE_CATEGORIES,
   summarizeNames,
   withoutDeprecatedScopes,
 } from "@/lib/rbac"
-import { cn } from "@/lib/utils"
 
-const ACTIONS_CATEGORY = RESOURCE_CATEGORIES.actions
+const ACTIONS_CATEGORY_KEY = "actions"
+const ACTIONS_CATEGORY = RESOURCE_CATEGORIES[ACTIONS_CATEGORY_KEY]
 // Actions get their own row; every other category is a level row.
 const RESOURCE_CATEGORY_ENTRIES = Object.entries(RESOURCE_CATEGORIES).filter(
-  ([, category]) => category !== ACTIONS_CATEGORY
+  ([key]) => key !== ACTIONS_CATEGORY_KEY
 )
 
 const ACTION_MODE_OPTIONS: AccessOption<ActionAccessMode>[] = [
@@ -73,10 +73,17 @@ export function PermissionsEditor({
   const [pickerOpen, setPickerOpen] = useState(false)
   const query = filter.trim().toLowerCase()
 
-  const actionScopes = useMemo(
-    () => getCategoryScopes(ACTIONS_CATEGORY.resources, scopes),
+  const scopesByCategory = useMemo(
+    () =>
+      new Map(
+        Object.entries(RESOURCE_CATEGORIES).map(([key, category]) => [
+          key,
+          getCategoryScopes(category.resources, scopes),
+        ])
+      ),
     [scopes]
   )
+  const actionScopes = scopesByCategory.get(ACTIONS_CATEGORY_KEY) ?? []
   const pickableActionScopes = useMemo(
     () => actionScopes.filter((scope) => scope.name !== ALL_ACTIONS_SCOPE_NAME),
     [actionScopes]
@@ -88,25 +95,25 @@ export function PermissionsEditor({
 
   const scopeCount = useMemo(() => {
     let total = 0
-    for (const category of Object.values(RESOURCE_CATEGORIES)) {
-      total += getCategoryScopes(category.resources, scopes).filter((scope) =>
+    for (const categoryScopes of scopesByCategory.values()) {
+      total += categoryScopes.filter((scope) =>
         selectedScopeIds.has(scope.id)
       ).length
     }
     return total
-  }, [scopes, selectedScopeIds])
+  }, [scopesByCategory, selectedScopeIds])
 
   const visibleCategories = useMemo(
     () =>
       RESOURCE_CATEGORY_ENTRIES.filter(
-        ([, category]) =>
+        ([key, category]) =>
           !query ||
           category.label.toLowerCase().includes(query) ||
-          getCategoryScopes(category.resources, scopes).some((scope) =>
+          (scopesByCategory.get(key) ?? []).some((scope) =>
             scope.name.toLowerCase().includes(query)
           )
       ),
-    [scopes, query]
+    [scopesByCategory, query]
   )
   const actionsVisible = useMemo(
     () =>
@@ -134,19 +141,19 @@ export function PermissionsEditor({
   )
 
   const handleLevelChange = useCallback(
-    (categoryResources: string[], level: PermissionLevel) => {
+    (categoryKey: string, level: AssignableLevel) => {
+      const categoryScopes = scopesByCategory.get(categoryKey) ?? []
+      const { resources } = RESOURCE_CATEGORIES[categoryKey]
       onSelectedScopeIdsChange((previous) => {
         const next = withoutDeprecatedScopes(previous, scopes)
-        for (const scope of getCategoryScopes(categoryResources, scopes)) {
-          next.delete(scope.id)
-        }
-        for (const id of getScopesForLevel(categoryResources, scopes, level)) {
+        for (const scope of categoryScopes) next.delete(scope.id)
+        for (const id of getScopesForLevel(resources, categoryScopes, level)) {
           next.add(id)
         }
         return next
       })
     },
-    [onSelectedScopeIdsChange, scopes]
+    [onSelectedScopeIdsChange, scopes, scopesByCategory]
   )
 
   const replaceActionScopes = useCallback(
@@ -203,6 +210,10 @@ export function PermissionsEditor({
             placeholder="Filter scopes, e.g. secret:read"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
+            // The editor sits inside the role and service account forms.
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.preventDefault()
+            }}
             className="h-8 pl-8 text-xs"
           />
         </div>
@@ -213,7 +224,7 @@ export function PermissionsEditor({
             key={key}
             categoryKey={key}
             category={category}
-            scopes={scopes}
+            categoryScopes={scopesByCategory.get(key) ?? []}
             selectedScopeIds={selectedScopeIds}
             forceExpanded={query.length > 0}
             onScopeToggle={toggleScope}
@@ -221,36 +232,38 @@ export function PermissionsEditor({
           />
         ))}
         {actionsVisible && (
-          <div className={cn(PERMISSION_ROW_GRID, "min-h-11")}>
-            <span />
-            <span className="flex items-center gap-2 text-sm font-medium">
-              <BoxIcon className="size-4 shrink-0 text-muted-foreground" />
-              {ACTIONS_CATEGORY.label}
-            </span>
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-xs text-muted-foreground">
-                {actionsSummary}
+          <PermissionRow
+            icon={BoxIcon}
+            label={ACTIONS_CATEGORY.label}
+            description={ACTIONS_CATEGORY.description}
+            summary={
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-xs text-muted-foreground">
+                  {actionsSummary}
+                </span>
+                {actionMode === "selected" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 shrink-0 px-2 text-xs"
+                    onClick={() => setPickerOpen(true)}
+                  >
+                    Choose actions
+                  </Button>
+                )}
               </span>
-              {actionMode === "selected" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 shrink-0 px-2 text-xs"
-                  onClick={() => setPickerOpen(true)}
-                >
-                  Choose actions
-                </Button>
-              )}
-            </span>
-            <AccessMenu
-              ariaLabel={`Actions access: ${currentActionOption.label}`}
-              current={currentActionOption}
-              value={actionMode}
-              options={ACTION_MODE_OPTIONS}
-              onValueChange={handleActionModeChange}
-            />
-          </div>
+            }
+            menu={
+              <AccessMenu
+                ariaLabel={`Actions access: ${currentActionOption.label}`}
+                current={currentActionOption}
+                value={actionMode}
+                options={ACTION_MODE_OPTIONS}
+                onValueChange={handleActionModeChange}
+              />
+            }
+          />
         )}
         {visibleCategories.length === 0 && !actionsVisible && (
           <p className="p-4 text-sm text-muted-foreground">

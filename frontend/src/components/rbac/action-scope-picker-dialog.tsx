@@ -81,9 +81,10 @@ function groupActionScopes(actionScopes: ScopeRead[]): ActionGroup[] {
     const key = getActionScopeKey(scope)
     const groupId = getActionScopeGroup(scope)
     if (!key || !groupId) continue
-    const name = key.startsWith(`${groupId}.`)
+    let name = key.startsWith(`${groupId}.`)
       ? key.slice(groupId.length + 1)
       : key
+    if (name === "*") name = `Every ${groupId} action`
     const items = groups.get(groupId) ?? []
     items.push({ scope, key, name })
     groups.set(groupId, items)
@@ -155,6 +156,11 @@ function PickerContent({
     getScrollElement: () => listRef.current,
     estimateSize: (index) =>
       rows[index].kind === "header" ? HEADER_HEIGHT : ITEM_HEIGHT,
+    // Keys tied to content, so a filter that keeps the row count still remeasures.
+    getItemKey: (index) => {
+      const row = rows[index]
+      return row.kind === "header" ? `group:${row.group.id}` : row.item.scope.id
+    },
     overscan: 12,
   })
 
