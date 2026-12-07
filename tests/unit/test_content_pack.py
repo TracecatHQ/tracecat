@@ -2609,6 +2609,127 @@ def test_shipped_workflow_expressions_evaluate_cleanly_for_populated_empty_and_n
             assert empty_returns["devices_synced"] == 0
 
 
+@pytest.mark.anyio
+async def test_update_schedule_role_refreshes_embedded_role_without_touching_spec_or_state(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    """schedules_bridge.update_schedule_role updates only the embedded Role for both
+    direct DSLWorkflow and ScheduleTriggerWorkflow actions, preserving spec/state."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    import temporalio.client
+    from temporalio.contrib.pydantic import pydantic_data_converter
+
+    from tracecat.dsl.common import DSLRunArgs
+    from tracecat.identifiers import ScheduleUUID
+    from tracecat.identifiers.workflow import WorkflowUUID
+    from tracecat.workflow.schedules import bridge as schedules_bridge
+    from tracecat.workflow.schedules.schemas import ScheduleTriggerArgs
+
+    schedule_id = ScheduleUUID.new(uuid.uuid4())
+    workflow_id = WorkflowUUID.new(uuid.uuid4())
+    old_role = Role(
+        type="service",
+        service_id="tracecat-schedule-runner",
+        workspace_id=workspace_role.workspace_id,
+        organization_id=workspace_role.organization_id,
+        scopes=frozenset(
+            {"workflow:execute", "action:tools.crowdstrike.list_hosts:execute"}
+        ),
+    )
+    new_role = old_role.model_copy(
+        update={
+            "scopes": frozenset(
+                {
+                    "workflow:execute",
+                    "table:create",
+                    "action:tools.crowdstrike.list_hosts:execute",
+                    "action:tools.crowdstrike.list_alerts:execute",
+                }
+            )
+        }
+    )
+
+    payload_converter = pydantic_data_converter.payload_converter
+
+    for is_starter in (False, True):
+        if is_starter:
+            payload = payload_converter.to_payloads(
+                [ScheduleTriggerArgs(role=old_role, schedule_id=schedule_id)]
+            )
+            action = temporalio.client.ScheduleActionStartWorkflow(
+                schedules_bridge.SCHEDULE_TRIGGER_WORKFLOW,
+                args=payload,
+                id=f"sch-{schedule_id.hex}",
+                task_queue="default",
+            )
+        else:
+            payload = payload_converter.to_payloads(
+                [DSLRunArgs(role=old_role, wf_id=workflow_id, schedule_id=schedule_id)]
+            )
+            action = temporalio.client.ScheduleActionStartWorkflow(
+                "DSLWorkflow",
+                args=payload,
+                id=f"sch-{schedule_id.hex}",
+                task_queue="default",
+            )
+
+        spec = temporalio.client.ScheduleSpec(
+            intervals=[temporalio.client.ScheduleIntervalSpec(every=timedelta(hours=1))]
+        )
+        state = temporalio.client.ScheduleState(paused=False)
+        schedule = temporalio.client.Schedule(action=action, spec=spec, state=state)
+        applied_updates: list[temporalio.client.ScheduleUpdate | None] = []
+
+        class _FakeHandle:
+            def __init__(
+                self,
+                sched: temporalio.client.Schedule,
+                updates: list[temporalio.client.ScheduleUpdate | None],
+            ) -> None:
+                self._sched = sched
+                self._updates = updates
+
+            async def update(self, updater: Any) -> None:
+                fake_input = SimpleNamespace(
+                    description=SimpleNamespace(schedule=self._sched)
+                )
+                self._updates.append(await updater(fake_input))
+
+        fake_handle = _FakeHandle(schedule, applied_updates)
+
+        async def _fake_get_handle(
+            _sid: Any, handle: _FakeHandle = fake_handle
+        ) -> _FakeHandle:
+            return handle
+
+        monkeypatch.setattr(schedules_bridge, "_get_handle", _fake_get_handle)
+
+        # Updating to a new role applies an update while preserving spec & paused state.
+        await schedules_bridge.update_schedule_role(schedule_id, new_role)
+        assert len(applied_updates) == 1
+        assert applied_updates[0] is not None
+        updated_schedule = applied_updates[0].schedule
+        assert updated_schedule.state.paused is False
+        assert updated_schedule.spec == spec
+        updated_action = updated_schedule.action
+        assert isinstance(updated_action, temporalio.client.ScheduleActionStartWorkflow)
+        if is_starter:
+            assert isinstance(updated_action.args[0], ScheduleTriggerArgs)
+            assert updated_action.args[0].role == new_role
+        else:
+            assert isinstance(updated_action.args[0], DSLRunArgs)
+            assert updated_action.args[0].role == new_role
+
+        # Re-applying the same role when already matching returns None (no-op).
+        same_payload = payload_converter.to_payloads([updated_action.args[0]])
+        updated_action.args = same_payload
+        await schedules_bridge.update_schedule_role(schedule_id, new_role)
+        assert applied_updates[-1] is None
+
+
 def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_non_upstream_refs() -> (
     None
 ):

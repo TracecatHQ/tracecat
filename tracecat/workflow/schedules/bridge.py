@@ -246,6 +246,45 @@ async def use_workflow_action(
     await handle.update(_update)
 
 
+async def update_schedule_role(schedule_id: AnyScheduleID, role: Role) -> None:
+    """Refresh the role embedded in a Temporal schedule's action without changing
+    its spec, paused state, timeout, or inputs.
+
+    Used during built-in content-pack upgrades so existing schedules pick up
+    action execute scopes added by a newer pack workflow definition.
+    """
+    from tracecat.workflow.executions.common import extract_first
+
+    async def _update(
+        input: temporalio.client.ScheduleUpdateInput,
+    ) -> temporalio.client.ScheduleUpdate | None:
+        schedule = input.description.schedule
+        action = schedule.action
+        if not isinstance(action, temporalio.client.ScheduleActionStartWorkflow):
+            raise NotImplementedError(
+                "Only ScheduleActionStartWorkflow is supported for now."
+            )
+        current_role = await _action_role(action)
+        if current_role == role:
+            return None
+        if is_starter_action(action):
+            schedule.action = _starter_action(
+                schedule_id, role, priority=action.priority
+            )
+        else:
+            raw_args = await extract_first(Payloads(payloads=[action.args[0]]))
+            run_args = DSLRunArgs.model_validate(raw_args).model_copy(
+                update={"role": role}
+            )
+            action.args = [run_args]
+            action.typed_search_attributes = build_schedule_search_attributes(role)
+            action.priority = org_priority(role.organization_id, action.priority)
+        return temporalio.client.ScheduleUpdate(schedule=schedule)
+
+    handle = await _get_handle(schedule_id)
+    await handle.update(_update)
+
+
 async def delete_schedule(schedule_id: AnyScheduleID) -> None:
     schedule_uuid = ScheduleUUID.new(schedule_id)
     handle = await _get_handle(schedule_uuid)

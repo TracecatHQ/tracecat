@@ -72,6 +72,7 @@ from tracecat.db.models import (
     Workspace,
     WorkspaceSyncResourceMapping,
 )
+from tracecat.db.session_events import AfterCommitQueue
 from tracecat.db.soft_delete import with_deleted
 from tracecat.db.tenant_rls import RLS_BYPASS_ON, RLS_BYPASS_VAR
 from tracecat.exceptions import (
@@ -93,11 +94,15 @@ from tracecat.managed_resources.identities import workspace_identities
 from tracecat.managed_resources.presets import preserve_customer_skill_bindings
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.service import BaseWorkspaceService
+from tracecat.workflow.schedules import bridge as schedules_bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
-from tracecat.workspace_sync.schemas import WorkspaceRemoteSnapshot
+from tracecat.workspace_sync.schemas import (
+    WorkflowResourceSpec,
+    WorkspaceRemoteSnapshot,
+)
 from tracecat.workspace_sync.service import WorkspaceSyncService
 
 _PACK_RESOURCE_TYPES: tuple[SyncResourceType, ...] = (
@@ -912,7 +917,7 @@ class ContentPackService(BaseWorkspaceService):
                     content_sha,
                     incoming_keys,
                 )
-            await self._seed_initial_workflow_schedules(
+            await self._sync_workflow_schedules(
                 workspace.id,
                 prepared.snapshot,
                 existing_workflow_source_ids=existing_workflow_source_ids,
@@ -1148,27 +1153,49 @@ class ContentPackService(BaseWorkspaceService):
                 {"name": RLS_BYPASS_VAR, "value": prev},
             )
 
-    async def _seed_initial_workflow_schedules(
+    def _build_pack_schedule_role(
+        self, workspace_id: uuid.UUID, spec: WorkflowResourceSpec
+    ) -> Role:
+        """Build the schedule-runner role with the scopes the executor checks for this workflow."""
+        action_scopes = {
+            f"action:{act.action}:execute" for act in spec.definition.actions
+        }
+        return Role(
+            type="service",
+            service_id="tracecat-schedule-runner",
+            workspace_id=workspace_id,
+            organization_id=self.organization_id,
+            scopes=frozenset(
+                {
+                    "schedule:create",
+                    "workflow:read",
+                    "workflow:execute",
+                    "secret:read",
+                    "variable:read",
+                    "integration:read",
+                    # Required by /tables/{name}/rows/batch (`core.table.insert_rows`).
+                    "table:create",
+                    "action:core.*:execute",
+                    *action_scopes,
+                }
+            ),
+        )
+
+    async def _sync_workflow_schedules(
         self,
         workspace_id: uuid.UUID,
         snapshot: WorkspaceRemoteSnapshot,
         *,
         existing_workflow_source_ids: set[str],
     ) -> None:
-        """Create default offline schedules once for newly installed workflows.
+        """Seed offline schedules for new workflows and refresh schedule roles on upgrade.
 
-        Existing workflows are never touched on upgrade so a customer's
-        enabled (``online``) schedule or schedule customizations survive pack
-        upgrades untouched. Uses ``tracecat-schedule-runner`` operational
-        scopes so Temporal scheduled runs can execute workflow actions and read
-        workspace secrets/variables once enabled.
+        Existing schedules keep their customer-configured status (``online``/``offline``),
+        cadence, timeout, and inputs across pack upgrades; only the embedded
+        ``tracecat-schedule-runner`` role is refreshed from the current workflow
+        definition so newly added actions do not fail with ``ScopeDeniedError``.
         """
-        new_workflows = {
-            source_id: spec
-            for source_id, spec in snapshot.spec.workflows.items()
-            if spec.schedules and source_id not in existing_workflow_source_ids
-        }
-        if not new_workflows:
+        if not snapshot.spec.workflows:
             return
         rows = (
             (
@@ -1179,7 +1206,7 @@ class ContentPackService(BaseWorkspaceService):
                         == ManagedResourcePackage.CONTENT_PACK.value,
                         ManagedResource.resource_type
                         == SyncResourceType.WORKFLOW.value,
-                        ManagedResource.source_id.in_(list(new_workflows)),
+                        ManagedResource.source_id.in_(list(snapshot.spec.workflows)),
                     )
                 )
             )
@@ -1187,57 +1214,56 @@ class ContentPackService(BaseWorkspaceService):
             .all()
         )
         for source_id, workflow_id in rows:
-            existing = await self.session.scalar(
-                select(Schedule.id)
-                .where(
-                    Schedule.workspace_id == workspace_id,
-                    Schedule.workflow_id == workflow_id,
-                )
-                .limit(1)
+            spec = snapshot.spec.workflows[source_id]
+            schedule_runner_role = self._build_pack_schedule_role(workspace_id, spec)
+            existing_schedule_ids = list(
+                (
+                    await self.session.scalars(
+                        select(Schedule.id).where(
+                            Schedule.workspace_id == workspace_id,
+                            Schedule.workflow_id == workflow_id,
+                        )
+                    )
+                ).all()
             )
-            if existing is not None:
+            if source_id not in existing_workflow_source_ids:
+                if existing_schedule_ids or not spec.schedules:
+                    continue
+                schedule_service = WorkflowSchedulesService(
+                    self.session, role=schedule_runner_role
+                )
+                for schedule_spec in spec.schedules:
+                    await schedule_service.create_schedule(
+                        ScheduleCreate(
+                            workflow_id=WorkflowUUID.new(workflow_id),
+                            cron=schedule_spec.cron,
+                            every=schedule_spec.every,
+                            offset=schedule_spec.offset,
+                            start_at=schedule_spec.start_at,
+                            end_at=schedule_spec.end_at,
+                            timeout=schedule_spec.timeout or 0,
+                            status="offline",
+                        ),
+                        commit=False,
+                    )
                 continue
-            spec = new_workflows[source_id]
-            action_scopes = {
-                f"action:{act.action}:execute" for act in spec.definition.actions
-            }
-            schedule_runner_role = Role(
-                type="service",
-                service_id="tracecat-schedule-runner",
-                workspace_id=workspace_id,
-                organization_id=self.organization_id,
-                scopes=frozenset(
-                    {
-                        "schedule:create",
-                        "workflow:read",
-                        "workflow:execute",
-                        "secret:read",
-                        "variable:read",
-                        "integration:read",
-                        "table:read",
-                        "table:update",
-                        "action:core.*:execute",
-                        *action_scopes,
-                    }
-                ),
-            )
-            schedule_service = WorkflowSchedulesService(
-                self.session, role=schedule_runner_role
-            )
-            for schedule_spec in spec.schedules or ():
-                await schedule_service.create_schedule(
-                    ScheduleCreate(
-                        workflow_id=WorkflowUUID.new(workflow_id),
-                        cron=schedule_spec.cron,
-                        every=schedule_spec.every,
-                        offset=schedule_spec.offset,
-                        start_at=schedule_spec.start_at,
-                        end_at=schedule_spec.end_at,
-                        timeout=schedule_spec.timeout or 0,
-                        status="offline",
-                    ),
-                    commit=False,
-                )
+
+            for schedule_id in existing_schedule_ids:
+
+                async def _refresh_schedule_role(
+                    sid: uuid.UUID = schedule_id,
+                    role_to_apply: Role = schedule_runner_role,
+                ) -> None:
+                    try:
+                        await schedules_bridge.update_schedule_role(sid, role_to_apply)
+                    except Exception as exc:
+                        self.logger.error(
+                            "Could not refresh Temporal schedule role on content-pack upgrade",
+                            error=str(exc),
+                            schedule_id=sid,
+                        )
+
+                AfterCommitQueue.of(self.session).add(_refresh_schedule_role)
         await self.session.flush()
 
     async def _sync_preset_descriptions(

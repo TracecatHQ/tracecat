@@ -1044,11 +1044,13 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
             "workflow:execute",
             "secret:read",
             "variable:read",
-            "table:read",
-            "table:update",
+            "integration:read",
+            "table:create",
             "action:core.*:execute",
         }.issubset(sch_role.scopes)
-        # Least privilege: never grant org secrets, destructive deletes, or wildcard action execute.
+        # Only grant the scopes the executor checks for these workflows.
+        assert "table:read" not in sch_role.scopes
+        assert "table:update" not in sch_role.scopes
         assert "org:secret:read" not in sch_role.scopes
         assert "workspace:delete" not in sch_role.scopes
         assert "secret:delete" not in sch_role.scopes
@@ -1090,6 +1092,56 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
         is True
     )
 
+    # 2b. Upgrade to 0.2.0 where tc_inventory_crowdstrike gains a new tools.* action:
+    #     the schedule must stay online AND its embedded schedule-runner role must be
+    #     refreshed to include the new action's execute scope.
+    from tracecat.content_pack import service as cp_service_module
+    from tracecat.content_pack.snapshot import (
+        build_content_pack_snapshot as real_build_snapshot,
+    )
+    from tracecat.dsl.common import ActionStatement
+    from tracecat.workflow.schedules import bridge as schedules_bridge
+
+    refreshed_schedule_roles: dict[uuid.UUID, Role] = {}
+
+    async def _spy_update_schedule_role(schedule_id: Any, role_arg: Role) -> None:
+        refreshed_schedule_roles[uuid.UUID(str(schedule_id))] = role_arg
+
+    monkeypatch.setattr(
+        schedules_bridge, "update_schedule_role", _spy_update_schedule_role
+    )
+
+    def _v2_snapshot_with_added_action(manifest_arg: Any):
+        snap, sha = real_build_snapshot(manifest_arg)
+        cs_key = "content_pack:tc_inventory_crowdstrike"
+        cs_spec = snap.spec.workflows[cs_key]
+        extra_action = ActionStatement(
+            ref="list_alerts",
+            action="tools.crowdstrike.list_alerts",
+            description="Added in 0.2.0 upgrade",
+            depends_on=["list_hosts"],
+            args={"limit": 10},
+        )
+        updated_defn = cs_spec.definition.model_copy(
+            update={"actions": [*cs_spec.definition.actions, extra_action]}
+        )
+        updated_workflows = dict(snap.spec.workflows)
+        updated_workflows[cs_key] = cs_spec.model_copy(
+            update={"definition": updated_defn}
+        )
+        updated_snap = snap.model_copy(
+            update={
+                "spec": snap.spec.model_copy(update={"workflows": updated_workflows})
+            }
+        )
+        return updated_snap, f"{sha[:61]}-v2"
+
+    monkeypatch.setattr(
+        cp_service_module,
+        "build_content_pack_snapshot",
+        _v2_snapshot_with_added_action,
+    )
+
     v2_manifest = load_manifest().model_copy(update={"version": "0.2.0"})
     monkeypatch.setattr(
         ContentPackService, "manifest", property(lambda _self: v2_manifest)
@@ -1100,6 +1152,12 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
     )
     assert refreshed_schedule is not None
     assert refreshed_schedule.status == "online"
+    assert cs_schedule_id in refreshed_schedule_roles
+    upgraded_role = refreshed_schedule_roles[cs_schedule_id]
+    assert upgraded_role.service_id == "tracecat-schedule-runner"
+    assert upgraded_role.scopes is not None
+    assert "action:tools.crowdstrike.list_alerts:execute" in upgraded_role.scopes
+    assert "table:create" in upgraded_role.scopes
 
     # Restore original manifest for runtime gate checks.
     monkeypatch.undo()
