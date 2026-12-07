@@ -48,10 +48,12 @@ from tracecat.agent.session.types import AgentSessionEntity, TurnLifecycle
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
+from tracecat.chat.enums import MessageKind
 from tracecat.db.models import (
     AgentPeerGroupMember,
     AgentPeerMessage,
     AgentSession,
+    AgentSessionHistory,
     User,
     Workspace,
 )
@@ -256,9 +258,14 @@ async def test_only_the_group_owner_adds_members(
     await AgentPeerGroupService(session, role).add_member(group_id, chat.id)
     with pytest.raises(TracecatAuthorizationError):
         await groups.remove_member(group_id, chat.id)
-    assert {
-        m.session_id for m in (await groups.list_members(group_id, PageParams())).items
-    } == {member, chat.id}
+    # Nor one they could act on but don't own, such as a shared workflow session.
+    with pytest.raises(TracecatAuthorizationError):
+        await groups.remove_member(group_id, member)
+    # The owner may add a stranger's session they can act on; its owner can leave.
+    await AgentPeerGroupService(session, role).add_member(group_id, own.id)
+    await groups.remove_member(group_id, own.id)
+    listed = await groups.list_members(group_id, PageParams())
+    assert {m.session_id for m in listed.items} == {member, chat.id}
 
 
 @pytest.mark.anyio
@@ -322,6 +329,73 @@ async def test_a_peer_the_owner_cannot_act_on_gets_nothing_and_costs_nothing(
         )
     assert await service.list_peer_sessions(sender) == []
     assert (await session.scalars(select(AgentPeerMessage))).all() == []
+
+
+@pytest.mark.anyio
+async def test_a_preset_builder_peer_needs_agent_update(
+    session: AsyncSession, role: Role
+) -> None:
+    """A builder chat edits its preset, as the chat API's builder gate says."""
+    assert role.workspace_id is not None
+    builder = await _add_session(
+        session,
+        role.workspace_id,
+        entity_type=AgentSessionEntity.AGENT_PRESET_BUILDER,
+        created_by=role.user_id,
+    )
+    runner = AgentSessionService(
+        session, role.model_copy(update={"scopes": frozenset({"agent:execute"})})
+    )
+    with pytest.raises(PeerAccessError, match="agent:update"):
+        await runner._require_actable_peer(builder.id)
+
+    editor = AgentSessionService(
+        session,
+        role.model_copy(
+            update={"scopes": frozenset({"agent:execute", "agent:update"})}
+        ),
+    )
+    await editor._require_actable_peer(builder.id)
+
+
+@pytest.mark.anyio
+async def test_a_turn_is_joined_only_when_it_can_only_be_the_owners(
+    session: AsyncSession, role: Role
+) -> None:
+    """A join runs on the running turn's identity, so it must be the owner's."""
+    assert role.workspace_id is not None
+    service = AgentSessionService(session, role)
+    chat = await _add_session(
+        session,
+        role.workspace_id,
+        entity_type=AgentSessionEntity.WORKSPACE_CHAT,
+        created_by=role.user_id,
+    )
+    assert await service._only_owner_runs_turns(chat)
+
+    # Shared with every agent runner, or someone else's.
+    workflow = await _add_session(session, role.workspace_id, created_by=role.user_id)
+    assert not await service._only_owner_runs_turns(workflow)
+    stranger_owned = await _add_session(
+        session,
+        role.workspace_id,
+        entity_type=AgentSessionEntity.WORKSPACE_CHAT,
+        created_by=await _other_user(session),
+    )
+    assert not await service._only_owner_runs_turns(stranger_owned)
+
+    # Another person has written in it, so their turn may be the running one.
+    session.add(
+        AgentSessionHistory(
+            session_id=chat.id,
+            workspace_id=role.workspace_id,
+            kind=MessageKind.CHAT_MESSAGE.value,
+            author_id=await _other_user(session),
+            content={"type": "user", "message": {"role": "user", "content": "x"}},
+        )
+    )
+    await session.commit()
+    assert not await service._only_owner_runs_turns(chat)
 
 
 # --- Roster and budgets ------------------------------------------------------
@@ -448,6 +522,8 @@ class _Delivery:
         service._peer_sender_service = AsyncMock(return_value=self.service)
         self.require_actable = AsyncMock()
         service._require_actable_peer = self.require_actable
+        self.owner_only = AsyncMock(return_value=True)
+        service._only_owner_runs_turns = self.owner_only
         self.start = AsyncMock(
             side_effect=SessionTurnActiveError(self.running_run)
             if busy
@@ -588,13 +664,13 @@ async def test_a_refused_delivery_gives_its_budget_back(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("interrupt", [False, True])
-async def test_a_busy_peer_someone_else_owns_gets_a_new_turn_not_a_join(
+async def test_a_busy_peer_whose_turn_may_not_be_the_owners_gets_a_new_turn(
     monkeypatch: pytest.MonkeyPatch, interrupt: bool
 ) -> None:
     """A join would run on the running turn's identity, which may not be the owner's."""
     backend = _Backend()
     delivery = _Delivery(monkeypatch, backend, busy=True)
-    delivery.recipient_row.created_by = uuid.uuid4()
+    delivery.owner_only.return_value = False
 
     with pytest.raises(PeerBusyError):
         await delivery.deliver(interrupt=interrupt)

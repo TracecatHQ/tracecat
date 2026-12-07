@@ -3338,9 +3338,9 @@ class AgentSessionService(BaseWorkspaceService):
         if lifecycle is not TurnLifecycle.RUNNING or curr_run_id is None:
             return None
         # A queued or steered message runs on the running turn's identity and
-        # tools, not its own. Join only a turn in the sender owner's own session;
+        # tools, not its own. Join only a turn that can only be the owner's;
         # otherwise wait for the turn to end and start one as the owner.
-        if agent_session.created_by != self.role.user_id:
+        if not await self._only_owner_runs_turns(agent_session):
             return None
 
         # Capabilities alone pick the call, so one message ID only ever steers or
@@ -3426,12 +3426,55 @@ class AgentSessionService(BaseWorkspaceService):
         )
 
     async def _require_actable_peer(self, session_id: uuid.UUID) -> None:
-        """Refuse a peer session this role may not act on, as the chat API would."""
+        """Refuse a peer session this role may not message, as the chat API would.
+
+        The role must be able to act on it, a preset builder needs
+        ``agent:update``, and a Workspace Chat session needs the entitlement.
+        """
         peer = await self.get_session(session_id)
         if peer is None or not (await self.session_access(peer)).act:
             raise PeerAccessError(
                 f"This session's owner cannot act on session {session_id}"
             )
+        if peer.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER and not (
+            self.role.scopes is not None and has_scope(self.role.scopes, "agent:update")
+        ):
+            raise PeerAccessError(
+                f"Session {session_id} edits an agent; its peers' owner needs agent:update"
+            )
+        if peer.id in await self.get_workspace_chat_session_ids(
+            [peer.id]
+        ) and not await is_workspace_chat_entitled(self.session, self.role):
+            raise PeerAccessError(
+                f"Session {session_id} needs Workspace Chat, which isn't available"
+            )
+
+    async def _only_owner_runs_turns(self, agent_session: AgentSession) -> bool:
+        """Whether every turn in the session runs as this role's user.
+
+        True only for a session the user owns that nobody else can start a turn
+        in: not a workflow's (shared with every agent runner), not linked to a
+        channel thread, and with no message from another person.
+        """
+        if (
+            agent_session.created_by is None
+            or agent_session.created_by != self.role.user_id
+            or agent_session.entity_type == AgentSessionEntity.WORKFLOW
+        ):
+            return False
+        if await self.channel_linked_session_ids([agent_session.id]):
+            return False
+        other_author = await self.session.scalar(
+            select(
+                exists().where(
+                    AgentSessionHistory.session_id == agent_session.id,
+                    AgentSessionHistory.author_id.is_not(None),
+                    AgentSessionHistory.author_id != agent_session.created_by,
+                )
+            )
+        )
+        await self.session.commit()
+        return not other_author
 
     async def _require_peers(
         self, from_session_id: uuid.UUID, to_session_id: uuid.UUID

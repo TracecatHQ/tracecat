@@ -213,16 +213,25 @@ class AgentPeerGroupService(BaseWorkspaceService):
 
     @require_scope("agent:execute")
     async def remove_member(self, group_id: uuid.UUID, session_id: uuid.UUID) -> None:
-        """Remove a session from a group the caller owns, or one the caller may act on.
+        """Remove a session from a group the caller owns, or take out their own session.
 
         Raises:
             TracecatNotFoundError: If the session is not in this group.
             TracecatAuthorizationError: If the caller neither owns the group nor
-                may act on the session.
+                owns the session.
         """
         group = await self.get_group(group_id)
         if not is_session_owner(self.role, group.created_by):
-            await self._actable_session(session_id)
+            own = await self.session.scalar(
+                select(AgentSession.created_by).where(
+                    AgentSession.workspace_id == self.workspace_id,
+                    AgentSession.id == session_id,
+                )
+            )
+            if own is None or not is_session_owner(self.role, own):
+                raise TracecatAuthorizationError(
+                    "Only the peer group's owner or the session's owner can remove it"
+                )
         result = await self.session.execute(
             delete(AgentPeerGroupMember)
             .where(
