@@ -97,6 +97,9 @@ async def record_llm_usage(
     usage: LLMUsage,
 ) -> None:
     """Record one LLM call against its session; failures are logged, never raised."""
+    if usage == LLMUsage():
+        # LiteLLM logs calls without usage, such as unbilled ones, as all zeros.
+        return
     role = Role(
         type="service",
         user_id=None,

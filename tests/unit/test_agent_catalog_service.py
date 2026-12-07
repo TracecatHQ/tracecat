@@ -1409,6 +1409,39 @@ async def test_retargeting_a_bedrock_row_clears_written_back_list_rates(
 
 
 @pytest.mark.anyio
+async def test_dropping_a_stale_bedrock_reference_clears_list_rates(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    row = AgentCatalog(
+        organization_id=org_id,
+        model_provider="bedrock",
+        model_name="both-references",
+        model_metadata={"inference_profile_id": "us.vendor.a-v1", "model_id": "m1"},
+    )
+    session.add(row)
+    await session.flush()
+    session.add(
+        AgentCatalogPricing(
+            organization_id=org_id,
+            catalog_id=row.id,
+            source=PricingSource.LIST,
+            input_cost_per_token=Decimal("0.000001"),
+            output_cost_per_token=Decimal("0.000002"),
+        )
+    )
+    await session.commit()
+    with _acting_as(org_id):
+        await AgentCatalogService(session=session).update_catalog_entry(
+            row, org_id=org_id, expected_provider="bedrock", metadata={"model_id": "m1"}
+        )
+
+    assert row.model_metadata == {"model_id": "m1"}
+    assert await _stored_list_rates(session, row.id) is None
+
+
+@pytest.mark.anyio
 async def test_upsert_platform_catalog_syncs_and_removes_stale_list_rates(
     session: AsyncSession,
 ) -> None:
