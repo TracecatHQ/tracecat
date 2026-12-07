@@ -43,7 +43,7 @@ from tracecat.agent.session.types import AgentSessionEntity, TurnLifecycle
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
-from tracecat.db.models import AgentPeerMessage, AgentSession, Workspace
+from tracecat.db.models import AgentPeerMessage, AgentSession, User, Workspace
 from tracecat.db.tenant_rls import POST_RLS_WORKSPACE_SCOPED_TABLES
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -54,6 +54,23 @@ from tracecat.exceptions import (
 from tracecat.pagination import PageParams
 
 pytestmark = pytest.mark.usefixtures("db")
+
+
+@pytest.fixture
+async def role(session: AsyncSession, svc_role: Role) -> Role:
+    """``svc_role`` backed by a real user, so it may create groups."""
+    assert svc_role.user_id is not None
+    session.add(
+        User(
+            id=svc_role.user_id,
+            email=f"peers-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="unused",
+            is_active=True,
+            is_verified=True,
+        )
+    )
+    await session.commit()
+    return svc_role
 
 
 async def _add_session(
@@ -117,30 +134,32 @@ def test_peer_tables_have_workspace_rls() -> None:
 
 @pytest.mark.anyio
 async def test_group_lists_members_and_rejects_duplicate_names(
-    session: AsyncSession, svc_role: Role
+    session: AsyncSession, role: Role
 ) -> None:
-    group_id, members = await _grouped_sessions(session, svc_role, 2)
-    groups = AgentPeerGroupService(session, svc_role)
+    group_id, members = await _grouped_sessions(session, role, 2)
+    groups = AgentPeerGroupService(session, role)
 
     listed = await groups.list_groups(PageParams())
     assert [group.id for group in listed.items] == [group_id]
     page = await groups.list_members(group_id, PageParams())
-    assert [member.session_id for member in page.items] == members
-    assert [member.title for member in page.items] == ["Agent 0", "Agent 1"]
+    # One test transaction gives every row the same created_at, so the order
+    # falls back to session ID; compare membership, not order.
+    assert {member.session_id for member in page.items} == set(members)
+    assert {member.title for member in page.items} == {"Agent 0", "Agent 1"}
 
     with pytest.raises(TracecatConflictError):
-        await _group(session, svc_role)
+        await _group(session, role)
 
 
 @pytest.mark.anyio
 async def test_another_workspace_cannot_see_or_join_a_group(
-    session: AsyncSession, svc_role: Role, svc_workspace: Workspace
+    session: AsyncSession, role: Role, svc_workspace: Workspace
 ) -> None:
-    group_id, _ = await _grouped_sessions(session, svc_role, 1)
+    group_id, _ = await _grouped_sessions(session, role, 1)
     other = Workspace(name="other", organization_id=svc_workspace.organization_id)
     session.add(other)
     await session.commit()
-    other_role = svc_role.model_copy(update={"workspace_id": other.id})
+    other_role = role.model_copy(update={"workspace_id": other.id})
     other_session = await _add_session(session, other.id)
     groups = AgentPeerGroupService(session, other_role)
 
@@ -153,17 +172,17 @@ async def test_another_workspace_cannot_see_or_join_a_group(
         await groups.add_member(group_id, other_session.id)
     # A session from another workspace cannot join this workspace's group.
     with pytest.raises(TracecatNotFoundError):
-        await AgentPeerGroupService(session, svc_role).add_member(
+        await AgentPeerGroupService(session, role).add_member(
             group_id, other_session.id
         )
 
 
 @pytest.mark.anyio
-async def test_membership_rules(session: AsyncSession, svc_role: Role) -> None:
-    assert svc_role.workspace_id is not None
-    group_id, (member,) = await _grouped_sessions(session, svc_role, 1)
-    other_group = await _group(session, svc_role, name="other")
-    groups = AgentPeerGroupService(session, svc_role)
+async def test_membership_rules(session: AsyncSession, role: Role) -> None:
+    assert role.workspace_id is not None
+    group_id, (member,) = await _grouped_sessions(session, role, 1)
+    other_group = await _group(session, role, name="other")
+    groups = AgentPeerGroupService(session, role)
 
     # Adding a session to its own group again keeps the membership.
     again = await groups.add_member(group_id, member)
@@ -171,13 +190,13 @@ async def test_membership_rules(session: AsyncSession, svc_role: Role) -> None:
     with pytest.raises(TracecatConflictError):
         await groups.add_member(other_group, member)
 
-    child = await _add_session(session, svc_role.workspace_id, spawned_by=member)
+    child = await _add_session(session, role.workspace_id, spawned_by=member)
     with pytest.raises(TracecatValidationError):
         await groups.add_member(group_id, child.id)
 
     # An ownerless workspace chat belongs to no one the role can act as.
     private = await _add_session(
-        session, svc_role.workspace_id, entity_type=AgentSessionEntity.WORKSPACE_CHAT
+        session, role.workspace_id, entity_type=AgentSessionEntity.WORKSPACE_CHAT
     )
     with pytest.raises(TracecatAuthorizationError):
         await groups.add_member(group_id, private.id)
@@ -193,12 +212,12 @@ async def test_membership_rules(session: AsyncSession, svc_role: Role) -> None:
 
 @pytest.mark.anyio
 async def test_a_non_member_cannot_list_or_message(
-    session: AsyncSession, svc_role: Role
+    session: AsyncSession, role: Role
 ) -> None:
-    assert svc_role.workspace_id is not None
-    _, (a, b) = await _grouped_sessions(session, svc_role, 2)
-    outsider = (await _add_session(session, svc_role.workspace_id)).id
-    roster = AgentPeerRosterService(session, svc_role)
+    assert role.workspace_id is not None
+    _, (a, b) = await _grouped_sessions(session, role, 2)
+    outsider = (await _add_session(session, role.workspace_id)).id
+    roster = AgentPeerRosterService(session, role)
 
     assert await roster.list_peers(a) == [PeerInfo(session_id=b, title="Agent 1")]
     with pytest.raises(PeerAccessError):
@@ -213,10 +232,10 @@ async def test_a_non_member_cannot_list_or_message(
 
 @pytest.mark.anyio
 async def test_the_hop_budget_stops_a_chain_at_its_limit(
-    session: AsyncSession, svc_role: Role
+    session: AsyncSession, role: Role
 ) -> None:
-    _, (a, b) = await _grouped_sessions(session, svc_role, 2, max_hops=2)
-    roster = AgentPeerRosterService(session, svc_role)
+    _, (a, b) = await _grouped_sessions(session, role, 2, max_hops=2)
+    roster = AgentPeerRosterService(session, role)
 
     first = await roster.admit(from_session_id=a, to_session_id=b)
     reply = await roster.admit(from_session_id=b, to_session_id=a)
@@ -235,10 +254,10 @@ async def test_the_hop_budget_stops_a_chain_at_its_limit(
 
 @pytest.mark.anyio
 async def test_the_turn_budget_stops_delivery_at_its_limit(
-    session: AsyncSession, svc_role: Role
+    session: AsyncSession, role: Role
 ) -> None:
-    _, (a, b) = await _grouped_sessions(session, svc_role, 2, max_turns=2)
-    roster = AgentPeerRosterService(session, svc_role)
+    _, (a, b) = await _grouped_sessions(session, role, 2, max_turns=2)
+    roster = AgentPeerRosterService(session, role)
 
     await roster.admit(from_session_id=a, to_session_id=b)
     ticket = await roster.admit(from_session_id=a, to_session_id=b)
