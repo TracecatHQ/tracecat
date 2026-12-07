@@ -322,6 +322,7 @@ export function WorkspaceCredentialsInventory() {
                                 </div>
                                 <CredentialGroupContent
                                   name={group.name}
+                                  actions={group.template?.actions}
                                   label={
                                     credentialSecretTypeLabels[
                                       group.secretType
@@ -346,6 +347,7 @@ export function WorkspaceCredentialsInventory() {
                               <div className="min-w-0 flex-1">
                                 <CredentialGroupContent
                                   name={group.name}
+                                  actions={group.template?.actions}
                                   label={
                                     credentialSecretTypeLabels[
                                       group.secretType
@@ -425,6 +427,7 @@ export function WorkspaceCredentialsInventory() {
                                       ) : (
                                         <SecretIcon
                                           secretName={group.name}
+                                          actions={group.template?.actions}
                                           className="size-6 rounded"
                                         />
                                       )}
@@ -686,6 +689,7 @@ function ConnectedEnvironmentsHoverCard({
 
 function CredentialGroupContent({
   name,
+  actions,
   label,
   environments,
   isConnected,
@@ -693,6 +697,7 @@ function CredentialGroupContent({
   connectedHoverCard,
 }: {
   name: string
+  actions?: string[]
   label: string
   environments: string[]
   isConnected: boolean
@@ -705,7 +710,11 @@ function CredentialGroupContent({
   return (
     <Item className="w-full flex-nowrap rounded-none border-none px-0 py-0">
       <ItemMedia className="translate-y-0 self-center">
-        <SecretIcon secretName={name} className="size-6 rounded" />
+        <SecretIcon
+          secretName={name}
+          actions={actions}
+          className="size-6 rounded"
+        />
       </ItemMedia>
       <ItemContent className="min-w-0 gap-0">
         <ItemTitle className="flex w-full min-w-0 items-center gap-2 text-xs">
