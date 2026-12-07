@@ -4,7 +4,7 @@ description: "Deployment-agnostic architecture of self-hosted Tracecat: core ser
 keywords: ["architecture", "Temporal", "task queues", "KEDA", "nsjail", "registry lock", "payload codec", "external secrets", "self-hosting"]
 ---
 
-Tracecat runs on Temporal, then adds eight platform layers that Temporal does not ship:
+Tracecat builds eight platform layers on top of Temporal to run high-volume, multi-tenant security and infrastructure workloads with stable, isolated, and auditable execution:
 
 - Workflow engine: a DSL compiler, scheduler, and expression engine that keeps workflow code deterministic.
 - Workload isolation: five task queues and worker pools for orchestration, actions, agents, and background jobs.
@@ -116,7 +116,7 @@ flowchart LR
 
 ## What Temporal gives you
 
-Temporal gives you durable workflows, task queues, timers, retries, and an operator UI. Everything else on this page is yours to build if you use Temporal directly.
+Temporal provides durable workflows, task queues, timers, retries, and an operator UI. Tracecat builds the following on top of Temporal for high-volume, multi-tenant security and infrastructure workloads. Teams that adopt Temporal directly must build and operate each of these layers themselves.
 
 | Layer | Vanilla Temporal | Tracecat |
 | --- | --- | --- |
@@ -140,10 +140,10 @@ Tracecat compiles each workflow definition into a single deterministic Temporal 
 - Errors are classified and attributed across workflow, activity, and subflow boundaries, so the UI shows which action failed and why.
 
 <Info>
-  **Footguns if you build this yourself**
+  **Footguns when building on Temporal directly**
 
   - The Python SDK fails a workflow task when workflow code runs for 2 seconds without yielding ([TMPRL1101](https://github.com/temporalio/rules/blob/main/rules/TMPRL1101.md), [forum](https://community.temporal.io/t/is-there-a-way-to-increase-the-workflow-deadlock-detection-timeout-from-the-default-2-seconds-in-python-sdk/18256)). One regex, JSONPath query, or large template in workflow code is enough.
-  - Any workflow code change can break replay of running workflows with nondeterminism errors ([workflow definition](https://docs.temporal.io/workflow-definition), [versioning](https://docs.temporal.io/develop/python/versioning)). You need a patch or [worker versioning](https://docs.temporal.io/worker-versioning) strategy for every change, forever.
+  - Any workflow code change can break replay of running workflows with nondeterminism errors ([workflow definition](https://docs.temporal.io/workflow-definition), [versioning](https://docs.temporal.io/develop/python/versioning)). You need a patch or [worker versioning](https://docs.temporal.io/worker-versioning) strategy for every change, for as long as any affected workflow is running.
   - The Python workflow sandbox reloads modules per run and breaks some libraries, such as Pydantic models with `datetime` fields ([Python sandbox](https://docs.temporal.io/develop/python/python-sdk-sandbox)). You maintain passthrough lists by hand.
 </Info>
 
@@ -164,7 +164,7 @@ Each workload shape gets its own task queue and worker pool, so the slowest work
 - The executor thread pool is bounded, so CPU-bound sync actions do not starve I/O-bound actions on the same worker.
 
 <Info>
-  **Footguns if you build this yourself**
+  **Footguns when building on Temporal directly**
 
   - Blocking calls inside an `async def` activity block the event loop for every activity on that worker, which misses heartbeats and retries unrelated runs ([sync vs async](https://docs.temporal.io/develop/python/python-sdk-sync-vs-async), [forum](https://community.temporal.io/t/python-activity-worker-in-parallel/9403)).
   - Sync activities share a thread pool and the GIL. A regex- or transform-heavy action starves API-bound actions on the same worker.
@@ -190,7 +190,7 @@ Tracecat versions integration code separately from worker images, so a Git push 
 - Workspace Git sync versions workflows, agents, skills, tables, and case fields in your own repository. See [Workspace Git sync](/gitops/workspace-git-sync).
 
 <Info>
-  **Footguns if you build this yourself**
+  **Footguns when building on Temporal directly**
 
   - Without a per-workflow lock, `pip install` or a redeploy silently changes what in-flight and scheduled workflows run.
   - Installing packages per activity turns every cold start into a network download and makes runs depend on PyPI availability.
@@ -236,7 +236,7 @@ Security alerts and API responses routinely exceed Temporal's 2 MB payload limit
 | Sandbox packages | Package caches are capped by bytes and entry count, so script dependencies cannot fill the node disk. |
 
 <Info>
-  **Footguns if you build this yourself**
+  **Footguns when building on Temporal directly**
 
   - Payloads over 2 MB fail the workflow task ([blob size limit](https://docs.temporal.io/troubleshooting/blob-size-limit-error), [forum](https://community.temporal.io/t/best-practice-to-handle-large-workflow-activity-payload-blob-size-limit-2mb/9814)).
   - Event history caps at 51,200 events per execution ([event history limits](https://docs.temporal.io/workflow-execution/event)). Large loops need [continue-as-new](https://docs.temporal.io/workflow-execution/continue-as-new) or subflows.
@@ -261,7 +261,7 @@ A Tracecat `PayloadCodec` runs on every client and worker, so Temporal stores on
 </Warning>
 
 <Info>
-  **Footguns if you build this yourself**
+  **Footguns when building on Temporal directly**
 
   - Temporal stores payloads in plaintext unless you write a codec ([payload codec](https://docs.temporal.io/payload-codec), [data encryption](https://docs.temporal.io/production-deployment/data-encryption)).
   - Encrypted payloads are unreadable in the Temporal Web UI and CLI unless you also run a codec server with its own auth.
@@ -285,7 +285,7 @@ Tracecat keeps credentials out of workflow history and model context.
 - See [Secrets](/automations/core-concepts/secrets) and [External secret stores](/automations/core-concepts/external-secret-stores).
 
 <Info>
-  **Footguns if you build this yourself**
+  **Footguns when building on Temporal directly**
 
   - Secrets passed as activity arguments land in workflow history in plaintext, and in every retry and reset.
   - Resolving secrets in workflow code is nondeterministic. Resolve them in the activity that uses them.
@@ -302,7 +302,7 @@ Tracecat keeps credentials out of workflow history and model context.
 | Graceful drain | Workers stop polling, finish in-flight activities, and exit within a grace period sized to the action timeout. |
 
 <Info>
-  **Footguns if you build this yourself**
+  **Footguns when building on Temporal directly**
 
   - One shared task queue lets one tenant starve everyone. You need fairness keys ([priority and fairness](https://docs.temporal.io/develop/task-queue-priority-fairness)) and your own admission control.
   - Every service replica opens its own PostgreSQL pool. Autoscaled workers exhaust `max_connections` long before CPU ([forum: connection churn](https://community.temporal.io/t/postgres-connection-churn/9612), [forum: persistence limits](https://community.temporal.io/t/how-to-measure-if-persistence-max-conn-limits-are-getting-breached-leading-to-blocked-requests-on-connections/12471)).
