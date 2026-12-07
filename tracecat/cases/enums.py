@@ -130,6 +130,10 @@ class CaseEventType(StrEnum):
     PARENT_CHANGED = "parent_changed"
     SUB_CASES_ADDED = "sub_cases_added"
     SUB_CASES_REMOVED = "sub_cases_removed"
+    CASE_DELETED = "case_deleted"
+    DESCRIPTION_CHANGED = "description_changed"
+    TASK_UPDATED = "task_updated"
+    DURATION_CHANGED = "duration_changed"
 
 
 class CaseTaskStatus(StrEnum):
@@ -195,6 +199,22 @@ class CaseListLayout(StrEnum):
     """Rows grouped into collapsible status sections."""
     COLUMNS = "columns"
     """One flat table with a header for each column."""
+
+
+class CaseCommentTab(StrEnum):
+    """Case detail tab that also shows the case comments below its content.
+
+    The Comments tab always shows them, so it is not listed.
+    """
+
+    DESCRIPTION = "description"
+    TASKS = "tasks"
+    ATTACHMENTS = "attachments"
+    SUB_CASES = "sub-cases"
+    ROWS = "rows"
+    """The Tables tab."""
+    PAYLOAD = "payload"
+    ACTIVITY = "activity"
 
 
 class CaseViewVisibility(StrEnum):

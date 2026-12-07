@@ -15,21 +15,26 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
+from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import TableColumn
-from tracecat.exceptions import TracecatImportError, TracecatNotFoundError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatImportError,
+    TracecatNotFoundError,
+)
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.logger import logger
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.tables.common import ColumnHasDuplicateValuesError
-from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.service import TableFolderService
+from tracecat.tables.history_router import router as history_router
 from tracecat.tables.importer import CSVImporter, normalize_csv_header
 from tracecat.tables.schemas import (
     InferredColumn,
@@ -53,7 +58,7 @@ from tracecat.tables.schemas import (
     TableUpdate,
 )
 from tracecat.tables.search.router import router as search_router
-from tracecat.tables.service import TablesService
+from tracecat.tables.service import TablesService, column_read, table_read
 
 router = APIRouter(prefix="/tables", tags=["tables"])
 
@@ -98,29 +103,7 @@ async def _read_csv_upload_with_limit(file: UploadFile, *, max_size: int) -> byt
 async def _build_table_read(service: TablesService, table_id: TableID) -> TableRead:
     """Load a table with its columns and unique-index metadata."""
     table = await service.get_table(table_id, populate_existing=True)
-    index_columns = await service.get_index(table)
-    return TableRead(
-        id=table.id,
-        name=table.name,
-        columns=[
-            _build_column_read(column, index_columns=index_columns)
-            for column in table.columns
-        ],
-    )
-
-
-def _build_column_read(
-    column: TableColumn, *, index_columns: list[str]
-) -> TableColumnRead:
-    return TableColumnRead(
-        id=column.id,
-        name=column.name,
-        type=SqlType(column.type),
-        nullable=column.nullable,
-        default=column.default,
-        is_index=column.name in index_columns,
-        options=column.options,
-    )
+    return table_read(table, await service.get_index(table))
 
 
 @router.get("")
@@ -205,14 +188,39 @@ async def get_table(
             detail=str(e),
         ) from e
 
-    index_columns = await service.get_index(table)
-    return TableRead(
-        id=table.id,
-        name=table.name,
-        columns=[
-            _build_column_read(column, index_columns=index_columns)
-            for column in table.columns
-        ],
+    return table_read(table, await service.get_index(table))
+
+
+@router.get(
+    "/{table_id}/csv",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/csv": {}}, "description": "Table rows as CSV"}},
+)
+@require_scope("table:read")
+async def get_table_csv(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    table_id: TableID,
+) -> StreamingResponse:
+    """Download all rows of a table as a CSV file.
+
+    Rows are ordered oldest first. System columns (`id`, `created_at`,
+    `updated_at`) are omitted so the file can be imported back with
+    `POST /tables/import` or `POST /tables/{table_id}/import`.
+    """
+    service = TablesService(session, role=role)
+    try:
+        table = await service.get_table(table_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+
+    return StreamingResponse(
+        service.iter_rows_csv(table),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{table.name}.csv"'},
     )
 
 
@@ -235,6 +243,11 @@ async def update_table(
         ) from e
     try:
         await service.update_table(table, params)
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
     except ProgrammingError as e:
         # Drill down to the root cause
         while (cause := e.__cause__) is not None:
@@ -267,7 +280,14 @@ async def delete_table(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    await service.delete_table(table)
+    try:
+        await CaseTableRowsService(session, role).record_table_deleted(table)
+        await service.delete_table(table)
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
 
 
 @router.post("/{table_id}/move", status_code=status.HTTP_204_NO_CONTENT)
@@ -335,7 +355,7 @@ async def create_column(
             detail="An unexpected error occurred",
         ) from e
     index_columns = await service.get_index(table)
-    return _build_column_read(column, index_columns=index_columns)
+    return column_read(column, is_index=column.name in index_columns)
 
 
 @router.patch(
@@ -386,7 +406,7 @@ async def update_column(
         ) from e
     table = await service.get_table(table_id)
     index_columns = await service.get_index(table)
-    return _build_column_read(updated_column, index_columns=index_columns)
+    return column_read(updated_column, is_index=updated_column.name in index_columns)
 
 
 @router.delete(
@@ -740,25 +760,11 @@ async def import_table_from_csv(
             folder_id=folder.id if folder is not None else None,
         )
         table_with_columns = await service.get_table(table.id)
-        index_columns = await service.get_index(table_with_columns)
-        table_read = TableRead(
-            id=table_with_columns.id,
-            name=table_with_columns.name,
-            columns=[
-                TableColumnRead(
-                    id=column.id,
-                    name=column.name,
-                    type=SqlType(column.type),
-                    nullable=column.nullable,
-                    default=column.default,
-                    is_index=column.name in index_columns,
-                    options=column.options,
-                )
-                for column in table_with_columns.columns
-            ],
+        imported = table_read(
+            table_with_columns, await service.get_index(table_with_columns)
         )
         return TableImportResponse(
-            table=table_read,
+            table=imported,
             rows_inserted=rows_inserted,
             column_mapping=[
                 InferredColumn(
@@ -900,3 +906,4 @@ async def import_csv(
 
 # Table lifecycle routes share the public table prefix, not internal query routes.
 router.include_router(search_router)
+router.include_router(history_router)

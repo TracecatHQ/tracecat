@@ -692,6 +692,27 @@ def test_socket_row_discovers_oauth_with_read_scopes() -> None:
     assert spec.oauth_token_endpoint == "https://api.socket.dev/v1/oauth2/token"
 
 
+def test_deel_row_discovers_oauth_with_read_only_scopes() -> None:
+    """Deel runs DCR on its API host and the row requests only read scopes."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "deel-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Deel"
+    assert entry.category == "HR"
+    spec = entry.connection_spec
+    assert spec is not None
+    assert spec.kind == "http_oauth2"
+    assert spec.requires_config is False
+    assert spec.credentials == []
+    assert spec.server_uri == "https://api.letsdeel.com/mcp"
+    assert spec.oauth_authorization_endpoint is None
+    assert spec.oauth_token_endpoint is None
+    assert spec.scopes
+    assert all(scope.endswith(":read") for scope in spec.scopes)
+
+
 def test_devin_row_uses_api_key_headers() -> None:
     """Devin's OAuth server has no DCR, so the row connects with an API key."""
     _clear_catalog_cache()
@@ -731,6 +752,31 @@ def test_cribl_row_uses_embedded_server_bearer_header() -> None:
     }
     assert targets == {
         "CRIBL_MCP_ENDPOINT": ("server_uri", False),
+        "Authorization": ("http_header", True),
+    }
+
+
+def test_sysdig_row_offers_regional_oauth_and_api_token() -> None:
+    """Sysdig's hosted Monitor MCP takes a regional URL with OAuth or a token."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "sysdig-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Sysdig"
+    options = {option.id: option for option in resolver.connect_options(entry)}
+    assert set(options) == {"remote-oauth", "api-token"}
+    oauth_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["remote-oauth"].connection_spec.credentials
+    }
+    assert oauth_targets == {"SYSDIG_MCP_ENDPOINT": ("server_uri", False)}
+    token_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["api-token"].connection_spec.credentials
+    }
+    assert token_targets == {
+        "SYSDIG_MCP_ENDPOINT": ("server_uri", False),
         "Authorization": ("http_header", True),
     }
 

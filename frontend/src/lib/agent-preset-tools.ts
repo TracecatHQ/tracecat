@@ -6,6 +6,7 @@ import type {
 } from "@/client"
 import { isCustomRegistryOrigin } from "@/components/registry/utils"
 import { isAgentToolSelectable } from "@/lib/agent-tools"
+import { isResourceToolName } from "@/lib/resource-tool-names"
 
 const SEARCH_KEYS = ["preparedTitle", "preparedKey"]
 
@@ -223,6 +224,20 @@ export function getToolApproval(
     rules.find((rule) => rule.tool === key)?.allow ??
     index.byKey.get(key)?.defaultAsk ??
     false
+  )
+}
+
+/**
+ * Asking rules for tools no row lists. Resource tool rules live with their
+ * bindings in the Resources tab.
+ */
+export function otherApprovalRules(
+  rules: PresetToolFields["toolApprovals"],
+  listed: ReadonlySet<string>
+): PresetToolFields["toolApprovals"] {
+  return rules.filter(
+    (rule) =>
+      rule.allow && !listed.has(rule.tool) && !isResourceToolName(rule.tool)
   )
 }
 

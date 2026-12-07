@@ -4,17 +4,20 @@ import asyncio
 import concurrent.futures
 import os
 import threading
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Never, cast
 
 import dateparser
+import orjson
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
+from temporalio.common import RawValue
+from temporalio.exceptions import ApplicationError, is_cancelled_exception
 from tracecat_ee.agent.schemas import AgentActionArgs, PresetAgentActionArgs
 from tracecat_registry import secrets as registry_secrets
 from tracecat_registry.integrations.agents.slack import (
-    PreparedSlackbotPrompt,
     SlackbotContext,
     finalize_slackbot,
     prepare_slackbot,
@@ -25,7 +28,7 @@ from tracecat.agent.common.types import MCPServerConfig
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.auth.types import Role
 from tracecat.common import is_iterable
-from tracecat.concurrency import cooperative_every
+from tracecat.concurrency import map_bounded
 from tracecat.contexts import ctx_role
 from tracecat.dsl.common import (
     MAX_LOOP_ITERATIONS,
@@ -35,7 +38,10 @@ from tracecat.dsl.common import (
     ResolvedSubflowBatch,
     ResolvedSubflowConfig,
 )
-from tracecat.dsl.compiler import compile_dsl_dependencies
+from tracecat.dsl.compiler import (
+    clear_dsl_dependency_plan_cache as clear_dsl_dependency_plan_cache,
+)
+from tracecat.dsl.compiler import compile_dsl_dependencies_payload
 from tracecat.dsl.enums import StreamErrorHandlingStrategy
 from tracecat.dsl.error_transport import is_classified_action_error_payload
 from tracecat.dsl.schemas import (
@@ -81,7 +87,12 @@ from tracecat.runtime.errors import (
     RuntimeErrorOwner,
 )
 from tracecat.secrets import secrets_manager
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.storage.backends.inline import InlineObjectStorage
+from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.collection import (
+    COLLECTION_IO_MAX_CONCURRENCY,
+    COLLECTION_IO_YIELD_EVERY,
     materialize_collection_values,
     store_collection,
 )
@@ -89,13 +100,17 @@ from tracecat.storage.object import (
     CollectionObject,
     ExternalObject,
     InlineObject,
+    ObjectStorage,
     StoredObject,
     StoredObjectValidator,
     collection_item_key,
     get_object_storage,
     retrieve_stored_object,
 )
-from tracecat.storage.utils import is_retryable_storage_transport_error
+from tracecat.storage.utils import (
+    is_retryable_storage_transport_error,
+    serialize_object,
+)
 from tracecat.temporal.errors import (
     activity_error_boundary,
     build_error_transport_detail,
@@ -108,7 +123,33 @@ from tracecat.validation.schemas import ValidationDetail
 
 _RUN_SYNC_POLL_INTERVAL_SECONDS = 0.5
 _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS = 30.0
-_COLLECTION_LOOP_YIELD_EVERY = 64
+
+
+def _strict_json_equal(left: Any, right: Any) -> bool:
+    """Compare JSON-like values strictly without bool/int/float coercion."""
+    if left is right:
+        return True
+    if left != right:
+        return False
+    try:
+        return orjson.dumps(left, option=orjson.OPT_SORT_KEYS) == orjson.dumps(
+            right, option=orjson.OPT_SORT_KEYS
+        )
+    except TypeError:
+        return False
+
+
+class _CollectionItemStageError(Exception):
+    """Carry a stage classifier out of a bounded worker so failure is logged once."""
+
+    def __init__(
+        self,
+        classify: Callable[[Exception], RuntimeErrorClassification],
+        error: Exception,
+    ) -> None:
+        super().__init__()
+        self.classify = classify
+        self.error = error
 
 
 class SubflowDefinitionNotFoundError(UserError):
@@ -300,9 +341,19 @@ async def _resolve_mcp_integrations(
     return servers or []
 
 
+@dataclass(frozen=True, slots=True)
+class _EvaluatedAgentArgs:
+    """Evaluated agent action arguments paired with their resolved environment."""
+
+    args: dict[str, Any]
+    environment: str
+
+
 async def _slackbot_secret_context(
-    *, role: Role, registry_lock: RegistryLock | None
+    *, role: Role, registry_lock: RegistryLock | None, environment: str
 ) -> dict[str, str]:
+    if not environment or not environment.strip():
+        raise TracecatValidationError("Action environment must be a non-empty string")
     if registry_lock is None:
         raise ApplicationError(
             "Registry lock is required for the Slackbot interface",
@@ -325,6 +376,7 @@ async def _slackbot_secret_context(
         resolved = await secrets_manager.get_action_secrets(
             secret_exprs=set(),
             action_secrets=action_secrets,
+            environment=environment,
         )
     finally:
         ctx_role.reset(role_token)
@@ -340,40 +392,19 @@ async def _slackbot_secret_context(
     return {"SLACK_BOT_TOKEN": token}
 
 
-async def _prepare_slackbot_agent_action(
-    evaled_args: dict[str, Any], *, input: BuildAgentArgsActivityInput
-) -> PreparedSlackbotPrompt:
+@asynccontextmanager
+async def _slackbot_secret_scope(
+    *, role: Role, registry_lock: RegistryLock | None, environment: str
+) -> AsyncIterator[None]:
+    """Bind the resolved Slackbot secret context for the duration of a call."""
     secret_context = await _slackbot_secret_context(
-        role=input.role,
-        registry_lock=input.registry_lock,
+        role=role,
+        registry_lock=registry_lock,
+        environment=environment,
     )
     token = registry_secrets.set_context(secret_context)
     try:
-        return await prepare_slackbot(
-            event=evaled_args.get("event"),
-            prompt=evaled_args["prompt"],
-            instructions=evaled_args["instructions"],
-            channel_id=evaled_args["channel_id"],
-            actions=evaled_args.get("actions"),
-            limit_messages=evaled_args.get("limit_messages", 5),
-        )
-    finally:
-        registry_secrets.reset_context(token)
-
-
-async def _finalize_slackbot_action(
-    context: SlackbotContext,
-    *,
-    succeeded: bool,
-    input: BuildAgentArgsActivityInput | FinalizeSlackbotActivityInput,
-) -> None:
-    secret_context = await _slackbot_secret_context(
-        role=input.role,
-        registry_lock=input.registry_lock,
-    )
-    token = registry_secrets.set_context(secret_context)
-    try:
-        await finalize_slackbot(context, succeeded=succeeded)
+        yield
     finally:
         registry_secrets.reset_context(token)
 
@@ -410,11 +441,21 @@ def _resolve_environment(
     materialized operand.
     """
     if task_environment is None:
-        return default_environment
+        return (
+            default_environment
+            if default_environment.strip()
+            else DEFAULT_SECRETS_ENVIRONMENT
+        )
     env = task_environment.strip()
     if is_template_only(env):
-        expr = TemplateExpression(env, operand=materialized)
-        return expr.result()
+        resolved = TemplateExpression(env, operand=materialized).result()
+        if not isinstance(resolved, str) or not resolved.strip():
+            raise TracecatValidationError(
+                "Action environment expression must resolve to a non-empty string"
+            )
+        return resolved
+    if not env:
+        raise TracecatValidationError("Action environment must be a non-empty string")
     return env
 
 
@@ -492,6 +533,7 @@ class FinalizeSlackbotActivityInput(BaseModel):
     registry_lock: RegistryLock
     context: SlackbotContext
     succeeded: bool
+    environment: str = Field(default=DEFAULT_SECRETS_ENVIRONMENT)
 
 
 class EvaluateTemplatedObjectActivityInput(BaseModel):
@@ -604,13 +646,32 @@ def _dump_chunk_ref(stored: StoredObject) -> dict[str, Any]:
 async def _store_collection_as_refs(prefix: str, items: list[Any]) -> CollectionObject:
     """Store collection items as StoredObject handles and persist refs in chunks."""
     storage = get_object_storage()
-    refs: list[dict[str, Any]] = []
-    async for i, item in cooperative_every(
-        enumerate(items), every=_COLLECTION_LOOP_YIELD_EVERY
-    ):
-        stored = await storage.store(collection_item_key(prefix, i), item)
-        refs.append(_dump_chunk_ref(stored))
+
+    async def _store_item(i: int) -> dict[str, Any]:
+        stored = await storage.store(collection_item_key(prefix, i), items[i])
+        return _dump_chunk_ref(stored)
+
+    refs = await map_bounded(
+        range(len(items)),
+        _store_item,
+        max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+        yield_every=COLLECTION_IO_YIELD_EVERY,
+    )
     return await store_collection(prefix, refs, element_kind="stored_object")
+
+
+async def _retrieve_collection_items(
+    storage: ObjectStorage,
+    collection: Sequence[StoredObject],
+) -> list[Any]:
+    """Retrieve collection items with bounded parallelism under materialization boundary."""
+    with activity_error_boundary(_materialization_error_classification):
+        return await map_bounded(
+            collection,
+            storage.retrieve,
+            max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+            yield_every=COLLECTION_IO_YIELD_EVERY,
+        )
 
 
 async def _store_list_result(key: str, items: list[Any]) -> StoredObject:
@@ -878,13 +939,26 @@ class DSLActivities:
 
     @staticmethod
     @activity.defn
-    async def compile_dsl_dependencies_activity(
-        dsl: DSLInput,
+    def compile_dsl_dependencies_activity(
+        dsl: RawValue,
     ) -> DSLDependencyPlan | None:
-        """Compile optional dependencies, falling back to legacy context selection."""
+        """Compile optional dependencies off the event loop with bounded TTL caching.
+
+        Invariant: ``DSLDependencyPlan`` is a pure function of the serialized
+        ``DSLInput`` payload bytes (with no tenant- or workspace-dependent data),
+        and this internal activity is scheduled only by ``DSLWorkflow`` with an
+        already-validated ``self.dsl``.
+        """
         try:
-            return compile_dsl_dependencies(dsl)
+            encoding = dsl.payload.metadata.get("encoding")
+            if encoding not in (None, b"json/plain"):
+                raise ValueError(
+                    f"Unsupported payload encoding for dependency compilation: {encoding!r}"
+                )
+            return compile_dsl_dependencies_payload(dsl.payload.data)
         except Exception as error:
+            if is_cancelled_exception(error):
+                raise
             # Dependency selection is an optimization. Leave expression validation
             # to normal evaluation and do not log potentially sensitive operands.
             logger.warning(
@@ -1072,17 +1146,44 @@ class DSLActivities:
         # is enabled. Fall back to inline list for non-externalized deployments.
         storage = get_object_storage()
         if config.TRACECAT__RESULT_EXTERNALIZATION_ENABLED:
-            refs: list[dict[str, Any]] = []
-            async for i, obj in cooperative_every(
-                enumerate(input.collection), every=_COLLECTION_LOOP_YIELD_EVERY
-            ):
-                with activity_error_boundary(_materialization_error_classification):
+
+            async def _sync_item(i: int) -> dict[str, Any]:
+                obj = input.collection[i]
+                try:
                     value = await storage.retrieve(obj)
-                with activity_error_boundary(_result_persistence_error_classification):
+                except Exception as error:
+                    if is_cancelled_exception(error):
+                        raise
+                    raise _CollectionItemStageError(
+                        _materialization_error_classification, error
+                    ) from None
+                try:
                     stored = await storage.store(
                         collection_item_key(input.key, i), value
                     )
-                refs.append(_dump_chunk_ref(stored))
+                except Exception as error:
+                    if is_cancelled_exception(error):
+                        raise
+                    raise _CollectionItemStageError(
+                        _result_persistence_error_classification, error
+                    ) from None
+                return _dump_chunk_ref(stored)
+
+            refs: list[dict[str, Any]] = []
+            stage_error: _CollectionItemStageError | None = None
+            with activity_error_boundary(_result_persistence_error_classification):
+                try:
+                    refs = await map_bounded(
+                        range(len(input.collection)),
+                        _sync_item,
+                        max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+                        yield_every=COLLECTION_IO_YIELD_EVERY,
+                    )
+                except _CollectionItemStageError as err:
+                    stage_error = err
+            if stage_error is not None:
+                with activity_error_boundary(stage_error.classify):
+                    raise stage_error.error
             with activity_error_boundary(_result_persistence_error_classification):
                 return await store_collection(
                     input.key,
@@ -1090,12 +1191,7 @@ class DSLActivities:
                     element_kind="stored_object",
                 )
 
-        values: list[Any] = []
-        with activity_error_boundary(_materialization_error_classification):
-            async for obj in cooperative_every(
-                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
-            ):
-                values.append(await storage.retrieve(obj))
+        values = await _retrieve_collection_items(storage, input.collection)
         return InlineObject(data=values, typename="list")
 
     @staticmethod
@@ -1112,12 +1208,7 @@ class DSLActivities:
         Returns the CollectionObject handle and any partitioned errors.
         """
         storage = get_object_storage()
-        values: list[Any] = []
-        with activity_error_boundary(_materialization_error_classification):
-            async for obj in cooperative_every(
-                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
-            ):
-                values.append(await storage.retrieve(obj))
+        values = await _retrieve_collection_items(storage, input.collection)
 
         if input.drop_nulls:
             values = [v for v in values if v is not None]
@@ -1154,9 +1245,9 @@ class DSLActivities:
     ) -> AgentActionArgs:
         """Build AgentActionArgs via the shared _evaluate_agent_args helper."""
         with activity_error_boundary(_agent_preparation_error_classification):
-            evaled_args = await _evaluate_agent_args(input)
-            await _apply_mcp_servers(evaled_args, input=input)
-            return AgentActionArgs(**evaled_args)
+            evaluated = await _evaluate_agent_args(input)
+            await _apply_mcp_servers(evaluated.args, input=input)
+            return AgentActionArgs(**evaluated.args, environment=evaluated.environment)
 
     @staticmethod
     @activity.defn
@@ -1165,39 +1256,55 @@ class DSLActivities:
     ) -> PreparedSlackbot:
         """Build Slackbot agent args and the Slack context for finalization."""
         with activity_error_boundary(_agent_preparation_error_classification):
-            evaled_args = await _evaluate_agent_args(input)
-            prepared = await _prepare_slackbot_agent_action(evaled_args, input=input)
-            try:
-                for key in ("event", "prompt", "channel_id", "limit_messages"):
-                    evaled_args.pop(key, None)
-                evaled_args["user_prompt"] = prepared.user_prompt
-                evaled_args["instructions"] = prepared.instructions
-                evaled_args["actions"] = prepared.actions
-                await _apply_mcp_servers(evaled_args, input=input)
-                return PreparedSlackbot(
-                    args=AgentActionArgs(**evaled_args),
-                    context=prepared.context,
+            evaluated = await _evaluate_agent_args(input)
+            evaled_args = evaluated.args
+            async with _slackbot_secret_scope(
+                role=input.role,
+                registry_lock=input.registry_lock,
+                environment=evaluated.environment,
+            ):
+                prepared = await prepare_slackbot(
+                    event=evaled_args.get("event"),
+                    prompt=evaled_args["prompt"],
+                    instructions=evaled_args["instructions"],
+                    channel_id=evaled_args["channel_id"],
+                    actions=evaled_args.get("actions"),
+                    limit_messages=evaled_args.get("limit_messages", 5),
                 )
-            except BaseException:
-                # Slack was already acked; clear it even on cancellation.
                 try:
-                    await _finalize_slackbot_action(
-                        prepared.context, succeeded=False, input=input
+                    for key in ("event", "prompt", "channel_id", "limit_messages"):
+                        evaled_args.pop(key, None)
+                    evaled_args["user_prompt"] = prepared.user_prompt
+                    evaled_args["instructions"] = prepared.instructions
+                    evaled_args["actions"] = prepared.actions
+                    await _apply_mcp_servers(evaled_args, input=input)
+                    return PreparedSlackbot(
+                        args=AgentActionArgs(
+                            **evaled_args, environment=evaluated.environment
+                        ),
+                        context=prepared.context,
                     )
-                except Exception as exc:
-                    logger.warning(
-                        "Slack cleanup after prep failure failed", error=str(exc)
-                    )
-                raise
+                except BaseException:
+                    # Slack was already acked; clear it even on cancellation.
+                    try:
+                        await finalize_slackbot(prepared.context, succeeded=False)
+                    except Exception as exc:
+                        logger.warning(
+                            "Slack cleanup after prep failure failed", error=str(exc)
+                        )
+                    raise
 
     @staticmethod
     @activity.defn
     async def finalize_slackbot_activity(
         input: FinalizeSlackbotActivityInput,
     ) -> None:
-        await _finalize_slackbot_action(
-            input.context, succeeded=input.succeeded, input=input
-        )
+        async with _slackbot_secret_scope(
+            role=input.role,
+            registry_lock=input.registry_lock,
+            environment=input.environment,
+        ):
+            await finalize_slackbot(input.context, succeeded=input.succeeded)
 
     @staticmethod
     @activity.defn
@@ -1206,8 +1313,10 @@ class DSLActivities:
     ) -> PresetAgentActionArgs:
         """Build PresetAgentActionArgs via the shared _evaluate_agent_args helper."""
         with activity_error_boundary(_agent_preparation_error_classification):
-            evaled_args = await _evaluate_agent_args(input)
-            return PresetAgentActionArgs(**evaled_args)
+            evaluated = await _evaluate_agent_args(input)
+            return PresetAgentActionArgs(
+                **evaluated.args, environment=evaluated.environment
+            )
 
     @staticmethod
     @activity.defn
@@ -1239,8 +1348,15 @@ class DSLActivities:
 
         value = {}
         if inputs.trigger_inputs is not None:
-            with activity_error_boundary(_materialization_error_classification):
-                value = run_sync(storage.retrieve(inputs.trigger_inputs))
+            # Exact-type check keeps MagicMock and custom ObjectStorage test doubles off the fast path.
+            if isinstance(inputs.trigger_inputs, InlineObject) and type(storage) in (
+                InlineObjectStorage,
+                S3ObjectStorage,
+            ):
+                value = inputs.trigger_inputs.data
+            else:
+                with activity_error_boundary(_materialization_error_classification):
+                    value = run_sync(storage.retrieve(inputs.trigger_inputs))
         try:
             normalized = normalize_trigger_inputs(inputs.input_schema, value)
         except ValidationError as e:
@@ -1283,7 +1399,21 @@ class DSLActivities:
                 fallback_classification=classification,
                 include_implicit_context=False,
             )
+        if isinstance(inputs.trigger_inputs, ExternalObject) and _strict_json_equal(
+            normalized, value
+        ):
+            return inputs.trigger_inputs
         with activity_error_boundary(_trigger_input_persistence_error_classification):
+            # Exact-type checks keep MagicMock and custom ObjectStorage test doubles off the fast path.
+            if type(storage) is InlineObjectStorage:
+                return InlineObject(data=normalized)
+            if type(storage) is S3ObjectStorage:
+                serialized = serialize_object(normalized)
+                if len(serialized) <= storage.threshold_bytes:
+                    return InlineObject(data=normalized)
+                return run_sync(
+                    storage.store_serialized(inputs.key, normalized, serialized)
+                )
             return run_sync(storage.store(inputs.key, normalized))
 
     @staticmethod
@@ -1320,7 +1450,9 @@ class DSLActivities:
             )
 
 
-async def _evaluate_agent_args(input: BuildAgentArgsActivityInput) -> dict[str, Any]:
+async def _evaluate_agent_args(
+    input: BuildAgentArgsActivityInput,
+) -> _EvaluatedAgentArgs:
     """Resolve environment and VARS, materialize the operand, and evaluate templated args."""
     operand = input.operand
     materialized = await materialize_context(operand)
@@ -1341,7 +1473,12 @@ async def _evaluate_agent_args(input: BuildAgentArgsActivityInput) -> dict[str, 
             operand["VARS"] = workspace_variables
             materialized = await materialize_context(operand)
     args = _strip_string_values(input.args)
-    return await asyncio.to_thread(eval_templated_object, args, operand=materialized)
+    evaluated_args = await asyncio.to_thread(
+        eval_templated_object, args, operand=materialized
+    )
+    # Action args must never override the server-resolved environment.
+    evaluated_args.pop("environment", None)
+    return _EvaluatedAgentArgs(args=evaluated_args, environment=environment)
 
 
 def _subflow_error_classification(error: Exception) -> RuntimeErrorClassification:

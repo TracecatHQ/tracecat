@@ -324,10 +324,13 @@ resource "aws_security_group" "secretsmanager_vpc_endpoint" {
     from_port = 443
     to_port   = 443
     protocol  = "tcp"
-    security_groups = [
-      aws_security_group.core.id,
-      aws_security_group.temporal.id
-    ]
+    security_groups = concat(
+      [
+        aws_security_group.core.id,
+        aws_security_group.temporal.id
+      ],
+      aws_security_group.mist_image_mirror[*].id,
+    )
   }
 
   egress {

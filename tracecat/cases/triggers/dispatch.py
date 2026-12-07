@@ -30,10 +30,14 @@ from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.schemas import CaseCommentWorkflowStatus
 from tracecat.cases.triggers.audit import audit_comment_workflow_execution
-from tracecat.cases.triggers.outbox import online_trigger_filter
+from tracecat.cases.triggers.outbox import (
+    CASE_TRIGGER_SKIPPED_EVENT,
+    online_trigger_filter,
+)
 from tracecat.cases.triggers.types import (
     AGENT_CASE_EVENT_NOTICE,
     CaseCommentWorkflowTrigger,
+    CaseTriggerOutboxExtras,
     CaseTriggerPayload,
     CaseTriggerTag,
     CommentWorkflowPayload,
@@ -67,7 +71,7 @@ from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers import start as trigger_start
-from tracecat.triggers.chain import extend_trigger_chain
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH, extend_trigger_chain
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
     PublishedWorkflow,
@@ -256,20 +260,83 @@ def build_comment_workflow_payload(
     }
 
 
-def _parse_comment_workflow(
+def _trigger_chain_id(trigger: CaseTrigger) -> uuid.UUID:
+    """The ID this case trigger puts on the trigger chain of runs it starts.
+
+    Uses the unified ``Trigger.id`` when linked, and falls back to
+    ``CaseTrigger.id`` for unlinked online rows so they still cannot re-enter.
+    """
+    return trigger.trigger_id or trigger.id
+
+
+def _trigger_in_chain(trigger: CaseTrigger, chain_ids: frozenset[uuid.UUID]) -> bool:
+    """Whether this case trigger already appears in the writer's trigger chain.
+
+    Checks both ``CaseTrigger.id`` and ``Trigger.id`` so an unlinked trigger
+    that is linked while its run is in flight still cannot re-enter.
+    """
+    if trigger.id in chain_ids:
+        return True
+    return trigger.trigger_id is not None and trigger.trigger_id in chain_ids
+
+
+def _parse_outbox_extras(
     row: CaseTriggerOutbox,
-) -> CaseCommentWorkflowTrigger | None:
+) -> tuple[CaseCommentWorkflowTrigger | None, tuple[uuid.UUID, ...] | None]:
+    """Parse ``row.extras`` into ``(comment_workflow, trigger_chain)``.
+
+    ``extras`` is ``None`` for a plain event with an empty chain, a
+    ``{"trigger_chain": [...]}`` dict for a plain event made under a chain, or
+    a serialized ``CaseCommentWorkflowTrigger`` (which carries its own
+    ``trigger_chain``) for a comment that picked a workflow.
+
+    Returns ``trigger_chain=None`` when persisted chain metadata cannot be
+    parsed, so configured trigger dispatch fails closed rather than falling
+    back to an unguarded empty chain.
+    """
     if row.extras is None:
-        return None
+        return None, ()
+    if not isinstance(row.extras, dict):
+        logger.warning(
+            "Skipping configured case triggers; non-mapping extras on outbox row",
+            outbox_id=str(row.id),
+            event_id=str(row.event_id),
+        )
+        return None, None
+    if set(row.extras) == {"trigger_chain"}:
+        try:
+            parsed = CaseTriggerOutboxExtras.model_validate(row.extras)
+        except ValidationError:
+            logger.warning(
+                "Skipping configured case triggers; invalid trigger chain on outbox row",
+                outbox_id=str(row.id),
+                event_id=str(row.event_id),
+            )
+            return None, None
+        return None, tuple(parsed.trigger_chain)
     try:
-        return CaseCommentWorkflowTrigger.model_validate(row.extras)
+        comment_workflow = CaseCommentWorkflowTrigger.model_validate(row.extras)
     except ValidationError:
         logger.warning(
             "Dropping invalid comment workflow fields from case trigger outbox row",
             outbox_id=str(row.id),
             event_id=str(row.event_id),
         )
-        return None
+        if "trigger_chain" in row.extras:
+            try:
+                salvaged = CaseTriggerOutboxExtras.model_validate(
+                    {"trigger_chain": row.extras["trigger_chain"]}
+                )
+            except ValidationError:
+                logger.warning(
+                    "Skipping configured case triggers; invalid trigger chain on outbox row",
+                    outbox_id=str(row.id),
+                    event_id=str(row.event_id),
+                )
+                return None, None
+            return None, tuple(salvaged.trigger_chain)
+        return None, ()
+    return comment_workflow, tuple(comment_workflow.trigger_chain)
 
 
 class CaseTriggerRetryNotRecordedError(Exception):
@@ -371,7 +438,7 @@ class CaseTriggerOutboxDispatcher:
             row = await _lock_outbox_row(session, row_id)
             if row is None:
                 return None
-            comment_workflow = _parse_comment_workflow(row)
+            comment_workflow, _ = _parse_outbox_extras(row)
             if comment_workflow is None or comment_workflow.settled:
                 return None
             if loaded := await _load_event_and_case(session, row):
@@ -401,13 +468,17 @@ class CaseTriggerOutboxDispatcher:
             row = await _lock_outbox_row(session, row_id)
             if row is None:
                 return
-            comment_workflow = _parse_comment_workflow(row)
-            # A comment posted by work a case trigger started fires no case
-            # triggers (``case_trigger_chain``); only its picked workflow runs.
-            fires_triggers = comment_workflow is None or not (
-                comment_workflow.trigger_chain
-            )
-            if fires_triggers and (loaded := await _load_event_and_case(session, row)):
+            comment_workflow, trigger_chain = _parse_outbox_extras(row)
+            if trigger_chain is None:
+                logger.info(
+                    CASE_TRIGGER_SKIPPED_EVENT,
+                    reason="invalid_chain",
+                    outbox_id=str(row.id),
+                    event_id=str(row.event_id),
+                    case_id=str(row.case_id),
+                    workspace_id=str(row.workspace_id),
+                )
+            elif loaded := await _load_event_and_case(session, row):
                 event, case = loaded
                 role = await self._get_service_role(session, row.workspace_id)
                 # Try every start before failing the row, so one run that
@@ -419,6 +490,7 @@ class CaseTriggerOutboxDispatcher:
                     case=case,
                     event=event,
                     comment_workflow=comment_workflow,
+                    trigger_chain=trigger_chain,
                     failures=failures,
                 )
                 if failures:
@@ -438,8 +510,20 @@ class CaseTriggerOutboxDispatcher:
         case: Case,
         event: CaseEvent,
         comment_workflow: CaseCommentWorkflowTrigger | None,
+        trigger_chain: tuple[uuid.UUID, ...],
         failures: list[Exception],
     ) -> None:
+        if len(trigger_chain) >= TRIGGER_CHAIN_MAX_LENGTH:
+            logger.info(
+                CASE_TRIGGER_SKIPPED_EVENT,
+                reason="chain_limit",
+                event_id=str(event.id),
+                case_id=str(case.id),
+                workspace_id=str(case.workspace_id),
+                chain=[str(each) for each in trigger_chain],
+            )
+            return
+
         if not await self._has_case_addons_entitlement(session, role):
             logger.info(
                 "Skipping configured case trigger dispatch; entitlement missing",
@@ -466,6 +550,28 @@ class CaseTriggerOutboxDispatcher:
             if not trigger.tag_filters
             or filter_tag_refs.intersection(trigger.tag_filters)
         ]
+        if trigger_chain:
+            chain_ids = frozenset(trigger_chain)
+            eligible: list[CaseTrigger] = []
+            for trigger in matched:
+                if _trigger_in_chain(trigger, chain_ids):
+                    logger.info(
+                        CASE_TRIGGER_SKIPPED_EVENT,
+                        reason="in_chain",
+                        event_id=str(event.id),
+                        case_id=str(case.id),
+                        workspace_id=str(case.workspace_id),
+                        case_trigger_id=str(trigger.id),
+                        trigger_id=str(trigger.trigger_id)
+                        if trigger.trigger_id is not None
+                        else None,
+                        chain=[str(each) for each in trigger_chain],
+                    )
+                    continue
+                eligible.append(trigger)
+            matched = eligible
+        if not matched:
+            return
         bound_targets = await self._bound_targets(session, role=role, triggers=matched)
         for trigger in matched:
             if (targets := bound_targets.get(trigger.id)) is not None:
@@ -477,6 +583,7 @@ class CaseTriggerOutboxDispatcher:
                     case=case,
                     event=event,
                     comment_workflow=comment_workflow,
+                    trigger_chain=trigger_chain,
                     failures=failures,
                 )
                 continue
@@ -491,7 +598,12 @@ class CaseTriggerOutboxDispatcher:
                 continue
             try:
                 await self._start_trigger_workflow(
-                    session, role=role, trigger=trigger, case=case, event=event
+                    session,
+                    role=role,
+                    trigger=trigger,
+                    case=case,
+                    event=event,
+                    trigger_chain=trigger_chain,
                 )
             except Exception as e:
                 failures.append(e)
@@ -592,6 +704,7 @@ class CaseTriggerOutboxDispatcher:
         case: Case,
         event: CaseEvent,
         comment_workflow: CaseCommentWorkflowTrigger | None,
+        trigger_chain: Sequence[uuid.UUID],
         failures: list[Exception],
     ) -> None:
         """Start every bound target of one trigger through the shared start step.
@@ -654,6 +767,7 @@ class CaseTriggerOutboxDispatcher:
                             published=workflow,
                             event=event,
                             payload=dict(payload),
+                            trigger_chain=trigger_chain,
                         )
                     case AgentTarget():
                         if target.agent_preset_id not in presets:
@@ -668,6 +782,7 @@ class CaseTriggerOutboxDispatcher:
                             target=target,
                             occurrence_key=occurrence_key,
                             payload=dict(payload),
+                            trigger_chain=trigger_chain,
                         )
                 log.info("Case trigger target started", outcome=outcome)
             except trigger_start.RETRYABLE_START_ERRORS as e:
@@ -690,6 +805,7 @@ class CaseTriggerOutboxDispatcher:
         published: PublishedWorkflow,
         event: CaseEvent,
         payload: dict[str, Any],
+        trigger_chain: Sequence[uuid.UUID],
     ) -> StartOutcome:
         if target.workflow_id == trigger.workflow_id:
             wf_exec_id = case_trigger_exec_id(event.id, target.workflow_id)
@@ -704,7 +820,7 @@ class CaseTriggerOutboxDispatcher:
             wf_exec_id=wf_exec_id,
             payload=payload,
             trigger_type=TriggerType.CASE,
-            trigger_chain=extend_trigger_chain((), target.trigger_id),
+            trigger_chain=extend_trigger_chain(trigger_chain, target.trigger_id),
         )
 
     async def _start_bound_agent(
@@ -714,6 +830,7 @@ class CaseTriggerOutboxDispatcher:
         target: AgentTarget,
         occurrence_key: str,
         payload: dict[str, Any],
+        trigger_chain: Sequence[uuid.UUID],
     ) -> StartOutcome:
         message = trigger_start.build_agent_message(
             target.instruction, payload, AGENT_CASE_EVENT_NOTICE
@@ -727,7 +844,7 @@ class CaseTriggerOutboxDispatcher:
                 target=target,
                 occurrence_key=occurrence_key,
                 message=message,
-                trigger_chain=extend_trigger_chain((), target.trigger_id),
+                trigger_chain=extend_trigger_chain(trigger_chain, target.trigger_id),
             )
 
     async def _get_service_role(
@@ -789,6 +906,7 @@ class CaseTriggerOutboxDispatcher:
         trigger: CaseTrigger,
         case: Case,
         event: CaseEvent,
+        trigger_chain: Sequence[uuid.UUID],
     ) -> None:
         self._heartbeat()
         if trigger.workflow_id is None:
@@ -836,6 +954,11 @@ class CaseTriggerOutboxDispatcher:
                 else None,
                 # The trigger row that lists this case trigger, if it has one.
                 trigger_id=trigger.trigger_id,
+                # Extend the writer's chain with Trigger.id (or CaseTrigger.id
+                # when unlinked) so this trigger cannot re-enter itself.
+                trigger_chain=extend_trigger_chain(
+                    trigger_chain, _trigger_chain_id(trigger)
+                ),
             )
         except WorkflowAlreadyStartedError:
             logger.info(
@@ -995,7 +1118,7 @@ class CaseTriggerOutboxDispatcher:
                 },
                 trigger_type=TriggerType.CASE,
                 registry_lock=registry_lock,
-                trigger_chain=trigger.trigger_chain,
+                trigger_chain=trigger.trigger_chain[:TRIGGER_CHAIN_MAX_LENGTH],
             )
         except WorkflowAlreadyStartedError:
             # The ID may be held by a tombstone from an earlier attempt that

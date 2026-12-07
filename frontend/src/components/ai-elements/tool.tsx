@@ -58,8 +58,16 @@ export type ToolState =
   | LegacyToolState
   | InterruptedToolState
 
-/** How a tool line reads while running, after it succeeds, and after it fails. */
-export type ToolVerbs = { running: string; done: string; failed: string }
+/**
+ * How a tool line reads while running, after it succeeds, after it fails, and
+ * while it waits for approval.
+ */
+export type ToolVerbs = {
+  running: string
+  done: string
+  failed: string
+  approval?: string
+}
 
 const DEFAULT_TOOL_VERBS: ToolVerbs = {
   running: "Running",
@@ -88,7 +96,10 @@ function getToolLineStatus(
     case "input-available":
       return { status: "running", verb: verbs.running }
     case "approval-requested":
-      return { status: "pending", verb: "Waiting for approval to run" }
+      return {
+        status: "pending",
+        verb: verbs.approval ?? "Waiting for approval to run",
+      }
     case "output-error":
       return { status: "error", verb: verbs.failed }
     case "output-denied":

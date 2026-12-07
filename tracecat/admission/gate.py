@@ -141,20 +141,20 @@ class Lease:
                 lease_id=self.lease_id,
             )
 
-    async def release(self, *, pop_waiter: bool = False) -> Waiter | None:
+    async def release(self, *, pop_waiters: bool = False) -> list[Waiter]:
         """Release the lease. Never raises; expiry covers a failed release.
 
         Args:
-            pop_waiter: Also pop the oldest run blocked at the limit, if this
-                release freed units. Only a caller that wakes it should pop.
+            pop_waiters: Also pop up to one oldest blocked run per freed unit.
+                Only a caller that wakes them should pop.
 
         Returns:
-            The popped run to wake, or ``None``.
+            The popped runs to wake in FIFO order, or ``[]``.
         """
         try:
             async with asyncio.timeout(RELEASE_TIMEOUT_SECONDS):
-                if pop_waiter:
-                    return await self.store.release_and_pop_waiter(
+                if pop_waiters:
+                    return await self.store.release_and_pop_waiters(
                         self.org_id, self.resource, self.lease_id, units=self.units
                     )
                 await self.store.release(
@@ -169,7 +169,7 @@ class Lease:
                 units=self.units,
                 error=str(e),
             )
-        return None
+        return []
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,24 +201,11 @@ async def _try_admit(
     resource: ConcurrencyResource,
     lease_id: str,
     units: int,
+    limit: int,
     deadline: datetime,
     waiter: Waiter | None,
-) -> tuple[Admitted | Busy | Unenforced | Deferred | _Unlimited, Lease | None]:
-    try:
-        limit = await resolve_limit(org_id, resource)
-    except LimitUnavailableError as e:
-        return Deferred(reason=NotAdmittedReason.LIMIT_UNAVAILABLE, error=e), None
-    if limit is None:
-        return _Unlimited(), None
-    if limit <= 0:
-        # Tier APIs don't validate this yet. Never wait forever on a bad value.
-        logger.error(
-            "concurrency.invalid_limit",
-            org_id=str(org_id),
-            resource=resource.value,
-            limit=limit,
-        )
-        return _Unlimited(), None
+    dequeue_waiter: bool = False,
+) -> tuple[Admitted | Busy | Unenforced | Deferred, Lease | None]:
     units = min(units, limit)
     store: LeaseStore | None = None
     try:
@@ -232,6 +219,7 @@ async def _try_admit(
                 limit=limit,
                 ttl_seconds=_ttl_seconds(deadline),
                 waiter=waiter,
+                dequeue_waiter=dequeue_waiter,
             )
     except Exception as e:
         if _is_local_failure(e, store):
@@ -290,12 +278,15 @@ async def acquire(
     units: int,
     deadline: datetime,
     waiter: Waiter | None = None,
+    dequeue_waiter: bool = False,
 ) -> Lease | None:
     """Take a lease, or return ``None`` when the work should run uncounted.
 
     Args:
         waiter: The run to queue for a wake on release if the organization is
             at its limit.
+        dequeue_waiter: Remove ``waiter`` from the queue when admitted (active
+            probes only).
 
     Raises:
         NotAdmittedError: The organization is at its limit, or the attempt was
@@ -309,20 +300,46 @@ async def acquire(
         _fail_open(org_id=org_id, resource=resource, reason="breaker_open")
         return None
 
-    give_up_at = time.monotonic() + FAIL_OPEN_AFTER_SECONDS
+    give_up_at: float | None = None
     backoff = RETRY_BACKOFF_SECONDS
     # An attempt whose Redis reply was lost may hold the lease; release it on
     # any way out that doesn't keep it.
     lease_uncertain = False
     while True:
-        admission, lease = await _try_admit(
-            org_id=org_id,
-            resource=resource,
-            lease_id=lease_id,
-            units=max(1, units),
-            deadline=deadline,
-            waiter=waiter,
-        )
+        try:
+            limit = await resolve_limit(org_id, resource)
+        except LimitUnavailableError as e:
+            admission: Admitted | Busy | Unenforced | Deferred | _Unlimited = Deferred(
+                reason=NotAdmittedReason.LIMIT_UNAVAILABLE, error=e
+            )
+            lease: Lease | None = None
+        else:
+            if limit is None:
+                admission, lease = _Unlimited(), None
+            elif limit <= 0:
+                # Tier APIs don't validate this yet. Never wait forever on a bad value.
+                logger.error(
+                    "concurrency.invalid_limit",
+                    org_id=str(org_id),
+                    resource=resource.value,
+                    limit=limit,
+                )
+                admission, lease = _Unlimited(), None
+            else:
+                # Start the Redis fail-open budget after the limit lookup returns,
+                # so a slow cold-pod DB read never consumes Redis retries.
+                if give_up_at is None:
+                    give_up_at = time.monotonic() + FAIL_OPEN_AFTER_SECONDS
+                admission, lease = await _try_admit(
+                    org_id=org_id,
+                    resource=resource,
+                    lease_id=lease_id,
+                    units=max(1, units),
+                    limit=limit,
+                    deadline=deadline,
+                    waiter=waiter,
+                    dequeue_waiter=dequeue_waiter,
+                )
         match admission:
             case _Unlimited():
                 return None
@@ -346,6 +363,7 @@ async def acquire(
                     lease_id=lease_id,
                     in_use=in_use,
                     limit=limit,
+                    queued=waiter is not None,
                 )
                 raise NotAdmittedError(resource=resource, in_use=in_use, limit=limit)
             case Deferred(reason=reason, error=error):
@@ -376,7 +394,7 @@ async def acquire(
                 )
             case Unenforced(error=error):
                 lease_uncertain = True
-                if time.monotonic() + backoff >= give_up_at:
+                if give_up_at is not None and time.monotonic() + backoff >= give_up_at:
                     # Redis is shared by every org: skip it for a while.
                     _breaker_open_until = time.monotonic() + BREAKER_SECONDS
                     # The acquire may have run with its reply lost.
@@ -399,11 +417,18 @@ def activity_lease_id(info: activity.Info) -> str:
 
 
 def activity_lease_deadline(info: activity.Info, *, fallback: timedelta) -> datetime:
-    """When an activity attempt must end; a lease never outlives it."""
+    """When an activity attempt must end; a lease never outlives it.
+
+    Uses the earlier of the start-to-close and schedule-to-close deadlines when
+    both timeouts are set, falling back to ``now + fallback`` when neither is.
+    """
+    deadlines: list[datetime] = []
     if info.start_to_close_timeout is not None:
-        return info.started_time + info.start_to_close_timeout
+        deadlines.append(info.started_time + info.start_to_close_timeout)
     if info.schedule_to_close_timeout is not None:
-        return info.scheduled_time + info.schedule_to_close_timeout
+        deadlines.append(info.scheduled_time + info.schedule_to_close_timeout)
+    if deadlines:
+        return min(deadlines)
     return datetime.now(UTC) + fallback
 
 

@@ -6,12 +6,16 @@ Provides O(1) action resolution using registry locks with action-level bindings.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
-from dataclasses import dataclass
+import time
+import uuid
+from collections import OrderedDict
+from collections.abc import Callable, Coroutine, Hashable
+from dataclasses import dataclass, field
+from typing import Any
 
 from aiocache import Cache, cached
 from async_lru import alru_cache
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry import RegistrySecretType
 
@@ -35,75 +39,136 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.versions.schemas import (
     RegistryVersionManifest,
     RegistryVersionManifestAction,
+    parse_registry_manifest_json,
 )
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 
-PLATFORM_MANIFEST_CACHE_SIZE = 8
+PLATFORM_MANIFEST_CACHE_SIZE = 4
 ORG_MANIFEST_CACHE_SIZE = 32
 MANIFEST_CACHE_TTL_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
 class ManifestCacheEntry:
-    """Cached registry manifest and its action implementation index."""
+    """Cached registry manifest with lazily populated action implementations."""
 
     manifest: RegistryVersionManifest
-    impl_index: Mapping[str, ActionImplementation]
+    impl_index: dict[str, ActionImplementation] = field(default_factory=dict)
 
 
-def _build_impl_index(
-    manifest: RegistryVersionManifest,
-    origin: str,
-) -> dict[str, ActionImplementation]:
-    """Build action name -> ActionImplementation index from manifest."""
-    index: dict[str, ActionImplementation] = {}
+@dataclass(frozen=True, slots=True)
+class _CachedVersionId:
+    version_id: uuid.UUID
+    refresh_at: float
+    """Monotonic time after which the next read starts a background refresh."""
 
-    for action_name, manifest_action in manifest.actions.items():
-        impl = RegistryActionImplValidator.validate_python(
-            manifest_action.implementation
+
+class _VersionIdCache[K: Hashable]:
+    """Bounded version-ID cache that refreshes expired IDs in the background.
+
+    A miss waits for one shared lookup. Once an entry is older than ``ttl``,
+    reads still return it at once and start a single background lookup, so no
+    caller queues behind the periodic re-check. A failed lookup drops the
+    entry, so the next caller looks the ID up again and sees the error.
+    """
+
+    def __init__(self, *, maxsize: int, ttl: float) -> None:
+        self._maxsize = maxsize
+        self._ttl = ttl
+        self._entries: OrderedDict[K, _CachedVersionId] = OrderedDict()
+        self._lookups: dict[K, asyncio.Task[uuid.UUID]] = {}
+
+    async def get(
+        self,
+        key: K,
+        lookup: Callable[[], Coroutine[Any, Any, uuid.UUID]],
+    ) -> uuid.UUID:
+        """Return the cached ID for ``key``, looking it up on a miss."""
+        if (entry := self._entries.get(key)) is not None:
+            self._entries.move_to_end(key)
+            if time.monotonic() >= entry.refresh_at and key not in self._lookups:
+                self._start_lookup(key, lookup)
+            return entry.version_id
+        task = self._lookups.get(key) or self._start_lookup(key, lookup)
+        return await asyncio.shield(task)
+
+    def clear(self) -> None:
+        """Forget every entry and in-flight lookup."""
+        self._entries.clear()
+        self._lookups.clear()
+
+    def _start_lookup(
+        self,
+        key: K,
+        lookup: Callable[[], Coroutine[Any, Any, uuid.UUID]],
+    ) -> asyncio.Task[uuid.UUID]:
+        task = asyncio.create_task(lookup())
+        self._lookups[key] = task
+        task.add_done_callback(lambda done: self._finish_lookup(key, done))
+        return task
+
+    def _finish_lookup(self, key: K, task: asyncio.Task[uuid.UUID]) -> None:
+        # Reading the exception marks it retrieved for background refreshes.
+        failed = task.cancelled() or task.exception() is not None
+        if self._lookups.get(key) is not task:
+            # Cleared while in flight; a newer lookup owns the key.
+            return
+        del self._lookups[key]
+        if failed:
+            if self._entries.pop(key, None) is not None:
+                # A background refresh: its caller already got the stale ID,
+                # so nothing else reports the failure.
+                logger.warning(
+                    "Registry version ID refresh failed; the next read retries",
+                    key=key,
+                    error=None if task.cancelled() else repr(task.exception()),
+                )
+            return
+        self._entries[key] = _CachedVersionId(
+            version_id=task.result(),
+            refresh_at=time.monotonic() + self._ttl,
         )
-
-        if impl.type == "udf":
-            index[action_name] = ActionImplementation(
-                type="udf",
-                action_name=action_name,
-                module=impl.module,
-                name=impl.name,
-                origin=origin,
-            )
-        elif impl.type == "template":
-            index[action_name] = ActionImplementation(
-                type="template",
-                action_name=action_name,
-                template_definition=impl.template_action.definition.model_dump(
-                    mode="json"
-                ),
-                origin=origin,
-            )
-        else:
-            raise ValueError(f"Unknown implementation type: {impl}")
-
-    return index
+        self._entries.move_to_end(key)
+        while len(self._entries) > self._maxsize:
+            self._entries.popitem(last=False)
 
 
-async def _fetch_manifest(
+def _build_action_impl(
+    action_name: str,
+    manifest_action: RegistryVersionManifestAction,
+    origin: str,
+) -> ActionImplementation:
+    """Build an ActionImplementation for a single manifest action."""
+    impl = RegistryActionImplValidator.validate_python(manifest_action.implementation)
+
+    if impl.type == "udf":
+        return ActionImplementation(
+            type="udf",
+            action_name=action_name,
+            module=impl.module,
+            name=impl.name,
+            origin=origin,
+        )
+    if impl.type == "template":
+        return ActionImplementation(
+            type="template",
+            action_name=action_name,
+            template_definition=impl.template_action.definition.model_dump(mode="json"),
+            origin=origin,
+        )
+    raise ValueError(f"Unknown implementation type: {impl}")
+
+
+async def _fetch_version_id(
     session: AsyncSession,
     origin: str,
     version: str,
     organization_id: OrganizationID | None,
-) -> RegistryVersionManifest:
-    """Fetch manifest from database for a specific origin and version.
-
-    Routes to platform tables for the base registry (tracecat-registry),
-    otherwise queries org-scoped tables.
-
-    Both table hierarchies share the same structure via BaseRegistryVersion/BaseRegistryRepository,
-    differing only in org-scoping.
-    """
+) -> uuid.UUID:
+    """Resolve the immutable version row ID for an origin and version string."""
     is_platform = origin == DEFAULT_REGISTRY_ORIGIN
 
-    # Select models based on whether this is platform or org-scoped
     if is_platform:
         version_model = PlatformRegistryVersion
         repo_model = PlatformRegistryRepository
@@ -112,7 +177,7 @@ async def _fetch_manifest(
         repo_model = RegistryRepository
 
     statement = (
-        select(version_model.manifest)
+        select(version_model.id)
         .join(
             repo_model,
             version_model.repository_id == repo_model.id,
@@ -123,7 +188,6 @@ async def _fetch_manifest(
         )
     )
 
-    # Add org filter only for org-scoped tables
     if not is_platform:
         if organization_id is None:
             raise ValueError("organization_id is required for org registry manifests")
@@ -133,23 +197,63 @@ async def _fetch_manifest(
         )
 
     result = await session.execute(statement)
-    manifest_dict = result.scalar_one_or_none()
+    version_id = result.scalar_one_or_none()
 
-    if manifest_dict is None:
+    if version_id is None:
         table_type = "Platform registry" if is_platform else "Registry"
         raise RegistryError(
             f"{table_type} version not found: origin={origin!r}, version={version!r}"
         )
 
-    return RegistryVersionManifest.model_validate(manifest_dict)
+    return version_id
 
 
-async def _load_manifest_entry(
+async def _resolve_version_id(
     origin: str,
     version: str,
     organization_id: OrganizationID | None,
+) -> uuid.UUID:
+    """Look up a registry version row ID using the appropriate RLS session."""
+    session_cm = (
+        get_async_session_context_manager()
+        if organization_id is None
+        else get_async_session_tenant_context_manager(organization_id=organization_id)
+    )
+    async with session_cm as session:
+        return await _fetch_version_id(session, origin, version, organization_id)
+
+
+async def _fetch_manifest_json(
+    session: AsyncSession,
+    version_id: uuid.UUID,
+    organization_id: OrganizationID | None,
+) -> str:
+    """Fetch raw manifest JSON text by immutable version row ID."""
+    if organization_id is None:
+        statement = select(cast(PlatformRegistryVersion.manifest, Text)).where(
+            PlatformRegistryVersion.id == version_id
+        )
+    else:
+        statement = select(cast(RegistryVersion.manifest, Text)).where(
+            RegistryVersion.id == version_id,
+            RegistryVersion.organization_id == organization_id,
+        )
+
+    result = await session.execute(statement)
+    manifest_json = result.scalar_one_or_none()
+
+    if manifest_json is None:
+        table_type = "Platform registry" if organization_id is None else "Registry"
+        raise RegistryError(f"{table_type} version not found: version_id={version_id}")
+
+    return manifest_json
+
+
+async def _load_manifest_entry(
+    version_id: uuid.UUID,
+    organization_id: OrganizationID | None,
 ) -> ManifestCacheEntry:
-    """Fetch one immutable manifest and build its action implementation index."""
+    """Fetch one manifest by row ID, close the DB session, and parse off-loop."""
     # Platform registry tables carry no RLS; org registries need the org's scope.
     session_cm = (
         get_async_session_context_manager()
@@ -157,42 +261,67 @@ async def _load_manifest_entry(
         else get_async_session_tenant_context_manager(organization_id=organization_id)
     )
     async with session_cm as session:
-        manifest = await _fetch_manifest(session, origin, version, organization_id)
-        impl_index = _build_impl_index(manifest, origin)
+        manifest_json = await _fetch_manifest_json(session, version_id, organization_id)
 
-        logger.debug(
-            "Cached manifest impl index",
-            origin=origin,
-            version=version,
-            num_actions=len(impl_index),
-        )
+    manifest = await asyncio.to_thread(parse_registry_manifest_json, manifest_json)
 
-        return ManifestCacheEntry(manifest=manifest, impl_index=impl_index)
+    logger.debug(
+        "Cached manifest",
+        version_id=str(version_id),
+        num_actions=len(manifest.actions),
+    )
+
+    return ManifestCacheEntry(manifest=manifest)
 
 
-@alru_cache(
+_platform_version_ids: _VersionIdCache[tuple[str, str]] = _VersionIdCache(
     maxsize=PLATFORM_MANIFEST_CACHE_SIZE,
     ttl=MANIFEST_CACHE_TTL_SECONDS,
 )
-async def _get_platform_manifest_entry(
-    origin: str,
-    version: str,
-) -> ManifestCacheEntry:
-    """Load a platform manifest shared by every organization in this process."""
-    return await _load_manifest_entry(origin, version, None)
-
-
-@alru_cache(
+_org_version_ids: _VersionIdCache[tuple[str, str, OrganizationID]] = _VersionIdCache(
     maxsize=ORG_MANIFEST_CACHE_SIZE,
     ttl=MANIFEST_CACHE_TTL_SECONDS,
 )
-async def _get_org_manifest_entry(
+
+
+async def _get_platform_version_id(
+    origin: str,
+    version: str,
+) -> uuid.UUID:
+    """Resolve platform `(origin, version)` to its row ID (re-checked every 60 s)."""
+    return await _platform_version_ids.get(
+        (origin, version),
+        lambda: _resolve_version_id(origin, version, None),
+    )
+
+
+async def _get_org_version_id(
     origin: str,
     version: str,
     organization_id: OrganizationID,
+) -> uuid.UUID:
+    """Resolve org `(origin, version, organization_id)` to its row ID (re-checked every 60 s)."""
+    return await _org_version_ids.get(
+        (origin, version, organization_id),
+        lambda: _resolve_version_id(origin, version, organization_id),
+    )
+
+
+@alru_cache(maxsize=PLATFORM_MANIFEST_CACHE_SIZE)
+async def _get_platform_manifest_entry(
+    version_id: uuid.UUID,
 ) -> ManifestCacheEntry:
-    """Load an organization-scoped manifest for this process."""
-    return await _load_manifest_entry(origin, version, organization_id)
+    """Load an immutable platform manifest by row ID (no TTL)."""
+    return await _load_manifest_entry(version_id, None)
+
+
+@alru_cache(maxsize=ORG_MANIFEST_CACHE_SIZE)
+async def _get_org_manifest_entry(
+    version_id: uuid.UUID,
+    organization_id: OrganizationID,
+) -> ManifestCacheEntry:
+    """Load an immutable org-scoped manifest by row ID (no TTL)."""
+    return await _load_manifest_entry(version_id, organization_id)
 
 
 async def _get_manifest_entry(
@@ -200,10 +329,12 @@ async def _get_manifest_entry(
     version: str,
     organization_id: OrganizationID,
 ) -> ManifestCacheEntry:
-    """Route manifest loads through the correctly scoped single-flight cache."""
+    """Route manifest loads through the version-ID cache and permanent manifest cache."""
     if origin == DEFAULT_REGISTRY_ORIGIN:
-        return await _get_platform_manifest_entry(origin, version)
-    return await _get_org_manifest_entry(origin, version, organization_id)
+        version_id = await _get_platform_version_id(origin, version)
+        return await _get_platform_manifest_entry(version_id)
+    version_id = await _get_org_version_id(origin, version, organization_id)
+    return await _get_org_manifest_entry(version_id, organization_id)
 
 
 def _custom_registry_entitlement_key_builder(
@@ -314,13 +445,19 @@ async def resolve_action(
     # Get from cache (or fetch if miss)
     entry = await _get_manifest_entry(origin, version, organization_id)
 
-    if action_name not in entry.impl_index:
+    if (cached_impl := entry.impl_index.get(action_name)) is not None:
+        return cached_impl
+
+    manifest_action = entry.manifest.actions.get(action_name)
+    if manifest_action is None:
         raise RegistryError(
             f"Action '{action_name}' not found in manifest for "
             f"origin={origin!r}, version={version!r}"
         )
 
-    return entry.impl_index[action_name]
+    action_impl = _build_action_impl(action_name, manifest_action, origin)
+    entry.impl_index[action_name] = action_impl
+    return action_impl
 
 
 async def resolve_manifest_action(
@@ -440,7 +577,9 @@ async def _collect_secrets_recursive(
 
 
 async def clear_cache() -> None:
-    """Clear the manifest cache. Useful for testing."""
+    """Clear the version-ID and manifest caches. Useful for testing."""
+    _platform_version_ids.clear()
+    _org_version_ids.clear()
     _get_platform_manifest_entry.cache_clear()
     _get_org_manifest_entry.cache_clear()
     await _has_custom_registry_entitlement.cache.clear()  # pyright: ignore[reportAttributeAccessIssue]

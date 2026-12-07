@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Update company
+  description: Update a company by ID (`companyId`) or unique property value (`idProperty`). Provided property values will be overwritten. Read-only and non-existent properties will result in an error. Properties values can be cleared by passing an empty string. Requires the crm.objects.companies.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/companies/update-company
+  namespace: tools.hubspot
+  name: update_company
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    companyId:
+      type: str
+      description: ''
+    idProperty:
+      type: str | None
+      description: The name of a property whose values are unique for this object type
+      default: null
+    properties:
+      type: dict[str, Any]
+      description: The company property values to set. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/companies/${{ FN.url_encode(inputs.companyId) }}
+      method: PATCH
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        idProperty: ${{ inputs.idProperty }}
+      payload:
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

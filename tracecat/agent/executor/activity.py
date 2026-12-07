@@ -77,6 +77,7 @@ from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
+    PEER_INTERNAL_TOOL_NAMES,
 )
 from tracecat.agent.mcp.stdio_probe_types import (
     StdioMCPProbeInput,
@@ -121,11 +122,11 @@ from tracecat.agent.sandbox.otel_relay import (
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
-from tracecat.agent.skill.builtin import (
-    PLATFORM_SKILL_PLUGIN_DIR,
+from tracecat.agent.skill.builtin import PLATFORM_SKILL_PLUGIN_DIR
+from tracecat.agent.skill.builtin.staging import (
+    cached_platform_skill_plugin,
+    stage_platform_skill_plugin,
 )
-from tracecat.agent.skill.builtin.staging import stage_platform_skill_plugin
-from tracecat.agent.skill.library.catalog import get_library_skills
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
 from tracecat.auth.types import Role
@@ -244,6 +245,8 @@ class AgentExecutorInput(BaseModel):
     origin: UserMessageOrigin | None = None
     # The prompt's author when it is not the role's user: a linked channel sender.
     author_id: uuid.UUID | None = None
+    # The agent session that sent the prompt, for a peer agent's message.
+    from_session_id: uuid.UUID | None = None
     config: AgentConfig
     # Role for context
     role: Role
@@ -339,8 +342,14 @@ def prompt_author_id(input: AgentExecutorInput) -> uuid.UUID | None:
     """The prompt's author: a linked channel sender, else the role's user.
 
     A channel message never falls back to the role: its sender may be unlinked.
+    Nor does a peer agent's message: no person wrote it, and authorship would
+    grant the role's user participation in the session.
     """
-    if input.author_id is not None or input.origin == UserMessageOrigin.CHANNEL:
+    if (
+        input.author_id is not None
+        or input.origin == UserMessageOrigin.CHANNEL
+        or input.from_session_id is not None
+    ):
         return input.author_id
     return input.role.user_id if input.role.type == "user" else None
 
@@ -542,6 +551,7 @@ class SandboxedAgentExecutor:
 
     # Internal state
     _job_dir: Path | None = field(default=None, init=False, repr=False)
+    _platform_plugin_dir: Path | None = field(default=None, init=False, repr=False)
     _llm_proxy: LLMSocketProxy | None = field(default=None, init=False, repr=False)
     _otel_receiver: OtelSocketReceiver | None = field(
         default=None, init=False, repr=False
@@ -666,12 +676,16 @@ class SandboxedAgentExecutor:
             llm_gateway_auth_token=self.input.llm_gateway_auth_token,
             allowed_actions=self.input.allowed_actions,
             subagents=self.input.subagents,
-            # Plugin tools are root-only; named without loading plugins so a broken one fails closed.
+            # Plugin and peer tools are root-only; plugin tools are named without
+            # loading plugins so a broken one fails closed.
             root_only_actions=sorted(
                 name
                 for name in self.input.allowed_actions or {}
                 if name.startswith(INTERNAL_TOOL_PREFIX)
-                and name not in INTERNAL_TOOL_HANDLERS
+                and (
+                    name not in INTERNAL_TOOL_HANDLERS
+                    or name in PEER_INTERNAL_TOOL_NAMES
+                )
             ),
             sdk_session_id=self.input.sdk_session_id,
             sdk_session_data=self.input.sdk_session_data,
@@ -919,6 +933,7 @@ class SandboxedAgentExecutor:
             enable_internet_access=init_payload.config.enable_internet_access,
             artifact_working_set=artifact_working_set,
             skills_dir=self._skills_dir(),
+            platform_plugin_dir=self._platform_plugin_dir,
             hydrate_work_dir=self._hydrate_agent_filesystem
             if _agent_fs_persistence_enabled()
             else None,
@@ -1188,7 +1203,7 @@ class SandboxedAgentExecutor:
             socket_dir.mkdir(mode=0o700)
             skills_dir = job_dir / "home" / ".claude" / "skills"
             skills_dir.mkdir(parents=True, exist_ok=True)
-            await self._stage_builtin_skills(job_dir / PLATFORM_SKILL_PLUGIN_DIR)
+            self._platform_plugin_dir = await self._stage_builtin_skills(job_dir)
             await self._stage_resolved_skills(skills_dir)
 
             # Note: The MCP socket directory is mounted directly into NSJail at /mcp-sockets
@@ -1273,26 +1288,33 @@ class SandboxedAgentExecutor:
                     dirs_exist_ok=True,
                 )
 
-    async def _stage_builtin_skills(self, plugin_dir: Path) -> None:
-        """Stage platform guidance outside the workspace skill directory."""
+    async def _stage_builtin_skills(self, job_dir: Path) -> Path | None:
+        """Return the platform plugin for this run's skills, outside workspace skills.
+
+        Under nsjail, runs on this worker that select the same platform skills
+        share one copy, mounted read-only. Without a jail the runtime can write
+        the worker's files, so a shared copy could carry one run's edits into
+        other workspaces' runs: each run gets its own copy in its job directory.
+        """
         config = self.input.config
-        # Skills are session-wide in Claude Code, so child skills are visible
-        # to the parent too.
-        slugs: list[str] = list(config.library_skills or [])
-        for subagent in self.input.subagents:
-            slugs.extend(subagent.config.library_skills or [])
-        library_slugs = list(dict.fromkeys(slugs))
-        if not config.builtin_skills and not library_slugs:
-            return
-        # Unknown slugs fail the run rather than silently dropping guidance.
-        library_skills = get_library_skills(library_slugs)
+        if not config.builtin_skills:
+            return None
+        vendored_root = Path(app_config.TRACECAT__COPILOT_SKILLS_DIR)
+        if TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
+            return await asyncio.to_thread(
+                cached_platform_skill_plugin,
+                asset_names=config.builtin_skills,
+                vendored_root=vendored_root,
+                cache_root=Path(TRACECAT__AGENT_SKILL_CACHE_DIR),
+            )
+        plugin_dir = job_dir / PLATFORM_SKILL_PLUGIN_DIR
         await asyncio.to_thread(
             stage_platform_skill_plugin,
-            asset_names=config.builtin_skills or [],
-            vendored_root=Path(app_config.TRACECAT__COPILOT_SKILLS_DIR),
+            asset_names=config.builtin_skills,
+            vendored_root=vendored_root,
             plugin_root=plugin_dir,
-            library_skills=library_skills,
         )
+        return plugin_dir if plugin_dir.is_dir() else None
 
     async def _ensure_cached_skill_dir(
         self,

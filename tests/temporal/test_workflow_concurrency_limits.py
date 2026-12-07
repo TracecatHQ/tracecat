@@ -15,7 +15,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pydantic import BaseModel
@@ -30,7 +30,7 @@ from temporalio.worker import Replayer, Worker
 
 from tests.shared import TEST_WF_ID, generate_test_exec_id, recorded_patch_ids
 from tracecat import config
-from tracecat.admission import gate
+from tracecat.admission import gate, waiting
 from tracecat.admission.leases import LeaseStore
 from tracecat.admission.limits import clear_limits_cache
 from tracecat.admission.types import (
@@ -474,10 +474,10 @@ async def test_long_wait_keeps_waiting_with_bounded_history(
         async with dsl_worker, executor_worker:
             handle = await _start(env, test_role, _dsl("long", refs), "long")
 
-            async def all_bounced() -> bool:
-                return await _busy_count(handle) >= len(refs)
+            async def blocked() -> bool:
+                return await _busy_count(handle) >= 1
 
-            await _wait_until(all_bounced)
+            await _wait_until(blocked)
             await env.sleep(timedelta(minutes=20))
             assert fake_actions.started == []
 
@@ -498,10 +498,11 @@ async def test_long_wait_keeps_waiting_with_bounded_history(
     waited = history[-1].event_time.ToDatetime() - history[0].event_time.ToDatetime()
     print(f"long wait: waited={waited} bounces={bounces} fired_timers={fired}")
     assert waited >= timedelta(minutes=15)
+    assert min(_timers(history)) >= timedelta(seconds=48)
     assert max(_timers(history)) <= timedelta(seconds=60)
-    # One shared timer: about 20 min / 60 s periods plus the ramp-up, not one
-    # timer per waiting action.
-    assert fired <= 45
+    # One shared ~48-60 s fallback timer (no 2-32 s ramp): at most 25 periods in
+    # 20 min plus the final timer firing after release.
+    assert fired <= 26
     # Each fired timer allows one probe; on top, the first wave (one per action)
     # and at most one hand-off probe per action once capacity frees.
     assert bounces <= fired + 2 * len(refs)
@@ -580,6 +581,12 @@ async def test_uncontended_run_records_no_extra_activities(
     assert WorkflowPatch.ADMISSION_WAKE_ON_RELEASE in await recorded_patch_ids(
         env.client, await limited.fetch_history()
     )
+    # Queued fallback patch is evaluated lazily on the first queued refusal, so
+    # under-limit runs record zero extra markers.
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK not in await recorded_patch_ids(
+        env.client, await limited.fetch_history()
+    )
+    await _replay(env, limited)
 
 
 @pytest.mark.anyio
@@ -1151,9 +1158,23 @@ async def _run_blocked_by_another_run(
         started_at[ref] = loop.time()
 
     fake_actions.on_start = stamp
+    released_at: float | None = None
+    real_release = gate.Lease.release
+
+    async def timed_release(
+        self: gate.Lease, *, pop_waiters: bool = False
+    ) -> list[Any]:
+        nonlocal released_at
+        if released_at is None:
+            released_at = loop.time()
+        return await real_release(self, pop_waiters=pop_waiters)
+
     dsl_worker, executor_worker = _workers(env, test_worker_factory)
-    # Real time, so the run's 2 s backoff timer can't fire before the wake.
-    with env.auto_time_skipping_disabled():
+    # Real time, so the run's backoff timer can't fire before the wake.
+    with (
+        patch.object(gate.Lease, "release", timed_release),
+        env.auto_time_skipping_disabled(),
+    ):
         async with dsl_worker, executor_worker:
             holder = await _start(env, role, _dsl("holder", ["a1", "a2"]), "holder")
 
@@ -1167,7 +1188,6 @@ async def _run_blocked_by_another_run(
                 return await _busy_count(blocked) >= 1
 
             await _wait_until(blocked_bounced)
-            released_at = loop.time()
             fake_actions.holds["a1"].set()
 
             async def blocked_admitted() -> bool:
@@ -1176,6 +1196,7 @@ async def _run_blocked_by_another_run(
             await _wait_until(blocked_admitted)
             fake_actions.holds["a2"].set()
             await asyncio.gather(holder.result(), blocked.result())
+    assert released_at is not None
     return _BlockedRun(
         holder=holder,
         blocked=blocked,
@@ -1199,13 +1220,22 @@ async def test_release_wakes_a_run_blocked_by_another_run(
     history = await _history(run.blocked)
     counts = await _action_counts(run.blocked)
     print(f"blocked run with the wake: {counts}, {run.seconds_to_slot:.3f} s")
-    assert run.seconds_to_slot < 1.0  # the shortest backoff is 1.6 s
+    # Measured from a1's lease release (excluding S3 result upload), the wake
+    # still lands well before the 48-60 s queued fallback timer asserted below.
+    assert run.seconds_to_slot < 5.0
     assert counts.signals[ADMISSION_WAKE_SIGNAL] == 1
     assert counts.attempts == 2  # the bounce, then the woken probe
     assert _timer_outcomes(history) == Counter(canceled=1)
     assert WorkflowPatch.ADMISSION_WAKE_ON_RELEASE in await recorded_patch_ids(
         env.client, await run.blocked.fetch_history()
     )
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK in await recorded_patch_ids(
+        env.client, await run.blocked.fetch_history()
+    )
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK not in await recorded_patch_ids(
+        env.client, await run.holder.fetch_history()
+    )
+    assert min(_timers(history)) >= timedelta(seconds=48)
     # Nobody is left queued, and both histories replay on a fresh worker.
     org_id = test_role.organization_id
     assert org_id is not None
@@ -1294,3 +1324,93 @@ async def test_two_fan_outs_share_the_limit_with_the_wake(
     for handle in (first, second):
         woken += (await _action_counts(handle)).signals[ADMISSION_WAKE_SIGNAL]
     assert woken > 0
+
+
+def _without_queued_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record histories as a workflow worker from before ADMISSION_QUEUED_FALLBACK."""
+    current_patched = waiting.workflow.patched
+
+    def patched(patch_id: str) -> bool:
+        if patch_id == WorkflowPatch.ADMISSION_QUEUED_FALLBACK:
+            return False
+        return current_patched(patch_id)
+
+    monkeypatch.setattr(waiting.workflow, "patched", patched)
+
+
+@pytest.mark.anyio
+async def test_queued_fallback_replays_pre_patch_blocked_run_and_uses_slow_timers(
+    env: WorkflowEnvironment,
+    test_role: Role,
+    test_worker_factory: Callable[..., Worker],
+    limits_enabled: None,
+    fake_actions: FakeActions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pre-patch blocked run (even with queued=True) keeps 2 s ramp and replays;
+    a new blocked run records ADMISSION_QUEUED_FALLBACK and uses ~60 s flat timers."""
+    org_id = test_role.organization_id
+    assert org_id is not None
+    await _configure_org_limits(org_id, max_concurrent_actions=1)
+    store = await LeaseStore.create()
+
+    async def run_blocked_without_wake(name: str) -> WorkflowHandle[Any, Any]:
+        await store.try_acquire(
+            org_id,
+            ConcurrencyResource.ACTIONS,
+            f"external-{name}",
+            units=1,
+            limit=1,
+            ttl_seconds=90,
+        )
+        dsl_worker, executor_worker = _workers(env, test_worker_factory)
+        try:
+            async with dsl_worker, executor_worker:
+                handle = await _start(env, test_role, _dsl(name, ["act"]), name)
+
+                async def bounced_once() -> bool:
+                    return await _busy_count(handle) >= 1
+
+                await _wait_until(bounced_once)
+                await env.sleep(timedelta(minutes=2))
+
+                async def bounced_twice() -> bool:
+                    return await _busy_count(handle) >= 2
+
+                await _wait_until(bounced_twice)
+                await store.release(
+                    org_id, ConcurrencyResource.ACTIONS, f"external-{name}", units=1
+                )
+                await handle.result()
+                return handle
+        finally:
+            await store.release(
+                org_id, ConcurrencyResource.ACTIONS, f"external-{name}", units=1
+            )
+
+    # 1. Pre-patch workflow worker + new executor (returns queued=True):
+    #    must keep the 2 s ramp, record no new patch, and replay on the new worker.
+    with monkeypatch.context() as old_worker:
+        _without_queued_fallback(old_worker)
+        pre_patch = await run_blocked_without_wake("pre_patch")
+
+    pre_timers = _timers(await _history(pre_patch))
+    assert len(pre_timers) >= 2
+    assert pre_timers[0] <= timedelta(seconds=2)
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK not in await recorded_patch_ids(
+        env.client, await pre_patch.fetch_history()
+    )
+    await _replay(env, pre_patch)
+
+    # 2. New workflow worker: records ADMISSION_QUEUED_FALLBACK lazily and uses
+    #    jittered ~60 s fallback timers from the very first refusal.
+    post_patch = await run_blocked_without_wake("post_patch")
+    post_timers = _timers(await _history(post_patch))
+    assert len(post_timers) >= 2
+    assert len(post_timers) < len(pre_timers)
+    for timer in post_timers:
+        assert timedelta(seconds=48) <= timer <= timedelta(seconds=60)
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK in await recorded_patch_ids(
+        env.client, await post_patch.fetch_history()
+    )
+    await _replay(env, post_patch)

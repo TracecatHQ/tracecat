@@ -32,6 +32,7 @@ from tracecat.agent.common.config import (
 from tracecat.agent.runtime.session_paths import (
     JAILED_AGENT_JOB_DIR,
     JAILED_AGENT_UV_STATE_DIR,
+    JAILED_PLATFORM_SKILL_PLUGIN_DIR,
     AgentSandboxPathMapping,
     job_uv_state_dir,
 )
@@ -40,7 +41,6 @@ from tracecat.agent.sandbox.nsjail import (
     cleanup_spawned_runtime,
     spawn_jailed_runtime,
 )
-from tracecat.agent.skill.builtin import PLATFORM_SKILL_PLUGIN_DIR
 from tracecat.logger import logger
 
 _TRUSTED_MCP_BRIDGE_PATH = "/mcp"
@@ -110,6 +110,7 @@ class SandboxedCLITransport(Transport):
         enable_internet_access: bool,
         use_jailed_paths: bool,
         skills_dir: Path | None = None,
+        platform_plugin_dir: Path | None = None,
         otel_socket_path: Path | None = None,
     ) -> None:
         self._options = options
@@ -121,6 +122,7 @@ class SandboxedCLITransport(Transport):
         self._enable_internet_access = enable_internet_access
         self._use_jailed_paths = use_jailed_paths
         self._skills_dir = skills_dir
+        self._platform_plugin_dir = platform_plugin_dir
         self._otel_socket_path = otel_socket_path
         self._process: asyncio.subprocess.Process | None = None
         self._spawned_runtime: SpawnedRuntime | None = None
@@ -209,6 +211,7 @@ class SandboxedCLITransport(Transport):
                 session_work_dir=self._path_mapping.host_work_dir,
                 enable_internet_access=self._enable_internet_access,
                 skills_dir=self._skills_dir,
+                platform_plugin_dir=self._platform_plugin_dir,
                 inherited_fds=mcp_binding.inherited_fds,
                 otel_socket_path=self._otel_socket_path,
             )
@@ -529,14 +532,15 @@ class SandboxedCLITransport(Transport):
     def _options_with_platform_skills(
         self, options: ClaudeAgentOptions
     ) -> ClaudeAgentOptions:
-        """Load only this turn's staged platform plugin in host or jailed mode."""
-        plugin_dir = self._job_dir / PLATFORM_SKILL_PLUGIN_DIR
-        if not (plugin_dir / ".claude-plugin" / "plugin.json").is_file():
+        """Load only this turn's platform plugin in host or jailed mode."""
+        plugin_dir = self._platform_plugin_dir
+        if (
+            plugin_dir is None
+            or not (plugin_dir / ".claude-plugin" / "plugin.json").is_file()
+        ):
             return replace(options, plugins=[])
         runtime_plugin_dir = (
-            JAILED_AGENT_JOB_DIR / PLATFORM_SKILL_PLUGIN_DIR
-            if self._use_jailed_paths
-            else plugin_dir
+            JAILED_PLATFORM_SKILL_PLUGIN_DIR if self._use_jailed_paths else plugin_dir
         )
         return replace(
             options, plugins=[{"type": "local", "path": str(runtime_plugin_dir)}]

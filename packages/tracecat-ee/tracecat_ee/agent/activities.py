@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -14,6 +14,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from tracecat.agent.channel_notifier import RunUpdate
+from tracecat.agent.common.exceptions import AgentToolResolutionError
 from tracecat.agent.common.stream_types import UnifiedStreamEvent
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
@@ -50,11 +51,18 @@ from tracecat.agent.mcp.utils import (
     REGISTRY_MCP_SERVER_NAME,
     normalize_mcp_tool_name,
 )
+from tracecat.agent.preset.tool_policy import PresetToolPolicyService
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.kinds import granted_actions
+from tracecat.agent.resources.policy import resource_tool_approvals
+from tracecat.agent.resources.tools import ResourceToolBuild, build_resource_tools
+from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
 from tracecat.agent.schemas import ToolFilters
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.tokens import InternalToolContext, UserMCPServerClaim
 from tracecat.agent.tools import build_agent_tools
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.common import all_activities
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
@@ -65,6 +73,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.logger import logger
+from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import (
@@ -87,6 +96,8 @@ class BuildToolDefsArgs(BaseModel):
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
     """Context for internal tools (e.g., preset_id for builder assistant)."""
+    resource_bindings: list[ResourceBinding] | None = None
+    """Bound resources to generate pinned resource tools for."""
     session_id: uuid.UUID | None = None
     """The root agent's session, which plugins grant internal tools by.
     Unset for subagent scopes, which get no plugin tools but drop the root's
@@ -111,6 +122,8 @@ class BuildAgentScopeToolDefsArgs(BaseModel):
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
     """Context for internal tools (e.g., preset_id for builder assistant)."""
+    resource_bindings: list[ResourceBinding] | None = None
+    """Bound resources to generate pinned resource tools for."""
     session_id: uuid.UUID | None = None
     """The root agent's session, which plugins grant internal tools by.
     Unset for subagent scopes, which get no plugin tools but drop the root's
@@ -137,6 +150,16 @@ class BuildToolDefsResult(BaseModel):
     """Effective tool approval policy for the compiled scope."""
     tool_tunnels: dict[str, str] | None = None
     """Tunnel name by registry action for the compiled scope's tools."""
+    resource_grants: dict[str, ResourceToolGrant] | None = None
+    """Grants for the generated resource tools in ``tool_definitions``.
+
+    Mint these as ``resource_grants``, never as allowed actions.
+    """
+
+    def allowed_actions(self) -> list[str]:
+        """Tool names a token may run as actions: everything but resource tools."""
+        grants = self.resource_grants or {}
+        return [name for name in self.tool_definitions if name not in grants]
 
 
 class BuildAgentToolDefsArgs(BaseModel):
@@ -381,6 +404,42 @@ async def _build_stdio_mcp_tool_definitions(
     )
 
 
+async def _resource_tool_scope(
+    bindings: list[ResourceBinding],
+    *,
+    role: Role,
+    tool_approvals: Mapping[str, bool],
+) -> tuple[ResourceToolBuild, dict[str, bool]]:
+    """Build pinned resource tools and the approval rules they add."""
+    if role.workspace_id is None:
+        raise_application_error_from_classification(
+            agent_preparation_failed(retryable=False)
+        )
+    try:
+        # The tools run as a service principal; grant only actions the invoker
+        # could execute itself. Roles from older histories carry no scopes.
+        scopes = backfill_legacy_role_scopes(role).scopes or frozenset()
+        build = await build_resource_tools(
+            bindings, workspace_id=role.workspace_id, scopes=scopes
+        )
+    except ResourceToolError as e:
+        raise_application_error_from_classification(
+            RuntimeErrorClassification.user(
+                kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+                message=str(e),
+                retry_disposition=RetryDisposition.NON_RETRYABLE,
+            ),
+            {"code": e.code},
+        )
+    async with PresetToolPolicyService.with_session(role=role) as policy:
+        approval_defaults = await policy.registry_approval_defaults(
+            granted_actions(build.grants)
+        )
+    return build, resource_tool_approvals(
+        build.grants, tool_approvals, approval_defaults
+    )
+
+
 async def _plugin_grant_or_empty(
     role: Role, session_id: uuid.UUID | None
 ) -> SessionPluginGrant:
@@ -470,6 +529,13 @@ class AgentActivities:
                 actions=actions_to_build if actions_to_build else None,
                 tool_approvals=args.tool_approvals,
             )
+            # Resource tools own this namespace; tokens refuse such actions.
+            if reserved := frozenset(
+                tool.name
+                for tool in result.tools
+                if reserved_tool_namespace(tool.name) is ReservedToolNamespace.RESOURCE
+            ):
+                raise AgentToolResolutionError(failed_custom_actions=reserved)
         except ValueError as e:
             raise_application_error_from_classification(agent_tool_build_failure(e))
         # Convert to dict[str, MCPToolDefinition] keyed by canonical action name
@@ -486,6 +552,17 @@ class AgentActivities:
             # default here; an explicit rule already overrode it during build.
             if tool.requires_approval:
                 effective_tool_approvals.setdefault(tool.name, True)
+
+        resource_grants: dict[str, ResourceToolGrant] = {}
+        if args.resource_bindings:
+            resource_build, resource_approvals = await _resource_tool_scope(
+                args.resource_bindings,
+                role=role,
+                tool_approvals=effective_tool_approvals,
+            )
+            defs.update(resource_build.definitions)
+            resource_grants = resource_build.grants
+            effective_tool_approvals.update(resource_approvals)
 
         # Add internal tools for builder assistant
         allowed_internal_tools: list[str] | None = None
@@ -811,8 +888,8 @@ class AgentActivities:
         registry_action_names = {
             name
             for name in defs.keys()
-            if not name.startswith("mcp__") and not name.startswith("internal.")
-        }
+            if not name.startswith("mcp__") and reserved_tool_namespace(name) is None
+        } | granted_actions(resource_grants)
         try:
             async with RegistryLockService.with_session() as lock_service:
                 registry_lock = await lock_service.resolve_lock_with_bindings(
@@ -860,6 +937,7 @@ class AgentActivities:
             allowed_internal_tools=allowed_internal_tools,
             tool_approvals=effective_tool_approvals or None,
             tool_tunnels=tool_tunnels or None,
+            resource_grants=resource_grants or None,
         )
 
     @activity.defn
@@ -885,6 +963,7 @@ class AgentActivities:
                 tool_tunnels=args.tool_tunnels,
                 mcp_servers=args.mcp_servers,
                 internal_tool_context=args.internal_tool_context,
+                resource_bindings=args.resource_bindings,
                 fail_on_mcp_discovery_error=args.fail_on_mcp_discovery_error,
                 include_stdio_mcp_servers=args.include_stdio_mcp_servers,
             ),

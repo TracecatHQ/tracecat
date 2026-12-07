@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: Add list memberships
+  description: Add memberships to a specified list in your HubSpot account. This endpoint allows you to add multiple memberships to a list identified by the listId. It is useful for managing list memberships in bulk, ensuring that the specified records are included in the list. Requires the crm.lists.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/lists/memberships/add-to-list
+  namespace: tools.hubspot
+  name: add_list_memberships
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    listId:
+      type: str
+      description: The unique identifier of the list to which memberships will be added.
+    recordIds:
+      type: list[str]
+      description: IDs of the records to add to the list.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/lists/2026-09/${{ FN.url_encode(inputs.listId) }}/memberships/add
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload: ${{ inputs.recordIds }}
+  returns: ${{ steps.request.result }}

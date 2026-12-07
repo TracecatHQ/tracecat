@@ -1,0 +1,147 @@
+type: action
+definition:
+  title: Create observable
+  description: Create a STIX cyber observable. An existing observable with the same value is updated instead.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_stix_cyber_observable.py
+  namespace: tools.opencti
+  name: create_stix_cyber_observable
+  expects:
+    type:
+      type: str
+      description: 'Observable type: IPv4-Addr, IPv6-Addr, Domain-Name, Hostname, Url, Email-Addr, StixFile,
+        Mac-Addr, User-Account or Autonomous-System.'
+    IPv4Addr:
+      type: dict[str, Any] | None
+      description: 'IPv4AddrAddInput for type IPv4Addr, e.g. `{value: ...}`. Set only the input that matches
+        `type`.'
+      default: null
+    IPv6Addr:
+      type: dict[str, Any] | None
+      description: 'IPv6AddrAddInput for type IPv6Addr, e.g. `{value: ...}`. Set only the input that matches
+        `type`.'
+      default: null
+    DomainName:
+      type: dict[str, Any] | None
+      description: 'DomainNameAddInput for type DomainName, e.g. `{value: ...}`. Set only the input that
+        matches `type`.'
+      default: null
+    Hostname:
+      type: dict[str, Any] | None
+      description: 'HostnameAddInput for type Hostname, e.g. `{value: ...}`. Set only the input that matches
+        `type`.'
+      default: null
+    Url:
+      type: dict[str, Any] | None
+      description: 'UrlAddInput for type Url, e.g. `{value: ...}`. Set only the input that matches `type`.'
+      default: null
+    EmailAddr:
+      type: dict[str, Any] | None
+      description: 'EmailAddrAddInput for type EmailAddr, e.g. `{value: ...}`. Set only the input that
+        matches `type`.'
+      default: null
+    StixFile:
+      type: dict[str, Any] | None
+      description: 'StixFileAddInput for type StixFile, e.g. `{value: ...}` or `{hashes: [{algorithm:
+        SHA-256, hash: ...}], name}`. Set only the input that matches `type`.'
+      default: null
+    MacAddr:
+      type: dict[str, Any] | None
+      description: 'MacAddrAddInput for type MacAddr, e.g. `{value: ...}`. Set only the input that matches
+        `type`.'
+      default: null
+    UserAccount:
+      type: dict[str, Any] | None
+      description: 'UserAccountAddInput for type UserAccount, e.g. `{value: ...}`. Set only the input
+        that matches `type`.'
+      default: null
+    AutonomousSystem:
+      type: dict[str, Any] | None
+      description: 'AutonomousSystemAddInput for type AutonomousSystem, e.g. `{value: ...}`. Set only
+        the input that matches `type`.'
+      default: null
+    x_opencti_score:
+      type: int | None
+      description: Score (0-100).
+      default: null
+    x_opencti_description:
+      type: str | None
+      description: Description.
+      default: null
+    createIndicator:
+      type: bool | None
+      description: Also create an indicator from the observable.
+      default: null
+    createdBy:
+      type: str | None
+      description: ID of the author identity.
+      default: null
+    objectMarking:
+      type: list[str] | None
+      description: IDs of marking definitions.
+      default: null
+    objectLabel:
+      type: list[str] | None
+      description: Label IDs or values.
+      default: null
+    externalReferences:
+      type: list[str] | None
+      description: IDs of external references.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation StixCyberObservableAdd($type: String!, $x_opencti_score: Int, $x_opencti_description: String, $createIndicator: Boolean, $createdBy: String, $objectMarking: [String], $objectLabel: [String], $externalReferences: [String], $IPv4Addr: IPv4AddrAddInput, $IPv6Addr: IPv6AddrAddInput, $DomainName: DomainNameAddInput, $Hostname: HostnameAddInput, $Url: UrlAddInput, $EmailAddr: EmailAddrAddInput, $StixFile: StixFileAddInput, $MacAddr: MacAddrAddInput, $UserAccount: UserAccountAddInput, $AutonomousSystem: AutonomousSystemAddInput) {
+          stixCyberObservableAdd(type: $type, x_opencti_score: $x_opencti_score, x_opencti_description: $x_opencti_description, createIndicator: $createIndicator, createdBy: $createdBy, objectMarking: $objectMarking, objectLabel: $objectLabel, externalReferences: $externalReferences, IPv4Addr: $IPv4Addr, IPv6Addr: $IPv6Addr, DomainName: $DomainName, Hostname: $Hostname, Url: $Url, EmailAddr: $EmailAddr, StixFile: $StixFile, MacAddr: $MacAddr, UserAccount: $UserAccount, AutonomousSystem: $AutonomousSystem) {
+            id standard_id entity_type parent_types created_at updated_at observable_value x_opencti_score x_opencti_description createdBy {
+              id
+              name
+              entity_type
+            }
+            objectMarking {
+              id
+              definition
+            }
+            objectLabel {
+              id
+              value
+            }
+            indicators {
+              edges {
+                node {
+                  id
+                  pattern
+                  pattern_type
+                }
+              }
+            }
+          }
+        }
+      operation_name: StixCyberObservableAdd
+      variables:
+        type: ${{ inputs.type }}
+        IPv4Addr: ${{ inputs.IPv4Addr }}
+        IPv6Addr: ${{ inputs.IPv6Addr }}
+        DomainName: ${{ inputs.DomainName }}
+        Hostname: ${{ inputs.Hostname }}
+        Url: ${{ inputs.Url }}
+        EmailAddr: ${{ inputs.EmailAddr }}
+        StixFile: ${{ inputs.StixFile }}
+        MacAddr: ${{ inputs.MacAddr }}
+        UserAccount: ${{ inputs.UserAccount }}
+        AutonomousSystem: ${{ inputs.AutonomousSystem }}
+        x_opencti_score: ${{ inputs.x_opencti_score }}
+        x_opencti_description: ${{ inputs.x_opencti_description }}
+        createIndicator: ${{ inputs.createIndicator }}
+        createdBy: ${{ inputs.createdBy }}
+        objectMarking: ${{ inputs.objectMarking }}
+        objectLabel: ${{ inputs.objectLabel }}
+        externalReferences: ${{ inputs.externalReferences }}
+  returns: ${{ steps.call_graphql.result }}

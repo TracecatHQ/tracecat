@@ -5,15 +5,37 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
+from tracecat.case_types.schemas import (
+    CaseTypeDefinition,
+    CaseTypeTask,
+    CaseTypeTaskGroup,
+)
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
+from tracecat.cases.schemas import (
+    CASE_TYPE_ICON_COLOR_DOC,
+    CASE_TYPE_ICON_DOC,
+    CASE_TYPE_NAME_MAX_LENGTH,
+    CaseTypeIcon,
+    CaseTypeIconColor,
+)
 from tracecat.dsl.common import DSLInput
+from tracecat.query.filters import Filter
+from tracecat.response_actions.refs import ResponseActionRef
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
+    ResponseActionClassification,
     ResponseActionIcon,
     ResponseActionIconColor,
 )
@@ -24,6 +46,17 @@ from tracecat.secrets.schemas import (
     SecretKeyMapping,
 )
 from tracecat.sync import CommitInfo, PullResourceDiff
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    TableTriggerOperation,
+    TriggerKind,
+    TriggerStatus,
+)
+from tracecat.triggers.schemas import (
+    AwsSnsManagedSourceConfig,
+    AwsSnsSourceConfig,
+    EventSourceConfig,
+)
 from tracecat.workflow.store.schemas import (
     RemoteCaseTrigger,
     RemoteForm,
@@ -52,6 +85,9 @@ CASE_DURATION_ROOT = "case_durations"
 VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
 RESPONSE_ACTION_ROOT = "response_actions"
+CASE_TYPE_ROOT = "case_types"
+TRIGGER_ROOT = "triggers"
+EVENT_SOURCE_ROOT = "event_sources"
 WORKFLOW_DEFINITION_FILENAME = "definition.yml"
 
 
@@ -103,6 +139,18 @@ class WorkspaceManifestResources(BaseModel):
     response_actions: str = Field(
         default=f"{RESPONSE_ACTION_ROOT}/",
         description="Repository-relative root directory for response action files.",
+    )
+    case_types: str = Field(
+        default=f"{CASE_TYPE_ROOT}/",
+        description="Repository-relative root directory for case type files.",
+    )
+    triggers: str = Field(
+        default=f"{TRIGGER_ROOT}/",
+        description="Repository-relative root directory for trigger files.",
+    )
+    event_sources: str = Field(
+        default=f"{EVENT_SOURCE_ROOT}/",
+        description="Repository-relative root directory for event source files.",
     )
 
 
@@ -375,11 +423,6 @@ class AgentPresetResourceSpec(BaseModel):
         exclude_if=lambda value: not value,
         description="Portable identity hints keyed by source MCP integration id.",
     )
-    library_skills: list[str] = Field(
-        default_factory=list,
-        exclude_if=lambda value: not value,
-        description="Tracecat library skill slugs; must be installed on import.",
-    )
     retries: int = Field(
         default=3,
         ge=0,
@@ -393,6 +436,14 @@ class AgentPresetResourceSpec(BaseModel):
         default=False,
         description="Whether the agent may access the internet.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_removed_library_skills(cls, data: Any) -> Any:
+        """Discard the removed key so specs still in Git do not diff forever."""
+        if isinstance(data, dict) and "library_skills" in data:
+            return {k: v for k, v in data.items() if k != "library_skills"}
+        return data
 
     @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:
@@ -602,6 +653,45 @@ class CaseDurationResourceSpec(BaseModel):
     )
 
 
+class ResponseActionCallSpec(BaseModel):
+    """A workflow or registry action a response action calls, and its arguments.
+
+    Exactly one of ``action``, ``workflow_alias`` or ``workflow_id`` names it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Registry action to run, e.g. `core.http_request`.",
+    )
+    workflow_alias: str | None = Field(
+        default=None, min_length=1, description="Alias of the workflow to run."
+    )
+    workflow_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Git source id of the workflow to run, for one with no alias.",
+    )
+    args: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "An action's arguments, or a workflow's trigger inputs. A workflow "
+            "with none starts with the inputs of the run it is called for."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_target(self) -> ResponseActionCallSpec:
+        """Require exactly one target."""
+        targets = [self.action, self.workflow_alias, self.workflow_id]
+        if sum(target is not None for target in targets) != 1:
+            raise ValueError("Set exactly one of action, workflow_alias or workflow_id")
+        return self
+
+
 class ResponseActionResourceSpec(BaseModel):
     """Canonical Git-owned desired state for a response action.
 
@@ -619,6 +709,14 @@ class ResponseActionResourceSpec(BaseModel):
     id: str = Field(
         description=(
             "Stable UUID. It identifies the response action; its title and path do not."
+        ),
+    )
+    ref: ResponseActionRef | None = Field(
+        default=None,
+        description=(
+            "Slug case types name the response action by. It cannot change "
+            "while a case type or case task uses the response action. A file "
+            "without one gets a ref built from its workflow alias or title."
         ),
     )
     title: str | None = Field(
@@ -659,6 +757,40 @@ class ResponseActionResourceSpec(BaseModel):
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description="Hex color of a lucide icon."
     )
+    classification: ResponseActionClassification | None = Field(
+        default=None,
+        description=(
+            "Security framework IDs it maps to, one list per framework, such "
+            "as `defend: [D3-NI]`. IDs missing from this version's catalogs "
+            "are kept as written."
+        ),
+    )
+    check: ResponseActionCallSpec | None = Field(
+        default=None,
+        description=(
+            "Workflow or action that checks a run before it starts, such as "
+            "one that looks the target up. Its `args` read the inputs the run "
+            "would start with from `TRIGGER`."
+        ),
+    )
+    revert: ResponseActionCallSpec | None = Field(
+        default=None,
+        description=(
+            "Workflow or action that undoes a run. Its `args` read the run "
+            "from `RUN.inputs` and `RUN.result`, such as "
+            "`${{ RUN.result.snapshot_id }}`."
+        ),
+    )
+
+    @field_validator("classification")
+    @classmethod
+    def drop_empty_classification(
+        cls, value: ResponseActionClassification | None
+    ) -> ResponseActionClassification | None:
+        """Leave the key out of the YAML when no framework has IDs."""
+        if value is None or not value.model_dump(exclude_none=True):
+            return None
+        return value
 
     @field_validator("id")
     @classmethod
@@ -682,6 +814,365 @@ class ResponseActionResourceSpec(BaseModel):
         ):
             raise ValueError("icon_color applies to lucide icons only")
         return self
+
+
+class CaseTypeResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for a case type.
+
+    The file holds the latest definition only. A pull that changes it saves a
+    new version; cases keep the version they were created with.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["case_type"] = Field(
+        default="case_type", description="Resource type discriminator."
+    )
+    id: str = Field(
+        description=(
+            "Stable UUID. It identifies the case type; its name and path do not."
+        ),
+    )
+    ref: str = Field(
+        pattern=r"^[a-z][a-z0-9_]{0,63}$",
+        description="Slug cases are created with. It cannot change.",
+    )
+    name: str = Field(
+        min_length=1, max_length=CASE_TYPE_NAME_MAX_LENGTH, description="Display name."
+    )
+    description: str | None = Field(
+        default=None, max_length=5000, description="Optional description."
+    )
+    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC
+    )
+    fields: list[str] = Field(
+        default_factory=list,
+        description="Names of the case fields a case of this type has.",
+    )
+    tables: list[str] = Field(
+        default_factory=list,
+        description="Names of the tables always shown on the case.",
+    )
+    task_groups: list[CaseTypeTaskGroup] = Field(
+        default_factory=list,
+        description="Ordered task groups. A task's `response_action` is the "
+        "`id` in a response action file.",
+    )
+    tasks: list[CaseTypeTask] = Field(
+        default_factory=list, description="Tasks outside any group, after the groups."
+    )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
+
+    @model_validator(mode="after")
+    def validate_definition(self) -> CaseTypeResourceSpec:
+        """Apply the checks a case type definition has, such as expressions."""
+        self.definition()
+        return self
+
+    def definition(self) -> CaseTypeDefinition:
+        """Return the definition; response actions are refs or Git source ids."""
+        return CaseTypeDefinition(
+            fields=self.fields,
+            tables=self.tables,
+            task_groups=self.task_groups,
+            tasks=self.tasks,
+        )
+
+
+class TriggerBindingSpec(BaseModel):
+    """One target a trigger starts: a workflow by Git source id, or an agent by slug.
+
+    Set exactly one of ``workflow`` or ``agent``. The target must be in the same
+    commit; a pull skips a binding whose target is not, and lists it in the
+    pull preview.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Git source id of the workflow (its definition.yml `id`).",
+    )
+    agent: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Slug of the agent preset.",
+    )
+    # Stripped and bounded as the Triggers tab does, so a pull never fails on it.
+    instruction: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000),
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description="What the agent does with each event. Agent targets only.",
+    )
+    status: TriggerStatus = Field(
+        default=TriggerStatus.ONLINE,
+        description="Whether the binding starts its target.",
+    )
+
+    @model_validator(mode="after")
+    def validate_target(self) -> TriggerBindingSpec:
+        """Require exactly one target, and an instruction for agents only."""
+        if (self.workflow is None) == (self.agent is None):
+            raise ValueError("Set exactly one of workflow or agent")
+        if self.agent is not None and self.instruction is None:
+            raise ValueError("An agent target needs an instruction")
+        if self.workflow is not None and self.instruction is not None:
+            raise ValueError("instruction applies to agent targets only")
+        return self
+
+    def target_key(self) -> tuple[str, str]:
+        """Return ``(target type, source id)``, unique within one trigger."""
+        if self.workflow is not None:
+            return ("workflow", self.workflow)
+        return ("agent", self.agent or "")
+
+
+class TableTriggerSettingsSpec(BaseModel):
+    """Settings of a ``table`` trigger, with its table named as in its table.yml."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str = Field(min_length=1, description="Name of the table.")
+    operations: list[TableTriggerOperation] = Field(
+        min_length=1, description="Row changes it fires on: `insert`, `update`."
+    )
+    filter: Filter | None = Field(
+        default=None,
+        description="Table query filter over column names. Omitted matches all rows.",
+    )
+
+    @field_validator("operations")
+    @classmethod
+    def validate_operations(
+        cls, value: list[TableTriggerOperation]
+    ) -> list[TableTriggerOperation]:
+        """Store operations deduplicated and sorted, as the trigger service does."""
+        return sorted(set(value))
+
+
+class ObjectStorageTriggerSettingsSpec(BaseModel):
+    """Settings of an ``object_storage`` trigger, with its event source by Git id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(
+        description="Git id of the event source (its event source file's `id`)."
+    )
+    key_prefix: str = Field(
+        default="",
+        max_length=1024,
+        description="Only object keys starting with this fire. Empty matches all.",
+    )
+
+    @field_validator("source")
+    @classmethod
+    def validate_source(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("source must be an event source id (a UUID)") from e
+
+
+type TriggerSettingsSpec = TableTriggerSettingsSpec | ObjectStorageTriggerSettingsSpec
+
+
+class TriggerResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for one trigger and its bindings.
+
+    ``kind`` selects the shape of ``settings``. ``table`` and
+    ``object_storage`` triggers sync. Credentials and other deployment-local
+    values never appear here: the destination creates its own.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["trigger"] = Field(
+        default="trigger", description="Resource type discriminator."
+    )
+    id: str = Field(
+        description="Stable UUID. It identifies the trigger; its name and path do not.",
+    )
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ] = Field(description="Trigger name.")
+    kind: Literal[TriggerKind.TABLE, TriggerKind.OBJECT_STORAGE] = Field(
+        description="What the trigger listens to."
+    )
+    status: TriggerStatus = Field(
+        default=TriggerStatus.OFFLINE,
+        description="Whether the trigger fires. A pull applies it as written.",
+    )
+    settings: TriggerSettingsSpec = Field(description="The kind's settings.")
+    bindings: list[TriggerBindingSpec] = Field(
+        default_factory=list, description="Targets the trigger starts."
+    )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def validate_kind(cls, value: Any) -> Any:
+        """Name the unsupported kind in plain text, not the enum repr."""
+        if value not in _TRIGGER_SETTINGS_BY_KIND:
+            supported = ", ".join(kind.value for kind in _TRIGGER_SETTINGS_BY_KIND)
+            raise ValueError(
+                f"Trigger kind {value!r} isn't supported in Git sync. "
+                f"Supported kinds: {supported}."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def validate_bindings(self) -> TriggerResourceSpec:
+        """Require settings of the trigger's kind; reject two bindings to the
+        same target."""
+        expected = _TRIGGER_SETTINGS_BY_KIND[self.kind]
+        if not isinstance(self.settings, expected):
+            raise ValueError(f"settings do not fit a {self.kind.value!r} trigger")
+        keys = [binding.target_key() for binding in self.bindings]
+        if len(keys) != len(set(keys)):
+            raise ValueError("A trigger can bind each target once")
+        return self
+
+
+_TRIGGER_SETTINGS_BY_KIND: dict[TriggerKind, type[BaseModel]] = {
+    TriggerKind.TABLE: TableTriggerSettingsSpec,
+    TriggerKind.OBJECT_STORAGE: ObjectStorageTriggerSettingsSpec,
+}
+
+
+class AwsSnsSourceSettingsSpec(BaseModel):
+    """Settings of a bring-your-own SNS source: the customer's topic.
+
+    The destination subscribes its own endpoint URL to this topic; the URL
+    and its token are never written to Git.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    topic_arn: str = Field(description="ARN of the customer's SNS topic.")
+    bucket: str | None = Field(
+        default=None,
+        description="Accept events for this S3 bucket only. Omitted accepts all.",
+    )
+
+
+class AwsSnsManagedSourceSettingsSpec(BaseModel):
+    """Settings of a managed SNS source: the S3 bucket allowed to publish.
+
+    The destination provisions its own topic, so the source workspace's topic
+    ARN is never written to Git.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    bucket: str = Field(description="S3 bucket allowed to publish to the topic.")
+    aws_account_id: str = Field(description="12-digit AWS account that owns it.")
+    region: str = Field(description="AWS region of the bucket and the topic.")
+
+
+type EventSourceSettingsSpec = (
+    AwsSnsSourceSettingsSpec | AwsSnsManagedSourceSettingsSpec
+)
+
+
+class EventSourceResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for one event source.
+
+    ``kind`` selects the shape of ``settings``. Endpoint URLs and tokens,
+    subscription state and a managed source's topic ARN are local to each
+    workspace and never appear here: the destination makes its own.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["event_source"] = Field(
+        default="event_source", description="Resource type discriminator."
+    )
+    id: str = Field(
+        description="Stable UUID. It identifies the source; its name and path do not.",
+    )
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ] = Field(description="Event source name.")
+    kind: EventSourceKind = Field(description="How the source's events arrive.")
+    status: TriggerStatus = Field(
+        default=TriggerStatus.OFFLINE,
+        description="Whether the source accepts events. A pull applies it as written.",
+    )
+    settings: EventSourceSettingsSpec = Field(description="The kind's settings.")
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
+
+    @model_validator(mode="after")
+    def validate_settings(self) -> EventSourceResourceSpec:
+        """Validate the settings as the trigger service does, and keep them in
+        the service's normalized form (a bucket ARN becomes its name)."""
+        config = self.source_config()
+        match config:
+            case AwsSnsSourceConfig():
+                self.settings = AwsSnsSourceSettingsSpec(
+                    topic_arn=config.topic_arn, bucket=config.bucket
+                )
+            case AwsSnsManagedSourceConfig():
+                self.settings = AwsSnsManagedSourceSettingsSpec(
+                    bucket=config.bucket,
+                    aws_account_id=config.aws_account_id,
+                    region=config.region,
+                )
+        return self
+
+    def source_config(self) -> EventSourceConfig:
+        """Return the settings as the trigger service's source config.
+
+        Raises:
+            ValueError: If the settings do not fit the kind, or the service
+                would refuse them.
+        """
+        match self.kind, self.settings:
+            case EventSourceKind.AWS_SNS, AwsSnsSourceSettingsSpec():
+                return AwsSnsSourceConfig.model_validate(
+                    {"kind": self.kind, **self.settings.model_dump()}
+                )
+            case EventSourceKind.AWS_SNS_MANAGED, AwsSnsManagedSourceSettingsSpec():
+                return AwsSnsManagedSourceConfig.model_validate(
+                    {"kind": self.kind, **self.settings.model_dump()}
+                )
+            case _:
+                raise ValueError(f"settings do not fit a {self.kind.value!r} source")
 
 
 class CaseFieldResourceSpec(BaseModel):
@@ -866,6 +1357,9 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.VARIABLE, "variables", "Variable"),
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
     (SyncResourceType.RESPONSE_ACTION, "response_actions", "Response action"),
+    (SyncResourceType.CASE_TYPE, "case_types", "Case type"),
+    (SyncResourceType.TRIGGER, "triggers", "Trigger"),
+    (SyncResourceType.EVENT_SOURCE, "event_sources", "Event source"),
 )
 
 
@@ -909,6 +1403,15 @@ class WorkspaceSpec(BaseModel):
     )
     response_actions: dict[str, ResponseActionResourceSpec] = Field(
         default_factory=dict, description="Response action specs keyed by source id."
+    )
+    case_types: dict[str, CaseTypeResourceSpec] = Field(
+        default_factory=dict, description="Case type specs keyed by source id."
+    )
+    triggers: dict[str, TriggerResourceSpec] = Field(
+        default_factory=dict, description="Trigger specs keyed by source id."
+    )
+    event_sources: dict[str, EventSourceResourceSpec] = Field(
+        default_factory=dict, description="Event source specs keyed by source id."
     )
 
     @model_validator(mode="after")

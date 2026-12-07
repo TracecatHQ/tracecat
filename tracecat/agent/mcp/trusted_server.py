@@ -78,6 +78,10 @@ from tracecat.agent.mcp.utils import (
     strip_tracecat_registry_server_prefix,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.resources.tools import (
+    list_resource_tools,
+    resolve_resource_tool_call,
+)
 from tracecat.agent.tokens import MCPTokenClaims, UserMCPServerClaim, verify_mcp_token
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -98,6 +102,7 @@ from tracecat.integrations.mcp_validation import (
 )
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
+from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
 
 _TOKEN_TOOL_CACHE_MAX_SIZE = 256
@@ -394,7 +399,7 @@ def _registry_action_names(claims: MCPTokenClaims) -> list[str]:
     return [
         name
         for name in _listed_action_names(claims)
-        if not name.startswith("internal.")
+        if reserved_tool_namespace(name) is None
         and UserMCPClient.parse_user_mcp_tool_name(name) is None
     ]
 
@@ -402,7 +407,8 @@ def _registry_action_names(claims: MCPTokenClaims) -> list[str]:
 def _internal_tool_names(claims: MCPTokenClaims) -> list[str]:
     names: list[str] = []
     for name in [*claims.allowed_internal_tools, *claims.deferred_actions]:
-        if name.startswith("internal.") and name not in names:
+        is_internal = reserved_tool_namespace(name) == ReservedToolNamespace.INTERNAL
+        if is_internal and name not in names:
             names.append(name)
     return names
 
@@ -772,6 +778,18 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
             )
             internal_tool_count += 1
 
+    resource_definitions = await list_resource_tools(claims)
+    tools.extend(
+        _build_scoped_tool(
+            tool_name=definition.name,
+            description=definition.description,
+            parameters_json_schema=definition.parameters_json_schema,
+            registry_tool=True,
+            claims=claims,
+        )
+        for definition in resource_definitions
+    )
+
     expected_user_mcp_tool_names = _user_mcp_tool_names(claims)
     (
         user_mcp_definitions,
@@ -818,6 +836,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
         workspace_id=str(claims.workspace_id),
         registry_tool_count=registry_tool_count,
         internal_tool_count=internal_tool_count,
+        resource_tool_count=len(resource_definitions),
         user_mcp_tool_count=user_mcp_tool_count,
         unavailable_user_mcp_tool_count=len(unavailable_user_mcp_tool_names),
         failed_server_names=list(failed_user_mcp_servers),
@@ -826,7 +845,10 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     return _TokenScopedToolBuild(
         tools=tools,
         failed_user_mcp_servers=failed_user_mcp_servers,
-        cacheable=not unavailable_user_mcp_tool_names and not failed_user_mcp_servers,
+        # Resource tools missing from the listing are dropped live; do not cache.
+        cacheable=not unavailable_user_mcp_tool_names
+        and not failed_user_mcp_servers
+        and len(resource_definitions) == len(claims.resource_grants),
     )
 
 
@@ -861,29 +883,45 @@ async def _execute_registry_action(
         raise ToolError(f"Tool '{normalized_action_name}' not authorized")
 
     _set_role_context(claims)
+    return await _run_registry_action(
+        normalized_action_name, args, claims, tool_call_id=tool_call_id
+    )
 
+
+async def _run_registry_action(
+    action_name: str,
+    args: dict[str, Any],
+    claims: MCPTokenClaims,
+    *,
+    tool_call_id: str | None,
+    granted_by: str | None = None,
+) -> str:
+    """Run a registry action under the token's lock and return JSON text."""
+    tool_name = granted_by or action_name
     try:
         registry_lock = claims.registry_lock
         if registry_lock is None:
+            if granted_by is not None:
+                # Grants are minted with a lock; a token without one is malformed.
+                raise ToolError(f"Tool '{granted_by}' not bound in registry lock")
             # Signed tokens cannot be mutated after issue. Tokens minted before
             # this claim existed get a one-action lock as a rollout fallback.
             async with RegistryLockService.with_session() as lock_service:
                 registry_lock = await lock_service.resolve_lock_with_bindings(
-                    {normalized_action_name}
+                    {action_name}
                 )
-        elif normalized_action_name not in registry_lock.actions:
+        elif action_name not in registry_lock.actions:
             # New tokens carry the compile-time scope lock. If that lock does
             # not bind the requested action, fail closed instead of re-resolving.
-            raise ToolError(
-                f"Tool '{normalized_action_name}' not bound in registry lock"
-            )
+            raise ToolError(f"Tool '{tool_name}' not bound in registry lock")
 
         result = await execute_action(
-            normalized_action_name,
+            action_name,
             args,
             claims,
             registry_lock,
             tool_call_id=tool_call_id,
+            granted_by=granted_by,
         )
         return json.dumps(result, default=str)
     except (ActionExecutionError, ActionNotAllowedError) as e:
@@ -892,7 +930,7 @@ async def _execute_registry_action(
         error_msg = e.info.message if e.info else str(e)
         logger.warning(
             "Action execution error",
-            action_name=normalized_action_name,
+            action_name=action_name,
             workspace_id=str(claims.workspace_id),
             error_type=e.info.type if e.info else "unknown",
             error=error_msg,
@@ -911,11 +949,12 @@ async def _execute_registry_action(
             raise asyncio.CancelledError() from e
         logger.error(
             "Action execution failed",
-            action_name=normalized_action_name,
+            action_name=action_name,
             workspace_id=str(claims.workspace_id),
             error_type=_safe_error_type(e),
         )
-        raise ToolError("Action execution failed") from None
+    # Raised after the handler so the original is not kept as __context__.
+    raise ToolError("Action execution failed")
 
 
 async def _execute_user_mcp(
@@ -1052,10 +1091,22 @@ async def call_token_scoped_tool(
 
     action_name = mcp_tool_name_to_action_name(routed_tool_name)
 
-    if action_name.startswith("internal."):
+    namespace = reserved_tool_namespace(action_name)
+    if namespace == ReservedToolNamespace.INTERNAL:
         return await _execute_internal(action_name, forwarded_args, claims)
 
     tool_call_id = extract_proxy_tool_call_id(forwarded_args)
+    if namespace == ReservedToolNamespace.RESOURCE:
+        # Loading the resource reads workspace rows, so the role must be set first.
+        _set_role_context(claims)
+        call = await resolve_resource_tool_call(action_name, forwarded_args, claims)
+        return await _run_registry_action(
+            call.action,
+            call.args,
+            claims,
+            tool_call_id=tool_call_id,
+            granted_by=action_name,
+        )
     return await _execute_registry_action(
         action_name,
         forwarded_args,

@@ -126,6 +126,13 @@ class BaseExprValidator[ResultT](Visitor[Token]):
             msg=f"TRIGGER expressions are not supported in {self._expr_kind}",
         )
 
+    def run(self, _node: Tree[Token]):
+        self.add(
+            status="error",
+            type=ExprType.RUN,
+            msg=f"RUN expressions are not supported in {self._expr_kind}",
+        )
+
     def env(self, _node: Tree[Token]):
         self.add(
             status="error",

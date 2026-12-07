@@ -1,0 +1,97 @@
+type: action
+definition:
+  title: Add permission
+  description: >-
+    Grant a principal permission to use a Lambda function by adding a statement to its resource-based
+    policy.
+  display_group: AWS Lambda
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/add_permission.html
+  namespace: tools.aws_lambda
+  name: add_permission
+  expects:
+    FunctionName:
+      type: str
+      description: >-
+        The name or ARN of the Lambda function, version, or alias. Name formats Function name
+        – my-function (name-only), my-function:v1 (with alias).
+    StatementId:
+      type: str
+      description: >-
+        A statement identifier that differentiates the statement from others in the same policy.
+    Action:
+      type: str
+      description: >-
+        The action that the principal can use on the function. For example, lambda:InvokeFunction
+        or lambda:GetFunction.
+    Principal:
+      type: str
+      description: >-
+        The Amazon Web Services service, Amazon Web Services account, IAM user, or IAM role
+        that invokes the function. If you specify a service, use SourceArn or SourceAccount
+        to limit who can invoke the function through that service.
+    SourceArn:
+      type: str | None
+      description: >-
+        For Amazon Web Services services, the ARN of the Amazon Web Services resource that
+        invokes the function. For example, an Amazon S3 bucket or Amazon SNS topic.
+      default: null
+    SourceAccount:
+      type: str | None
+      description: >-
+        For Amazon Web Services service, the ID of the Amazon Web Services account that owns
+        the resource. Use this together with SourceArn to ensure that the specified account
+        owns the resource.
+      default: null
+    PrincipalOrgID:
+      type: str | None
+      description: >-
+        The identifier for your organization in Organizations. Use this to grant permissions
+        to all the Amazon Web Services accounts under this organization.
+      default: null
+    Qualifier:
+      type: str | None
+      description: >-
+        Specify a version or alias to add permissions to a published version of the function.
+      default: null
+    RevisionId:
+      type: str | None
+      description: >-
+        Update the policy only if the revision ID matches the ID that's specified. Use this
+        option to avoid modifying a policy that has changed since you last read it.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: add_permission
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: lambda
+        method_name: add_permission
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          FunctionName: ${{ inputs.FunctionName }}
+          StatementId: ${{ inputs.StatementId }}
+          Action: ${{ inputs.Action }}
+          Principal: ${{ inputs.Principal }}
+          SourceArn: ${{ inputs.SourceArn }}
+          SourceAccount: ${{ inputs.SourceAccount }}
+          PrincipalOrgID: ${{ inputs.PrincipalOrgID }}
+          Qualifier: ${{ inputs.Qualifier }}
+          RevisionId: ${{ inputs.RevisionId }}
+  returns: ${{ steps.add_permission.result }}

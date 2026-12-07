@@ -16,6 +16,7 @@ async def build_child_agent_turn(
     role: Role,
     config: AgentConfig,
     tools: Sequence[str] | None,
+    environment: str,
     timeout_seconds: int | None = None,
     max_requests: int | None = None,
     max_tool_calls: int | None = None,
@@ -27,6 +28,7 @@ async def build_child_agent_turn(
         role: The role the turn executes as.
         config: The turn's configuration, which the caller may have narrowed.
         tools: The session's tools, which the caller may have narrowed.
+        environment: The environment the turn's tools resolve secrets from.
         timeout_seconds: The caller's turn timeout, if it sets one.
         max_requests: The caller's request limit, if it sets one.
         max_tool_calls: The caller's tool call limit, if it sets one.
@@ -51,6 +53,7 @@ async def build_child_agent_turn(
             timeout_seconds=timeout_seconds,
             max_requests=max_requests,
             max_tool_calls=max_tool_calls,
+            environment=environment,
         )
     )
     return ChildAgentTurn(

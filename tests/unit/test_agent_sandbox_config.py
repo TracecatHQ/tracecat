@@ -94,6 +94,40 @@ def test_build_agent_nsjail_config_mounts_workspace_skills_into_agent_home() -> 
     ) in config_text
 
 
+def test_build_agent_nsjail_config_mounts_platform_plugin_read_only() -> None:
+    plugin = Path("/tmp/tracecat/agent-skill-cache/platform-skills-abc")
+    config_text = build_agent_nsjail_config(
+        rootfs=Path("/var/lib/tracecat/sandbox-rootfs"),
+        job_dir=Path("/tmp/agent-job"),
+        socket_dir=Path("/tmp/agent-job/sockets"),
+        config=AgentSandboxConfig(),
+        site_packages_dir=Path("/app/.venv/lib/python3.12/site-packages"),
+        llm_socket_path=Path("/tmp/agent-job/sockets/llm.sock"),
+        platform_plugin_dir=plugin,
+    )
+
+    mount = (
+        f'mount {{ src: "{plugin}" dst: "/run/tracecat/platform-skills" '
+        "is_bind: true rw: false }"
+    )
+    assert mount in config_text
+    # The mountpoint is created on the /run/tracecat tmpfs, so it must follow it.
+    assert config_text.index(mount) > config_text.index('dst: "/run/tracecat" fstype')
+
+
+def test_build_agent_nsjail_config_omits_platform_plugin_when_unset() -> None:
+    config_text = build_agent_nsjail_config(
+        rootfs=Path("/var/lib/tracecat/sandbox-rootfs"),
+        job_dir=Path("/tmp/agent-job"),
+        socket_dir=Path("/tmp/agent-job/sockets"),
+        config=AgentSandboxConfig(),
+        site_packages_dir=Path("/app/.venv/lib/python3.12/site-packages"),
+        llm_socket_path=Path("/tmp/agent-job/sockets/llm.sock"),
+    )
+
+    assert "/run/tracecat/platform-skills" not in config_text
+
+
 def test_build_agent_nsjail_config_can_skip_control_socket_mount() -> None:
     config_text = build_agent_nsjail_config(
         rootfs=Path("/var/lib/tracecat/sandbox-rootfs"),

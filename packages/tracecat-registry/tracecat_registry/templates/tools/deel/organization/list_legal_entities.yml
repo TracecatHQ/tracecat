@@ -1,0 +1,86 @@
+type: action
+definition:
+  title: List legal entities
+  description: >-
+    Lists the legal entities under the calling organization so an integration can resolve which
+    entity a worker, contract, payroll cycle or invoice belongs to. Calls GET /rest/legal-entities.
+    Required token scopes: organizations:read, accounting:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/endpoints/legal-entities/get-legal-entities
+  namespace: tools.deel
+  name: list_legal_entities
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    limit:
+      type: int | None
+      description: >-
+        The number of results to return per page. Maximum: 100.
+      default: null
+    cursor:
+      type: str | None
+      description: >-
+        Cursor for pagination.
+      default: null
+    sort_order:
+      type: str | None
+      description: >-
+        Sorting order of the results. Allowed values: ASC, DESC.
+      default: null
+    include_archived:
+      type: bool | None
+      description: >-
+        Whether to include archived legal entities in the results.
+      default: null
+    legal_entity_id:
+      type: str | None
+      description: >-
+        Filter by specific legal entity ID.
+      default: null
+    global_payroll:
+      type: bool | None
+      description: >-
+        Filter by global payroll flag.
+      default: null
+    type:
+      type: str | None
+      description: >-
+        Filter by entity type.
+      default: null
+    country:
+      type: str | None
+      description: >-
+        Filter by country.
+      default: null
+    include_payroll_settings:
+      type: bool | None
+      description: >-
+        Whether to include payroll settings in the response.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/legal-entities
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+        params:
+          limit: ${{ inputs.limit }}
+          cursor: ${{ inputs.cursor }}
+          sort_order: ${{ inputs.sort_order }}
+          include_archived: ${{ inputs.include_archived }}
+          legal_entity_id: ${{ inputs.legal_entity_id }}
+          global_payroll: ${{ inputs.global_payroll }}
+          type: ${{ inputs.type }}
+          country: ${{ inputs.country }}
+          include_payroll_settings: ${{ inputs.include_payroll_settings }}
+  returns: ${{ steps.request.result }}

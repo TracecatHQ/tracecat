@@ -1,4 +1,8 @@
-from tracecat.temporal.patches import ExecuteRegistryToolWorkflowPatch, WorkflowPatch
+from tracecat.temporal.patches import (
+    ExecuteRegistryToolWorkflowPatch,
+    WorkflowPatch,
+    WorkspaceSyncLifecycleWorkflowPatch,
+)
 
 
 def test_workflow_patch_ids_are_history_stable() -> None:
@@ -21,6 +25,7 @@ def test_workflow_patch_ids_are_history_stable() -> None:
         "AGENT_ACTIONS_ON_SESSION_BACKEND": "dsl-agent-actions-on-session-backend-v1",
         "ADMISSION_RUN_LIMITS": "dsl-admission-run-limits-v1",
         "ADMISSION_WAKE_ON_RELEASE": "dsl-admission-wake-on-release-v1",
+        "ADMISSION_QUEUED_FALLBACK": "dsl-admission-queued-fallback-v1",
         "PRESET_AGENT_CHANNEL_REPLY": "dsl-preset-agent-channel-reply-v1",
     }
 
@@ -30,5 +35,15 @@ def test_registry_tool_workflow_patch_ids_are_history_stable() -> None:
         "ACTIVITY_TIMEOUT": "registry-tool-activity-timeout-v1",
         "PRESERVE_TEMPORAL_CANCELLATION": (
             "registry-tool-preserve-temporal-cancellation-v1"
+        ),
+    }
+
+
+def test_workspace_sync_lifecycle_workflow_patch_ids_are_history_stable() -> None:
+    assert {
+        patch.name: patch.value for patch in WorkspaceSyncLifecycleWorkflowPatch
+    } == {
+        "WAIT_FOR_ACTIVATION_TRANSITION": (
+            "workspace-sync-wait-for-activation-transition-v1"
         ),
     }

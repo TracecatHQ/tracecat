@@ -12,11 +12,12 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, model_validator
 
 from tracecat.agent.common.types import read_reasoning_effort_as_enable_thinking
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.types import SkillOrigin
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.integrations.schemas import MCPToolStatus
 
-_LEGACY_AGENT_CONFIG_KEYS = frozenset({"deps_type", "custom_tools"})
+_LEGACY_AGENT_CONFIG_KEYS = frozenset({"deps_type", "custom_tools", "library_skills"})
 
 
 def _normalize_legacy_mcp_server_payload(value: Any) -> Any:
@@ -152,4 +153,4 @@ class AgentConfigPayload(BaseModel):
     enable_internet_access: bool = Field(default=False)
     resolved_skills: list[ResolvedSkillRefPayload] | None = Field(default=None)
     builtin_skills: list[str] | None = Field(default=None)
-    library_skills: list[str] | None = Field(default=None)
+    resource_bindings: list[ResourceBinding] | None = Field(default=None)

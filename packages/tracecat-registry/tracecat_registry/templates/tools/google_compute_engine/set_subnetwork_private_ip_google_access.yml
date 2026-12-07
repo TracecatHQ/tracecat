@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Set subnetwork Private Google Access
+  description: >-
+    Set whether VMs in a subnetwork can access Google services without assigned external IP
+    addresses.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/subnetworks/setPrivateIpGoogleAccess
+  namespace: tools.google_compute_engine
+  name: set_subnetwork_private_ip_google_access
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    region:
+      type: str
+      description: Name of the region scoping this request.
+    subnetwork:
+      type: str
+      description: Name of the Subnetwork resource.
+    privateIpGoogleAccess:
+      type: bool
+      description: privateIpGoogleAccess
+  steps:
+    - ref: set_subnetwork_private_ip_google_access
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: subnetworks
+        method_name: setPrivateIpGoogleAccess
+        params:
+          project: ${{ inputs.project }}
+          region: ${{ inputs.region }}
+          subnetwork: ${{ inputs.subnetwork }}
+          body:
+            privateIpGoogleAccess: ${{ inputs.privateIpGoogleAccess }}
+  returns: ${{ steps.set_subnetwork_private_ip_google_access.result }}

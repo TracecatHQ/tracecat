@@ -1,0 +1,74 @@
+type: action
+definition:
+  title: Get resources
+  description: >-
+    Get the tagged or previously tagged resources in the specified Region for the account.
+  display_group: AWS Resource Groups Tagging API
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/resourcegroupstaggingapi/client/get_resources.html
+  namespace: tools.aws_resource_groups_tagging
+  name: get_resources
+  expects:
+    ResourceARNList:
+      type: list[str] | None
+      description: >-
+        Specifies a list of ARNs of resources for which you want to retrieve tag data. You
+        can't specify both this parameter and any of the pagination parameters (ResourcesPerPage,
+        TagsPerPage, PaginationToken) in the same request.
+      default: null
+    TagFilters:
+      type: list[dict[str, Any]] | None
+      description: >-
+        Specifies a list of TagFilters (keys and values) to restrict the output to only those
+        resources that have tags with the specified keys and, if included, the specified values.
+        Each TagFilter must contain a key with values optional. Fields: `Key`, `Values`.
+      default: null
+    ResourceTypeFilters:
+      type: list[str] | None
+      description: >-
+        Specifies the resource types that you want included in the response. The format of
+        each resource type is service[:resourceType].
+      default: null
+    ResourcesPerPage:
+      type: int | None
+      description: >-
+        Specifies the maximum number of results to be returned in each page. A query can return
+        fewer than this maximum, even if there are more results still to return.
+      default: null
+    PaginationToken:
+      type: str | None
+      description: >-
+        Specifies a PaginationToken response value from a previous request to indicate that
+        you want the next page of results. Leave this parameter empty in your initial request.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_resources
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: resourcegroupstaggingapi
+        method_name: get_resources
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ResourceARNList: ${{ inputs.ResourceARNList }}
+          TagFilters: ${{ inputs.TagFilters }}
+          ResourceTypeFilters: ${{ inputs.ResourceTypeFilters }}
+          ResourcesPerPage: ${{ inputs.ResourcesPerPage }}
+          PaginationToken: ${{ inputs.PaginationToken }}
+  returns: ${{ steps.get_resources.result }}

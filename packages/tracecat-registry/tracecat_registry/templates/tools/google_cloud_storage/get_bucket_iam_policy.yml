@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Get bucket IAM policy
+  description: Get the IAM policy of the specified Cloud Storage bucket.
+  display_group: Google Cloud Storage
+  doc_url: https://cloud.google.com/storage/docs/json_api/v1/buckets/getIamPolicy
+  namespace: tools.google_cloud_storage
+  name: get_bucket_iam_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    bucket:
+      type: str
+      description: Name of a bucket.
+    optionsRequestedPolicyVersion:
+      type: int | None
+      description: >-
+        The IAM policy format version to be returned. If the optionsRequestedPolicyVersion
+        is for an older version that doesn't support part of the requested IAM policy, the
+        request fails.
+      default: null
+  steps:
+    - ref: get_bucket_iam_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: storage
+        version: v1
+        resource: buckets
+        method_name: getIamPolicy
+        params:
+          bucket: ${{ inputs.bucket }}
+          optionsRequestedPolicyVersion: ${{ inputs.optionsRequestedPolicyVersion }}
+  returns: ${{ steps.get_bucket_iam_policy.result }}

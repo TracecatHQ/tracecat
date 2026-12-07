@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: Create tags
+  description: Add or overwrite tags for the specified EC2 resources.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/create_tags.html
+  namespace: tools.amazon_ec2
+  name: create_tags
+  expects:
+    Resources:
+      type: list[str]
+      description: The IDs of the resources, separated by spaces.
+    Tags:
+      type: list[dict[str, Any]]
+      description: >-
+        The tags. The value parameter is required, but if you don't want the tag to have a
+        value, specify the parameter with no value, and we set the value to an empty string.
+        Fields: `Key`, `Value`.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: create_tags
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: create_tags
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Resources: ${{ inputs.Resources }}
+          Tags: ${{ inputs.Tags }}
+  returns: ${{ steps.create_tags.result }}

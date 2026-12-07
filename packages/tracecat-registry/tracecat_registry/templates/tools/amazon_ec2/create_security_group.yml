@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: Create security group
+  description: >-
+    Create a security group, for example an isolation group with no rules.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/create_security_group.html
+  namespace: tools.amazon_ec2
+  name: create_security_group
+  expects:
+    Description:
+      type: str
+      description: A description for the security group.
+    GroupName:
+      type: str
+      description: >-
+        The name of the security group. Names are case-insensitive and must be unique within
+        the VPC.
+    VpcId:
+      type: str | None
+      description: The ID of the VPC. Required for a nondefault VPC.
+      default: null
+    TagSpecifications:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The tags to assign to the security group. Fields: `ResourceType`, `Tags`.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: create_security_group
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: create_security_group
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Description: ${{ inputs.Description }}
+          GroupName: ${{ inputs.GroupName }}
+          VpcId: ${{ inputs.VpcId }}
+          TagSpecifications: ${{ inputs.TagSpecifications }}
+  returns: ${{ steps.create_security_group.result }}

@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: List tickets
+  description: Read a page of objects of a specified type in your HubSpot account. You can control the data returned by specifying the properties you want to include in the response. This endpoint supports pagination and allows you to retrieve associated object IDs and archived records. Requires the crm.objects.tickets.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/get-tickets
+  namespace: tools.hubspot
+  name: list_tickets
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    after:
+      type: str | None
+      description: The paging cursor token of the last successfully read resource will be returned as the `paging.next.after` JSON property of a paged response containing more results.
+      default: null
+    archived:
+      type: bool | None
+      description: Whether to return only results that have been archived.
+      default: null
+    associations:
+      type: list[str] | None
+      description: A comma separated list of object types to retrieve associated IDs for. If any of the specified associations do not exist, they will be ignored.
+      default: null
+    limit:
+      type: int | None
+      description: The maximum number of results to display per page.
+      default: null
+    properties:
+      type: list[str] | None
+      description: A comma separated list of the properties to be returned in the response. If any of the specified properties are not present on the requested object(s), they will be ignored.
+      default: null
+    propertiesWithHistory:
+      type: list[str] | None
+      description: A comma separated list of the properties to be returned along with their history of previous values. If any of the specified properties are not present on the requested object(s), they will be ignored. Usage of this parameter will reduce the maximum number of objects that can be read by a single request.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/tickets
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        after: ${{ inputs.after }}
+        archived: ${{ inputs.archived }}
+        associations: ${{ inputs.associations }}
+        limit: ${{ inputs.limit }}
+        properties: ${{ inputs.properties }}
+        propertiesWithHistory: ${{ inputs.propertiesWithHistory }}
+  returns: ${{ steps.request.result }}

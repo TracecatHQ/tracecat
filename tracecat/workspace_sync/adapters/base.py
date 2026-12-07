@@ -62,6 +62,9 @@ type WorkspaceSpecField = Literal[
     "variables",
     "secret_metadata",
     "response_actions",
+    "case_types",
+    "triggers",
+    "event_sources",
 ]
 
 
@@ -199,16 +202,22 @@ class SyncMappingService(BaseWorkspaceService):
         *,
         mapping_provider: VcsProvider = VcsProvider.GITHUB,
         mapping_namespace: str | None = None,
+        commit_spec: WorkspaceSpec | None = None,
     ) -> None:
         """Initialize with the provider namespace for sync resource mappings.
 
         ``mapping_namespace`` replaces the provider as the mapping namespace.
         Managed rollouts pass :data:`MANAGED_MAPPING_NAMESPACE` so their
         identities never mix with the workspace's own Git sync mappings.
+
+        ``commit_spec`` is the whole commit a pull applies, when the spec an
+        import receives is only the slice of it that changed. Adapters check
+        what a resource references against it, not against that slice.
         """
         super().__init__(session=session, role=role)
         self._mapping_provider = mapping_provider
         self._mapping_namespace = mapping_namespace
+        self.commit_spec = commit_spec
 
     @property
     def _mapping_provider_value(self) -> str:
@@ -379,16 +388,30 @@ class ResourceAdapter(ABC):
     """Pydantic spec model the resource serializes to and from."""
     read_scope: ClassVar[str | None] = None
     """RBAC scope required to export or dry-run import this resource type."""
+    root_read_scopes: ClassVar[frozenset[str]] = frozenset()
+    """Further scopes to read this type's files: a push that deletes its
+    root, and a pull of its files, needs them.
+
+    For types whose listing hides rows the caller cannot read, so a push from
+    that listing would delete files it never showed, and a pull preview would
+    show what the caller cannot read in the workspace.
+    """
     create_scope: ClassVar[str | None] = None
     """RBAC scope required when applying an import may create this resource type."""
     update_scope: ClassVar[str | None] = None
     """RBAC scope required to apply an import for this resource type."""
     required_entitlements: ClassVar[frozenset[Entitlement]] = frozenset()
     """Organization entitlements required to sync this resource type."""
+    entitled_by_any: ClassVar[bool] = False
+    """Whether any one of ``required_entitlements`` is enough to sync the type,
+    for types whose kinds each have their own entitlement (triggers)."""
     import_identity_attrs: ClassVar[tuple[str, ...]] = ()
     """Spec attributes that form the import-time unique target identity."""
     import_identity_noun: ClassVar[str] = "identity"
     """Human-readable noun for duplicate import identity diagnostics."""
+    adopts_by_import_identity: ClassVar[bool] = False
+    """Whether an import updates an unmapped local resource with the same
+    import identity instead of rejecting or duplicating it."""
     root: ClassVar[str]
     """Top-level repository directory for this resource type."""
     path_name_attr: ClassVar[str] = "name"
@@ -565,6 +588,20 @@ class ResourceAdapter(ABC):
         Returns nothing by default; importable adapters override it.
         """
         return []
+
+    def pull_entitlements(self, spec: WorkspaceSpec) -> frozenset[Entitlement]:
+        """Entitlements a pull of this type's files in ``spec`` requires.
+
+        Without one of them the pull is refused. By default, every one of
+        ``required_entitlements`` once the spec holds a resource of this type.
+        """
+        return self.required_entitlements if self.specs(spec) else frozenset()
+
+    def spec_read_scopes(self, spec: WorkspaceSpec) -> frozenset[str]:
+        """``root_read_scopes`` a push or pull of this type's files in ``spec``
+        needs: by default, all of them once the spec holds one.
+        """
+        return self.root_read_scopes if self.specs(spec) else frozenset()
 
     # -- helpers ----------------------------------------------------------
     def specs(self, spec: WorkspaceSpec) -> dict[str, BaseModel]:

@@ -174,7 +174,11 @@ inserts and on an upsert that updates a row another write inserted at the same
 moment. Its table is fixed after create, and
 `filter_error` is set when a column the filter uses was deleted or no longer
 fits, in which case it matches no rows. Forms are not triggers and `list_triggers` does not list
-them; `list_forms` does. `list_triggers` also filters by `status` and by
+them; `list_forms` does. Workspace Git sync carries `table` and `object_storage`
+triggers and their bindings as `triggers/*.yml`, and event sources as
+`event_sources/*.yml` (never their endpoint URL or token); the MCP server has no
+Git sync tools, so push and pull them from the Git sync page (its docs list the
+scopes a push and a pull need), and manage them here with the trigger and event source tools. `list_triggers` also filters by `status` and by
 `search` (part of the name, any case), sorts by `order_by` (`created_at`,
 the default, newest first; `name`, any case; `kind`; `status`) in direction
 `sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
@@ -199,11 +203,22 @@ an update's config to clear it; changing it does not reset the subscription.
 The pin checks only the bucket name written in each message; it is not an
 ownership check. The topic policy's `aws:SourceArn` and `aws:SourceAccount`
 conditions remain the ownership controls.
+An `aws_sns_managed` source config holds `bucket`, `aws_account_id` and
+`region`: Tracecat creates an SNS topic in that region that only that bucket in
+that account can publish to, and subscribes it itself, so `endpoint_url` is
+always null. `provisioning_status` moves from `pending` to `ready` (or
+`failed`), and `config.topic_arn` is then the topic the bucket's owner points
+the bucket's S3 event notification at. `get_managed_sns_settings` says whether
+the deployment allows the kind and in which regions. The region cannot change;
+a new bucket or account ID sends the source back to `pending` while Tracecat
+updates the topic policy, and the same config sent to a `failed` source
+retries.
 
 - `list_event_sources(workspace_id, limit=..., cursor=None)`
 - `get_event_source(workspace_id, source_id)`
 - `create_event_source(workspace_id, name, config, status="offline")`
 - `update_event_source(workspace_id, source_id, name=None, config=None, status=None)`
+- `get_managed_sns_settings(workspace_id)`
 - `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, order_by="created_at", sort=None, limit=..., cursor=None)`
 - `get_trigger(workspace_id, trigger_id)`
 - `create_trigger(workspace_id, name, config, status=None)`
@@ -233,7 +248,8 @@ redacted error and never the event; it also needs `workflow:read` and `agent:rea
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
 trigger.
 
-An event source is an inbound feed (kind `aws_sns`: a customer SNS topic). A
+An event source is an inbound feed (kind `aws_sns`: a customer SNS topic; kind
+`aws_sns_managed`: an SNS topic Tracecat owns for one S3 bucket). A
 trigger is a rule over a source's events (kind `object_storage`), a workflow
 schedule (kind `schedule`), a workflow's webhook (kind `webhook`) or a
 workflow's case trigger (kind `case_trigger`). A binding starts a workflow or an agent preset for
@@ -308,8 +324,9 @@ bindings added to it, and its events and tag allowlist are set with
 `case_addons` and `trigger_targets`, not `workflow:update`. It goes online
 with at least one event type and `trigger_targets`; there is no workflow to
 publish.
-Changes made by a workflow run or agent that a case trigger started through
-its bindings do not fire case triggers.
+Changes made by a workflow run or agent that a case trigger started carry the
+trigger chain: triggers already in the chain do not re-fire, and chaining stops
+once the chain reaches the maximum length (10).
 
 ## Workflow tag tools
 
@@ -329,6 +346,11 @@ its bindings do not fire case triggers.
 
 - `create_case(..., verdict=None)` and `update_case(..., verdict=None)` take an OCSF Incident Finding verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, `suspicious`, `benign`, or `test`. Cases have no verdict until one is set; pass `verdict="none"` to `update_case` to clear it.
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
+
+## Case activity
+
+- `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`. `actor_type` is `user`, `agent` (a Tracecat agent session or an external MCP client), `service_account` or `system` for every change recorded since actors were tracked; older events read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`, with `via` `workflow` and `wf_exec_id` when they recorded a run. `via` says how the actor made the change: `workflow` (a workflow action running as the actor: its user, the service account that started it, or `system`), `mcp`, or null for directly. Each actor also has `actor_id` (the user, the service account, or for a Tracecat agent its session; omitted for `system` and for MCP clients, which have no session), `actor_name` (the agent's preset name or, for the session's owner, its session title, or the service account name; null without `agent:read` or service account read access), `on_behalf_of_user_id` (the person an agent acted for), and, where known, `wf_id`, `wf_title` (null without `workflow:read`), `wf_exec_id` (the run the change was made via, or for agents the run that started the session), `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes user actors and the people agents acted for. Events carry both sides of a change: `case_created` has a `snapshot` of the new case; `case_updated` (summary) has `old` and `new`; `description_changed` and `case_updated` have the `version_id` they wrote (and `restored_from_version_id` for a restore; read the version for the description text); `payload_changed` has a JSON Patch (RFC 6902) `patch`; `task_updated` lists title, description and action input `changes`; and `duration_changed` has the `old` and `new` duration record. Comment text is not in events. Deleting a tag, dropdown or custom field definition records the removed value on each case that had it. Events recorded before these fields existed may lack `snapshot` (older `case_created` events), `version_id` or `patch`, and a large `snapshot` payload or `patch` reads as a truncation stub (`{"truncated": true, "sha256": ..., "bytes": ...}`). A deleted case's events stay readable by its ID and end with a `case_deleted` event holding the case's last `snapshot`.
+- Changes made through this MCP server are recorded as an `agent` with no session, `via` `mcp`, on behalf of the signed-in user, because an AI client usually chose the values.
 
 ## Sub-case tools
 
@@ -373,14 +395,46 @@ Notes:
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
 
+### Agent peer groups
+
+A peer group lets its root agent sessions list each other and send each other messages. Agents in a group get two gateway tools, `internal.peers.list_peers` and `internal.peers.send_message`, on their next turn. A message to an idle peer starts a turn; a message to a busy peer is queued behind its running turn and runs as its sender. With `interrupt` set, it is steered into the running turn instead, but only when that turn can only be the sender's; otherwise it is queued. Each group has loop budgets within a rolling hour: `max_turns` (default 30) limits how many peer messages the group delivers, and `max_hops` (default 6) refuses a message once its reply-chain hop count reaches it. A message's hop count is one more than the highest hop its sender received, so `max_turns` alone bounds an agent that keeps sending without receiving.
+
+- `list_agent_peer_groups(workspace_id, limit=..., cursor=None)` lists the workspace's peer groups, newest first; needs `agent:read`
+- `create_agent_peer_group(workspace_id, name, description=None, max_hops=6, max_turns=30)` creates an empty group; needs `agent:create`
+- `list_agent_peer_group_members(workspace_id, group_id, limit=..., cursor=None)` lists a group's sessions, oldest member first; needs `agent:read`
+- `add_agent_peer_group_member(workspace_id, group_id, session_id)` adds a root session you can act on to a group you own; needs `agent:execute`. A session is in at most one group
+- `remove_agent_peer_group_member(workspace_id, group_id, session_id)` removes a session; needs `agent:execute`. The group's owner can remove any member, and a session's owner can take their own session out
+
+There is no MCP tool that deletes a peer group; use the REST API (`DELETE /agent-peer-groups/{group_id}`), which needs `agent:delete` and only the group's owner may call.
+
+## Case type tools
+
+A case type sets which custom fields a case has, the tables it always shows, and the tasks and task groups it is created with. A case with no type is the built-in `default` type: every custom field, no tasks.
+
+- `list_case_types(workspace_id, search=None, limit=20, cursor=None)`
+- `get_case_type(workspace_id, ref, version=None)` returns the `definition` and `eligible_fields`, the definitions of the custom fields a case of this type accepts; `ref="default"` returns every field
+- `create_case_type(workspace_id, ref, name, definition, description=None, icon=None, icon_color=None)` creates version 1; `name` holds at most 64 characters, `icon` is `lucide:<icon name>` and `icon_color` a hex color; `definition` holds `fields`, `tables`, `task_groups` and `tasks`, and a task holds `title`, `description`, `priority`, `response_action` (a response action's ref; its ID also works, and reads return the ref) and static `args`
+- `update_case_type(workspace_id, ref, name=None, description=None, definition=None, icon=None, icon_color=None)` saves a new version when `definition` differs; existing cases keep the version they were created with
+- `preview_case_type(workspace_id, ref=None, version=None, definition=None, case_id=None)` renders a saved type or an unsaved definition without saving; with `case_id` it uses that case's values, otherwise each expression renders as a `{name}` placeholder; `problems` lists fields, tables and response actions that do not exist
+- `create_case(..., case_type=None)` creates a case of a type; the type cannot be changed afterwards
+
+Task and task group titles accept `${{ case.fields.<field> }}`. Task descriptions also accept `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's linked rows. Nothing else is allowed inside `${{ }}`. Task text is rendered from the case's current values on every read.
+
+On a typed case, fields outside the type are rejected, tasks cannot be added or removed, and a type task's title, description and response action cannot be edited. Status, assignee and priority can.
+
+There is no tool to delete a case type.
+
 ## Response action tools
 
 Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
 
-- `list_response_actions(workspace_id, search=None, kind=None, sort_by="name", descending=False, limit=20, cursor=None)`
-- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon
-- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None)` updates the title, description, an action's default arguments or a workflow's custom icon; omitted fields keep their value; pass an empty string (or `{}` for `args`) to clear one
-- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
+- `list_response_actions(workspace_id, search=None, kind=None, defend_technique=None, defend_tactic=None, revertible=None, sort_by="name", descending=False, limit=20, cursor=None)`; `defend_technique` (such as `D3-NI`) also matches the techniques below it in the D3FEND tree, and `defend_tactic` (`Model`, `Harden`, `Detect`, `Isolate`, `Deceive`, `Evict` or `Restore`) matches any technique in the tactic; each item has a `ref`, the slug other tools and case types name it by, and a `classification` whose `defend` list holds the resolved techniques (`id`, `name`, `tactic`, `parent_id`, `url`); `revertible=True` lists the ones with a revert and `False` the rest, and each item has `revert` and `check` (each the `workflow_id` or `action_name` it calls with its `args`, or null) and `revertible`
+- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon; `classification` takes security framework IDs, one list per framework, such as `{"defend": ["D3-NI"]}` for MITRE D3FEND techniques, which must be in the bundled catalog; `ref` is a snake_case slug such as `isolate_host`, built from the workflow's alias or the title when left out; `revert` is the workflow or registry action that undoes a run (`{"workflow_id": ...}` or `{"action_name": ...}`, plus `args` that read the reverted run through `RUN.inputs` and `RUN.result`); `check` is the workflow or registry action that checks a run before it starts, with `args` that read the inputs of the run to come through `TRIGGER`
+- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None, remove_revert=False, remove_check=False)` takes the response action's ref or ID and updates the ref, title, description, an action's default arguments, a workflow's custom icon or the classification; omitted fields keep their value; pass an empty string (or `{}` for `args`, `{"defend": []}` for D3FEND techniques) to clear one; changing `ref` fails while a case type or case task uses the response action; `revert` and `check` each replace the current one as a whole, and `remove_revert=True` or `remove_check=True` removes it
+- `revert_response_action_run(workspace_id, execution_id)` reverts a completed run of a response action by running its `revert` workflow or action; the revert `args` read the run through `RUN.inputs` (what it was started with) and `RUN.result` (what it returned), and a revert workflow without args starts with the run's inputs; a run is reverted once, a failed revert can be retried, and a revert or a check cannot itself be reverted
+- `check_response_action_run(workspace_id, response_action_id, inputs=None, case_task_id=None)` runs the response action's `check` workflow or action with the inputs a run would start with, without starting the run; read what it found from the returned execution; a check is advisory and does not bind a later run
+- `list_defend_techniques(workspace_id, tactic=None, search=None)` lists the MITRE D3FEND techniques bundled with Tracecat (catalog `version` plus `id`, `name`, `tactic`, `parent_id` and `url`), filtered by tactic and by text matched against ID and name; it needs no network access
+- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action by ref or ID, and `create_case_comment(..., response_action_id=None)` runs one; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
 
 There is no tool to remove a response action; use the Response actions page.
 
@@ -396,7 +450,7 @@ There is no tool to remove a response action; use the Response actions page.
 
 ## Case field tools
 
-- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `id`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
+- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `name`, `id` (alias of `name`), `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
 - `create_case_field(workspace_id, name, type, kind=None, options=None)` where `kind` is create-only; valid values are `LONG_TEXT` with `type=TEXT` and `URL` with `type=JSONB`
 - `update_case_field(workspace_id, field_id, name=None, type=None, options=None)`
 
@@ -435,10 +489,21 @@ Notes:
 
 ## Table tools
 
-- `list_tables(workspace_id, limit=20, cursor=None)`
+- `list_tables(workspace_id, limit=20, cursor=None)`: needs `table:read`.
 - `create_table(workspace_id, name, columns_json=None)`
-- `get_table(workspace_id, table_id)`
-- `update_table(workspace_id, table_id, name=None)`
+- `get_table(workspace_id, table_id)`: needs `table:read`.
+- `update_table(workspace_id, table_id, name=None, audit_enabled=None)`: needs
+  `table:update`, including to turn row history on or off.
+- `list_table_schema_events(workspace_id, table_id, limit=20, cursor=None)`: schema
+  changes, newest first, each with its `actor`, plus the `users` the actors
+  name. Types are `table_created`, `table_updated`, `table_deleted`,
+  `column_created`, `column_updated` and `column_deleted`. Updates have `old`
+  and `new` values holding only the settings that changed: for a table, its
+  `name` (a rename) and `audit_enabled` (row history on or off); for a column,
+  its `name` (a rename), `type`, `nullable`, `default`, `options` and
+  `is_index` (a unique index created or dropped). Column updates also have
+  `column_id` and `column_name`. Needs `table:read`. Works for deleted tables. Row values are never recorded
+  here.
 - `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`
 - `create_table_folder(workspace_id, path, parents=False)`
 - `rename_table_folder(workspace_id, path, new_name)`
@@ -451,6 +516,8 @@ Notes:
 - `update_table_row(workspace_id, table_id, row_id, row_json)`
 - `update_rows(workspace_id, table_id, row_ids, row_json)`
 - `search_table_rows(workspace_id, table_id, search_term=None, limit=100, cursor=None)`
+- `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
+- `list_table_row_history(workspace_id, table_id, row_id, limit=20, cursor=None)`
 - `export_csv(workspace_id, table_id, include_header=True)`
 
 ### Template and CSV file transfer notes
@@ -458,11 +525,23 @@ Notes:
 - `validate_template_action` validates a staged uploaded file via `artifact_id` for remote `/mcp` clients.
 - `prepare_template_file_upload` is required for remote template validation.
 - `export_csv` no longer returns inline CSV text. It returns a short-lived `download_url` for remote `/mcp` clients.
+- `export_csv` writes the same CSV as `GET /tables/{table_id}/csv`: system columns are omitted, JSON and multi-select cells are JSON-encoded, and booleans are `true`/`false`, so the file can be re-imported unchanged.
+
+### Table row history notes
+
+- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors, where `via` is `workflow`, `mcp`, or null for a direct change), plus the `users` those actors name. It needs `table:read`.
+- An insert has `old` null and `new` the whole row; a delete has `old` the whole row and `new` null. An update records only the columns that changed, in both; its `old` is null when another write changed the row at the same moment and the previous values couldn't be read. A write that changed nothing records nothing.
+- Values over 64 KB, or nested too deeply to serialize, read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
+- `actor` is null for a change with no recorded change set, and its `actor_type` is `unknown` when the change set no longer says who.
+- Changes are recorded only while both the operator's `TRACECAT__TABLE_ROW_AUDIT_ENABLED` switch and the table's `audit_enabled` setting are on. `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept.
+- Dropping a column deletes its current values; values already in row history stay there until retention removes them.
+- History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default). It is stored in monthly partitions and a month is dropped only once all of it is past retention, so up to one extra month can be kept.
 
 ### Skill file transfer notes
 
 - The staged flow is the only skill upload path: call `prepare_skill_upload`, send raw HTTP PUTs to the returned short-lived URLs, then call `complete_skill_upload`. Inline base64 skill uploads are not supported.
-- Skill reads are draft-only. `get_skill` returns the draft manifest, and with a `path` it returns small UTF-8 text inline and otherwise a short-lived presigned download URL.
+- Skill reads are draft-only. `get_skill` returns the draft manifest with the tables and cases declared in `metadata.resources`, and with a `path` it returns small UTF-8 text inline and otherwise a short-lived presigned download URL.
+- Declare a skill's tables and cases in SKILL.md frontmatter `metadata.resources` as `{tables: [{name, access}], cases: [{id, access}]}`: tables by name, cases by UUID, `access` `read` (default) or `write`, at most 16 of each.
 - For whole-directory hydration, call `prepare_skill_download` and pass its presigned GET plan to the local helper, which streams files to disk and verifies SHA-256 without putting file contents in model context.
 
 ## Variable and secret metadata tools
@@ -491,8 +570,8 @@ Notes:
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
@@ -516,3 +595,21 @@ selected in `actions`; set their approvals per tool name through
 `update_agent_preset`'s `tool_approvals`. While connected, registry actions
 under a group's `supersedes` namespaces are left out at run time.
 `channel_tools_failed_plugins` names plugins whose groups could not be read.
+
+`resource_bindings` on `create_agent_preset` and `update_agent_preset` binds
+tables and cases (`kind`, `resource_id`, `access` of `read` or `write`).
+Binding a resource needs its read scope (`table:read`, `case:read`), plus its
+update scope for `write`; attaching a skill checks the resources it declares
+the same way. `get_agent_preset` returns them with each resource's current
+name, or no name and tools if the caller cannot read it. At run time the agent
+gets tools pinned to each bound resource, named like
+`resource.table.<slug>_<hash8>.search_rows`, where the slug comes from the
+resource's name and the 8-character hash from its ID; skills add their own
+through `metadata.resources` in SKILL.md. Tools whose action the invoking user
+cannot execute are left out. Bedrock agents can bind at most 16.
+`get_agent_preset` lists those tools under `resource_bindings[].tools`, and
+the skills' resources under `skill_resource_bindings` (read-only). Each tool
+has its `action` and that action's registry `requires_approval` default.
+`tool_approvals` uses the first rule found: the exact `tools[].name`, then the
+tool's older names after a resource rename (`tools[].rule_names`, in order),
+then the action, then the registry default.

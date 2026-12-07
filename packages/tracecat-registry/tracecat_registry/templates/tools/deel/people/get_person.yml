@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: Get person
+  description: >-
+    Returns detailed information about a single person in the organization by their public ID. Calls
+    GET /rest/people/{hris_profile_id}. Required token scopes: people:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/people/get-person-by-id
+  namespace: tools.deel
+  name: get_person
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    hris_profile_id:
+      type: str
+      description: >-
+        Unique identifier for the person.
+    include_custom_fields:
+      type: bool | None
+      description: >-
+        Include custom fields in the response.
+      default: null
+    include_worker_relations:
+      type: bool | None
+      description: >-
+        Include worker relations in the response.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/people/${{ FN.url_encode(inputs.hris_profile_id) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+        params:
+          include_custom_fields: ${{ inputs.include_custom_fields }}
+          include_worker_relations: ${{ inputs.include_worker_relations }}
+  returns: ${{ steps.request.result }}

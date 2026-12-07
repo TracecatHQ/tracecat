@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: Modify instance metadata options
+  description: >-
+    Modify the instance metadata service (IMDS) options of an EC2 instance, for example to
+    require IMDSv2.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/modify_instance_metadata_options.html
+  namespace: tools.amazon_ec2
+  name: modify_instance_metadata_options
+  expects:
+    InstanceId:
+      type: str
+      description: The ID of the instance.
+    HttpTokens:
+      type: str | None
+      description: >-
+        Indicates whether IMDSv2 is required. optional - IMDSv2 is optional. You can choose
+        whether to send a session token in your instance metadata retrieval requests.
+      default: null
+    HttpPutResponseHopLimit:
+      type: int | None
+      description: >-
+        The desired HTTP PUT response hop limit for instance metadata requests. The larger
+        the number, the further instance metadata requests can travel.
+      default: null
+    HttpEndpoint:
+      type: str | None
+      description: >-
+        Enables or disables the HTTP metadata endpoint on your instances. If this parameter
+        is not specified, the existing state is maintained.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: modify_instance_metadata_options
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: modify_instance_metadata_options
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          InstanceId: ${{ inputs.InstanceId }}
+          HttpTokens: ${{ inputs.HttpTokens }}
+          HttpPutResponseHopLimit: ${{ inputs.HttpPutResponseHopLimit }}
+          HttpEndpoint: ${{ inputs.HttpEndpoint }}
+  returns: ${{ steps.modify_instance_metadata_options.result }}

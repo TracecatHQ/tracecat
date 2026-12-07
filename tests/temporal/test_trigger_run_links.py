@@ -189,6 +189,7 @@ async def test_a_schedule_trigger_lists_the_runs_its_schedule_started(
     get_client = AsyncMock(return_value=client)
     for module in (bridge, executions_service, runs_service):
         monkeypatch.setattr(module, "get_temporal_client", get_client)
+    monkeypatch.setattr(trigger_link, "_probe", trigger_link._ProbeState())
 
     async def _entitled(self: TriggersService, entitlement: object) -> bool:
         return True
@@ -230,6 +231,22 @@ async def test_a_schedule_trigger_lists_the_runs_its_schedule_started(
                 break
             await asyncio.sleep(0.5)
         return runs
+
+    # Creating a schedule trigger commits first and registers the Temporal
+    # schedule in an after-commit callback; wait until the schedule exists on
+    # Temporal before triggering it.
+    deadline = asyncio.get_running_loop().time() + 15
+    while True:
+        try:
+            await handle.describe()
+            break
+        except RPCError as exc:
+            if (
+                exc.status != RPCStatusCode.NOT_FOUND
+                or asyncio.get_running_loop().time() >= deadline
+            ):
+                raise
+            await asyncio.sleep(0.05)
 
     # One fire at a time, so each is seen to start.
     await handle.trigger()

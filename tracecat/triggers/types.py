@@ -21,6 +21,7 @@ from tracecat.triggers.enums import (
 # so a path must not change once released.
 INGEST_PATH_BY_SOURCE_KIND: dict[EventSourceKind, str] = {
     EventSourceKind.AWS_SNS: "/ingest/sns",
+    EventSourceKind.AWS_SNS_MANAGED: "/ingest/sns",
 }
 
 # The kinds whose trigger belongs to one workflow (its own workflow) and

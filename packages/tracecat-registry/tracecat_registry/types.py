@@ -46,7 +46,8 @@ class CaseTagRead(TypedDict):
 class CaseFieldRead(TypedDict):
     """Case field with value."""
 
-    id: str  # Field name (e.g., 'id', 'created_at', 'custom_field')
+    id: str  # Alias of name, kept for backwards compatibility
+    name: str  # Field name (e.g., 'id', 'created_at', 'custom_field')
     display_name: str
     type: str
     description: str | None
@@ -390,13 +391,46 @@ class FieldDiff(TypedDict):
     new: Any
 
 
+class ChangeSetActor(TypedDict, total=False):
+    """Who made a case event, and how.
+
+    ``actor_type`` is user, agent, service_account or system, or unknown for
+    events recorded before actors were tracked that have no user.
+    """
+
+    actor_type: Literal["user", "agent", "service_account", "system", "unknown"]
+    actor_id: UUID | None
+    actor_name: str | None
+    on_behalf_of_user_id: UUID | None
+    via: Literal["workflow", "mcp"] | None
+    wf_id: UUID | None
+    wf_title: str | None
+    wf_exec_id: str | None
+    agent_preset_id: UUID | None
+    agent_preset_version_id: UUID | None
+    tool_call_id: str | None
+
+
 class CreatedEvent(TypedDict, total=False):
     """Event for when a case is created."""
 
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "case_created"
+    snapshot: dict[str, Any] | None  # The case as created
+
+
+class CaseDeletedEvent(TypedDict, total=False):
+    """Event for when a case is deleted."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "case_deleted"
+    snapshot: dict[str, Any]  # The case just before deletion
 
 
 class StatusChangedEvent(TypedDict, total=False):
@@ -405,6 +439,7 @@ class StatusChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "status_changed"
     old: str
     new: str
@@ -416,6 +451,7 @@ class PriorityChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "priority_changed"
     old: str
     new: str
@@ -427,6 +463,7 @@ class SeverityChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "severity_changed"
     old: str
     new: str
@@ -438,6 +475,7 @@ class VerdictChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "verdict_changed"
     old: str | None
     new: str | None
@@ -449,6 +487,7 @@ class ClosedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "case_closed"
     old: str
     new: str
@@ -460,6 +499,7 @@ class ReopenedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "case_reopened"
     old: str
     new: str
@@ -471,6 +511,7 @@ class CaseViewedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "case_viewed"
 
 
@@ -480,10 +521,25 @@ class UpdatedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "case_updated"
     field: str
     old: str | None
     new: str | None
+    version_id: str | None
+    restored_from_version_id: str | None
+
+
+class DescriptionChangedEvent(TypedDict, total=False):
+    """Event for when a case description is edited or restored."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "description_changed"
+    version_id: str | None
+    restored_from_version_id: str | None
 
 
 class FieldsChangedEvent(TypedDict, total=False):
@@ -492,6 +548,7 @@ class FieldsChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "fields_changed"
     changes: list[FieldDiff]
 
@@ -502,6 +559,7 @@ class AssigneeChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "assignee_changed"
     old: str | None
     new: str | None
@@ -513,7 +571,9 @@ class PayloadChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "payload_changed"
+    patch: list[dict[str, Any]] | dict[str, Any] | None  # JSON Patch (RFC 6902)
 
 
 class AttachmentCreatedEvent(TypedDict, total=False):
@@ -522,6 +582,7 @@ class AttachmentCreatedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "attachment_created"
     attachment_id: str
     file_name: str
@@ -535,9 +596,12 @@ class AttachmentDeletedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "attachment_deleted"
     attachment_id: str
     file_name: str
+    content_type: str | None
+    size: int | None
 
 
 class TagAddedEvent(TypedDict, total=False):
@@ -546,6 +610,7 @@ class TagAddedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "tag_added"
     tag_id: str
     tag_ref: str
@@ -558,6 +623,7 @@ class TagRemovedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "tag_removed"
     tag_id: str
     tag_ref: str
@@ -570,6 +636,7 @@ class TaskCreatedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "task_created"
     task_id: str
     title: str
@@ -581,6 +648,7 @@ class TaskDeletedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "task_deleted"
     task_id: str
     title: str | None
@@ -592,6 +660,7 @@ class TaskAssigneeChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "task_assignee_changed"
     task_id: str
     title: str
@@ -605,6 +674,7 @@ class TaskStatusChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "task_status_changed"
     task_id: str
     title: str
@@ -618,6 +688,7 @@ class TaskPriorityChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "task_priority_changed"
     task_id: str
     title: str
@@ -631,11 +702,39 @@ class TaskWorkflowChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str  # "task_workflow_changed"
     task_id: str
     title: str
     old: str | None
     new: str | None
+
+
+class TaskUpdatedEvent(TypedDict, total=False):
+    """Event for when a task's title, description or action inputs change."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "task_updated"
+    task_id: str
+    title: str
+    changes: list[FieldDiff]
+
+
+class DurationChangedEvent(TypedDict, total=False):
+    """Event for when a case duration record is added, edited or removed."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "duration_changed"
+    duration_id: str
+    definition_name: str | None
+    old: dict[str, Any] | None
+    new: dict[str, Any] | None
 
 
 class DropdownValueChangedEvent(TypedDict, total=False):
@@ -644,6 +743,7 @@ class DropdownValueChangedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str
     definition_id: str
     definition_ref: str
@@ -658,6 +758,7 @@ class TableRowLinkedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str
     table_id: UUID
     table_name: str | None
@@ -668,6 +769,7 @@ class TableRowUnlinkedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
     wf_exec_id: str | None
+    actor: ChangeSetActor
     type: str
     table_id: UUID
     table_name: str | None
@@ -677,6 +779,7 @@ class TableRowUnlinkedEvent(TypedDict, total=False):
 # Union type for all case events
 type CaseEvent = (
     CreatedEvent
+    | CaseDeletedEvent
     | StatusChangedEvent
     | PriorityChangedEvent
     | SeverityChangedEvent
@@ -685,6 +788,7 @@ type CaseEvent = (
     | ReopenedEvent
     | CaseViewedEvent
     | UpdatedEvent
+    | DescriptionChangedEvent
     | FieldsChangedEvent
     | AssigneeChangedEvent
     | PayloadChangedEvent
@@ -698,6 +802,8 @@ type CaseEvent = (
     | TaskStatusChangedEvent
     | TaskPriorityChangedEvent
     | TaskWorkflowChangedEvent
+    | TaskUpdatedEvent
+    | DurationChangedEvent
     | DropdownValueChangedEvent
     | TableRowLinkedEvent
     | TableRowUnlinkedEvent

@@ -12,7 +12,7 @@ from pydantic import UUID4, BaseModel, ConfigDict, Discriminator, Field, Validat
 from tracecat.agent.adapter import vercel
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
-from tracecat.agent.channel_bots.messages import ChannelMessage
+from tracecat.agent.channels.messages import ChannelMessage
 from tracecat.agent.common.stream_types import HarnessType
 from tracecat.agent.mcp.metadata import sanitize_message_tool_inputs
 from tracecat.agent.session.types import AgentSessionEntity

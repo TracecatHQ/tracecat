@@ -1,6 +1,8 @@
+import csv
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
+from io import StringIO
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -37,6 +39,7 @@ from tracecat.tables.common import (
 )
 from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
+from tracecat.tables.importer import CSVImporter
 from tracecat.tables.schemas import (
     TableAggregateRequest,
     TableColumnCreate,
@@ -498,6 +501,72 @@ class TestTablesService:
         # Attempt to retrieve the table; should raise TracecatNotFoundError
         with pytest.raises(TracecatNotFoundError):
             await tables_service.get_table_by_name("deletable_table")
+
+    async def test_iter_rows_csv_round_trips_through_importer(
+        self, tables_service: TablesService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CSV export should page through all rows and re-import unchanged."""
+        monkeypatch.setattr(config, "TRACECAT__LIMIT_CURSOR_MAX", 2)
+        columns = [
+            TableColumnCreate(name="note", type=SqlType.TEXT),
+            TableColumnCreate(name="count", type=SqlType.INTEGER),
+            TableColumnCreate(name="score", type=SqlType.NUMERIC),
+            TableColumnCreate(name="active", type=SqlType.BOOLEAN),
+            TableColumnCreate(name="seen_at", type=SqlType.TIMESTAMPTZ),
+            TableColumnCreate(name="day", type=SqlType.DATE),
+            TableColumnCreate(name="payload", type=SqlType.JSONB),
+            TableColumnCreate(
+                name="labels", type=SqlType.MULTI_SELECT, options=["a", "b"]
+            ),
+        ]
+        source = await tables_service.create_table(
+            TableCreate(name="csv_export_source", columns=columns)
+        )
+        source = await tables_service.get_table(source.id)
+        rows: list[dict[str, Any]] = [
+            {
+                "note": 'comma, "quote"\nnewline',
+                "count": 3,
+                "score": Decimal("1.5"),
+                "active": True,
+                "seen_at": datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC),
+                "day": date(2024, 1, 2),
+                "payload": {"nested": [1, "two"]},
+                "labels": ["a", "b"],
+            },
+            {"note": "second", "active": False, "payload": "plain"},
+            {"note": "third"},
+        ]
+        for row in rows:
+            await tables_service.insert_row(source, TableRowInsert(data=row))
+
+        csv_text = "".join(
+            [chunk async for chunk in tables_service.iter_rows_csv(source)]
+        )
+        header = csv_text.splitlines()[0]
+        assert header == "note,count,score,active,seen_at,day,payload,labels"
+
+        target = await tables_service.create_table(
+            TableCreate(name="csv_export_target", columns=columns)
+        )
+        target = await tables_service.get_table(target.id)
+        importer = CSVImporter(target.columns)
+        mapping = {column.name: column.name for column in columns}
+        parsed = [
+            importer.map_row(row, mapping) for row in csv.DictReader(StringIO(csv_text))
+        ]
+        await importer.process_chunk(parsed, tables_service, target)
+
+        def user_values(table_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            values = [
+                {column.name: row[column.name] for column in columns}
+                for row in table_rows
+            ]
+            return sorted(values, key=lambda row: row["note"])
+
+        assert user_values(await _list_rows(tables_service, target)) == user_values(
+            await _list_rows(tables_service, source)
+        )
 
 
 class TestParsePostgresDefault:
@@ -2235,6 +2304,38 @@ class TestTableRows:
 
         assert results[1]["name"] == "Charlie"
         assert results[1]["age"] == 60
+
+    async def test_lookup_rows_page_paginates_all_matches(
+        self, tables_service: TablesService, table: Table
+    ) -> None:
+        """lookup_rows_page traverses all matching rows via next_cursor."""
+        for age in (50, 60, 70):
+            await tables_service.insert_row(
+                table, TableRowInsert(data={"name": "Charlie", "age": age})
+            )
+        await tables_service.insert_row(
+            table, TableRowInsert(data={"name": "Other", "age": 99})
+        )
+
+        page1 = await tables_service.lookup_rows_page(
+            table_name=table.name, columns=["name"], values=["Charlie"], limit=2
+        )
+        assert len(page1.items) == 2
+        assert page1.has_more is True
+        assert page1.next_cursor is not None
+
+        page2 = await tables_service.lookup_rows_page(
+            table_name=table.name,
+            columns=["name"],
+            values=["Charlie"],
+            limit=2,
+            cursor=page1.next_cursor,
+        )
+        assert len(page2.items) == 1
+        assert page2.has_more is False
+        assert page2.next_cursor is None
+        seen_ages = [row["age"] for row in page1.items + page2.items]
+        assert sorted(seen_ages) == [50, 60, 70]
 
 
 @pytest.mark.anyio

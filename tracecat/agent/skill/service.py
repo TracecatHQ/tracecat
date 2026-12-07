@@ -23,11 +23,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from tracecat import config
+from tracecat.agent.preset.resources import PresetResourceBindingService
+from tracecat.agent.resources.kinds import resolve_skill_resources
+from tracecat.agent.resources.policy import check_can_bind, newly_granted
 from tracecat.agent.skill.bindings import SkillBindingService
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.frontmatter import (
     MAX_SKILL_TOOLS,
     SkillFrontmatter,
+    SkillMetadata,
     normalize_skill_markdown,
     parse_skill_markdown,
     split_skill_markdown_frontmatter,
@@ -66,8 +70,10 @@ from tracecat.agent.skill.schemas import (
     SkillVersionSnapshotRead,
 )
 from tracecat.agent.skill.types import (
+    MAX_SKILL_RESOURCES,
     ResolvedSkillMcpTool,
     ResolvedSkillRef,
+    SkillResources,
     SkillToolProjection,
 )
 from tracecat.agent.skill.validation import (
@@ -77,6 +83,7 @@ from tracecat.agent.skill.validation import (
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
+    AgentPreset,
     AgentPresetSkill,
     AgentPresetVersionSkill,
     MCPIntegration,
@@ -120,6 +127,7 @@ SKILL_SLUG_UNIQUE_CONSTRAINT = "uq_skill_workspace_slug_active"
 SKILL_TOOL_ERROR_CODES = frozenset(
     {
         "invalid_skill_tool_declaration",
+        "invalid_skill_resource_declaration",
         "unknown_skill_tools",
         "unavailable_skill_tools",
         STDIO_MCP_TOOL_SUBSET_UNSUPPORTED,
@@ -149,6 +157,15 @@ class ManifestValidationResult:
         """Return the validated skill description, if present."""
 
         return self.frontmatter.description if self.frontmatter is not None else None
+
+    @property
+    def resources(self) -> SkillResources | None:
+        """Return declared resources, or None when there are none."""
+
+        if self.frontmatter is None:
+            return None
+        resources = self.frontmatter.metadata.resources
+        return None if resources == SkillResources() else resources
 
 
 @dataclass(frozen=True, slots=True)
@@ -999,25 +1016,25 @@ class SkillService(SkillBindingService):
             )
             return
         except ValidationError as exc:
-            tool_error = any(
-                tuple(error["loc"][:2]) == ("metadata", "tools")
-                for error in exc.errors()
-            )
-            result.errors.append(
-                SkillValidationErrorDetail(
-                    code=(
-                        "invalid_skill_tool_declaration"
-                        if tool_error
-                        else "invalid_skill_md_frontmatter"
-                    ),
-                    message=(
-                        "Root SKILL.md metadata.tools must contain at most "
-                        f"{MAX_SKILL_TOOLS} canonical registry or MCP tool IDs"
-                        if tool_error
-                        else "Root SKILL.md frontmatter does not match the skill schema"
-                    ),
-                    path="SKILL.md",
+            error_fields = {tuple(error["loc"][:2]) for error in exc.errors()}
+            if ("metadata", "tools") in error_fields:
+                code = "invalid_skill_tool_declaration"
+                message = (
+                    "Root SKILL.md metadata.tools must contain at most "
+                    f"{MAX_SKILL_TOOLS} canonical registry or MCP tool IDs"
                 )
+            elif ("metadata", "resources") in error_fields:
+                code = "invalid_skill_resource_declaration"
+                message = (
+                    "Root SKILL.md metadata.resources must list `tables` by name "
+                    "and `cases` by ID, each with access `read` or `write`, "
+                    f"at most {MAX_SKILL_RESOURCES} of each"
+                )
+            else:
+                code = "invalid_skill_md_frontmatter"
+                message = "Root SKILL.md frontmatter does not match the skill schema"
+            result.errors.append(
+                SkillValidationErrorDetail(code=code, message=message, path="SKILL.md")
             )
             return
 
@@ -1537,6 +1554,22 @@ class SkillService(SkillBindingService):
         await self._lock_projected_mcp_integrations(validation.tool_projection)
         manifest_name = validation.name
         await self.validate_publication_names({skill.id: manifest_name})
+        dropped_resources = False
+        previous_resources = await self._head_resources(skill)
+        if validation.resources is not None or previous_resources != SkillResources():
+            resolved, _ = await resolve_skill_resources(
+                self.session,
+                self.workspace_id,
+                {
+                    "declared": validation.resources or SkillResources(),
+                    "previous": previous_resources,
+                },
+            )
+            declared = [binding for owner, binding in resolved if owner == "declared"]
+            previous = [binding for owner, binding in resolved if owner == "previous"]
+            # Presets follow skill heads, so new declarations bind for every user.
+            check_can_bind(self.role, newly_granted(declared, previous))
+            dropped_resources = bool(newly_granted(previous, declared))
         sorted_file_refs = sorted(file_refs, key=lambda item: item[0])
         manifest_payload = [
             {
@@ -1571,6 +1604,11 @@ class SkillService(SkillBindingService):
             ),
             name=manifest_name,
             description=validation.description,
+            resources=(
+                validation.resources.stored()
+                if validation.resources is not None
+                else None
+            ),
         )
         self.session.add(version)
         await self.session.flush()
@@ -1593,7 +1631,82 @@ class SkillService(SkillBindingService):
         skill.description = validation.description
         self.session.add(skill)
         await self.session.flush()
+        if dropped_resources:
+            await self._prune_following_preset_rules(skill.id)
         return version
+
+    async def _prune_following_preset_rules(self, skill_id: uuid.UUID) -> None:
+        """Drop resource tool rules a skill's new head no longer generates from
+        the heads of presets that attach it.
+
+        Otherwise a stored rule revives when the skill declares the resource
+        again. Preset versions are immutable and keep theirs.
+        """
+        # Skills are locked first, then presets in ID order, matching preset saves.
+        presets = (
+            await self.session.scalars(
+                with_deleted(
+                    select(AgentPreset)
+                    .where(
+                        AgentPreset.workspace_id == self.workspace_id,
+                        AgentPreset.id.in_(
+                            select(AgentPresetSkill.preset_id).where(
+                                AgentPresetSkill.workspace_id == self.workspace_id,
+                                AgentPresetSkill.skill_id == skill_id,
+                            )
+                        ),
+                    )
+                    .order_by(AgentPreset.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+        ).all()
+        presets = [preset for preset in presets if preset.tool_approvals]
+        if not presets:
+            return
+        head_rows = await self.session.execute(
+            select(AgentPresetSkill.preset_id, Skill.current_version_id)
+            .join(
+                Skill,
+                sa.and_(
+                    Skill.id == AgentPresetSkill.skill_id,
+                    Skill.workspace_id == AgentPresetSkill.workspace_id,
+                ),
+            )
+            .where(
+                AgentPresetSkill.workspace_id == self.workspace_id,
+                AgentPresetSkill.preset_id.in_([preset.id for preset in presets]),
+                Skill.current_version_id.is_not(None),
+            )
+        )
+        heads: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for preset_id, version_id in head_rows.tuples():
+            if version_id is not None:
+                heads.setdefault(preset_id, []).append(version_id)
+        resources = PresetResourceBindingService(self.session, role=self.role)
+        for preset in presets:
+            approvals = preset.tool_approvals or {}
+            pruned = await resources.without_stale_rules(
+                approvals,
+                await resources.for_version(preset.current_version_id),
+                heads.get(preset.id, []),
+            )
+            if pruned != approvals:
+                preset.tool_approvals = pruned
+        await self.session.flush()
+
+    async def _head_resources(self, skill: Skill) -> SkillResources:
+        """Resources the skill's current version declares."""
+        if skill.current_version_id is None:
+            return SkillResources()
+        stored = await self.session.scalar(
+            select(SkillVersion.resources).where(
+                SkillVersion.workspace_id == self.workspace_id,
+                SkillVersion.id == skill.current_version_id,
+            )
+        )
+        return SkillResources.model_validate(stored or {})
 
     async def _create_version_from_blob_refs(
         self,
@@ -1638,6 +1751,7 @@ class SkillService(SkillBindingService):
             name=validation.name,
             description=validation.description,
             files=file_entries,
+            resources=validation.resources,
             is_publishable=not validation.errors,
             validation_errors=validation.errors,
         )
@@ -3198,7 +3312,11 @@ class SkillService(SkillBindingService):
         # canonical fields have already been persisted by the original publisher.
         validation = ManifestValidationResult(
             frontmatter=SkillFrontmatter.model_construct(
-                name=version.name, description=version.description
+                name=version.name,
+                description=version.description,
+                metadata=SkillMetadata.model_construct(
+                    resources=SkillResources.model_validate(version.resources or {})
+                ),
             ),
             tool_projection=SkillToolProjection(
                 registry_tool_ids=tuple(tool.tool_id for tool in version.tools),

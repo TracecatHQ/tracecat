@@ -252,6 +252,58 @@ async def test_spawn_nsjail_runtime_mounts_job_scoped_uv_state(
 
 
 @pytest.mark.anyio
+async def test_spawn_nsjail_runtime_mounts_platform_plugin_read_only(
+    tmp_path: Path,
+) -> None:
+    rootfs = tmp_path / "rootfs"
+    rootfs.mkdir()
+    nsjail_path = tmp_path / "nsjail"
+    nsjail_path.touch()
+    socket_dir = tmp_path / "sockets"
+    socket_dir.mkdir()
+    llm_socket_path = socket_dir / "llm.sock"
+    llm_socket_path.touch()
+    mcp_socket_path = socket_dir / "mcp.sock"
+    mcp_socket_path.touch()
+    init_payload_path = tmp_path / "source-init.json"
+    init_payload_path.write_text("{}")
+    job_dir = tmp_path / "job"
+    platform_plugin_dir = tmp_path / "skill-cache" / "platform-skills-abc"
+    platform_plugin_dir.mkdir(parents=True)
+
+    with (
+        patch(
+            "tracecat.agent.sandbox.nsjail.TRACECAT__EXECUTOR_BACKEND",
+            ExecutorBackendType.NSJAIL,
+        ),
+        patch(
+            "tracecat.agent.sandbox.nsjail.asyncio.create_subprocess_exec",
+            AsyncMock(return_value=MagicMock()),
+        ),
+    ):
+        await spawn_jailed_runtime(
+            socket_dir=socket_dir,
+            llm_socket_path=llm_socket_path,
+            mcp_socket_path=mcp_socket_path,
+            init_payload_path=init_payload_path,
+            config=AgentSandboxConfig(),
+            nsjail_path=str(nsjail_path),
+            rootfs_path=str(rootfs),
+            control_socket_required=False,
+            pipe_stdin=False,
+            job_dir=job_dir,
+            session_home_dir=None,
+            session_work_dir=None,
+            platform_plugin_dir=platform_plugin_dir,
+        )
+
+    assert (
+        f'src: "{platform_plugin_dir}" dst: "/run/tracecat/platform-skills" '
+        "is_bind: true rw: false"
+    ) in (job_dir / "nsjail.cfg").read_text()
+
+
+@pytest.mark.anyio
 async def test_direct_runtime_isolates_uv_state_across_two_jobs(
     tmp_path: Path,
 ) -> None:

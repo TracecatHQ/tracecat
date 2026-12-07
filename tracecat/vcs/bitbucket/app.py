@@ -87,7 +87,7 @@ class BitbucketTokenService(BaseOrgService):
         return BitbucketTokenSecretState.VALID, secret, credentials
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:update")
+    @require_scope("org:vcs:update")
     async def save_bitbucket_token_credentials(
         self,
         *,
@@ -135,7 +135,7 @@ class BitbucketTokenService(BaseOrgService):
         raise BitbucketError("Failed to save Bitbucket token credentials")
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:delete")
+    @require_scope("org:vcs:delete")
     async def delete_bitbucket_token_credentials(self) -> None:
         """Delete Bitbucket token credentials for the organization."""
         try:
@@ -153,7 +153,7 @@ class BitbucketTokenService(BaseOrgService):
             raise BitbucketError("Failed to delete Bitbucket token credentials") from e
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:read")
+    @require_scope("org:vcs:read")
     async def get_bitbucket_token_credentials_status(
         self,
     ) -> BitbucketTokenCredentialsStatus:

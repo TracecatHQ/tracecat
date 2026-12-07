@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Delete function
+  description: >-
+    Delete a function with the given name from the specified project.
+  display_group: Google Cloud Functions
+  doc_url: https://cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/delete
+  namespace: tools.google_cloud_functions
+  name: delete_function
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: Required. The name of the function which should be deleted.
+  steps:
+    - ref: delete_function
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudfunctions
+        version: v2
+        resource: projects.locations.functions
+        method_name: delete
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.delete_function.result }}

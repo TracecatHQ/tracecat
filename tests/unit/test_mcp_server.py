@@ -44,6 +44,7 @@ from tracecat.agent.common.stream_types import (
     ToolCallContent,
     UnifiedStreamEvent,
 )
+from tracecat.agent.peers.schemas import AgentPeerGroupMemberRead, AgentPeerGroupRead
 from tracecat.agent.preset.schemas import (
     AgentPresetApproverRead,
     AgentPresetApproverRef,
@@ -52,6 +53,8 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.session.search_schemas import (
     AgentSessionSearchItem,
     TriggerSummary,
@@ -76,7 +79,13 @@ from tracecat.agent.skill.schemas import (
     SkillUploadSessionBatchRead,
     SkillUploadSessionRead,
 )
+from tracecat.agent.skill.types import (
+    SkillCaseResource,
+    SkillResources,
+    SkillTableResource,
+)
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
+from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseFieldReadType,
@@ -84,8 +93,11 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
+from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
@@ -93,6 +105,7 @@ from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
     EntitlementRequired,
     ScopeDeniedError,
+    TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -113,11 +126,25 @@ from tracecat.mcp.middleware import (
     MCPRateLimitingMiddleware,
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
-from tracecat.pagination import CursorPaginatedResponse, PageParams
+from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
+from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
+from tracecat.tables.row_history import TableRowHistoryService
+from tracecat.tables.schema_events import TableSchemaEventsService
+from tracecat.tables.schemas import (
+    TableRowChangeRead,
+    TableRowHistoryRead,
+    TableSchemaChange,
+    TableSchemaEventRead,
+    TableSchemaEventsRead,
+)
 from tracecat.tables.service import TablesService
-from tracecat.triggers.enums import TriggerTargetType
-from tracecat.triggers.schemas import LockedTriggerCount, TriggerListResponse
+from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
+from tracecat.triggers.schemas import (
+    AwsSnsManagedSourceConfig,
+    LockedTriggerCount,
+    TriggerListResponse,
+)
 from tracecat.validation.schemas import (
     ValidationDetail,
     ValidationResult,
@@ -4742,6 +4769,7 @@ async def test_get_case(monkeypatch):
     case_id = uuid.uuid4()
     now = datetime.now(UTC)
     case = SimpleNamespace(
+        case_type_version_id=None,
         id=case_id,
         short_id="CASE-0001",
         created_at=now,
@@ -4764,6 +4792,7 @@ async def test_get_case(monkeypatch):
         return [
             CaseFieldRead(
                 id="my_field",
+                name="my_field",
                 display_name="my_field",
                 type=CaseFieldReadType.TEXT,
                 description="",
@@ -4827,6 +4856,7 @@ async def test_get_case_includes_hierarchy(monkeypatch):
     parent_id = uuid.uuid4()
     now = datetime.now(UTC)
     case = SimpleNamespace(
+        case_type_version_id=None,
         id=case_id,
         short_id="CASE-0002",
         created_at=now,
@@ -5053,6 +5083,7 @@ async def test_run_case_task(monkeypatch):
     wf_id = uuid.uuid4()
 
     existing_task = SimpleNamespace(
+        position=None,
         id=task_id,
         case_id=case_id,
         workflow_id=wf_id,
@@ -5138,6 +5169,7 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         id=response_action_id, action_name="core.transform.reshape"
     )
     existing_task = SimpleNamespace(
+        position=None,
         id=task_id,
         case_id=case_id,
         workflow_id=None,
@@ -5266,6 +5298,7 @@ async def test_response_action_tools_call_service(monkeypatch):
     response_action_id = uuid.uuid4()
     read = mcp_server.ResponseActionRead(
         id=response_action_id,
+        ref="reshape",
         kind=mcp_server.ResponseActionKind.ACTION,
         title="Reshape",
         action_name="core.transform.reshape",
@@ -5308,6 +5341,13 @@ async def test_response_action_tools_call_service(monkeypatch):
     assert calls["list"]["kind"] == mcp_server.ResponseActionKind.ACTION
     assert calls["list"]["search"] == "resh"
     assert calls["list"]["descending"] is True
+    assert calls["list"]["defend_technique"] is None
+
+    await _tool(mcp_server.list_response_actions)(
+        workspace_id=workspace_id, defend_technique=" d3-ni ", defend_tactic="Isolate"
+    )
+    assert calls["list"]["defend_technique"] == "D3-NI"
+    assert calls["list"]["defend_tactic"] == mcp_server.DefendTactic.ISOLATE
 
     created = _payload(
         await _tool(mcp_server.create_response_action)(
@@ -5317,13 +5357,162 @@ async def test_response_action_tools_call_service(monkeypatch):
         )
     )
     assert created["id"] == str(response_action_id)
+    assert created["ref"] == "reshape"
     assert calls["create"].action_name == "core.transform.reshape"
+    assert calls["create"].classification is None
+    assert calls["create"].ref is None
+
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        ref="reshape_case",
+    )
+    assert calls["create"].ref == "reshape_case"
+
+    # A response action is named by its ref or its ID
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id="reshape", ref="reshape_v2"
+    )
+    name, update = calls["update"]
+    assert name == "reshape"
+    assert update.model_fields_set == {"ref"}
+    assert update.ref == "reshape_v2"
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id, response_action_id="reshape", ref="Not A Ref"
+        )
+
+    # Revert and check: filter, set, keep when omitted, remove
+    assert calls["list"]["revertible"] is None
+    await _tool(mcp_server.list_response_actions)(
+        workspace_id=workspace_id, revertible=True
+    )
+    assert calls["list"]["revertible"] is True
+    revert = {
+        "action_name": "core.http_request",
+        "args": {"url": "https://example.com/${{ RUN.result.host_id }}"},
+    }
+    check = {"action_name": "core.http_request", "args": {"url": "x"}}
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        revert=revert,
+        check=check,
+    )
+    assert calls["create"].revert.model_dump(exclude_none=True) == revert
+    assert calls["create"].check.model_dump(exclude_none=True) == check
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id="reshape", revert=revert
+    )
+    assert calls["update"][1].model_fields_set == {"revert"}
+    assert calls["update"][1].revert.action_name == "core.http_request"
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id="reshape",
+        remove_revert=True,
+        remove_check=True,
+    )
+    assert calls["update"][1].model_fields_set == {"revert", "check"}
+    assert (calls["update"][1].revert, calls["update"][1].check) == (None, None)
+    with pytest.raises(ToolError, match="not both"):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id="reshape",
+            revert=revert,
+            remove_revert=True,
+        )
+
+    # Reverting a run goes through the same service path as the API
+    started: dict[str, Any] = {}
+
+    async def _start_revert_run(svc, executions, wf_exec_id):
+        started["wf_exec_id"] = wf_exec_id
+        if wf_exec_id == "reverted":
+            raise mcp_server.TracecatConflictError("already reverted")
+        return {
+            "message": "started",
+            "wf_id": uuid.uuid4(),
+            "wf_exec_id": "wf_1/exec_2",
+        }
+
+    async def _connect(role):
+        return SimpleNamespace()
+
+    required_scopes: list[str] = []
+    monkeypatch.setattr(
+        mcp_server, "check_scopes", lambda _role, scope: required_scopes.append(scope)
+    )
+    monkeypatch.setattr(mcp_server, "start_revert_run", _start_revert_run)
+    monkeypatch.setattr(
+        mcp_server, "WorkflowExecutionsService", SimpleNamespace(connect=_connect)
+    )
+    reverted = _payload(
+        await _tool(mcp_server.revert_response_action_run)(
+            workspace_id=workspace_id, execution_id="wf_1/exec_1"
+        )
+    )
+    assert started["wf_exec_id"] == "wf_1/exec_1"
+    assert required_scopes == ["workflow:execute"]
+    assert reverted["execution_id"] == "wf_1/exec_2"
+    with pytest.raises(ToolError, match="already reverted"):
+        await _tool(mcp_server.revert_response_action_run)(
+            workspace_id=workspace_id, execution_id="reverted"
+        )
+
+    # So does checking one
+    async def _start_check_run(svc, executions, response_action_id, params):
+        started["check"] = (response_action_id, params)
+        return {
+            "message": "started",
+            "wf_id": uuid.uuid4(),
+            "wf_exec_id": "wf_1/exec_3",
+        }
+
+    monkeypatch.setattr(mcp_server, "start_check_run", _start_check_run)
+    task_id = uuid.uuid4()
+    checked = _payload(
+        await _tool(mcp_server.check_response_action_run)(
+            workspace_id=workspace_id,
+            response_action_id="reshape",
+            inputs={"host_id": "host-1"},
+            case_task_id=task_id,
+        )
+    )
+    assert checked["execution_id"] == "wf_1/exec_3"
+    assert required_scopes == ["workflow:execute"] * 3
+    assert started["check"][0] == "reshape"
+    assert started["check"][1].inputs == {"host_id": "host-1"}
+    assert started["check"][1].case_task_id == task_id
+
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        classification={"defend": ["D3-NI"]},
+    )
+    assert calls["create"].classification.defend == ["D3-NI"]
+
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        classification={"defend": []},
+    )
+    _, update = calls["update"]
+    assert update.model_fields_set == {"classification"}
+    assert update.classification.model_fields_set == {"defend"}
+    assert update.classification.defend is None
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id=str(response_action_id),
+            classification={"defend": ["network isolation"]},
+        )
 
     await _tool(mcp_server.update_response_action)(
         workspace_id=workspace_id, response_action_id=str(response_action_id), args={}
     )
     updated_id, update = calls["update"]
-    assert updated_id == response_action_id
+    assert updated_id == str(response_action_id)
     assert update.model_fields_set == {"args"}
     assert update.args is None
 
@@ -5359,6 +5548,29 @@ async def test_response_action_tools_call_service(monkeypatch):
 
     with pytest.raises(ToolError):
         await _tool(mcp_server.create_response_action)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_defend_techniques_reads_the_bundled_catalog():
+    """The D3FEND lookup filters the bundled catalog by tactic and search."""
+    workspace_id = str(uuid.uuid4())
+    listed = _payload(
+        await _tool(mcp_server.list_defend_techniques)(
+            workspace_id=workspace_id, tactic="Isolate", search="network isolation"
+        )
+    )
+    assert listed["version"]
+    techniques = listed["techniques"]
+    assert {technique["tactic"] for technique in techniques} == {"Isolate"}
+    assert "D3-NI" in {technique["id"] for technique in techniques}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workflow_editor")
+async def test_list_defend_techniques_requires_case_read():
+    with pytest.raises(ToolError, match="case:read"):
+        await _tool(mcp_server.list_defend_techniques)(workspace_id=str(uuid.uuid4()))
 
 
 @pytest.mark.anyio
@@ -5406,14 +5618,15 @@ async def test_list_case_events(monkeypatch):
     case_id = uuid.uuid4()
     user_id = uuid.uuid4()
     now = datetime.now(UTC)
-    case = SimpleNamespace(id=case_id)
 
-    db_events = [
-        SimpleNamespace(
-            type="case_created",
-            user_id=user_id,
-            created_at=now,
-            data={"type": "case_created"},
+    events = [
+        CaseEventRead.model_validate(
+            {
+                "type": "case_created",
+                "user_id": user_id,
+                "created_at": now,
+                "actor": {"actor_type": "user", "actor_id": user_id},
+            }
         ),
     ]
 
@@ -5431,28 +5644,26 @@ async def test_list_case_events(monkeypatch):
         ),
     ]
 
-    async def _get_case(parsed_id, **kwargs):
-        return case
+    requested: list[uuid.UUID] = []
 
-    async def _list_events(c):
-        return db_events
+    async def _list_events_with_users(requested_id: uuid.UUID) -> CaseEventsWithUsers:
+        # By ID, so a deleted case's events are read too.
+        requested.append(requested_id)
+        if requested_id != case_id:
+            raise TracecatNotFoundError(f"Case with ID {requested_id} not found")
+        return CaseEventsWithUsers(
+            events=events,
+            users=[
+                UserRead.model_validate(u, from_attributes=True) for u in fake_users
+            ],
+        )
 
-    async def _search_users(*, session, user_ids):
-        return fake_users
-
-    events_svc = SimpleNamespace(list_events=_list_events)
-    cases_service = SimpleNamespace(
-        get_case=_get_case,
-        events=events_svc,
-        session=SimpleNamespace(),
-    )
-
+    events_svc = SimpleNamespace(list_events_with_users=_list_events_with_users)
     monkeypatch.setattr(
         mcp_server,
-        "CasesService",
-        SimpleNamespace(with_session=lambda role: _AsyncContext(cases_service)),
+        "CaseEventsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(events_svc)),
     )
-    monkeypatch.setattr(mcp_server, "search_users", _search_users)
 
     result = await _tool(mcp_server.list_case_events)(
         workspace_id=str(uuid.uuid4()),
@@ -5462,6 +5673,114 @@ async def test_list_case_events(monkeypatch):
     assert len(payload["events"]) == 1
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
+
+    # A case that never existed and has no events is not found.
+    missing = uuid.uuid4()
+    with pytest.raises(ToolError, match="not found"):
+        await _tool(mcp_server.list_case_events)(
+            workspace_id=str(uuid.uuid4()), case_id=str(missing)
+        )
+    assert requested == [case_id, missing]
+
+
+@pytest.mark.anyio
+async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    table_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    event = TableSchemaEventRead(
+        id=uuid.uuid4(),
+        type=TableSchemaEventType.COLUMN_UPDATED,
+        data=TableSchemaChange(
+            column_id=uuid.uuid4(),
+            column_name="source_ip",
+            old={"name": "ip"},
+            new={"name": "source_ip"},
+        ),
+        created_at=datetime.now(UTC),
+        actor=ChangeSetRead(actor_type=ChangeActorType.USER, actor_id=user_id),
+    )
+    requests: list[tuple[uuid.UUID, PageParams]] = []
+
+    class _SchemaEventsService:
+        async def list_events(
+            self, requested_table_id: uuid.UUID, page: PageParams
+        ) -> TableSchemaEventsRead:
+            requests.append((requested_table_id, page))
+            return TableSchemaEventsRead(
+                items=[event],
+                next_cursor="next",
+                has_more=True,
+                users=[
+                    UserRead(
+                        id=user_id,
+                        email="analyst@example.com",
+                        role=UserRole.BASIC,
+                        first_name="Test",
+                        last_name="User",
+                        settings={},
+                    )
+                ],
+            )
+
+    monkeypatch.setattr(
+        mcp_server.TableSchemaEventsService,
+        "with_session",
+        lambda role: _AsyncContext(_SchemaEventsService()),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    result = await _tool(mcp_server.list_table_schema_events)(
+        workspace_id=str(uuid.uuid4()), table_id=str(table_id), limit=5
+    )
+    payload = _payload(result)
+    assert [item["type"] for item in payload["items"]] == ["column_updated"]
+    assert payload["items"][0]["actor"]["actor_type"] == "user"
+    assert payload["next_cursor"] == "next"
+    assert payload["has_more"] is True
+    # The actor's user comes back with the page, so the actor can be named.
+    assert [(u["id"], u["email"]) for u in payload["users"]] == [
+        (str(user_id), "analyst@example.com")
+    ]
+    assert payload["items"][0]["actor"]["actor_id"] == str(user_id)
+    assert requests == [(table_id, PageParams(limit=5))]
+
+
+@pytest.mark.anyio
+async def test_list_table_schema_events_needs_table_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:create"}),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableSchemaEventsService,
+        "with_session",
+        lambda role: _AsyncContext(TableSchemaEventsService(session, role)),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_table_schema_events)(
+            workspace_id=str(workspace_id), table_id=str(uuid.uuid4())
+        )
+    session.execute.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -5623,6 +5942,20 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
     records = _Records()
     fastmcp_logger = logging.getLogger("fastmcp")
     fastmcp_logger.addHandler(records)
+    # An in-process alembic run on this worker (logging ``fileConfig``)
+    # disables every existing logger, FastMCP's children included, so their
+    # records never reach this handler. Re-enable them for the test.
+    fastmcp_loggers = [
+        logger
+        for name, logger in logging.root.manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+        and (name == "fastmcp" or name.startswith("fastmcp."))
+    ]
+    disabled = [logger for logger in fastmcp_loggers if logger.disabled]
+    for logger in disabled:
+        logger.disabled = False
+    previous_level = fastmcp_logger.level
+    fastmcp_logger.setLevel(logging.DEBUG)
     try:
         async with Client(server) as client:
             await client.call_tool("refuse", {}, raise_on_error=False)
@@ -5635,6 +5968,9 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
             other_fastmcp_error = list(records.records)
     finally:
         fastmcp_logger.removeHandler(records)
+        fastmcp_logger.setLevel(previous_level)
+        for logger in disabled:
+            logger.disabled = True
 
     assert refusal, "the refusal was not logged at all"
     assert max(record.levelno for record in refusal) == logging.WARNING
@@ -7305,6 +7641,34 @@ async def test_move_agent_presets_rejects_missing_destination(
 
 
 @pytest.mark.anyio
+async def test_publish_skill_maps_scope_denied_to_tool_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
+
+    class _SkillService:
+        async def publish_skill(self, _skill_id: uuid.UUID) -> None:
+            raise ScopeDeniedError(
+                required_scopes=["table:update"], missing_scopes=["table:update"]
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.SkillService,
+        "with_session",
+        lambda role: _AsyncContext(_SkillService()),
+    )
+
+    with pytest.raises(ToolError, match=r"^Missing required scope: table:update$"):
+        await _tool(mcp_server.publish_skill)(
+            workspace_id=str(workspace_id), skill_id=str(uuid.uuid4())
+        )
+
+
+@pytest.mark.anyio
 async def test_move_skills_dry_run_resolves_slugs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -7376,7 +7740,9 @@ def test_destructive_case_tools_removed():
 @pytest.mark.anyio
 async def test_export_csv_remote_returns_download_metadata(monkeypatch):
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace(workspace_id=uuid.uuid4())
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"table:read"})
+        )
 
     table_id = uuid.uuid4()
     uploaded: dict[str, Any] = {}
@@ -7395,13 +7761,10 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}],
-                has_more=False,
-                next_cursor=None,
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     async def _upload_file(
         content: bytes, key: str, bucket: str, content_type: str | None = None
@@ -7454,6 +7817,23 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_export_csv_requires_table_read_scope(monkeypatch):
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"case:read"})
+        )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match="Missing required scope: .*table:read"):
+        await _tool(mcp_server.export_csv)(
+            workspace_id=str(uuid.uuid4()),
+            table_id=str(uuid.uuid4()),
+            ctx=_fake_ctx(session_id="csv-session"),
+        )
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 async def test_export_csv_rejects_stdio_transport(monkeypatch):
     table_id = uuid.uuid4()
@@ -7472,11 +7852,10 @@ async def test_export_csv_rejects_stdio_transport(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}], has_more=False, next_cursor=None
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     monkeypatch.setattr(
         TablesService,
@@ -8296,6 +8675,7 @@ async def test_get_agent_preset_lists_channel_tools(
     assert payload["tool_approvals"] == {"internal.slack.post_message": True}
     assert payload["channel_tools"] == [group.model_dump(mode="json")]
     assert payload["channel_tools_failed_plugins"] == ["p1"]
+    assert payload["skill_resource_bindings"] == []
 
 
 @pytest.mark.anyio
@@ -8752,6 +9132,7 @@ async def test_get_skill_returns_mutable_manifest(
 ) -> None:
     workspace_id = uuid.uuid4()
     skill_id = uuid.uuid4()
+    case_id = uuid.uuid4()
     role = SimpleNamespace(
         workspace_id=workspace_id,
         scopes=frozenset({"agent:read"}),
@@ -8786,6 +9167,10 @@ async def test_get_skill_returns_mutable_manifest(
                 name="triage-skill",
                 description="Triage alerts",
                 files=files,
+                resources=SkillResources(
+                    tables=[SkillTableResource(name="alerts")],
+                    cases=[SkillCaseResource(id=case_id, access=ResourceAccess.WRITE)],
+                ),
                 is_publishable=True,
                 validation_errors=[],
             )
@@ -8805,6 +9190,10 @@ async def test_get_skill_returns_mutable_manifest(
     payload = _payload(result)
     assert payload["skill_id"] == str(skill_id)
     assert payload["draft_revision"] == 7
+    assert payload["resources"] == {
+        "tables": [{"name": "alerts", "access": "read"}],
+        "cases": [{"id": str(case_id), "access": "write"}],
+    }
     assert payload["is_publishable"] is True
     assert payload["validation_errors"] == []
     assert [file["path"] for file in payload["files"]] == [
@@ -10606,6 +10995,7 @@ _TRIGGER_TOOL_ARGUMENTS: dict[str, tuple[dict[str, Any], str]] = {
         "trigger:create",
     ),
     "update_event_source": ({"source_id": str(uuid.uuid4())}, "trigger:update"),
+    "get_managed_sns_settings": ({}, "trigger:read"),
     "list_triggers": ({}, "trigger:read"),
     "get_trigger": ({"trigger_id": str(uuid.uuid4())}, "trigger:read"),
     "create_trigger": (
@@ -10719,7 +11109,9 @@ async def test_list_triggers_sends_forms_to_list_forms() -> None:
 
 
 _EVENT_SOURCE_TOOLS = [
-    name for name in _TRIGGER_TOOL_ARGUMENTS if "event_source" in name
+    name
+    for name in _TRIGGER_TOOL_ARGUMENTS
+    if "event_source" in name or "managed_sns" in name
 ]
 
 
@@ -10775,7 +11167,9 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
         return _stored_source(params, source_id)
 
     _patch_triggers(
-        monkeypatch, create_event_source=_create, update_event_source=_update
+        monkeypatch,
+        create_event_source=_create,
+        update_event_source=_update,
     )
     tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
     assert "bucket" in json.dumps(tools["create_event_source"].parameters)
@@ -10816,6 +11210,137 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
     assert cleared.structured_content["config"].get("bucket") is None
     assert saved[-1].config.bucket is None
     assert len(saved) == 2
+
+    assert len(saved) == 2
+
+
+_MANAGED_CONFIG = {
+    "kind": "aws_sns_managed",
+    "bucket": "arn:aws:s3:::uploads-bucket",
+    "aws_account_id": "123456789012",
+    "region": "us-east-1",
+}
+_MANAGED_TOPIC_ARN = "arn:aws:sns:us-east-1:987654321098:tracecat-ingest-" + "a" * 32
+
+
+def _stored_managed_source(
+    params: Any, source_id: uuid.UUID, *, topic_arn: str | None
+) -> SimpleNamespace:
+    """A managed source row as the service saves it, with its topic once made."""
+    stored = _stored_source(params, source_id)
+    stored.kind = "aws_sns_managed"
+    if topic_arn is not None:
+        stored.config = {**stored.config, "topic_arn": topic_arn}
+    stored.provisioning_status = "ready" if topic_arn else "pending"
+    stored.subscription_status = "confirmed" if topic_arn else "pending"
+    return stored
+
+
+@pytest.mark.anyio
+async def test_event_source_tools_create_update_and_show_a_managed_sns_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_id = uuid.uuid4()
+    saved: list[Any] = []
+
+    async def _create(params: Any) -> SimpleNamespace:
+        saved.append(params)
+        return _stored_managed_source(params, source_id, topic_arn=None)
+
+    async def _update(requested_id: uuid.UUID, params: Any) -> SimpleNamespace:
+        assert requested_id == source_id
+        saved.append(params)
+        return _stored_managed_source(params, source_id, topic_arn=_MANAGED_TOPIC_ARN)
+
+    _patch_triggers(
+        monkeypatch, create_event_source=_create, update_event_source=_update
+    )
+
+    # Through the tool's own argument validation, as an MCP client sends it.
+    created = await mcp_server.mcp.call_tool(
+        "create_event_source",
+        {
+            "workspace_id": str(uuid.uuid4()),
+            "name": "managed-bucket",
+            "config": _MANAGED_CONFIG,
+        },
+    )
+    content = created.structured_content
+    assert content is not None
+    assert content["kind"] == "aws_sns_managed"
+    assert content["provisioning_status"] == "pending"
+    assert content["config"]["bucket"] == "uploads-bucket"
+    assert content["config"].get("topic_arn") is None
+    # Tracecat subscribes its own topic: there is no URL to hand out.
+    assert content["endpoint_url"] is None
+    assert isinstance(saved[-1].config, AwsSnsManagedSourceConfig)
+
+    updated = await mcp_server.mcp.call_tool(
+        "update_event_source",
+        {
+            "workspace_id": str(uuid.uuid4()),
+            "source_id": str(source_id),
+            "config": {**_MANAGED_CONFIG, "aws_account_id": "210987654321"},
+            "status": "online",
+        },
+    )
+    content = updated.structured_content
+    assert content is not None
+    assert content["provisioning_status"] == "ready"
+    assert content["config"]["topic_arn"] == _MANAGED_TOPIC_ARN
+    assert content["endpoint_url"] is None
+    assert saved[-1].config.aws_account_id == "210987654321"
+    assert len(saved) == 2
+
+    # The argument check refuses a bad account ID before the service runs.
+    with pytest.raises(McpError, match="aws_account_id"):
+        await mcp_server.mcp.call_tool(
+            "create_event_source",
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "name": "managed-bucket",
+                "config": {**_MANAGED_CONFIG, "aws_account_id": "1234"},
+            },
+        )
+    assert len(saved) == 2
+
+
+@pytest.mark.anyio
+async def test_event_source_tools_pass_managed_sns_refusals_through(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refusal = mcp_server.TriggerError(
+        TriggerErrorCode.INVALID,
+        "A managed SNS source's region cannot change.",
+    )
+    _patch_triggers(monkeypatch, update_event_source=AsyncMock(side_effect=refusal))
+
+    with pytest.raises(ToolError, match="region cannot change"):
+        await _call_trigger_tool(
+            "update_event_source",
+            config=mcp_server.EventSourceCreate.model_validate(
+                {"name": "x", "config": {**_MANAGED_CONFIG, "region": "eu-west-1"}}
+            ).config,
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("enabled", "regions"), [(False, ()), (True, ("us-east-1", "eu-west-1"))]
+)
+async def test_get_managed_sns_settings_reports_the_deployment_settings(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, regions: tuple[str, ...]
+) -> None:
+    _patch_triggers(monkeypatch)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__MANAGED_SNS_ENABLED", enabled)
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", regions
+    )
+
+    result = await _call_trigger_tool("get_managed_sns_settings")
+
+    assert result.enabled is enabled
+    assert result.allowed_regions == list(regions)
 
 
 @pytest.mark.anyio
@@ -12394,6 +12919,135 @@ async def test_create_and_update_agent_session_view(
         )
 
 
+def _peer_group_read() -> AgentPeerGroupRead:
+    now = datetime.now(UTC)
+    return AgentPeerGroupRead(
+        id=uuid.uuid4(),
+        name="triage",
+        description=None,
+        max_hops=4,
+        max_turns=20,
+        created_by=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@pytest.mark.anyio
+async def test_agent_peer_group_tools_call_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group = _peer_group_read()
+    member = AgentPeerGroupMemberRead(
+        group_id=group.id,
+        session_id=uuid.uuid4(),
+        title="Responder",
+        created_at=datetime.now(UTC),
+    )
+    service = SimpleNamespace(
+        create_group=AsyncMock(return_value=group),
+        list_groups=AsyncMock(return_value=Page(items=[group])),
+        list_members=AsyncMock(return_value=Page(items=[member])),
+        add_member=AsyncMock(return_value=member),
+        remove_member=AsyncMock(),
+    )
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentPeerGroupService",
+        service,
+        frozenset({"agent:read", "agent:create", "agent:execute"}),
+    )
+
+    created = await _tool(mcp_server.create_agent_peer_group)(
+        workspace_id=workspace_id, name="triage", max_hops=4, max_turns=20
+    )
+    assert created.id == group.id
+    (params,) = service.create_group.await_args.args
+    assert (params.name, params.max_hops, params.max_turns) == ("triage", 4, 20)
+
+    listed = await _tool(mcp_server.list_agent_peer_groups)(workspace_id=workspace_id)
+    assert [item.id for item in listed.items] == [group.id]
+
+    members = await _tool(mcp_server.list_agent_peer_group_members)(
+        workspace_id=workspace_id, group_id=group.id
+    )
+    assert members.items == [member]
+
+    added = await _tool(mcp_server.add_agent_peer_group_member)(
+        workspace_id=workspace_id, group_id=group.id, session_id=member.session_id
+    )
+    assert added == member
+    service.add_member.assert_awaited_once_with(group.id, member.session_id)
+
+    removed = await _tool(mcp_server.remove_agent_peer_group_member)(
+        workspace_id=workspace_id, group_id=group.id, session_id=member.session_id
+    )
+    assert str(member.session_id) in removed.message
+    service.remove_member.assert_awaited_once_with(group.id, member.session_id)
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_agent_peer_group)(
+            workspace_id=workspace_id, name="bad", max_hops=0
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "kwargs", "scope"),
+    [
+        ("list_agent_peer_groups", {}, "agent:read"),
+        ("create_agent_peer_group", {"name": "x"}, "agent:create"),
+        (
+            "add_agent_peer_group_member",
+            {"group_id": uuid.uuid4(), "session_id": uuid.uuid4()},
+            "agent:execute",
+        ),
+        (
+            "remove_agent_peer_group_member",
+            {"group_id": uuid.uuid4(), "session_id": uuid.uuid4()},
+            "agent:execute",
+        ),
+    ],
+)
+async def test_agent_peer_group_tools_require_their_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    kwargs: dict[str, Any],
+    scope: str,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch, "AgentPeerGroupService", SimpleNamespace(), frozenset()
+    )
+    with pytest.raises(ToolError, match=scope):
+        await _tool(getattr(mcp_server, tool_name))(workspace_id=workspace_id, **kwargs)
+
+
+@pytest.mark.anyio
+async def test_agent_peer_group_member_tool_reports_service_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentPeerGroupService",
+        SimpleNamespace(
+            add_member=AsyncMock(
+                side_effect=TracecatConflictError(
+                    "Session is already in another peer group"
+                )
+            )
+        ),
+        frozenset({"agent:execute"}),
+    )
+    with pytest.raises(ToolError, match="another peer group"):
+        await _tool(mcp_server.add_agent_peer_group_member)(
+            workspace_id=workspace_id, group_id=uuid.uuid4(), session_id=uuid.uuid4()
+        )
+
+
+def test_mcp_server_has_no_delete_peer_group_tool() -> None:
+    assert not hasattr(mcp_server, "delete_agent_peer_group")
+
+
 @pytest.mark.anyio
 async def test_workflow_run_view_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     saved = WorkflowRunViewRead.__value__(
@@ -12514,3 +13168,667 @@ async def test_get_platform_version_requires_workspace_access(
 
     with pytest.raises(ToolError, match="Workspace access denied"):
         await _tool(mcp_server.get_platform_version)(uuid.uuid4())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("resource_bindings", "expect_set"),
+    [
+        (None, False),
+        ([], True),
+        (
+            [
+                {
+                    "kind": "table",
+                    "resource_id": "00000000-0000-0000-0000-0000000000aa",
+                    "access": "write",
+                }
+            ],
+            True,
+        ),
+    ],
+)
+async def test_update_agent_preset_passes_resource_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+    resource_bindings: list[dict[str, str]] | None,
+    expect_set: bool,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    captured: dict[str, Any] = {}
+    now = datetime.now(UTC)
+    preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Security triage",
+        slug="security-triage",
+        description=None,
+        instructions="Original prompt",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=None,
+        base_url=None,
+        output_type=None,
+        actions=None,
+        namespaces=None,
+        tool_approvals=None,
+        mcp_integrations=None,
+        agents={},
+        retries=3,
+        enable_thinking=True,
+        enable_internet_access=False,
+        current_version_id=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            return preset
+
+        async def update_preset(
+            self, current_preset: Any, params: Any
+        ) -> SimpleNamespace:
+            captured["params"] = params
+            return preset
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    await _tool(mcp_server.update_agent_preset)(
+        workspace_id=str(workspace_id),
+        preset_slug="security-triage",
+        resource_bindings=(
+            None
+            if resource_bindings is None
+            else [ResourceBinding.model_validate(b) for b in resource_bindings]
+        ),
+    )
+
+    params = captured["params"]
+    assert ("resource_bindings" in params.model_fields_set) is expect_set
+    if resource_bindings:
+        assert params.resource_bindings == [
+            ResourceBinding(
+                kind=ResourceKind.TABLE,
+                resource_id=uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
+                access=ResourceAccess.WRITE,
+            )
+        ]
+
+
+@pytest.mark.anyio
+async def test_update_agent_preset_reports_missing_resource_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            return SimpleNamespace(slug=preset_slug)
+
+        async def update_preset(self, current_preset: Any, params: Any) -> None:
+            raise ScopeDeniedError(
+                required_scopes=["table:read"], missing_scopes=["table:read"]
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            resource_bindings=[],
+        )
+
+
+def test_preset_mcp_tools_document_resource_bindings() -> None:
+    for tool in (mcp_server.create_agent_preset, mcp_server.update_agent_preset):
+        assert "resource_bindings" in (tool.__doc__ or "")
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_case_type_tools_call_service(monkeypatch):
+    """Case type tools delegate to the service; get returns eligible fields."""
+    definition = mcp_server.CaseTypeDefinition.model_validate(
+        {
+            "fields": ["sender_domain"],
+            "tasks": [{"title": "Check ${{ case.fields.sender_domain }}"}],
+        }
+    )
+    read = mcp_server.CaseTypeRead.model_validate(
+        {
+            "id": str(uuid.uuid4()),
+            "ref": "phishing",
+            "name": "Phishing",
+            "version": 1,
+            "latest_version": 1,
+            "definition": definition,
+            "eligible_fields": [
+                {
+                    "id": "sender_domain",
+                    "name": "sender_domain",
+                    "display_name": "Sender domain",
+                    "type": "TEXT",
+                    "description": "",
+                    "nullable": True,
+                    "default": None,
+                    "reserved": False,
+                }
+            ],
+        }
+    )
+    calls: dict[str, Any] = {}
+
+    class _Service:
+        async def list_case_types(self, **kwargs):
+            calls["list"] = kwargs
+            return mcp_server.Page(items=[read], next_cursor=None, prev_cursor=None)
+
+        async def get_case_type(self, ref, version):
+            calls["get"] = (ref, version)
+            return read
+
+        async def create_case_type(self, params):
+            calls["create"] = params
+            return read
+
+        async def update_case_type(self, ref, params):
+            calls["update"] = (ref, params)
+            return read
+
+        async def preview(self, params):
+            calls["preview"] = params
+            return mcp_server.CaseTypePreviewRead(
+                fields=["sender_domain"],
+                tables=[],
+                task_groups=[],
+                tasks=[],
+                problems=[],
+            )
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTypesService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(_Service())),
+    )
+    workspace_id = str(uuid.uuid4())
+
+    listed = _payload(
+        await _tool(mcp_server.list_case_types)(workspace_id=workspace_id, search="ph")
+    )
+    assert listed["items"][0]["ref"] == "phishing"
+    assert calls["list"]["search"] == "ph"
+
+    got = _payload(
+        await _tool(mcp_server.get_case_type)(
+            workspace_id=workspace_id, ref="phishing", version=1
+        )
+    )
+    assert calls["get"] == ("phishing", 1)
+    assert [field["id"] for field in got["eligible_fields"]] == ["sender_domain"]
+    assert got["definition"]["tasks"][0]["title"] == (
+        "Check ${{ case.fields.sender_domain }}"
+    )
+
+    await _tool(mcp_server.create_case_type)(
+        workspace_id=workspace_id,
+        ref="phishing",
+        name="Phishing",
+        definition=definition.model_dump(mode="json"),
+    )
+    assert calls["create"].ref == "phishing"
+    assert calls["create"].definition == definition
+
+    # Fields left out are not sent, so a rename is not a new version
+    await _tool(mcp_server.update_case_type)(
+        workspace_id=workspace_id, ref="phishing", name="Phishing email"
+    )
+    ref, update = calls["update"]
+    assert ref == "phishing"
+    assert update.model_fields_set == {"name"}
+
+    preview = _payload(
+        await _tool(mcp_server.preview_case_type)(
+            workspace_id=workspace_id, definition=definition.model_dump(mode="json")
+        )
+    )
+    assert preview["problems"] == []
+    assert calls["preview"].definition == definition
+    assert calls["preview"].case_id is None
+
+    # An unsafe expression is rejected before the service is reached
+    calls.clear()
+    with pytest.raises(Exception):  # noqa: B017
+        await _tool(mcp_server.create_case_type)(
+            workspace_id=workspace_id,
+            ref="bad",
+            name="Bad",
+            definition={"tasks": [{"title": "${{ FN.now() }}"}]},
+        )
+    assert "create" not in calls
+
+
+def test_case_types_have_no_delete_tool():
+    assert not hasattr(mcp_server, "delete_case_type")
+
+
+@pytest.mark.anyio
+async def test_search_table_rows_clamps_limit_to_cursor_max_and_passes_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, SimpleNamespace(
+            workspace_id=workspace_id, scopes=frozenset({"table:read"})
+        )
+
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> SimpleNamespace:
+            assert tid == table_id
+            return SimpleNamespace(id=table_id, name="events")
+
+        async def search_rows(
+            self,
+            table: Any,
+            *,
+            search_term: str | None = None,
+            limit: int | None = None,
+            cursor: str | None = None,
+        ) -> CursorPaginatedResponse[dict[str, Any]]:
+            captured["table_id"] = table.id
+            captured["search_term"] = search_term
+            captured["limit"] = limit
+            captured["cursor"] = cursor
+            return CursorPaginatedResponse(
+                items=[
+                    {
+                        "id": row_id,
+                        "created_at": datetime.now(UTC),
+                        "updated_at": datetime.now(UTC),
+                        "case_id": None,
+                        "event": "login",
+                    }
+                ],
+                next_cursor="cursor-2",
+                prev_cursor=None,
+                has_more=True,
+                has_previous=False,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.search_table_rows)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            search_term="login",
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "table_id": table_id,
+        "search_term": "login",
+        "limit": mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX,
+        "cursor": "cursor-1",
+    }
+    assert result["has_more"] is True
+    assert result["next_cursor"] == "cursor-2"
+    assert len(result["items"]) == 1
+    assert result["items"][0]["id"] == str(row_id)
+
+
+@pytest.mark.anyio
+async def test_lookup_table_rows_clamps_limit_and_forwards_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"table:read"}))
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, role
+
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> Any:
+            return SimpleNamespace(id=tid, name="alerts")
+
+        async def lookup_rows_page(
+            self,
+            table_name: str,
+            *,
+            columns: list[str],
+            values: list[Any],
+            limit: int | None = None,
+            cursor: str | None = None,
+        ) -> CursorPaginatedResponse[dict[str, Any]]:
+            captured["table_name"] = table_name
+            captured["columns"] = columns
+            captured["values"] = values
+            captured["limit"] = limit
+            captured["cursor"] = cursor
+            return CursorPaginatedResponse(
+                items=[
+                    {
+                        "id": row_id,
+                        "created_at": datetime.now(UTC),
+                        "updated_at": datetime.now(UTC),
+                        "case_id": None,
+                        "status": "open",
+                    }
+                ],
+                next_cursor="cursor-2",
+                prev_cursor=None,
+                has_more=True,
+                has_previous=False,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.lookup_table_rows)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            column="status",
+            value="open",
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "table_name": "alerts",
+        "columns": ["status"],
+        "values": ["open"],
+        "limit": mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX,
+        "cursor": "cursor-1",
+    }
+    assert result["has_more"] is True
+    assert result["next_cursor"] == "cursor-2"
+    assert len(result["items"]) == 1
+    assert result["items"][0]["id"] == str(row_id)
+
+
+@pytest.mark.anyio
+async def test_lookup_table_rows_requires_table_read_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset())
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match="permission"):
+        await _tool(mcp_server.lookup_table_rows)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            column="status",
+            value="open",
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+@pytest.mark.parametrize("tool_name", ["list_case_tasks", "get_case_task"])
+async def test_case_task_reads_need_case_read(
+    monkeypatch: pytest.MonkeyPatch, tool_name: str
+) -> None:
+    """Task text can hold case field and table values, so it needs case:read."""
+
+    def _deny(_role: Any, scope: str) -> None:
+        raise ScopeDeniedError(required_scopes=[scope], missing_scopes=[scope])
+
+    monkeypatch.setattr(mcp_server, "check_scopes", _deny)
+    arg = "case_id" if tool_name == "list_case_tasks" else "task_id"
+
+    with pytest.raises(ToolError, match="permission"):
+        await _tool(mcp_server.__dict__[tool_name])(
+            workspace_id=str(uuid.uuid4()), **{arg: str(uuid.uuid4())}
+        )
+
+
+@pytest.mark.anyio
+async def test_update_table_sets_audit_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> Any:
+            return SimpleNamespace(id=tid, name="alerts", audit_enabled=True)
+
+        async def update_table(self, table: Any, params: Any) -> Any:
+            captured["params"] = params.model_dump(exclude_none=True)
+            return SimpleNamespace(
+                id=table.id, name=table.name, audit_enabled=params.audit_enabled
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.update_table)(
+            workspace_id=str(workspace_id), table_id=str(table_id), audit_enabled=False
+        )
+    )
+
+    assert captured["params"] == {"audit_enabled": False}
+    assert result == {"id": str(table_id), "name": "alerts", "audit_enabled": False}
+
+
+@pytest.mark.anyio
+async def test_update_table_audit_enabled_needs_table_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:read"}),
+    )
+    table = SimpleNamespace(id=uuid.uuid4(), name="alerts", audit_enabled=True)
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    service = TablesService(session, role)
+    monkeypatch.setattr(service, "get_table", AsyncMock(return_value=table))
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService, "with_session", lambda role: _AsyncContext(service)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:update"):
+        await _tool(mcp_server.update_table)(
+            workspace_id=str(workspace_id),
+            table_id=str(table.id),
+            audit_enabled=False,
+        )
+    session.execute.assert_not_called()
+    assert table.audit_enabled is True
+
+
+@pytest.mark.anyio
+async def test_list_table_row_history_returns_changes_with_actors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _HistoryService:
+        async def list_row_history(
+            self, tid: uuid.UUID, rid: uuid.UUID, page: PageParams
+        ) -> TableRowHistoryRead:
+            captured.update(table_id=tid, row_id=rid, page=page)
+            return TableRowHistoryRead(
+                items=[
+                    TableRowChangeRead(
+                        id=uuid.uuid4(),
+                        operation=RowChangeOperation.UPDATE,
+                        old={"severity": "low"},
+                        new={"severity": "high"},
+                        created_at=datetime.now(UTC),
+                        actor=ChangeSetRead(
+                            actor_type=ChangeActorType.AGENT, via=ChangeVia.MCP
+                        ),
+                    )
+                ],
+                next_cursor="cursor-2",
+                has_more=True,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableRowHistoryService,
+        "with_session",
+        lambda role: _AsyncContext(_HistoryService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.list_table_row_history)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            row_id=str(row_id),
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "table_id": table_id,
+        "row_id": row_id,
+        "page": PageParams(
+            limit=mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX, cursor="cursor-1"
+        ),
+    }
+    [line] = result["items"]
+    assert (line["operation"], line["old"], line["new"]) == (
+        "update",
+        {"severity": "low"},
+        {"severity": "high"},
+    )
+    assert (line["actor"]["actor_type"], line["actor"]["via"]) == ("agent", "mcp")
+    assert result["next_cursor"] == "cursor-2"
+
+
+@pytest.mark.anyio
+async def test_list_table_row_history_needs_table_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:create"}),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableRowHistoryService,
+        "with_session",
+        lambda role: _AsyncContext(TableRowHistoryService(session, role)),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_table_row_history)(
+            workspace_id=str(workspace_id),
+            table_id=str(uuid.uuid4()),
+            row_id=str(uuid.uuid4()),
+        )
+    session.execute.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_table_reads_need_table_read(monkeypatch):
+    """`list_tables` and `get_table` need `table:read`, as the REST routes do,
+    and say which scope is missing."""
+    viewer = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        scopes=frozenset({"case:read"}),
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID | None, Role]:
+        return viewer.workspace_id, viewer
+
+    opened = MagicMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server.TablesService, "with_session", opened)
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_tables)(workspace_id=str(viewer.workspace_id))
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.get_table)(
+            workspace_id=str(viewer.workspace_id), table_id=str(uuid.uuid4())
+        )
+    opened.assert_not_called()

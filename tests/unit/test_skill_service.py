@@ -758,6 +758,46 @@ class TestSkillService:
         assert len(blob_rows) == 1
         assert blob_rows[0].key == skill_service._storage_key_for(sha256)
 
+    async def test_draft_read_returns_declared_resources(
+        self,
+        skill_service: SkillService,
+    ) -> None:
+        """The draft read exposes root SKILL.md metadata.resources."""
+
+        created = await skill_service.create_skill(SkillCreate(name="resource-skill"))
+        draft = await skill_service.get_draft(created.id)
+        assert draft is not None
+        assert draft.resources is None
+        case_id = uuid.uuid4()
+
+        await skill_service.patch_draft(
+            skill_id=created.id,
+            params=SkillDraftPatch(
+                base_revision=draft.draft_revision,
+                operations=[
+                    SkillDraftUpsertTextFileOp(
+                        path="SKILL.md",
+                        content=(
+                            "---\nname: resource-skill\nmetadata:\n  resources:\n"
+                            "    tables:\n      - name: alerts\n        access: write\n"
+                            f"    cases:\n      - id: {case_id}\n"
+                            "---\n# Resource skill\n"
+                        ),
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                ],
+            ),
+        )
+
+        updated = await skill_service.get_draft(created.id)
+        assert updated is not None
+        assert updated.is_publishable is True
+        assert updated.resources is not None
+        assert updated.resources.model_dump(mode="json") == {
+            "tables": [{"name": "alerts", "access": "write"}],
+            "cases": [{"id": str(case_id), "access": "read"}],
+        }
+
     async def test_invalid_skill_md_frontmatter_stays_in_validation_channel(
         self,
         skill_service: SkillService,
@@ -4072,6 +4112,36 @@ metadata:
         assert unchanged_draft is not None
         assert unchanged_draft.draft_revision == draft.draft_revision
         assert unchanged_draft.is_publishable
+
+    async def test_malformed_resource_declaration_fails_draft_save(
+        self, skill_service: SkillService
+    ) -> None:
+        created = await skill_service.create_skill(SkillCreate(name="draft-resources"))
+        draft = await skill_service.get_draft(created.id)
+        assert draft is not None
+        with pytest.raises(TracecatValidationError) as exc_info:
+            await skill_service.patch_draft(
+                skill_id=created.id,
+                params=SkillDraftPatch(
+                    base_revision=draft.draft_revision,
+                    operations=[
+                        SkillDraftUpsertTextFileOp(
+                            path="SKILL.md",
+                            content=(
+                                "---\nname: draft-resources\nmetadata:\n"
+                                "  resources: {tables: null}\n---\n"
+                            ),
+                            content_type="text/markdown",
+                        )
+                    ],
+                ),
+            )
+        assert exc_info.value.detail is not None
+        assert exc_info.value.detail["code"] == "skill_draft_tool_validation_failed"
+        assert (
+            exc_info.value.detail["errors"][0]["code"]
+            == "invalid_skill_resource_declaration"
+        )
 
     async def test_dispatch_treats_absent_projection_rows_as_empty(
         self,

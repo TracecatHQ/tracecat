@@ -52,7 +52,7 @@ gitlab_router = APIRouter(prefix="/gitlab", tags=["vcs", "gitlab", "organization
 
 
 @github_router.get("/manifest", response_model=GitHubAppManifestResponse)
-@require_scope("org:settings:read")
+@require_scope("org:vcs:read")
 async def get_github_app_manifest(
     *,
     _role: OrgUserRole,
@@ -81,7 +81,7 @@ async def get_github_app_manifest(
 
 
 @github_router.get("/install")
-@require_scope("org:settings:update")
+@require_scope("org:vcs:update")
 async def github_app_install_callback(
     *,
     session: AsyncDBSession,
@@ -154,7 +154,7 @@ async def github_webhook(*, payload: dict[str, Any]) -> dict[str, str]:
     status_code=status.HTTP_201_CREATED,
     response_model=GitHubAppCredentialsSaveResponse,
 )
-@require_scope("org:settings:update")
+@require_scope("org:vcs:update")
 async def save_github_app_credentials(
     *,
     session: AsyncDBSession,
@@ -207,7 +207,7 @@ async def save_github_app_credentials(
 
 
 @github_router.delete("/credentials", status_code=status.HTTP_204_NO_CONTENT)
-@require_scope("org:settings:delete")
+@require_scope("org:vcs:delete")
 async def delete_github_app_credentials(
     *,
     session: AsyncDBSession,
@@ -233,7 +233,7 @@ async def delete_github_app_credentials(
 
 
 @github_router.get("/credentials/status", response_model=GitHubAppCredentialsStatus)
-@require_scope("org:settings:read")
+@require_scope("org:vcs:read")
 async def get_github_app_credentials_status(
     *,
     session: AsyncDBSession,
@@ -263,7 +263,7 @@ async def get_github_app_credentials_status(
     status_code=status.HTTP_201_CREATED,
     response_model=GitLabTokenCredentialsSaveResponse,
 )
-@require_scope("org:settings:update")
+@require_scope("org:vcs:update")
 async def save_gitlab_token_credentials(
     *,
     session: AsyncDBSession,
@@ -304,7 +304,7 @@ async def save_gitlab_token_credentials(
 
 
 @gitlab_router.delete("/credentials", status_code=status.HTTP_204_NO_CONTENT)
-@require_scope("org:settings:delete")
+@require_scope("org:vcs:delete")
 async def delete_gitlab_token_credentials(
     *,
     session: AsyncDBSession,
@@ -331,7 +331,7 @@ async def delete_gitlab_token_credentials(
 
 
 @gitlab_router.get("/credentials/status", response_model=GitLabTokenCredentialsStatus)
-@require_scope("org:settings:read")
+@require_scope("org:vcs:read")
 async def get_gitlab_token_credentials_status(
     *,
     session: AsyncDBSession,
@@ -361,7 +361,7 @@ async def get_gitlab_token_credentials_status(
     status_code=status.HTTP_201_CREATED,
     response_model=BitbucketTokenCredentialsSaveResponse,
 )
-@require_scope("org:settings:update")
+@require_scope("org:vcs:update")
 async def save_bitbucket_token_credentials(
     *,
     session: AsyncDBSession,
@@ -406,7 +406,7 @@ async def save_bitbucket_token_credentials(
 
 
 @bitbucket_router.delete("/credentials", status_code=status.HTTP_204_NO_CONTENT)
-@require_scope("org:settings:delete")
+@require_scope("org:vcs:delete")
 async def delete_bitbucket_token_credentials(
     *,
     session: AsyncDBSession,
@@ -439,7 +439,7 @@ async def delete_bitbucket_token_credentials(
 @bitbucket_router.get(
     "/credentials/status", response_model=BitbucketTokenCredentialsStatus
 )
-@require_scope("org:settings:read")
+@require_scope("org:vcs:read")
 async def get_bitbucket_token_credentials_status(
     *,
     session: AsyncDBSession,
@@ -468,7 +468,7 @@ async def get_bitbucket_token_credentials_status(
     status_code=status.HTTP_201_CREATED,
     response_model=BitbucketDataCenterTokenCredentialsSaveResponse,
 )
-@require_scope("org:settings:update")
+@require_scope("org:vcs:update")
 async def save_bitbucket_data_center_token_credentials(
     *,
     session: AsyncDBSession,
@@ -518,7 +518,7 @@ async def save_bitbucket_data_center_token_credentials(
 @bitbucket_data_center_router.delete(
     "/credentials", status_code=status.HTTP_204_NO_CONTENT
 )
-@require_scope("org:settings:delete")
+@require_scope("org:vcs:delete")
 async def delete_bitbucket_data_center_token_credentials(
     *,
     session: AsyncDBSession,
@@ -555,7 +555,7 @@ async def delete_bitbucket_data_center_token_credentials(
 @bitbucket_data_center_router.get(
     "/credentials/status", response_model=BitbucketDataCenterTokenCredentialsStatus
 )
-@require_scope("org:settings:read")
+@require_scope("org:vcs:read")
 async def get_bitbucket_data_center_token_credentials_status(
     *,
     session: AsyncDBSession,

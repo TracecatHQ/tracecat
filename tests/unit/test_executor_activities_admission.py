@@ -22,6 +22,7 @@ from tracecat.admission.types import (
     ADMISSION_WAKE_SIGNAL,
     ConcurrencyResource,
     NotAdmitted,
+    NotAdmittedReason,
 )
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -95,7 +96,7 @@ def _lease(units: int = 1) -> MagicMock:
     lease = MagicMock()
     lease.units = units
     lease.renew = AsyncMock(return_value=None)
-    lease.release = AsyncMock(return_value=None)
+    lease.release = AsyncMock(return_value=[])
     return lease
 
 
@@ -293,6 +294,15 @@ async def test_heartbeat_loop_heartbeats_before_renewing() -> None:
         ({}, "run-1:7:2", STARTED + timedelta(seconds=120)),
         (
             {
+                "scheduled_time": STARTED - timedelta(seconds=5),
+                "start_to_close_timeout": timedelta(seconds=120),
+                "schedule_to_close_timeout": timedelta(seconds=30),
+            },
+            "run-1:7:2",
+            STARTED + timedelta(seconds=25),
+        ),
+        (
+            {
                 "workflow_run_id": None,
                 "scheduled_time": STARTED - timedelta(seconds=5),
                 "start_to_close_timeout": None,
@@ -457,11 +467,13 @@ async def test_only_opted_in_action_dispatches_queue_their_run(
         resource=ConcurrencyResource.ACTIONS, in_use=1, limit=1
     )
 
-    await ExecutorActivities.execute_action_activity(_wake_input(), role)
+    opted_in_result = await ExecutorActivities.execute_action_activity(
+        _wake_input(), role
+    )
     opted_in = mocks.acquire.await_args.kwargs["waiter"]
-    await ExecutorActivities.execute_action_activity(_run_input(), role)
+    plain_result = await ExecutorActivities.execute_action_activity(_run_input(), role)
     plain = mocks.acquire.await_args.kwargs["waiter"]
-    await ExecutorActivities.execute_action_activity(
+    tool_call_result = await ExecutorActivities.execute_action_activity(
         _wake_input(agent_session_id=uuid.uuid4()), role
     )
     tool_call = mocks.acquire.await_args.kwargs["waiter"]
@@ -469,6 +481,62 @@ async def test_only_opted_in_action_dispatches_queue_their_run(
     assert opted_in == Waiter(workflow_id="wf_x/exec_y", run_id="run-1")
     assert plain is None
     assert tool_call is None
+    assert isinstance(opted_in_result, NotAdmitted) and opted_in_result.queued is True
+    assert isinstance(plain_result, NotAdmitted) and plain_result.queued is False
+    assert (
+        isinstance(tool_call_result, NotAdmitted) and tool_call_result.queued is False
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "reason",
+    [
+        NotAdmittedReason.EXECUTOR_OVERLOADED,
+        NotAdmittedReason.LIMIT_UNAVAILABLE,
+    ],
+)
+async def test_deferred_refusal_never_sets_queued(
+    role: Role, mocks: SimpleNamespace, reason: NotAdmittedReason
+) -> None:
+    mocks.acquire.side_effect = NotAdmittedError(
+        resource=ConcurrencyResource.ACTIONS, in_use=-1, limit=-1, reason=reason
+    )
+
+    result = await ExecutorActivities.execute_action_activity(_wake_input(), role)
+
+    assert isinstance(result, NotAdmitted)
+    assert result.reason == reason
+    assert result.queued is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("ack_admission", "attempt", "expected_dequeue"),
+    [
+        (True, 1, True),
+        (False, 1, False),
+        (True, 2, False),
+        (False, 2, False),
+    ],
+)
+async def test_only_first_attempt_probe_dequeues_waiter_on_admission(
+    role: Role,
+    mocks: SimpleNamespace,
+    ack_admission: bool,
+    attempt: int,
+    expected_dequeue: bool,
+) -> None:
+    mocks.activity.info.return_value = _info(attempt=attempt)
+    mocks.acquire.return_value = _lease()
+    handle = MagicMock()
+    handle.signal = AsyncMock(return_value=None)
+    mocks.activity.client.return_value.get_workflow_handle.return_value = handle
+
+    run_input = _wake_input().model_copy(update={"ack_admission": ack_admission})
+    await ExecutorActivities.execute_action_activity(run_input, role)
+
+    assert mocks.acquire.await_args.kwargs["dequeue_waiter"] is expected_dequeue
 
 
 @pytest.mark.anyio
@@ -486,6 +554,7 @@ async def test_wide_for_each_never_queues_its_run(
     )
 
     assert isinstance(result, NotAdmitted)
+    assert result.queued is False
     kwargs = mocks.acquire.await_args.kwargs
     assert kwargs["units"] == 4
     assert kwargs["waiter"] is None
@@ -500,10 +569,12 @@ async def test_one_wide_for_each_still_queues_its_run(
         resource=ConcurrencyResource.ACTIONS, in_use=1, limit=1
     )
 
-    await ExecutorActivities.execute_action_activity(
+    result = await ExecutorActivities.execute_action_activity(
         _wake_input(for_each="${{ for var.x in [1, 2] }}"), role
     )
 
+    assert isinstance(result, NotAdmitted)
+    assert result.queued is True
     assert mocks.acquire.await_args.kwargs["waiter"] == Waiter(
         workflow_id="wf_x/exec_y", run_id="run-1"
     )
@@ -514,15 +585,64 @@ async def test_release_that_frees_units_wakes_the_popped_run(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("blocked")
+    lease.release.return_value = [_waiter("blocked")]
     mocks.acquire.return_value = lease
     sent = _signal_handles(mocks, {})
 
     result = await ExecutorActivities.execute_action_activity(_run_input(), role)
 
     assert not isinstance(result, NotAdmitted)
-    lease.release.assert_awaited_once_with(pop_waiter=True)
+    lease.release.assert_awaited_once_with(pop_waiters=True)
     assert sent == [("run-blocked", ADMISSION_WAKE_SIGNAL)]
+
+
+@pytest.mark.anyio
+async def test_multi_unit_release_wakes_every_popped_waiter(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    lease = _lease(units=4)
+    lease.release.return_value = [_waiter(f"w{i}") for i in range(4)]
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {})
+
+    result = await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert not isinstance(result, NotAdmitted)
+    lease.release.assert_awaited_once_with(pop_waiters=True)
+    assert sent == [(f"run-w{i}", ADMISSION_WAKE_SIGNAL) for i in range(4)]
+
+
+@pytest.mark.anyio
+async def test_multi_unit_release_still_wakes_already_popped_waiters_after_max_skips(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    """Hitting ADMISSION_WAKE_MAX_SKIPS on one closed slot still wakes the rest."""
+    lease = _lease(units=3)
+    lease.release.return_value = [
+        _waiter("closed-0"),
+        _waiter("open-1"),
+        _waiter("open-2"),
+    ]
+    lease.store.pop_waiter = AsyncMock(
+        side_effect=[_waiter(f"closed-{i}") for i in range(1, 10)]
+    )
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {f"run-closed-{i}": _closed_run() for i in range(10)})
+
+    await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert [run_id for run_id, _ in sent] == [
+        "run-closed-0",
+        "run-closed-1",
+        "run-closed-2",
+        "run-closed-3",
+        "run-open-1",
+        "run-open-2",
+    ]
+    assert (
+        lease.store.pop_waiter.await_count
+        == executor_activities.ADMISSION_WAKE_MAX_SKIPS
+    )
 
 
 @pytest.mark.anyio
@@ -530,7 +650,7 @@ async def test_wake_skips_closed_runs_for_the_next_waiter(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("closed-1")
+    lease.release.return_value = [_waiter("closed-1")]
     lease.store.pop_waiter = AsyncMock(
         side_effect=[_waiter("closed-2"), _waiter("open")]
     )
@@ -553,7 +673,7 @@ async def test_wake_gives_up_after_a_few_closed_runs(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("closed-0")
+    lease.release.return_value = [_waiter("closed-0")]
     lease.store.pop_waiter = AsyncMock(
         side_effect=[_waiter(f"closed-{i}") for i in range(1, 10)]
     )
@@ -582,7 +702,7 @@ async def test_ambiguous_wake_failure_stops_and_never_fails_the_action(
     role: Role, mocks: SimpleNamespace, error: Exception
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("blocked")
+    lease.release.return_value = [_waiter("blocked")]
     lease.store.pop_waiter = AsyncMock()
     mocks.acquire.return_value = lease
     sent = _signal_handles(mocks, {"run-blocked": error})
@@ -595,11 +715,70 @@ async def test_ambiguous_wake_failure_stops_and_never_fails_the_action(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "error",
+    [
+        RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b""),
+        RuntimeError("temporal unreachable"),
+        TimeoutError(),
+    ],
+)
+async def test_ambiguous_wake_failure_still_signals_remaining_popped_waiters(
+    role: Role, mocks: SimpleNamespace, error: Exception
+) -> None:
+    """An error or timeout on waiter 0 of 3 must still signal waiters 1 and 2."""
+    lease = _lease(units=3)
+    lease.release.return_value = [_waiter("w0"), _waiter("w1"), _waiter("w2")]
+    lease.store.pop_waiter = AsyncMock()
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {"run-w0": error})
+
+    result = await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert not isinstance(result, NotAdmitted)
+    assert sent == [
+        ("run-w0", ADMISSION_WAKE_SIGNAL),
+        ("run-w1", ADMISSION_WAKE_SIGNAL),
+        ("run-w2", ADMISSION_WAKE_SIGNAL),
+    ]
+    lease.store.pop_waiter.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_pop_waiter_failure_still_signals_remaining_popped_waiters(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    """A timeout or Redis error inside pop_waiter must not strand later popped runs."""
+    lease = _lease(units=3)
+    lease.release.return_value = [_waiter("closed-0"), _waiter("w1"), _waiter("w2")]
+    lease.store.pop_waiter = AsyncMock(side_effect=TimeoutError())
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {"run-closed-0": _closed_run()})
+
+    with patch.object(executor_activities, "logger") as log:
+        result = await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert not isinstance(result, NotAdmitted)
+    assert sent == [
+        ("run-closed-0", ADMISSION_WAKE_SIGNAL),
+        ("run-w1", ADMISSION_WAKE_SIGNAL),
+        ("run-w2", ADMISSION_WAKE_SIGNAL),
+    ]
+    pop_warnings = [
+        c
+        for c in log.warning.call_args_list
+        if c.args[0] == "concurrency.wake_pop_failed"
+    ]
+    assert len(pop_warnings) == 1
+    assert "workflow_id" not in pop_warnings[0].kwargs
+
+
+@pytest.mark.anyio
 async def test_failed_action_still_wakes_the_popped_run(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("blocked")
+    lease.release.return_value = [_waiter("blocked")]
     mocks.acquire.return_value = lease
     mocks.dispatch.side_effect = RuntimeError("boom")
     sent = _signal_handles(mocks, {})

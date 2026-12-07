@@ -498,7 +498,7 @@ class TestAgentWorkerSingleTenant:
                     approval_items=[
                         ToolCallContent(
                             id="call_123",
-                            name="core__http_request",
+                            name="core.http_request",
                             input={"url": "https://example.com", "method": "GET"},
                         )
                     ],

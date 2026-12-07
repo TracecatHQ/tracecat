@@ -1,0 +1,101 @@
+type: action
+definition:
+  title: Create relationship
+  description: Create a relationship between two entities.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_stix_core_relationship.py
+  namespace: tools.opencti
+  name: create_stix_core_relationship
+  expects:
+    fromId:
+      type: str
+      description: Source entity ID.
+    toId:
+      type: str
+      description: Target entity ID.
+    relationship_type:
+      type: str
+      description: Relationship type, e.g. indicates, uses, targets, related-to.
+    start_time:
+      type: str | None
+      description: Start time (ISO 8601).
+      default: null
+    stop_time:
+      type: str | None
+      description: Stop time (ISO 8601).
+      default: null
+    description:
+      type: str | None
+      description: Description.
+      default: null
+    confidence:
+      type: int | None
+      description: Confidence level (0-100).
+      default: null
+    createdBy:
+      type: str | None
+      description: ID of the author identity.
+      default: null
+    objectMarking:
+      type: list[str] | None
+      description: IDs of marking definitions (e.g. TLP).
+      default: null
+    objectLabel:
+      type: list[str] | None
+      description: Label IDs or values.
+      default: null
+    externalReferences:
+      type: list[str] | None
+      description: IDs of external references.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation StixCoreRelationshipAdd($input: StixCoreRelationshipAddInput!) {
+          stixCoreRelationshipAdd(input: $input) {
+            id standard_id entity_type parent_types created_at updated_at relationship_type description start_time stop_time confidence from {
+              ... on BasicObject {
+                id
+                entity_type
+              }
+              ... on StixCoreObject {
+                representative {
+                  main
+                }
+              }
+            }
+            to {
+              ... on BasicObject {
+                id
+                entity_type
+              }
+              ... on StixCoreObject {
+                representative {
+                  main
+                }
+              }
+            }
+          }
+        }
+      operation_name: StixCoreRelationshipAdd
+      variables:
+        input:
+          fromId: ${{ inputs.fromId }}
+          toId: ${{ inputs.toId }}
+          relationship_type: ${{ inputs.relationship_type }}
+          start_time: ${{ inputs.start_time }}
+          stop_time: ${{ inputs.stop_time }}
+          description: ${{ inputs.description }}
+          confidence: ${{ inputs.confidence }}
+          createdBy: ${{ inputs.createdBy }}
+          objectMarking: ${{ inputs.objectMarking }}
+          objectLabel: ${{ inputs.objectLabel }}
+          externalReferences: ${{ inputs.externalReferences }}
+  returns: ${{ steps.call_graphql.result }}

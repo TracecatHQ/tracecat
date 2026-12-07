@@ -102,6 +102,9 @@ class ExprContext(TracecatEnum):
 
     TRIGGER = "TRIGGER"
     """Trigger context"""
+
+    RUN = "RUN"
+    """The run a response action's revert args are evaluated against"""
     # Action-local variables
     LOCAL_VARS = "var"
     """Action-local variables context"""
@@ -126,6 +129,7 @@ class ExprType(TracecatEnum):
     ITERATOR = auto()
     TERNARY = auto()
     TRIGGER = auto()
+    RUN = auto()
     TEMPLATE_ACTION_STEP = auto()
     TEMPLATE_ACTION_INPUT = auto()
     VARIABLE = auto()
@@ -145,6 +149,7 @@ VISITOR_NODE_TO_EXPR_TYPE = {
     "iterator": ExprType.ITERATOR,
     "ternary": ExprType.TERNARY,
     "trigger": ExprType.TRIGGER,
+    "run": ExprType.RUN,
 }
 
 

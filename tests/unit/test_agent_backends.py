@@ -598,6 +598,30 @@ async def test_argument_builder_receives_isolated_data_without_database_access(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("from_session_id,hop_count", [(None, None), (uuid4(), 2)])
+async def test_dispatch_passes_the_prompt_sender_to_the_argument_builder(
+    from_session_id: UUID | None, hop_count: int | None
+):
+    ctx = replace(context(), from_session_id=from_session_id, hop_count=hop_count)
+    client, _ = temporal_client()
+    seen: list[SessionWorkflowContext] = []
+
+    class SnapshotBackend(DefaultBackend):
+        async def build_workflow_args(
+            self, context: SessionWorkflowContext
+        ) -> AgentWorkflowArgs:
+            seen.append(context)
+            return await super().build_workflow_args(context)
+
+    with patch("tracecat.agent.backends.base.get_temporal_client", return_value=client):
+        await SnapshotBackend().start_turn(ctx)
+
+    (snapshot,) = seen
+    assert snapshot.from_session_id == from_session_id
+    assert snapshot.hop_count == hop_count
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("missing", [False, True])
 async def test_dispatch_rejects_missing_or_owned_session_before_preparation(missing):
     ctx = context()
@@ -792,6 +816,27 @@ async def test_preparation_failure_does_not_reserve_or_dispatch():
         pytest.raises(RuntimeError, match="before dispatch"),
     ):
         await backend.start_turn(ctx)
+    assert ctx.session.curr_run_id is None
+    ctx.db.commit.assert_not_awaited()
+    ctx.db.rollback.assert_awaited_once()
+    rpc.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_a_refused_turn_input_keeps_its_validation_error():
+    """A backend refusing the input (such as peer text) reports it, not a crash."""
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    backend = DefaultBackend()
+    client, rpc = temporal_client()
+    refusal = TracecatValidationError("PEER_TEXT_REFUSED")
+    with (
+        patch("tracecat.agent.backends.base.get_temporal_client", return_value=client),
+        patch.object(backend, "build_workflow_args", side_effect=refusal),
+        pytest.raises(TracecatValidationError) as exc,
+    ):
+        await backend.start_turn(ctx)
+    assert exc.value is refusal
     assert ctx.session.curr_run_id is None
     ctx.db.commit.assert_not_awaited()
     ctx.db.rollback.assert_awaited_once()
@@ -1140,7 +1185,8 @@ def test_control_requests_are_tagged_by_type():
 
 
 @pytest.mark.parametrize(
-    "flag,method", [("steering", "steer"), ("withdrawing", "withdraw")]
+    "flag,method",
+    [("steering", "steer"), ("enqueuing", "enqueue"), ("withdrawing", "withdraw")],
 )
 def test_discovery_rejects_a_control_flag_without_its_method(flag: str, method: str):
     backend = type("Uncontrollable", (DefaultBackend,), {flag: True})
@@ -1149,18 +1195,30 @@ def test_discovery_rejects_a_control_flag_without_its_method(flag: str, method: 
         patch.object(
             registry, "entry_points", return_value=[entry("external", backend)]
         ),
-        pytest.raises(TypeError, match=f"external: {flag} requires a {method}"),
+        pytest.raises(TypeError, match=rf"external: {flag} requires an? {method}"),
     ):
         registry.get_agent_backends()
 
 
 @pytest.mark.anyio
-async def test_backends_do_not_steer_or_withdraw_by_default():
+async def test_backends_do_not_steer_enqueue_or_withdraw_by_default():
     assert DefaultBackend.steering is False
+    assert DefaultBackend.enqueuing is False
     assert DefaultBackend.withdrawing is False
     with pytest.raises(AgentControlRejected):
         await DefaultBackend().steer(
             uuid4(), uuid4(), "Stop", author_id=None, origin=UserMessageOrigin.TRACECAT
+        )
+    with pytest.raises(AgentControlRejected):
+        await DefaultBackend().enqueue(
+            uuid4(),
+            uuid4(),
+            "Next",
+            author_id=None,
+            origin=UserMessageOrigin.TRACECAT,
+            run_as_user_id=uuid4(),
+            from_session_id=uuid4(),
+            hop_count=1,
         )
     with pytest.raises(AgentControlRejected):
         await DefaultBackend().withdraw(uuid4(), uuid4(), None)
@@ -2015,6 +2073,7 @@ async def test_default_backend_caps_sessions_at_agent_default(
         21600,
     )
     workspace_id = uuid4()
+    sender = uuid4()
     args = await DefaultBackend().build_workflow_args(
         SessionWorkflowContext(
             session_id=uuid4(),
@@ -2039,7 +2098,10 @@ async def test_default_backend_caps_sessions_at_agent_default(
             prompt="hello",
             run_id=uuid4(),
             stream_id=uuid4(),
+            from_session_id=sender,
         )
     )
 
     assert args.agent_args.timeout_seconds == AGENT_TIMEOUT_SECONDS_DEFAULT
+    # A peer's prompt keeps its sender, so the executor writes it with no author.
+    assert args.agent_args.from_session_id == sender

@@ -11,6 +11,13 @@ export function hasGrantedScope(
     return true
   }
 
+  if (requiredScope.endsWith(":read")) {
+    const updateScope = `${requiredScope.slice(0, -":read".length)}:update`
+    if (scopes.has(updateScope)) {
+      return true
+    }
+  }
+
   if (scopes.has("*")) {
     return true
   }

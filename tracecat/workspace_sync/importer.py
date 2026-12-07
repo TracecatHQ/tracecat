@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from tracecat.workspace_sync.adapters import (
     NON_WORKFLOW_IMPORT_ADAPTERS,
-    POST_WORKFLOW_IMPORT_ADAPTERS,
     ImportedResource,
+    ResourceAdapter,
     SyncMappingService,
 )
 from tracecat.workspace_sync.schemas import WorkspaceSpec
@@ -40,13 +40,11 @@ class WorkspaceResourceImportService(SyncMappingService):
     async def import_post_workflow_resources(
         self,
         spec: WorkspaceSpec,
+        adapter: ResourceAdapter,
     ) -> list[ImportedResource]:
-        """Reconcile the resources in ``spec`` that reference workflows.
+        """Reconcile one of the :data:`POST_WORKFLOW_IMPORT_ADAPTERS`.
 
-        Runs the :data:`POST_WORKFLOW_IMPORT_ADAPTERS` once workflows and their
-        sync mappings exist.
+        The caller runs them in order and records each one's sync mappings
+        before the next, which resolves references through those mappings.
         """
-        imported: list[ImportedResource] = []
-        for adapter in POST_WORKFLOW_IMPORT_ADAPTERS:
-            imported.extend(await adapter.import_specs(self, spec))
-        return imported
+        return await adapter.import_specs(self, spec)

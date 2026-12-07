@@ -603,13 +603,22 @@ async def test_invitations_scope_guards(
             workflow_store_router.publish_workflow,
             ("workflow:update", "workspace_sync:push"),
         ),
-        (workflow_store_router.list_workflow_repositories, "workspace:update"),
     ],
 )
 async def test_workflow_store_scope_guards(
     endpoint: AsyncEndpoint, required_scopes: str | Sequence[str]
 ) -> None:
     await _assert_endpoint_requires_scope(endpoint, required_scopes)
+
+
+@pytest.mark.anyio
+async def test_list_workflow_repositories_requires_workspace_sync_read_or_update() -> (
+    None
+):
+    await _assert_endpoint_requires_any_scope(
+        workflow_store_router.list_workflow_repositories,
+        allowed_scopes=("workspace_sync:read", "workspace_sync:update"),
+    )
 
 
 @pytest.mark.anyio
@@ -843,14 +852,34 @@ async def test_form_scope_guards(
 @pytest.mark.parametrize(
     ("endpoint", "required_scope"),
     [
-        (vcs_router.github_app_install_callback, "org:settings:update"),
-        (vcs_router.save_github_app_credentials, "org:settings:update"),
-        (vcs_router.delete_github_app_credentials, "org:settings:delete"),
-        (vcs_router.get_github_app_credentials_status, "org:settings:read"),
-        (vcs_router.save_gitlab_token_credentials, "org:settings:update"),
-        (vcs_router.delete_gitlab_token_credentials, "org:settings:delete"),
-        (vcs_router.get_gitlab_token_credentials_status, "org:settings:read"),
+        (vcs_router.github_app_install_callback, "org:vcs:update"),
+        (vcs_router.save_github_app_credentials, "org:vcs:update"),
+        (vcs_router.delete_github_app_credentials, "org:vcs:delete"),
+        (vcs_router.get_github_app_credentials_status, "org:vcs:read"),
+        (vcs_router.save_gitlab_token_credentials, "org:vcs:update"),
+        (vcs_router.delete_gitlab_token_credentials, "org:vcs:delete"),
+        (vcs_router.get_gitlab_token_credentials_status, "org:vcs:read"),
+        (vcs_router.save_bitbucket_token_credentials, "org:vcs:update"),
+        (vcs_router.delete_bitbucket_token_credentials, "org:vcs:delete"),
+        (vcs_router.get_bitbucket_token_credentials_status, "org:vcs:read"),
+        (vcs_router.save_bitbucket_data_center_token_credentials, "org:vcs:update"),
+        (vcs_router.delete_bitbucket_data_center_token_credentials, "org:vcs:delete"),
+        (vcs_router.get_bitbucket_data_center_token_credentials_status, "org:vcs:read"),
     ],
 )
 async def test_vcs_scope_guards(endpoint: AsyncEndpoint, required_scope: str) -> None:
     await _assert_endpoint_requires_scope(endpoint, required_scope)
+
+
+@pytest.mark.anyio
+async def test_update_workspace_accepts_workspace_or_git_sync_crud_scopes() -> None:
+    from tracecat.workspaces import router as workspaces_router
+
+    await _assert_endpoint_requires_any_scope(
+        workspaces_router.update_workspace,
+        allowed_scopes=(
+            "workspace:update",
+            "workspace_sync:update",
+            "workspace_sync:delete",
+        ),
+    )

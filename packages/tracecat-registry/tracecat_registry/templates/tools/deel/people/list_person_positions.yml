@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: List person positions
+  description: >-
+    Returns the positions held by one HRIS profile, optionally within a single organization
+    structure. Calls GET /rest/hris/positions/profile/{hris_profile_id}. Required token scopes:
+    profile:read, worker:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/positions/get-positions-by-profile
+  namespace: tools.deel
+  name: list_person_positions
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    hris_profile_id:
+      type: str
+      description: >-
+        HRIS Profile ID.
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/hris/positions/profile/${{ FN.url_encode(inputs.hris_profile_id) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

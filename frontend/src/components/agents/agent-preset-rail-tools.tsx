@@ -36,6 +36,7 @@ import {
   buildToolIndex,
   getBlockedActions,
   getToolApproval,
+  otherApprovalRules,
   removeTools,
   setToolApproval,
   type ToolEntry,
@@ -170,6 +171,7 @@ export function AgentPresetRailTools({
   isSaving,
   maxTools,
   skillActions,
+  resourceToolCount,
   channelTools = NO_CHANNEL_TOOLS,
   failedChannelPlugins = NO_FAILED_PLUGINS,
   onOpenGroup,
@@ -182,6 +184,8 @@ export function AgentPresetRailTools({
   isSaving: boolean
   maxTools?: number | null
   skillActions?: string[] | null
+  /** Tools the bound tables and cases add toward `maxTools`. */
+  resourceToolCount?: number
   /** Granted by the agent's channel connections; empty when not connected. */
   channelTools?: AgentPresetChannelToolGroup[]
   /** Plugins whose channel tools could not be read. */
@@ -208,9 +212,9 @@ export function AgentPresetRailTools({
   )
   // Tools granted outside the list, by a skill or a channel connection.
   const grantedKeys = [...skillOnly, ...channelKeys]
-  const granted = new Set(grantedKeys)
-  const otherRules = value.toolApprovals.filter(
-    (rule) => rule.allow && !selected.has(rule.tool) && !granted.has(rule.tool)
+  const otherRules = otherApprovalRules(
+    value.toolApprovals,
+    new Set([...selected, ...grantedKeys])
   )
   // Superseded groups cannot run while connected, so their asks do not count.
   const supersededApprovals = groups
@@ -453,6 +457,7 @@ export function AgentPresetRailTools({
         onOpenChange={setPickerOpen}
         maxTools={maxTools}
         skillActions={skillActions ?? undefined}
+        resourceToolCount={resourceToolCount}
         disabled={isSaving}
         value={value}
         onChange={onChange}
@@ -474,6 +479,7 @@ type RailToolGroupProps = {
   isSaving: boolean
   maxTools?: number | null
   skillActions?: string[] | null
+  resourceToolCount?: number
   channelTools?: AgentPresetChannelToolGroup[]
   /** Called after "Remove all" empties the group. */
   onEmptied?: () => void
@@ -517,6 +523,7 @@ function RegistryToolGroupDetail({
   isSaving,
   maxTools,
   skillActions,
+  resourceToolCount,
   channelTools,
   onEmptied,
   ready,
@@ -702,6 +709,7 @@ function RegistryToolGroupDetail({
         onOpenChange={setPickerOpen}
         maxTools={maxTools}
         skillActions={skillActions ?? undefined}
+        resourceToolCount={resourceToolCount}
         disabled={isSaving}
         value={value}
         onChange={onChange}

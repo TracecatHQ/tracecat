@@ -1,0 +1,59 @@
+type: action
+definition:
+  title: Describe clusters
+  description: Describe provisioned Amazon Redshift clusters.
+  display_group: Amazon Redshift
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/redshift/client/describe_clusters.html
+  namespace: tools.amazon_redshift
+  name: describe_clusters
+  expects:
+    ClusterIdentifier:
+      type: str | None
+      description: >-
+        The unique identifier of a cluster whose properties you are requesting. This parameter
+        is case sensitive.
+      default: null
+    MaxRecords:
+      type: int | None
+      description: >-
+        The maximum number of response records to return in each call. If the number of remaining
+        response records exceeds the specified MaxRecords value, a value is returned in a
+        marker field of the response.
+      default: null
+    Marker:
+      type: str | None
+      description: >-
+        An optional parameter that specifies the starting point to return a set of response
+        records. When the results of a DescribeClusters request exceed the value specified
+        in MaxRecords, Amazon Web Services returns a value in the Marker field of the response.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_clusters
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: redshift
+        method_name: describe_clusters
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ClusterIdentifier: ${{ inputs.ClusterIdentifier }}
+          MaxRecords: ${{ inputs.MaxRecords }}
+          Marker: ${{ inputs.Marker }}
+  returns: ${{ steps.describe_clusters.result }}

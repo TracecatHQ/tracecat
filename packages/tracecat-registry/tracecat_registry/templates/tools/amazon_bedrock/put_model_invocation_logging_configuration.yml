@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Put model invocation logging configuration
+  description: >-
+    Set the model invocation logging configuration for Amazon Bedrock, for example to deliver
+    invocation logs to CloudWatch Logs or S3.
+  display_group: Amazon Bedrock
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock/client/put_model_invocation_logging_configuration.html
+  namespace: tools.amazon_bedrock
+  name: put_model_invocation_logging_configuration
+  expects:
+    loggingConfig:
+      type: dict[str, Any]
+      description: >-
+        The logging configuration values to set. Fields: `cloudWatchConfig`, `s3Config`, `textDataDeliveryEnabled`,
+        `imageDataDeliveryEnabled`, `embeddingDataDeliveryEnabled`, `videoDataDeliveryEnabled`.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: put_model_invocation_logging_configuration
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: bedrock
+        method_name: put_model_invocation_logging_configuration
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          loggingConfig: ${{ inputs.loggingConfig }}
+  returns: ${{ steps.put_model_invocation_logging_configuration.result }}

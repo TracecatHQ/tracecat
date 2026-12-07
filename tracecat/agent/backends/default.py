@@ -82,12 +82,14 @@ class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
             curr_run_id=context.run_id,
             origin=context.origin,
             author_id=context.author_id,
+            from_session_id=context.from_session_id,
             config=context.config,
             # Chat turns always get the agent default, never the ceiling.
             timeout_seconds=clamp_agent_timeout_seconds(None),
         )
         return AgentWorkflowArgs(
             role=context.role,
+            environment=context.environment,
             harness_type=HarnessType(context.harness_type or self.default_harness),
             agent_args=args,
             title=context.title,

@@ -575,7 +575,7 @@ class DSLWorkflow:
                         trigger_inputs=trigger_inputs,
                         key=trigger_key(str(self.workspace_id), self.wf_exec_id),
                     ),
-                    start_to_close_timeout=timedelta(seconds=10),
+                    start_to_close_timeout=timedelta(seconds=60),
                     retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             except ActivityError as e:
@@ -1055,7 +1055,9 @@ class DSLWorkflow:
                     finally:
                         await self._run_cancellation_safe_cleanup(
                             lambda: self._finalize_slackbot(
-                                prepared.context, succeeded=succeeded
+                                prepared.context,
+                                succeeded=succeeded,
+                                environment=prepared.args.environment,
                             ),
                             operation="finalize_slackbot",
                         )
@@ -1100,6 +1102,7 @@ class DSLWorkflow:
                     session_id = workflow.uuid4()
                     arg = AgentWorkflowArgs(
                         role=self.role,
+                        environment=action_args.environment,
                         agent_args=RunAgentArgs(
                             user_prompt=action_args.user_prompt,
                             session_id=session_id,
@@ -1205,6 +1208,7 @@ class DSLWorkflow:
                         )
                     arg = AgentWorkflowArgs(
                         role=agent_role,
+                        environment=preset_action_args.environment,
                         agent_args=RunAgentArgs(
                             user_prompt=preset_action_args.user_prompt,
                             session_id=session_id,
@@ -1668,7 +1672,7 @@ class DSLWorkflow:
         try:
             self.dependency_plan = await workflow.execute_activity(
                 DSLActivities.compile_dsl_dependencies_activity,
-                arg=self.dsl,
+                args=[self.dsl],
                 start_to_close_timeout=self.start_to_close_timeout,
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
             )
@@ -1863,6 +1867,7 @@ class DSLWorkflow:
         session_id = action_args.session_id or workflow.uuid4()
         arg = AgentWorkflowArgs(
             role=self.role,
+            environment=action_args.environment,
             agent_args=RunAgentArgs(
                 user_prompt=action_args.user_prompt,
                 session_id=session_id,
@@ -2408,7 +2413,7 @@ class DSLWorkflow:
         return logical_batch_size, dispatch_window
 
     async def _finalize_slackbot(
-        self, context: SlackbotContext, *, succeeded: bool
+        self, context: SlackbotContext, *, succeeded: bool, environment: str
     ) -> None:
         """Clear the Slack ack; never let a cleanup failure mask the agent error."""
         try:
@@ -2419,6 +2424,7 @@ class DSLWorkflow:
                     registry_lock=self.registry_lock,
                     context=context,
                     succeeded=succeeded,
+                    environment=environment,
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
                 retry_policy=RETRY_POLICIES["activity:fail_fast"],

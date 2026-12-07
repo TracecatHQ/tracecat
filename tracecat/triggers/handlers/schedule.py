@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import Schedule, Trigger, TriggerBinding
 from tracecat.db.session_events import AfterCommitQueue
 from tracecat.dsl.client import get_temporal_client
@@ -34,7 +35,6 @@ from tracecat.triggers.handlers.base import (
     RunsQueryFilter,
     check_can_run,
     get_trigger_row,
-    lock_trigger_config,
     not_found,
 )
 from tracecat.triggers.schemas import (

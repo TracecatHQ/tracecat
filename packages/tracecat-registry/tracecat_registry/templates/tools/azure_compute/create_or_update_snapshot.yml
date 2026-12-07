@@ -1,0 +1,64 @@
+type: action
+definition:
+  title: Create or update snapshot
+  description: >-
+    Create or update a snapshot, for example a copy of a virtual machine disk for forensics.
+  display_group: Azure Compute
+  doc_url: https://learn.microsoft.com/en-us/rest/api/compute/snapshots/create-or-update?view=rest-compute-2026-04-01
+  namespace: tools.azure_compute
+  name: create_or_update_snapshot
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    snapshotName:
+      type: str
+      description: >-
+        The name of the snapshot that is being created. The name can't be changed after the
+        snapshot is created. Supported characters for the name are a-z, A-Z, 0-9, _ and -.
+        The max name length is 80 characters.
+    payload:
+      # Generic: the request body is a partial or nested resource. A literal map would send
+      # unset fields as explicit nulls, which Azure Resource Manager rejects or treats as
+      # clearing the field.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Only the fields you include are sent. Documented fields for
+        PUT Microsoft.Compute/snapshots/{snapshotName} include: `location`, `tags`, `sku`,
+        `properties.creationData`, `properties.incremental`, `properties.networkAccessPolicy`,
+        `properties.publicNetworkAccess`.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-03-02"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: create_or_update_snapshot
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Compute/snapshots/${{ FN.url_encode(inputs.snapshotName) }}
+        method: PUT
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.create_or_update_snapshot.result }}

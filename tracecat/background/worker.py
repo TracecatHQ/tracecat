@@ -1,7 +1,7 @@
 """Dedicated Temporal worker for generic platform background tasks."""
 
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, nullcontext
 from datetime import timedelta
 
 import uvloop
@@ -37,12 +37,19 @@ from tracecat.search.indexing_workflow import (
     index_search_collection,
 )
 from tracecat.storage.blob import close_storage_client_cache
+from tracecat.tables.row_change_partitions import row_change_partitions_lifespan
 from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 from tracecat.triggers.dispatcher import (
     TriggerEventDispatcher,
     dispatch_trigger_events,
     trigger_event_dispatcher_lifespan,
     wait_for_trigger_events,
+)
+from tracecat.triggers.managed_sns.reconciler import (
+    ManagedSnsReconciler,
+    managed_sns_reconciler_lifespan,
+    reconcile_managed_sns_batch,
+    wait_for_managed_sns_work,
 )
 from tracecat.workflow.schedules.starter import (
     ScheduleTriggerWorkflow,
@@ -89,6 +96,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     SearchIndexDispatcher,
                     CaseTriggerDispatcher,
                     TriggerEventDispatcher,
+                    ManagedSnsReconciler,
                     ScheduleTriggerWorkflow,
                 ],
                 workflow_runner=new_sandbox_runner(),
@@ -110,6 +118,8 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     dispatch_case_trigger_outbox_batch,
                     wait_for_trigger_events,
                     dispatch_trigger_events,
+                    wait_for_managed_sns_work,
+                    reconcile_managed_sns_batch,
                     start_schedule_targets,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
@@ -117,10 +127,14 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 graceful_shutdown_timeout=timedelta(seconds=30),
             ),
             search_schedule_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
+            row_change_partitions_lifespan(),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(
                 client, config.TRACECAT__BACKGROUND_QUEUE
             ),
+            managed_sns_reconciler_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE)
+            if config.TRACECAT__MANAGED_SNS_ENABLED
+            else nullcontext(),
         ):
             logger.info("Background worker started")
             await shutdown_event.wait()

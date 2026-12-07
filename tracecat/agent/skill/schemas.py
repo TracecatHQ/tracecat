@@ -15,7 +15,7 @@ from pydantic import (
     field_validator,
 )
 
-from tracecat.agent.skill.types import SkillOrigin
+from tracecat.agent.skill.types import SkillOrigin, SkillResources
 from tracecat.core.schemas import Schema
 from tracecat.identifiers import WorkspaceID
 from tracecat.tags.schemas import TagRead
@@ -157,6 +157,10 @@ class SkillDraftRead(Schema):
     name: str | None = Field(default=None)
     description: str | None = Field(default=None)
     files: list[SkillFileEntry] = Field(default_factory=list)
+    resources: SkillResources | None = Field(
+        default=None,
+        description="Resources declared in root SKILL.md metadata.resources.",
+    )
     is_publishable: bool
     validation_errors: list[SkillValidationErrorDetail] = Field(default_factory=list)
 
