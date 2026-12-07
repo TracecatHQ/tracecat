@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { useParams } from "next/navigation"
 import { useState } from "react"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   type BulkRowDialog,
   TableBulkRowDialogs,
@@ -25,6 +26,7 @@ import { TableSchemaHistoryDialog } from "@/components/tables/table-schema-histo
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -34,6 +36,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useTableCsvExport } from "@/hooks/use-table-csv-export"
+import { useGetTable, useUpdateTable } from "@/lib/hooks"
+import { useWorkspaceId } from "@/providers/workspace-id"
 
 type DialogType = "row" | "column" | "csv" | "history" | null
 
@@ -50,6 +54,14 @@ export function TableActionsButton() {
   const { exportCsv, isExporting } = useTableCsvExport(tableId)
   const { canEdit, canDelete } = useSelectedRowActions()
   const [rowDialog, setRowDialog] = useState<BulkRowDialog>(null)
+  const workspaceId = useWorkspaceId()
+  const canUpdateTable = useScopeCheck("table:update") === true
+  const { table } = useGetTable(
+    { tableId: tableId ?? "", workspaceId },
+    { enabled: Boolean(tableId) }
+  )
+  const { updateTable, updateTableIsPending } = useUpdateTable()
+  const auditEnabled = table?.audit_enabled ?? true
 
   return (
     <>
@@ -115,6 +127,33 @@ export function TableActionsButton() {
             <HistoryIcon className={ITEM_ICON_CLASS} />
             Schema history
           </DropdownMenuItem>
+          {canUpdateTable && tableId && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                  Settings
+                </DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  className="gap-2"
+                  checked={auditEnabled}
+                  disabled={!table || schemaLocked || updateTableIsPending}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={(checked) =>
+                    // A failure is toasted by the mutation.
+                    updateTable({
+                      tableId,
+                      workspaceId,
+                      requestBody: { audit_enabled: checked },
+                    }).catch(console.error)
+                  }
+                >
+                  <HistoryIcon className={ITEM_ICON_CLASS} />
+                  Audit history
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuGroup>
+            </>
+          )}
           {(canEdit || canDelete) && (
             <>
               <DropdownMenuSeparator />

@@ -8,7 +8,7 @@ import {
   WorkflowIcon,
 } from "lucide-react"
 import Link from "next/link"
-import type { CaseEventRead, ChangeSetRead } from "@/client"
+import type { ChangeSetRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { useCaseChatSession } from "@/hooks/use-case-chat-session"
 import { SYSTEM_USER, type User } from "@/lib/auth"
@@ -30,12 +30,17 @@ export type AutomationActor = {
 /** Who a feed row names as making the change: a person or an automation. */
 export type FeedActor = User | AutomationActor
 
+/** Anything that records who made a change: a case event or a table row history line. */
+export type ActorSource = {
+  actor: ChangeSetRead
+}
+
 /**
  * The actor a feed row leads with: always a person, an agent, a service
  * account or Tracecat. Workflows and MCP clients are how the actor acted.
  */
 export function getFeedActor(
-  event: CaseEventRead,
+  event: ActorSource,
   users: Record<string, User>
 ): FeedActor {
   const actor = event.actor
@@ -69,7 +74,7 @@ export function getFeedActor(
 
 /** The person an agent acted for, if any. */
 export function getOnBehalfOf(
-  event: CaseEventRead,
+  event: ActorSource,
   users: Record<string, User>
 ): User | null {
   const personId = event.actor.on_behalf_of_user_id

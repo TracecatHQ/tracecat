@@ -3422,6 +3422,7 @@ export function useUpdateTable() {
         variables.tableId
       )
     },
+    onError: toastMutationError("updating the table"),
   })
 
   return {
