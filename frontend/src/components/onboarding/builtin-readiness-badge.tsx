@@ -1,5 +1,6 @@
 "use client"
 
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ReadinessParts } from "@/components/onboarding/builtin-resource-rows"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import {
@@ -30,8 +31,23 @@ export function BuiltinReadinessBadge({
   const { contentPack } = useContentPack(workspaceId, {
     enabled: ossSetupEnabled,
   })
+  // Same scopes as the Resources page's Connect action.
+  const canCreateSecrets = useScopeCheck("secret:create")
+  const canUpdateSecrets = useScopeCheck("secret:update")
+  const canCreateVariables = useScopeCheck("variable:create")
+  const canUpdateVariables = useScopeCheck("variable:update")
+  const canConnect =
+    canCreateSecrets === true &&
+    canUpdateSecrets === true &&
+    canCreateVariables === true &&
+    canUpdateVariables === true
   if (!ossSetupEnabled) return null
-  const readiness = builtinReadinessFor(contentPack, resourceType, id, true)
+  const readiness = builtinReadinessFor(
+    contentPack,
+    resourceType,
+    id,
+    canConnect
+  )
   if (!readiness) return null
   return <ReadinessBadgeContent readiness={readiness} />
 }

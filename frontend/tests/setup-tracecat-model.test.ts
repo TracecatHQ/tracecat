@@ -411,4 +411,48 @@ describe("built-in readiness", () => {
     expect(builtinReadinessFor(pack, "skill", "my-own-skill", true)).toBeNull()
     expect(builtinReadinessFor(undefined, "skill", "skill-1", true)).toBeNull()
   })
+
+  it("matches a workflow's short wf_ id against the installed UUID", () => {
+    const base = makeBundle({ installed: true, needsModel: false })
+    const pack: ContentPackRead = {
+      ...base,
+      workflows: [
+        {
+          alias: "tc_inventory_okta",
+          title: "Okta inventory",
+          description: "",
+          installed: true,
+          active: false,
+          ready: false,
+          requires: ["okta"],
+          missing_connections: ["okta"],
+          schedules: [],
+          online: false,
+        },
+      ],
+      install: {
+        ...base.install,
+        workflow_ids: {
+          tc_inventory_okta: "6f1c2a7e-3b4d-4e5f-9a1b-2c3d4e5f6a7b",
+        },
+      },
+    }
+
+    // Workflow list and directory APIs return the short id.
+    expect(
+      builtinReadinessFor(pack, "workflow", "wf_3nF1fBrbY6AIX7Mr2qhEpR", true)
+        ?.label
+    ).toBe("Not ready")
+    expect(
+      builtinReadinessFor(
+        pack,
+        "workflow",
+        "6f1c2a7e-3b4d-4e5f-9a1b-2c3d4e5f6a7b",
+        true
+      )?.label
+    ).toBe("Not ready")
+    expect(
+      builtinReadinessFor(pack, "workflow", "wf_0000000000000000000001", true)
+    ).toBeNull()
+  })
 })

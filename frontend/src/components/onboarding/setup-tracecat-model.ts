@@ -7,6 +7,7 @@ import type {
   WorkflowStatusRead,
   WorkspaceAgentModelRead,
 } from "@/client"
+import { workflowUuidToShortId } from "@/lib/workflow-ids"
 
 const VENDOR_INITIALS: Record<string, string> = {
   crowdstrike: "CS",
@@ -446,9 +447,13 @@ export type BuiltinReadinessType = "skill" | "agent_preset" | "workflow"
 
 function slugForLocalId(
   ids: { [key: string]: string } | null | undefined,
-  localId: string
+  localId: string,
+  normalize: (id: string) => string = (id) => id
 ): string | undefined {
-  return Object.entries(ids ?? {}).find(([, id]) => id === localId)?.[0]
+  const target = normalize(localId)
+  return Object.entries(ids ?? {}).find(
+    ([, id]) => normalize(id) === target
+  )?.[0]
 }
 
 /**
@@ -474,7 +479,12 @@ export function builtinReadinessFor(
       return agent ? agentReadiness(pack, agent, canConnect) : null
     }
     case "workflow": {
-      const alias = slugForLocalId(pack.install.workflow_ids, localId)
+      // Workflow pages use short `wf_` ids; the install map holds UUIDs.
+      const alias = slugForLocalId(
+        pack.install.workflow_ids,
+        localId,
+        workflowUuidToShortId
+      )
       const workflow = pack.workflows?.find((w) => w.alias === alias)
       return workflow ? workflowReadiness(pack, workflow, canConnect) : null
     }

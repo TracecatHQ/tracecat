@@ -10,6 +10,7 @@ const mockUseSkillDirectoryItems = jest.fn()
 const mockUseSkillTagCatalog = jest.fn()
 const mockUseAgentPresets = jest.fn()
 const mockRouterReplace = jest.fn()
+const mockScopeCheck = jest.fn<boolean, [string]>(() => true)
 const mockContentPack: { current: ContentPackRead | undefined } = {
   current: undefined,
 }
@@ -49,7 +50,7 @@ jest.mock("@/providers/workspace-id", () => ({
 }))
 
 jest.mock("@/components/auth/scope-guard", () => ({
-  useScopeCheck: () => true,
+  useScopeCheck: (scope: string) => mockScopeCheck(scope),
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({
@@ -110,6 +111,32 @@ const SKILL = {
   updated_at: "2026-01-01T00:00:00Z",
 }
 
+const BUILTIN_SKILL_PACK = {
+  connections: [
+    {
+      id: "okta",
+      name: "Okta",
+      category: "identity",
+      namespace: "tools.okta",
+      status: "not_connected",
+      auth: [],
+    },
+  ],
+  skills: [
+    {
+      slug: "example-skill",
+      description: "",
+      category: "identity",
+      connection: "okta",
+      tools: [],
+      active: false,
+    },
+  ],
+  agents: [],
+  workflows: [],
+  install: { installed: true, skill_ids: { "example-skill": "skill-1" } },
+} as unknown as ContentPackRead
+
 function renderDashboard() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -131,6 +158,8 @@ describe("SkillsDashboard entitlement split", () => {
     mockContentPack.current = undefined
     mockAppInfo.current = undefined
     mockRouterReplace.mockReset()
+    mockScopeCheck.mockReset()
+    mockScopeCheck.mockReturnValue(true)
     mockHasEntitlement.mockReset()
     mockHasEntitlement.mockReturnValue(false)
     mockSearchParams.current = new URLSearchParams()
@@ -257,31 +286,7 @@ describe("SkillsDashboard entitlement split", () => {
 
   it("shows built-in readiness and opens Getting started at the missing connection", () => {
     mockAppInfo.current = { ee_multi_tenant: false }
-    mockContentPack.current = {
-      connections: [
-        {
-          id: "okta",
-          name: "Okta",
-          category: "identity",
-          namespace: "tools.okta",
-          status: "not_connected",
-          auth: [],
-        },
-      ],
-      skills: [
-        {
-          slug: "example-skill",
-          description: "",
-          category: "identity",
-          connection: "okta",
-          tools: [],
-          active: false,
-        },
-      ],
-      agents: [],
-      workflows: [],
-      install: { installed: true, skill_ids: { "example-skill": "skill-1" } },
-    } as unknown as ContentPackRead
+    mockContentPack.current = BUILTIN_SKILL_PACK
 
     renderDashboard()
 
@@ -291,6 +296,20 @@ describe("SkillsDashboard entitlement split", () => {
       expect.stringContaining("setup=tools&connect=okta"),
       { scroll: false }
     )
+  })
+
+  it("shows the missing connection as text without the connect scopes", () => {
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = BUILTIN_SKILL_PACK
+    mockScopeCheck.mockImplementation((scope) => scope !== "secret:update")
+
+    renderDashboard()
+
+    expect(screen.getByText("Inactive")).toBeInTheDocument()
+    expect(screen.getByText("Connect Okta")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Connect Okta" })
+    ).not.toBeInTheDocument()
   })
 
   it("shows no readiness on multi-tenant deployments", () => {

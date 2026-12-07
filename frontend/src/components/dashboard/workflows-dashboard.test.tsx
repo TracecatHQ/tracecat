@@ -1,0 +1,158 @@
+import { render, screen } from "@testing-library/react"
+import type { ContentPackRead, WorkflowDirectoryItem } from "@/client"
+import { WorkflowsDashboard } from "@/components/dashboard/workflows-dashboard"
+import { QueryClient, QueryClientProvider } from "@/lib/query"
+
+// The workflow list and directory APIs return short `wf_` ids; the content
+// pack install map holds the UUID. This pair is the backend's encoding.
+const WORKFLOW_UUID = "6f1c2a7e-3b4d-4e5f-9a1b-2c3d4e5f6a7b"
+const WORKFLOW_SHORT_ID = "wf_3nF1fBrbY6AIX7Mr2qhEpR"
+
+const mockSearchParams = { current: new URLSearchParams() }
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/workspaces/workspace-1/workflows",
+  useSearchParams: () => mockSearchParams.current,
+}))
+
+jest.mock("@/providers/workspace-id", () => ({
+  useWorkspaceId: () => "workspace-1",
+}))
+
+jest.mock("@/components/auth/scope-guard", () => ({
+  ...jest.requireActual("@/components/auth/scope-guard"),
+  useScopeCheck: () => true,
+}))
+
+jest.mock("@/hooks/use-entitlements", () => ({
+  useEntitlements: () => ({
+    hasEntitlement: () => false,
+    isLoading: false,
+    hasEntitlementData: true,
+  }),
+}))
+
+jest.mock("@/hooks/use-managed-resources", () => ({
+  useManagedResources: () => ({
+    managedResources: [],
+    detachedCopies: [],
+    isLoading: false,
+    isManaged: () => false,
+    getManaged: () => undefined,
+    getDetachedCopy: () => undefined,
+  }),
+}))
+
+const WORKFLOW_ITEM: WorkflowDirectoryItem = {
+  type: "workflow",
+  id: WORKFLOW_SHORT_ID,
+  title: "Okta inventory",
+  description: "",
+  status: "online",
+  icon_url: null,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  version: 1,
+  alias: "tc_inventory_okta",
+  tags: [],
+}
+
+jest.mock("@/hooks/pagination/use-workflows-pagination", () => ({
+  useWorkflowsPagination: () => ({
+    data: [WORKFLOW_ITEM],
+    isLoading: false,
+    error: null,
+    hasNextPage: false,
+    hasPreviousPage: false,
+    totalEstimate: 1,
+    goToNextPage: jest.fn(),
+    goToPreviousPage: jest.fn(),
+    goToFirstPage: jest.fn(),
+  }),
+}))
+
+jest.mock("@/lib/hooks", () => ({
+  ...jest.requireActual("@/lib/hooks"),
+  useAppInfo: () => ({ appInfo: { ee_multi_tenant: false } }),
+  useWorkflowManager: () => ({
+    createWorkflow: jest.fn(),
+    moveWorkflow: jest.fn(),
+    addWorkflowTag: jest.fn(),
+    removeWorkflowTag: jest.fn(),
+  }),
+  useFolders: () => ({ folders: [], foldersIsLoading: false }),
+  useWorkflowTags: () => ({ tags: [], tagsIsLoading: false }),
+  useGetDirectoryItems: () => ({
+    directoryItems: [WORKFLOW_ITEM],
+    directoryItemsIsLoading: false,
+    directoryItemsError: null,
+  }),
+  useOrgAppSettings: () => ({ appSettings: undefined }),
+}))
+
+const PACK = {
+  connections: [
+    {
+      id: "okta",
+      name: "Okta",
+      category: "identity",
+      namespace: "tools.okta",
+      status: "not_connected",
+      auth: [],
+    },
+  ],
+  skills: [],
+  agents: [],
+  workflows: [
+    {
+      alias: "tc_inventory_okta",
+      title: "Okta inventory",
+      description: "",
+      installed: true,
+      active: false,
+      ready: false,
+      requires: ["okta"],
+      missing_connections: ["okta"],
+      schedules: [],
+      online: false,
+    },
+  ],
+  install: {
+    installed: true,
+    workflow_ids: { tc_inventory_okta: WORKFLOW_UUID },
+  },
+} as unknown as ContentPackRead
+
+jest.mock("@/hooks/use-content-pack", () => ({
+  ...jest.requireActual("@/hooks/use-content-pack"),
+  useContentPack: () => ({ contentPack: PACK }),
+}))
+
+function renderDashboard() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <WorkflowsDashboard />
+    </QueryClientProvider>
+  )
+}
+
+describe("WorkflowsDashboard built-in readiness", () => {
+  it.each([
+    ["folder", ""],
+    ["list", "view=list"],
+  ])("shows readiness for a wf_ id in %s view", (_view, query) => {
+    mockSearchParams.current = new URLSearchParams(query)
+
+    renderDashboard()
+
+    expect(screen.getByText("Okta inventory")).toBeInTheDocument()
+    expect(screen.getByText("Not ready")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Connect Okta" })
+    ).toBeInTheDocument()
+  })
+})
