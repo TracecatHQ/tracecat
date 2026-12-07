@@ -3943,7 +3943,16 @@ class CaseTasksService(BaseWorkspaceService):
             TracecatNotFoundError: If the task is not found
             TracecatValidationError: If the task comes from the case's type
         """
-        task = await self.get_task(task_id)
+        # Locked and reloaded, so an update in flight lands before the final
+        # snapshot below and one that comes later waits for the delete.
+        task = await self.session.scalar(
+            select(CaseTask)
+            .where(CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if task is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
         if task.position is not None:
             raise TracecatValidationError(
                 "A case type task cannot be deleted from its case"

@@ -76,6 +76,7 @@ from tracecat.db.models import (
     CaseDurationDefinition,
     CaseEvent,
     CaseEventChange,
+    CaseTask,
     ChangeSet,
     ResponseAction,
     User,
@@ -820,3 +821,29 @@ async def test_payload_change_from_number_to_boolean_is_recorded(
         {"flag": 1},
         {"flag": True},
     )
+
+
+async def test_task_delete_snapshots_the_latest_committed_task(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A delete whose task object is stale records the task as committed."""
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(_case_create())
+    tasks = CaseTasksService(session=session, role=svc_role)
+    task = await tasks.create_task(case.id, CaseTaskCreate(title="Isolate host"))
+    task_id = task.id
+    await session.commit()
+    # The session now holds the task as "Isolate host". A write it doesn't
+    # see, like another request's, renames it in the database only.
+    await tasks.get_task(task_id)
+    await session.execute(
+        sa.update(CaseTask)
+        .where(CaseTask.id == task_id)
+        .values(title="Isolate and reimage")
+        .execution_options(synchronize_session=False)
+    )
+
+    await tasks.delete_task(task_id)
+    event_type, field_key, snapshot, _ = (await _lines(session, case.id))[-1]
+    assert (event_type, field_key) == ("task_deleted", f"task:{task_id}")
+    assert snapshot["title"] == "Isolate and reimage"
