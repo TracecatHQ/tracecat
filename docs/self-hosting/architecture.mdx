@@ -4,7 +4,7 @@ description: "Deployment-agnostic architecture of self-hosted Tracecat: core ser
 keywords: ["architecture", "Temporal", "task queues", "KEDA", "nsjail", "registry lock", "payload codec", "external secrets", "self-hosting"]
 ---
 
-Tracecat builds eight platform layers on top of Temporal to run high-volume, multi-tenant security and infrastructure workloads with stable, isolated, and auditable execution:
+Tracecat builds eight platform layers on top of Temporal to run security and infrastructure workflows and agents at high volume, across tenants, with stable, isolated, and auditable execution:
 
 - Workflow engine: a DSL compiler, scheduler, and expression engine that keeps workflow code deterministic.
 - Workload isolation: five task queues and worker pools for orchestration, actions, agents, and background jobs.
@@ -114,9 +114,9 @@ flowchart LR
 - Results above 128 KiB move to object storage. Temporal history keeps a small typed reference.
 - `api`, `mcp`, and every worker connect to PostgreSQL and Temporal. `ui` only talks to `api`.
 
-## What Temporal gives you
+## Vanilla Temporal vs Tracecat
 
-Temporal provides durable workflows, task queues, timers, retries, and an operator UI. Tracecat builds the following on top of Temporal for high-volume, multi-tenant security and infrastructure workloads. Teams that adopt Temporal directly must build and operate each of these layers themselves.
+Temporal provides durable workflows, task queues, timers, retries, and an operator UI. Tracecat builds the following on top of Temporal to run security and infrastructure workflows and agents at high volume and across tenants. Teams that adopt Temporal directly must build and operate each of these layers themselves.
 
 | Layer | Vanilla Temporal | Tracecat |
 | --- | --- | --- |
