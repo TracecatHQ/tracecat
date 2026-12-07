@@ -97,13 +97,14 @@ from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
-from tracecat.change_sets.overrides import OverrideFilters, OverridesService
+from tracecat.change_sets.overrides import OverridesService
 from tracecat.change_sets.schemas import (
     ChangeSetRead,
     OverriddenChangeRead,
     OverrideListRead,
     OverrideRead,
 )
+from tracecat.change_sets.types import OverrideFilters
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,3 +30,21 @@ class CurrentChangeSet:
     Only a human's change lines look up the line they supersede, so
     automated writes pay nothing for override tracking.
     """
+
+
+@dataclass(frozen=True, slots=True)
+class OverrideFilters:
+    """Which overrides to list. Every filter is optional."""
+
+    case_id: uuid.UUID | None = None
+    """Only this case's. Excludes table rows."""
+    table_id: uuid.UUID | None = None
+    """Only this table's rows. Excludes cases."""
+    row_id: uuid.UUID | None = None
+    """Only this row; needs ``table_id``."""
+    agent_preset_version_id: uuid.UUID | None = None
+    """Only overrides of changes an agent made with this preset version."""
+    since: datetime | None = None
+    """Only people's changes made at or after this time."""
+    until: datetime | None = None
+    """Only people's changes made before this time."""

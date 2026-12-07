@@ -10,8 +10,9 @@ from fastapi import APIRouter, HTTPException, Query, status
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
-from tracecat.change_sets.overrides import OverrideFilters, OverridesService
+from tracecat.change_sets.overrides import OverridesService
 from tracecat.change_sets.schemas import OverrideListRead
+from tracecat.change_sets.types import OverrideFilters
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatValidationError
 from tracecat.pagination import PageParams
