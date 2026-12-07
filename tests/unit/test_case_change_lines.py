@@ -79,6 +79,7 @@ from tracecat.db.models import (
     CaseTask,
     ChangeSet,
     ResponseAction,
+    Table,
     User,
     Workflow,
     Workspace,
@@ -847,3 +848,54 @@ async def test_task_delete_snapshots_the_latest_committed_task(
     event_type, field_key, snapshot, _ = (await _lines(session, case.id))[-1]
     assert (event_type, field_key) == ("task_deleted", f"task:{task_id}")
     assert snapshot["title"] == "Isolate and reimage"
+
+
+async def test_table_delete_follows_a_rename_its_object_missed(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A table renamed after it was loaded is still locked, recorded and dropped."""
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(_case_create())
+    tables = TablesService(session=session, role=svc_role)
+    table = await tables.create_table(
+        TableCreate(
+            name=f"iocs_{uuid.uuid4().hex[:8]}",
+            columns=[TableColumnCreate(name="value", type=SqlType.TEXT)],
+        )
+    )
+    row = await tables.insert_row(table, TableRowInsert(data={"value": "a"}))
+    await CaseTableRowsService(session=session, role=svc_role).link_row(
+        case=case, params=CaseTableRowLinkCreate(table_id=table.id, row_id=row["id"])
+    )
+    await session.commit()
+    table_id, old_name = table.id, table.name
+    # Another request renames it; this session's object keeps the old name.
+    new_name = f"{old_name}_v2"
+    await session.execute(
+        sa.text(
+            f"ALTER TABLE {tables._full_table_name(old_name)} "
+            f'RENAME TO "{tables._sanitize_identifier(new_name)}"'
+        )
+    )
+    await session.execute(
+        sa.update(Table)
+        .where(Table.id == table_id)
+        .values(name=new_name)
+        .execution_options(synchronize_session=False)
+    )
+    assert table.name == old_name
+
+    await CaseTableRowsService(session=session, role=svc_role).record_table_deleted(
+        table
+    )
+    await tables.delete_table(table)
+
+    assert (await _lines(session, case.id))[-1] == (
+        "table_row_unlinked",
+        f"row:{table_id}:{row['id']}",
+        True,
+        False,
+    )
+    unlinked = (await _events(session, case.id))[-1]
+    assert unlinked.data["table_name"] == new_name
+    assert await session.scalar(sa.select(Table.id).where(Table.id == table_id)) is None

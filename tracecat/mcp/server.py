@@ -11569,6 +11569,9 @@ async def list_tables(
             return page
     except ValueError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to list tables", error=str(e))
         raise ToolError(f"Failed to list tables: {e}") from None
@@ -11645,6 +11648,9 @@ async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableRespon
             )
     except ValueError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to get table", error=str(e))
         raise ToolError(f"Failed to get table: {e}") from None

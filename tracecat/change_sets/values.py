@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from typing import Any, Literal, TypedDict
 
 import orjson
@@ -51,20 +52,26 @@ def json_equal(a: Any, b: Any) -> bool:
         a: A value.
         b: Another value.
     """
-    pending: list[tuple[Any, Any]] = [(a, b)]
-    while pending:
-        x, y = pending.pop()
+    # One lazy iterator of child pairs per level: only the path being
+    # compared is held, and the first mismatch stops the walk.
+    frames: list[Iterator[tuple[Any, Any]]] = [iter(((a, b),))]
+    while frames:
+        pair = next(frames[-1], None)
+        if pair is None:
+            frames.pop()
+            continue
+        x, y = pair
         if isinstance(x, bool) or isinstance(y, bool):
             if not (isinstance(x, bool) and isinstance(y, bool) and x == y):
                 return False
         elif isinstance(x, dict) and isinstance(y, dict):
             if x.keys() != y.keys():
                 return False
-            pending.extend((x[key], y[key]) for key in x)
+            frames.append((x[key], y[key]) for key in x)
         elif isinstance(x, list | tuple) and isinstance(y, list | tuple):
             if len(x) != len(y):
                 return False
-            pending.extend(zip(x, y, strict=True))
+            frames.append(zip(x, y, strict=True))
         elif isinstance(x, dict | list | tuple) or isinstance(y, dict | list | tuple):
             return False
         elif x != y:

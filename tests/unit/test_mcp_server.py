@@ -13803,3 +13803,32 @@ async def test_list_table_row_history_needs_table_read(
             row_id=str(uuid.uuid4()),
         )
     session.execute.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_table_reads_need_table_read(monkeypatch):
+    """`list_tables` and `get_table` need `table:read`, as the REST routes do,
+    and say which scope is missing."""
+    viewer = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        scopes=frozenset({"case:read"}),
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID | None, Role]:
+        return viewer.workspace_id, viewer
+
+    opened = MagicMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server.TablesService, "with_session", opened)
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_tables)(workspace_id=str(viewer.workspace_id))
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.get_table)(
+            workspace_id=str(viewer.workspace_id), table_id=str(uuid.uuid4())
+        )
+    opened.assert_not_called()

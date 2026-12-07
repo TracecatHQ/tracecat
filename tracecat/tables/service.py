@@ -45,6 +45,7 @@ from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import Table, TableColumn
 from tracecat.exceptions import (
+    TracecatConflictError,
     TracecatImportError,
     TracecatNotFoundError,
 )
@@ -382,6 +383,10 @@ def _column_ddl_errors[**P, T](
     return wrapper
 
 
+# Tries to lock a table for deletion while concurrent renames move it.
+_LOCK_FOR_DELETE_ATTEMPTS = 3
+
+
 class BaseTablesService(BaseWorkspaceService):
     """Service for managing user-defined tables."""
 
@@ -594,16 +599,40 @@ class BaseTablesService(BaseWorkspaceService):
 
         ``DROP TABLE`` needs ACCESS EXCLUSIVE on the table. Taking it first
         keeps the order a case row link uses (the table, then its metadata
-        row), so the two can't deadlock.
+        row), so the two can't deadlock. The lock is taken by the table's
+        current name: if a rename commits between reading the name and taking
+        the lock, the old name is gone, so this reads the name again and
+        retries. Once held, no rename can happen until the delete commits.
 
         Args:
             table: The table about to be deleted.
+
+        Raises:
+            TracecatNotFoundError: If the table is gone.
         """
-        conn = await self.session.connection()
-        await conn.execute(
-            sa.text(
-                f"LOCK TABLE {self._full_table_name(table.name)} IN ACCESS EXCLUSIVE MODE"
+        for _ in range(_LOCK_FOR_DELETE_ATTEMPTS):
+            name = await self.session.scalar(
+                select(Table.name).where(
+                    Table.workspace_id == self.workspace_id, Table.id == table.id
+                )
             )
+            if name is None:
+                raise TracecatNotFoundError(f"Table {table.id} not found")
+            try:
+                async with self.session.begin_nested():
+                    conn = await self.session.connection()
+                    await conn.execute(
+                        sa.text(
+                            f"LOCK TABLE {self._full_table_name(name)} "
+                            "IN ACCESS EXCLUSIVE MODE"
+                        )
+                    )
+                return
+            except ProgrammingError as exc:
+                if find_db_error(exc, UndefinedTableError) is None:
+                    raise
+        raise TracecatConflictError(
+            f"Table {table.id} kept being renamed while it was being deleted"
         )
 
     def _workspace_tenant_default_sql(self) -> sa.TextClause:
