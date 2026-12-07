@@ -64,8 +64,6 @@ class RuntimeInitPayload:
     # excluded; the host-side OtelSocketReceiver holds those. The shim sets
     # OTEL_EXPORTER_OTLP_ENDPOINT after starting its bridge.
     agent_otel_sandbox_env: dict[str, str] | None = None
-    context_window_tokens: int | None = None
-    """The root model's catalog context window; unknown when ``None``."""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RuntimeInitPayload:
@@ -104,9 +102,6 @@ class RuntimeInitPayload:
             is_approval_continuation=data.get("is_approval_continuation", False),
             is_fork=data.get("is_fork", False),
             agent_otel_sandbox_env=data.get("agent_otel_sandbox_env"),
-            context_window_tokens=optional_integer(
-                data, "context_window_tokens", path="runtime_init_payload"
-            ),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -138,8 +133,6 @@ class RuntimeInitPayload:
             result["sdk_session_data"] = self.sdk_session_data
         if self.agent_otel_sandbox_env is not None:
             result["agent_otel_sandbox_env"] = self.agent_otel_sandbox_env
-        if self.context_window_tokens is not None:
-            result["context_window_tokens"] = self.context_window_tokens
         return result
 
 

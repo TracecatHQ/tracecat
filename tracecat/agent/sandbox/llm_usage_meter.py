@@ -15,7 +15,6 @@ from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
 from tracecat.agent.usage.parsers import (
-    merge_messages_usage,
     usage_from_chat_completions,
     usage_from_messages,
     usage_from_responses,
@@ -144,10 +143,16 @@ class LLMUsageMeter:
             self._completed = True
 
     def _observe_messages_event(self, payload: Mapping[str, Any]) -> None:
-        if payload.get("type") == "message_stop":
-            self._completed = True
-            return
-        merge_messages_usage(self._usage, payload)
+        match payload:
+            case {"type": "message_start", "message": {"usage": dict() as usage}}:
+                self._usage.update(usage)
+            case {"type": "message_delta", "usage": dict() as usage}:
+                # Delta counts are cumulative; null fields keep the start values.
+                self._usage.update({k: v for k, v in usage.items() if v is not None})
+            case {"type": "message_stop"}:
+                self._completed = True
+            case _:
+                pass
 
     def _observe_responses_event(self, payload: Mapping[str, Any]) -> None:
         # An incomplete response, such as one cut at max_output_tokens, is billed.

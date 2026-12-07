@@ -10,14 +10,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 
 from tracecat.agent.catalog.enums import PricingSource
-from tracecat.agent.catalog.pricing import catalog_model_profile
+from tracecat.agent.catalog.pricing import catalog_model_price
 from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogTokenRates
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogCallPricing,
-    CatalogModelProfile,
     PricingRowValues,
 )
+from tracecat.agent.usage.types import ModelPrice
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentCatalog, AgentCatalogPricing
 from tracecat.service import BaseService
@@ -256,13 +256,13 @@ class AgentCatalogPricingService(BaseService):
             for catalog_id, (catalog_org_id, provider, metadata) in references.items()
         }
 
-    async def get_model_profiles(
+    async def get_model_prices(
         self, *, org_id: UUID, catalog_ids: Collection[UUID]
-    ) -> dict[UUID, CatalogModelProfile]:
-        """Return each visible catalog row's context window and call price."""
+    ) -> dict[UUID, ModelPrice]:
+        """Return the price each visible catalog row's calls are charged."""
         pricing = await self.get_calls_pricing(org_id=org_id, catalog_ids=catalog_ids)
         return {
-            catalog_id: catalog_model_profile(call_pricing)
+            catalog_id: catalog_model_price(call_pricing)
             for catalog_id, call_pricing in pricing.items()
         }
 

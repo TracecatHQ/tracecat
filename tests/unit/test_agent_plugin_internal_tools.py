@@ -288,7 +288,7 @@ def test_runtime_payload_marks_plugin_tools_root_only_without_loading_plugins() 
         )
     )
 
-    payload = executor._build_runtime_init_payload(None)
+    payload = executor._build_runtime_init_payload()
 
     # No plugin is installed here: an unloadable plugin's tools still stay root-only.
     assert payload.root_only_actions == [READ]

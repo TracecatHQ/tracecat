@@ -20,7 +20,6 @@ from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogCallPricing,
-    CatalogModelProfile,
 )
 from tracecat.agent.usage.types import LLMUsage, ModelPrice, TokenRates
 from tracecat.logger import logger
@@ -154,24 +153,14 @@ def price_usage(
     return rates.cost_of(usage) if rates is not None else None
 
 
-def catalog_model_profile(pricing: CatalogCallPricing) -> CatalogModelProfile:
-    """Return a catalog row's context window and the price its calls are charged."""
-    match pricing.model_metadata:
-        case {"max_input_tokens": int() as window} if (
-            not isinstance(window, bool) and window > 0
-        ):
-            pass
-        case _:
-            window = None
+def catalog_model_price(pricing: CatalogCallPricing) -> ModelPrice:
+    """Return the price a catalog row's calls are charged."""
     list_rates = pricing.list_rates or lookup_list_rates(
         pricing.model_provider, pricing.model_metadata
     )
-    return CatalogModelProfile(
-        context_window_tokens=window,
-        price=ModelPrice(
-            pricing.model_provider,
-            effective_token_rates(
-                customer_rates=pricing.customer_rates, list_rates=list_rates
-            ),
+    return ModelPrice(
+        pricing.model_provider,
+        effective_token_rates(
+            customer_rates=pricing.customer_rates, list_rates=list_rates
         ),
     )

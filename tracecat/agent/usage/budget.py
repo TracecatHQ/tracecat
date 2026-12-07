@@ -8,9 +8,15 @@ from decimal import Decimal
 from enum import IntEnum
 from uuid import UUID
 
-from tracecat.agent.catalog.types import CatalogModelProfile
 from tracecat.agent.common.exceptions import AgentModelUnpricedError
 from tracecat.agent.usage.types import LLMUsage, ModelPrice
+
+# Static, so the cached prompt prefix survives across turns.
+RUN_BUDGET_SYSTEM_PROMPT = (
+    "After each tool call you get a status line with what remains of your "
+    "budget. Fit the work to it: when it is tight, do the most important work "
+    "first, and always leave room to write your final answer."
+)
 
 _HALF_SPENT = Decimal("0.5")
 _WRAP_SPENT = Decimal("0.9")
@@ -114,7 +120,7 @@ def build_run_budget(
     *,
     root_model: str,
     agents: Mapping[str, BudgetedAgent],
-    profiles: Mapping[UUID, CatalogModelProfile],
+    prices: Mapping[UUID, ModelPrice],
 ) -> RunBudget:
     """Price each agent at its own model's catalog price.
 
@@ -125,23 +131,25 @@ def build_run_budget(
         budget_usd: What the run may spend.
         root_model: The request model of the root agent, a key of ``agents``.
         agents: Every agent in the run, keyed by the model its requests name.
-        profiles: Catalog profiles by catalog ID.
+        prices: Catalog prices by catalog ID.
 
     Raises:
         AgentModelUnpricedError: An agent's model has no price.
     """
-    prices = {
-        model: profile.price
+    by_model = {
+        model: price
         for model, agent in agents.items()
         if agent.catalog_id
-        and (profile := profiles.get(agent.catalog_id)) is not None
-        and profile.price.is_priced
+        and (price := prices.get(agent.catalog_id)) is not None
+        and price.is_priced
     }
     if unpriced := [
-        agent.name for model, agent in agents.items() if model not in prices
+        agent.name for model, agent in agents.items() if model not in by_model
     ]:
         raise AgentModelUnpricedError(
             "This run has a budget, but these models have no price: "
             + ", ".join(unpriced)
         )
-    return RunBudget(budget_usd, root_price=prices[root_model], prices_by_model=prices)
+    return RunBudget(
+        budget_usd, root_price=by_model[root_model], prices_by_model=by_model
+    )

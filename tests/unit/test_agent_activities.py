@@ -51,10 +51,10 @@ from tracecat_ee.agent.activities import (
 import tracecat.agent.executor.activity as executor_activity_module
 from tracecat import config
 from tracecat.agent import channel_notifier
-from tracecat.agent.catalog.pricing import catalog_model_profile
+from tracecat.agent.catalog.pricing import catalog_model_price
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
-from tracecat.agent.catalog.types import CatalogCallPricing, CatalogModelProfile
+from tracecat.agent.catalog.types import CatalogCallPricing
 from tracecat.agent.channel_notifier import (
     TURN_STARTED_PUSH_BUDGET,
     MessageSent,
@@ -135,7 +135,7 @@ from tracecat.agent.subagents import (
 )
 from tracecat.agent.tools import BuildToolsResult, create_tool_from_registry
 from tracecat.agent.types import AgentConfig, Tool
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution, ModelPrice
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES, backfill_legacy_role_scopes
 from tracecat.db.models import MCPIntegration
@@ -2504,7 +2504,7 @@ async def _run_with_broker(
     await executor._run_with_broker(
         result=result,
         handler=handler,
-        init_payload=init_payload or executor._build_runtime_init_payload(None),
+        init_payload=init_payload or executor._build_runtime_init_payload(),
         socket_dir=job_dir / "sockets",
         llm_socket_path=job_dir / "sockets" / "llm.sock",
         artifact_working_set=None,
@@ -2672,7 +2672,7 @@ class TestSandboxedAgentExecutorHelpers:
             "tracecat.agent.executor.activity._agent_fs_persistence_enabled",
             lambda: False,
         )
-        init_payload = executor._build_runtime_init_payload(None)
+        init_payload = executor._build_runtime_init_payload()
         init_payload.agent_otel_sandbox_env = {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}
 
         result = await _run_with_broker(
@@ -4220,20 +4220,18 @@ class _FakePricingService:
         self.pricing = pricing
         self.requested: list[set[uuid.UUID]] = []
 
-    async def get_model_profiles(
+    async def get_model_prices(
         self, *, org_id: uuid.UUID, catalog_ids: set[uuid.UUID]
-    ) -> dict[uuid.UUID, CatalogModelProfile]:
+    ) -> dict[uuid.UUID, ModelPrice]:
         self.requested.append(set(catalog_ids))
         return {
-            key: catalog_model_profile(value)
+            key: catalog_model_price(value)
             for key, value in self.pricing.items()
             if key in catalog_ids
         }
 
 
-def _call_pricing(
-    catalog_id: uuid.UUID, *, window: int | None, rate: float | None
-) -> CatalogCallPricing:
+def _call_pricing(catalog_id: uuid.UUID, *, rate: float | None) -> CatalogCallPricing:
     """A custom-provider row charging ``rate`` for every token kind."""
     rates = (
         None
@@ -4249,7 +4247,7 @@ def _call_pricing(
         catalog_id=catalog_id,
         catalog_organization_id=None,
         model_provider="custom-model-provider",
-        model_metadata={} if window is None else {"max_input_tokens": window},
+        model_metadata={},
         list_rates=None,
         customer_rates=rates,
     )
@@ -4270,9 +4268,9 @@ def _child_subagent(catalog_id: uuid.UUID | None) -> SandboxSubagentConfig:
     )
 
 
-class TestResolveRunLimits:
+class TestResolveRunBudget:
     @pytest.mark.anyio
-    async def test_reads_window_and_prices_each_agent_model(
+    async def test_prices_each_agent_model(
         self,
         executor_input: AgentExecutorInput,
         monkeypatch: pytest.MonkeyPatch,
@@ -4282,8 +4280,8 @@ class TestResolveRunLimits:
         config = replace(executor_input.config, catalog_id=root_catalog)
         service = _FakePricingService(
             {
-                root_catalog: _call_pricing(root_catalog, window=150_000, rate=1e-6),
-                child_catalog: _call_pricing(child_catalog, window=None, rate=5e-6),
+                root_catalog: _call_pricing(root_catalog, rate=1e-6),
+                child_catalog: _call_pricing(child_catalog, rate=5e-6),
             }
         )
         monkeypatch.setattr(
@@ -4299,9 +4297,8 @@ class TestResolveRunLimits:
             )
         )
 
-        window, budget = await executor._resolve_run_limits()
+        budget = await executor._resolve_run_budget()
 
-        assert window == 150_000
         assert budget is not None
         assert service.requested == [{root_catalog, child_catalog}]
         budget.record(agent_request_model(config), LLMUsage(input_tokens=100_000))
@@ -4309,27 +4306,22 @@ class TestResolveRunLimits:
         assert budget.spent_usd == Decimal("0.6")
 
     @pytest.mark.anyio
-    async def test_unbudgeted_run_reads_only_the_root_window(
+    async def test_unbudgeted_run_reads_no_prices(
         self,
         executor_input: AgentExecutorInput,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        root_catalog = uuid.uuid4()
-        service = _FakePricingService(
-            {root_catalog: _call_pricing(root_catalog, window=8_000, rate=None)}
-        )
+        service = _FakePricingService({})
         monkeypatch.setattr(
             AgentCatalogPricingService, "with_session", _async_ctx(service)
         )
-        config = replace(executor_input.config, catalog_id=root_catalog)
+        config = replace(executor_input.config, catalog_id=uuid.uuid4())
         executor = SandboxedAgentExecutor(
-            input=executor_input.model_copy(
-                update={"config": config, "subagents": [_child_subagent(None)]}
-            )
+            input=executor_input.model_copy(update={"config": config})
         )
 
-        assert await executor._resolve_run_limits() == (8_000, None)
-        assert service.requested == [{root_catalog}]
+        assert await executor._resolve_run_budget() is None
+        assert service.requested == []
 
     @pytest.mark.anyio
     @pytest.mark.parametrize(
@@ -4350,13 +4342,9 @@ class TestResolveRunLimits:
         unpriced: str,
     ) -> None:
         root_catalog = uuid.uuid4()
-        pricing = {
-            root_catalog: _call_pricing(root_catalog, window=None, rate=root_rates)
-        }
+        pricing = {root_catalog: _call_pricing(root_catalog, rate=root_rates)}
         if child_catalog is not None:
-            pricing[child_catalog] = _call_pricing(
-                child_catalog, window=None, rate=child_rates
-            )
+            pricing[child_catalog] = _call_pricing(child_catalog, rate=child_rates)
         monkeypatch.setattr(
             AgentCatalogPricingService,
             "with_session",
@@ -4376,7 +4364,7 @@ class TestResolveRunLimits:
         )
 
         with pytest.raises(AgentModelUnpricedError, match=re.escape(unpriced)):
-            await executor._resolve_run_limits()
+            await executor._resolve_run_budget()
 
     @pytest.mark.anyio
     async def test_budgeted_run_fails_when_the_catalog_is_unreadable(
@@ -4385,7 +4373,7 @@ class TestResolveRunLimits:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         class _BrokenPricingService:
-            async def get_model_profiles(self, **_: object) -> None:
+            async def get_model_prices(self, **_: object) -> None:
                 raise OperationalError("SELECT", {}, Exception("down"))
 
         monkeypatch.setattr(
@@ -4403,6 +4391,6 @@ class TestResolveRunLimits:
             input=executor_input.model_copy(update={"config": config})
         )
 
-        assert await unbudgeted._resolve_run_limits() == (None, None)
+        assert await unbudgeted._resolve_run_budget() is None
         with pytest.raises(OperationalError):
-            await budgeted._resolve_run_limits()
+            await budgeted._resolve_run_budget()

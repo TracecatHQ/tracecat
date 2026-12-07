@@ -1,15 +1,14 @@
-"""Run limits shown to agents: budget lines, directives, and context lines."""
+"""Run budgets shown to agents: budget lines and directives."""
 
 import uuid
 from decimal import Decimal
 
 import pytest
 
-from tracecat.agent.catalog.pricing import catalog_model_profile
+from tracecat.agent.catalog.pricing import catalog_model_price
 from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
-from tracecat.agent.catalog.types import CatalogCallPricing, CatalogModelProfile
+from tracecat.agent.catalog.types import CatalogCallPricing
 from tracecat.agent.common.exceptions import AgentModelUnpricedError
-from tracecat.agent.common.run_limits import ContextMeter, context_status
 from tracecat.agent.usage.budget import BudgetedAgent, RunBudget, build_run_budget
 from tracecat.agent.usage.types import LLMUsage, ModelPrice, TokenRates
 
@@ -95,21 +94,6 @@ def test_budget_line_rounds_before_choosing_precision() -> None:
     assert budget.status() == "Budget: $1.00 of $1.00 used; $0.000 remaining."
 
 
-def test_context_meter_keeps_last_real_reading() -> None:
-    meter = ContextMeter(1000)
-    assert meter.status() is None
-
-    # Gateway adapters open with zero usage and report it in message_delta.
-    meter.observe({"type": "message_start", "message": {"usage": {"input_tokens": 0}}})
-    meter.observe(
-        {"type": "message_delta", "usage": {"input_tokens": 300, "output_tokens": 100}}
-    )
-    meter.observe({"type": "message_start", "message": {"usage": {"input_tokens": 0}}})
-
-    assert meter.status() == "Context: 400 of 1,000 tokens used; 600 remaining."
-    assert context_status(1200, 1000).endswith("; 0 remaining.")
-
-
 def _call_pricing(
     *,
     metadata: dict[str, object],
@@ -126,10 +110,10 @@ def _call_pricing(
     )
 
 
-def test_catalog_model_profile_prefers_customer_rates() -> None:
-    profile = catalog_model_profile(
+def test_catalog_model_price_prefers_customer_rates() -> None:
+    price = catalog_model_price(
         _call_pricing(
-            metadata={"max_input_tokens": 200_000},
+            metadata={},
             list_rates=AgentCatalogTokenRates(
                 input_cost_per_token=3e-6, output_cost_per_token=15e-6
             ),
@@ -139,28 +123,22 @@ def test_catalog_model_profile_prefers_customer_rates() -> None:
         )
     )
 
-    assert profile.context_window_tokens == 200_000
-    assert profile.price.rates is not None
-    assert profile.price.rates.input_cost_per_token == 1e-6
+    assert price.rates is not None
+    assert price.rates.input_cost_per_token == 1e-6
 
 
-def test_catalog_model_profile_without_rates_is_unpriced() -> None:
-    profile = catalog_model_profile(_call_pricing(metadata={"max_input_tokens": True}))
+def test_catalog_model_price_without_rates_is_unpriced() -> None:
+    price = catalog_model_price(_call_pricing(metadata={}))
 
-    assert profile == CatalogModelProfile(
-        context_window_tokens=None,
-        price=ModelPrice("custom-model-provider", None),
-    )
-    assert not profile.price.is_priced
+    assert price == ModelPrice("custom-model-provider", None)
+    assert not price.is_priced
 
 
 def test_build_run_budget_prices_each_agent_and_fails_closed() -> None:
     root_id, child_id = uuid.uuid4(), uuid.uuid4()
-    profiles = {
-        root_id: CatalogModelProfile(context_window_tokens=None, price=ROOT_PRICE),
-        child_id: CatalogModelProfile(
-            context_window_tokens=None, price=ModelPrice("openai", flat_rates(2e-6))
-        ),
+    prices = {
+        root_id: ROOT_PRICE,
+        child_id: ModelPrice("openai", flat_rates(2e-6)),
     }
     agents = {
         "root": BudgetedAgent("root-model", root_id),
@@ -168,7 +146,7 @@ def test_build_run_budget_prices_each_agent_and_fails_closed() -> None:
     }
 
     budget = build_run_budget(
-        Decimal(1), root_model="root", agents=agents, profiles=profiles
+        Decimal(1), root_model="root", agents=agents, prices=prices
     )
     budget.record("child", _usage(100_000))
     assert budget.spent_usd == Decimal("0.2")
@@ -182,5 +160,5 @@ def test_build_run_budget_prices_each_agent_and_fails_closed() -> None:
                 "other": BudgetedAgent("other", uuid.uuid4()),
                 "missing": BudgetedAgent("missing", None),
             },
-            profiles=profiles,
+            prices=prices,
         )

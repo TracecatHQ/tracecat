@@ -12,7 +12,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.catalog.enums import PricingSource
-from tracecat.agent.usage.types import ModelPrice
 
 if TYPE_CHECKING:
     from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
@@ -175,11 +174,3 @@ class CatalogCallPricing:
     model_metadata: dict[str, Any]
     list_rates: AgentCatalogTokenRates | None
     customer_rates: AgentCatalogTokenRates | None
-
-
-@dataclass(frozen=True, slots=True)
-class CatalogModelProfile:
-    """What a run needs from one catalog row: its context window and price."""
-
-    context_window_tokens: int | None
-    price: ModelPrice

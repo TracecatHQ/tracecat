@@ -3974,7 +3974,7 @@ async def test_result_message_fails_turn_only_on_model_api_error(
         mock_socket_writer.send_error.assert_not_awaited()
 
 
-class TestClaudeAgentRuntimeRunLimits:
+class TestClaudeAgentRuntimeRunBudget:
     @staticmethod
     def _options(runtime: ClaudeAgentRuntime, payload: RuntimeInitPayload) -> Any:
         runtime._configure_runtime_state(payload)
@@ -3987,22 +3987,6 @@ class TestClaudeAgentRuntimeRunLimits:
             stdio_tools_by_server={},
             agent_definitions=None,
             stderr=lambda _: None,
-        )
-
-    def test_payload_round_trips_run_limits(
-        self, sample_init_payload: RuntimeInitPayload
-    ) -> None:
-        payload = replace(sample_init_payload, context_window_tokens=1000)
-
-        assert (
-            RuntimeInitPayload.from_dict(payload.to_dict()).context_window_tokens
-            == 1000
-        )
-        assert (
-            RuntimeInitPayload.from_dict(
-                sample_init_payload.to_dict()
-            ).context_window_tokens
-            is None
         )
 
     @pytest.mark.anyio
@@ -4045,7 +4029,7 @@ class TestClaudeAgentRuntimeRunLimits:
         }
 
     @pytest.mark.anyio
-    async def test_post_tool_use_hook_shows_budget_and_root_context(
+    async def test_post_tool_use_hook_shows_the_budget_to_the_root(
         self,
         mock_socket_writer: MagicMock,
         sample_init_payload: RuntimeInitPayload,
@@ -4062,27 +4046,8 @@ class TestClaudeAgentRuntimeRunLimits:
             transport_factory=lambda _: MagicMock(),
             run_budget=run_budget,
         )
-        # The catalog window exceeds the window the CLI compacts against.
-        payload = replace(sample_init_payload, context_window_tokens=1_000_000)
-
-        options = self._options(runtime, payload)
+        options = self._options(runtime, sample_init_payload)
         [matcher] = options.hooks["PostToolUse"]
-        # Gateway adapters start with zero usage and report it in message_delta.
-        for event in (
-            {
-                "type": "message_start",
-                "message": {"id": "msg-1", "usage": {"input_tokens": 0}},
-            },
-            {
-                "type": "message_delta",
-                "usage": {
-                    "input_tokens": 300,
-                    "cache_read_input_tokens": 150,
-                    "output_tokens": 50,
-                },
-            },
-        ):
-            runtime._context_meter.observe(event)
         root_output = await matcher.hooks[0](
             cast(Any, {"hook_event_name": "PostToolUse"}),
             "tool-1",
@@ -4100,10 +4065,9 @@ class TestClaudeAgentRuntimeRunLimits:
             cast(HookContext, {"signal": None}),
         )
 
-        assert runtime_module.AGENT_RUN_LIMITS_SYSTEM_PROMPT in options.system_prompt
+        assert runtime_module.RUN_BUDGET_SYSTEM_PROMPT in options.system_prompt
         assert root_output["hookSpecificOutput"]["additionalContext"] == (
-            "Budget: $0.100 of $1.00 used; $0.900 remaining.\n"
-            "Context: 500 of 200,000 tokens used; 199,500 remaining."
+            "Budget: $0.100 of $1.00 used; $0.900 remaining."
         )
         assert repeat_output == {}
         assert subagent_output == {}
@@ -4124,20 +4088,3 @@ class TestClaudeAgentRuntimeRunLimits:
         directive = directive_output["hookSpecificOutput"]["additionalContext"]
         assert "write your final answer now" in directive
         assert after_directive_output == {}
-
-    def test_gateway_provider_window_is_the_pinned_compact_window(
-        self,
-        mock_socket_writer: MagicMock,
-        sample_init_payload: RuntimeInitPayload,
-    ) -> None:
-        payload = replace(
-            sample_init_payload,
-            config=sample_init_payload.config.model_copy(
-                update={"model_provider": "openrouter"}
-            ),
-        )
-
-        assert (
-            ClaudeAgentRuntime._context_window_of(payload)
-            == runtime_module.CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
-        )

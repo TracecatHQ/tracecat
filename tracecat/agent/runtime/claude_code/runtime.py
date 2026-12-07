@@ -64,10 +64,6 @@ from tracecat.agent.common.exceptions import (
 )
 from tracecat.agent.common.output_format import build_sdk_output_format
 from tracecat.agent.common.protocol import RuntimeInitPayload
-from tracecat.agent.common.run_limits import (
-    AGENT_RUN_LIMITS_SYSTEM_PROMPT,
-    ContextMeter,
-)
 from tracecat.agent.common.socket_io import MAX_PAYLOAD_SIZE
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -112,7 +108,7 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     is_synthetic_session_line,
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
-from tracecat.agent.usage.budget import RunBudget
+from tracecat.agent.usage.budget import RUN_BUDGET_SYSTEM_PROMPT, RunBudget
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
 from tracecat.logger import logger
 from tracecat.process_env import is_loader_env_var
@@ -140,7 +136,7 @@ ROOT_MESSAGE_DONE_TIMEOUT_SECONDS = 120.0
 # default hook timeout (60 s) would otherwise give up before the deny.
 PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS = ROOT_MESSAGE_DONE_TIMEOUT_SECONDS + 90.0
 # Stays under the CLI's default 60 s hook timeout; a late status is shown stale.
-RUN_LIMITS_STATUS_WAIT_SECONDS = 30.0
+BUDGET_STATUS_WAIT_SECONDS = 30.0
 
 
 def _claude_project_dir_name(cwd: Path) -> str:
@@ -337,10 +333,7 @@ TRUSTED_MCP_BRIDGE_URL = f"http://127.0.0.1:{TRACECAT__AGENT_MCP_BRIDGE_PORT}/mc
 # Increase the SDK's stdout/stderr capture buffer above its default 1 MiB so
 # larger tool responses do not truncate during agent execution.
 CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES = 5 * 1024 * 1024
-CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW = 128_000
-# The pinned CLI sizes every model at 200k behind a custom base URL; asking it
-# via get_context_usage costs count_tokens calls on every run.
-CLAUDE_CLI_DEFAULT_CONTEXT_WINDOW = 200_000
+CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW = "128000"
 
 # Cap on how many times the CLI may re-invoke the model to satisfy a Stop hook
 # (e.g. structured-output schema validation). Without a cap the CLI can death-loop
@@ -412,7 +405,6 @@ class ClaudeAgentRuntime:
         self._stop_hook_retries: int = 0
         # Shared with the LLM proxy, which prices every call of the run.
         self._run_budget = run_budget
-        self._context_meter = ContextMeter(CLAUDE_CLI_DEFAULT_CONTEXT_WINDOW)
         self._last_status: str | None = None
 
     @staticmethod
@@ -1428,29 +1420,21 @@ class ClaudeAgentRuntime:
         tool_use_id: str | None,
         context: HookContext,
     ) -> SyncHookJSONOutput:
-        """Show the agent what remains of its run limits after a tool call ends."""
-        # Subagents have their own context; the root's status would mislead them.
-        if self._is_subagent_scope(input_data):
+        """Show the agent what remains of its budget after a tool call ends."""
+        # Subagents spend from the root's budget but answer to the root.
+        if (budget := self._run_budget) is None or self._is_subagent_scope(input_data):
             return {}
         # The CLI runs a tool as soon as its block streams; wait for the root
         # call's usage so the status includes it.
         with suppress(TimeoutError):
             await asyncio.wait_for(
                 self._root_message_done.wait(),
-                timeout=RUN_LIMITS_STATUS_WAIT_SECONDS,
+                timeout=BUDGET_STATUS_WAIT_SECONDS,
             )
-        budget = self._run_budget
-        status = "\n".join(
-            line
-            for line in (
-                budget.status() if budget else None,
-                self._context_meter.status(),
-            )
-            if line is not None
-        )
-        directive = budget.take_directive() if budget else None
+        status = budget.status()
+        directive = budget.take_directive()
         # Parallel tool calls each run the hook; repeat nothing unchanged.
-        if not directive and status == (self._last_status or ""):
+        if not directive and status == self._last_status:
             return {}
         self._last_status = status
         # Hook context reaches the model as a harness reminder, not tool output.
@@ -1575,7 +1559,6 @@ class ClaudeAgentRuntime:
         self._client_connected_event = asyncio.Event()
         self._query_sent_event = asyncio.Event()
         self.registry_tools = payload.allowed_actions
-        self._context_meter = ContextMeter(self._context_window_of(payload))
         self._last_status = None
         self._root_only_actions = frozenset(payload.root_only_actions)
         self.tool_approvals = payload.config.tool_approvals
@@ -1673,23 +1656,13 @@ class ClaudeAgentRuntime:
         return sandbox_settings
 
     @staticmethod
-    def _context_window_of(payload: RuntimeInitPayload) -> int:
-        """Return the catalog window, capped at the window the CLI compacts against."""
-        cli_window = (
-            CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
-            if is_gateway_provider(payload.config.model_provider)
-            else CLAUDE_CLI_DEFAULT_CONTEXT_WINDOW
-        )
-        return min(payload.context_window_tokens or cli_window, cli_window)
-
-    @staticmethod
     def _sdk_env(payload: RuntimeInitPayload) -> dict[str, str]:
         """Return child-process environment overrides for the Claude SDK."""
         env = {"ANTHROPIC_AUTH_TOKEN": payload.llm_gateway_auth_token}
         # Gateway providers serve models the CLI cannot size, so pin a
         # conservative auto-compact window instead of the Claude default.
         if is_gateway_provider(payload.config.model_provider):
-            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = (
                 CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
             )
         # Claude Code adds an attribution block (x-anthropic-billing-header) with
@@ -1733,7 +1706,8 @@ class ClaudeAgentRuntime:
         )
         if stdio_tools_prompt := self._stdio_tools_system_prompt(stdio_tools_by_server):
             system_prompt = f"{system_prompt}\n\n{stdio_tools_prompt}"
-        system_prompt = f"{system_prompt}\n\n{AGENT_RUN_LIMITS_SYSTEM_PROMPT}"
+        if self._run_budget is not None:
+            system_prompt = f"{system_prompt}\n\n{RUN_BUDGET_SYSTEM_PROMPT}"
         logger.info(
             "Claude runtime system prompt prepared",
             session_id=str(payload.session_id),
@@ -2072,7 +2046,6 @@ class ClaudeAgentRuntime:
                                 log_benchmark_phase("runtime_first_stream_event")
 
                             if message.parent_tool_use_id is None:
-                                self._context_meter.observe(message.event)
                                 event_type = message.event.get("type")
                                 if event_type == "message_start":
                                     self._root_message_done.clear()

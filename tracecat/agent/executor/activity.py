@@ -20,7 +20,6 @@ from typing import Any, cast
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 from pydantic import AliasChoices, BaseModel, Field
-from sqlalchemy.exc import SQLAlchemyError
 from temporalio import activity
 from tracecat_ee.workspace_chat.policy import (
     is_workspace_chat_entitled,
@@ -45,7 +44,6 @@ from tracecat.agent.cancellation import (
     read_turn_cancel_signal,
 )
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
-from tracecat.agent.catalog.types import CatalogModelProfile
 from tracecat.agent.common.config import (
     TRACECAT__AGENT_SANDBOX_MEMORY_MB,
     TRACECAT__EXECUTOR_BACKEND,
@@ -672,59 +670,46 @@ class SandboxedAgentExecutor:
         )
         return sandbox_env
 
-    async def _resolve_run_limits(self) -> tuple[int | None, RunBudget | None]:
-        """Read the root's context window and, with a budget, every agent's price.
+    async def _resolve_run_budget(self) -> RunBudget | None:
+        """Price every agent of a budgeted run at its catalog price.
 
         A budget is enforced only if every agent can be priced; otherwise the run
         fails closed.
 
         Raises:
-            AgentModelUnpricedError: A budget is set and an agent's model has no price.
-            SQLAlchemyError: A budget is set and the catalog could not be read.
+            AgentModelUnpricedError: An agent's model has no price.
         """
+        if (budget_usd := self.input.budget_usd) is None:
+            return None
         config = self.input.config
-        org_id = self.input.role.organization_id
-        budget_usd = self.input.budget_usd
         root_model = agent_request_model(config)
         # Keys are the model string each agent's requests name.
-        agents = {root_model: BudgetedAgent(config.model_name, config.catalog_id)}
-        if budget_usd is not None:
-            agents |= {
+        agents = {
+            root_model: BudgetedAgent(config.model_name, config.catalog_id),
+            **{
                 subagent_request_model(subagent): BudgetedAgent(
                     f"{subagent.alias} ({subagent.config.model_name})",
                     subagent.config.catalog_id,
                 )
                 for subagent in self.input.subagents
-            }
-        catalog_ids = {
-            agent.catalog_id for agent in agents.values() if agent.catalog_id
+            },
         }
-        profiles: dict[uuid.UUID, CatalogModelProfile] = {}
-        if org_id is not None and catalog_ids:
-            try:
-                async with AgentCatalogPricingService.with_session() as pricing_service:
-                    profiles = await pricing_service.get_model_profiles(
-                        org_id=org_id, catalog_ids=catalog_ids
-                    )
-            except SQLAlchemyError as exc:
-                if budget_usd is not None:
-                    raise
-                # Without a budget, limits only inform the agent.
-                logger.warning(
-                    "Failed to resolve run limits; running without them",
-                    error_type=type(exc).__name__,
+        prices = {}
+        if (org_id := self.input.role.organization_id) is not None:
+            async with AgentCatalogPricingService.with_session() as pricing_service:
+                prices = await pricing_service.get_model_prices(
+                    org_id=org_id,
+                    catalog_ids={
+                        agent.catalog_id
+                        for agent in agents.values()
+                        if agent.catalog_id
+                    },
                 )
-        root = profiles.get(config.catalog_id) if config.catalog_id else None
-        window = root.context_window_tokens if root else None
-        if budget_usd is None:
-            return window, None
-        return window, build_run_budget(
-            budget_usd, root_model=root_model, agents=agents, profiles=profiles
+        return build_run_budget(
+            budget_usd, root_model=root_model, agents=agents, prices=prices
         )
 
-    def _build_runtime_init_payload(
-        self, context_window_tokens: int | None
-    ) -> RuntimeInitPayload:
+    def _build_runtime_init_payload(self) -> RuntimeInitPayload:
         """Build the runtime init payload for this execution."""
         sandbox_config = SandboxAgentConfig.from_agent_config(self.input.config)
         if requires_sandbox_internet_access(
@@ -753,7 +738,6 @@ class SandboxedAgentExecutor:
             sdk_session_data=self.input.sdk_session_data,
             is_approval_continuation=self.input.is_approval_continuation,
             is_fork=self.input.is_fork,
-            context_window_tokens=context_window_tokens,
         )
 
     async def run(self) -> AgentExecutorResult:
@@ -777,8 +761,8 @@ class SandboxedAgentExecutor:
                 job_dir=str(self._job_dir),
                 socket_dir=str(socket_dir),
             )
-            context_window_tokens, run_budget = await self._resolve_run_limits()
-            init_payload = self._build_runtime_init_payload(context_window_tokens)
+            run_budget = await self._resolve_run_budget()
+            init_payload = self._build_runtime_init_payload()
 
             # Resolve Agent OTel config inside the activity (org settings + headers
             # decryption stay trusted-side, never cross Temporal payload boundary).

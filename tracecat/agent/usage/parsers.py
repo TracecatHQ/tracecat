@@ -85,20 +85,3 @@ def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
         cache_write_tokens=cache_write,
         reported_cost_usd=_reported_cost(usage),
     )
-
-
-def merge_messages_usage(usage: dict[str, Any], event: Mapping[str, Any]) -> bool:
-    """Fold one Messages stream event's usage into ``usage``; True if it had any.
-
-    ``message_delta`` counts are cumulative; null fields keep the start values.
-    """
-    match event:
-        case {"type": "message_start", "message": {"usage": dict() as start}}:
-            usage.update(start)
-        case {"type": "message_delta", "usage": dict() as delta}:
-            usage.update(
-                {key: value for key, value in delta.items() if value is not None}
-            )
-        case _:
-            return False
-    return True
