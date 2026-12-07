@@ -2271,12 +2271,13 @@ class CaseFieldsService(CustomFieldsService):
     async def _record_values_removed(self, field_id: str) -> None:
         """Record a fields changed event on each case that has a value for a field being deleted.
 
-        Locks the fields table against writes first, until the transaction
-        that drops the column ends, so the recorded values are the ones
-        dropped.
+        Takes the lock the column drop needs (ACCESS EXCLUSIVE) first and
+        holds it until the transaction ends, so the recorded values are the
+        ones dropped. Taking a weaker lock first and upgrading later could
+        deadlock with a case delete that reads the fields table.
         """
         await self.session.execute(
-            sa.text(f"LOCK TABLE {self._full_table_name()} IN SHARE ROW EXCLUSIVE MODE")
+            sa.text(f"LOCK TABLE {self._full_table_name()} IN ACCESS EXCLUSIVE MODE")
         )
         if not any(column["name"] == field_id for column in await self.list_fields()):
             return
