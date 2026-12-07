@@ -23,7 +23,7 @@
 <ResponseField name="set_agent_catalog_customer_rates" type="tool">
   Set or clear negotiated per-token USD rates on an organization model.
 
-  Agent session cost totals price this model's LLM calls with these rates instead of the list rates, which do not reflect enterprise discounts or provisioned throughput. Model refreshes never overwrite them. Works on organization-scoped catalog rows (cloud, gateway, and custom-provider models), not platform models. Requires the `agent:update` and `org:update` scopes.
+  Agent session cost totals price this model's LLM calls with these rates, each replacing only its list counterpart; list rates do not reflect enterprise discounts or provisioned throughput. Models without list rates, such as gateway models, are priced by these rates alone. Model refreshes never overwrite them. Works on organization-scoped catalog rows (cloud, gateway, and custom-provider models), not platform models. Requires the `agent:update` and `org:update` scopes.
 </ResponseField>
 
 <ResponseField name="update_workspace_attachment_types" type="tool">

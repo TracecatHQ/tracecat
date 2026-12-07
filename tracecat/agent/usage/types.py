@@ -24,6 +24,11 @@ class LLMUsage:
     reported_cost_usd: Decimal | None = None
 
     @property
+    def total_input_tokens(self) -> int:
+        """Uncached input plus cache reads and writes: the prompt's full length."""
+        return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
+
+    @property
     def is_empty(self) -> bool:
         """Whether the call reported neither tokens nor a cost."""
         return self == LLMUsage()

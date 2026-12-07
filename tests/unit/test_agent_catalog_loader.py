@@ -1,10 +1,13 @@
 """Tests for platform catalog loading resilience."""
 
+import re
+
 import orjson
 import pytest
 
 from tracecat.agent.catalog import bundled, loader
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.pricing import parse_token_rates
 from tracecat.agent.catalog.service import PlatformCatalogEntry
 from tracecat.agent.catalog.types import ModelKey, ModelProfile
 
@@ -88,6 +91,31 @@ def test_bundled_platform_rows_carry_a_profile_with_ordered_levels() -> None:
         levels = ModelProfile.model_validate(entry.metadata).reasoning_levels
         ordered = [level for level in ReasoningLevel if level in levels]
         assert list(levels) == ordered, entry.model_name
+
+
+# Any key naming a threshold, service-tier and 1-hour cache variants included.
+_THRESHOLD_KEY = re.compile(r"_above_(?P<threshold>\d+k?)_tokens")
+
+
+def test_bundled_tier_keys_name_one_threshold_with_an_input_rate() -> None:
+    tiered = 0
+    for entry in loader.get_platform_catalog_models():
+        thresholds = {
+            match["threshold"]
+            for key in entry.metadata
+            if (match := _THRESHOLD_KEY.search(key))
+        }
+        assert len(thresholds) <= 1, (entry.model_name, sorted(thresholds))
+        if not thresholds:
+            continue
+        [threshold] = thresholds
+        input_key = f"input_cost_per_token_above_{threshold}_tokens"
+        assert entry.metadata.get(input_key) is not None, entry.model_name
+        rates = parse_token_rates(entry.metadata, model_name=entry.model_name)
+        assert rates is not None and rates.long_context is not None, entry.model_name
+        tiered += 1
+
+    assert tiered
 
 
 def test_parse_retired_models_keeps_valid_entries_only() -> None:

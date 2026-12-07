@@ -90,7 +90,7 @@ from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminRead,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.catalog.types import AgentCatalogTokenRates
+from tracecat.agent.catalog.types import AgentCatalogCustomerRates
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -4319,14 +4319,16 @@ async def get_concurrency_limits(
 @mcp.tool()
 async def set_agent_catalog_customer_rates(
     catalog_id: uuid.UUID,
-    customer_rates: AgentCatalogTokenRates | None,
+    customer_rates: AgentCatalogCustomerRates | None,
     org_id: uuid.UUID | None = None,
 ) -> AgentCatalogAdminRead:
     """Set or clear negotiated per-token USD rates on an organization model.
 
-    Agent session cost totals price this model's LLM calls with these rates
-    instead of the list rates, which do not reflect enterprise discounts
-    or provisioned throughput. Model refreshes never overwrite them. Works on
+    Agent session cost totals price this model's LLM calls with these rates,
+    each replacing only its list counterpart; list rates do not reflect
+    enterprise discounts or provisioned throughput. Models without list
+    rates, such as gateway models, are priced by these rates alone. Model
+    refreshes never overwrite them. Works on
     organization-scoped catalog rows (cloud, gateway, and custom-provider
     models), not platform models. Requires the `agent:update` and
     `org:update` scopes.
@@ -4337,7 +4339,12 @@ async def set_agent_catalog_customer_rates(
         customer_rates: USD per token, each between 0 and 1.
             `input_cost_per_token` and `output_cost_per_token` are required; a
             missing cache read or cache creation rate falls back to the list
-            cache rate, then the input rate. Required; pass null to clear.
+            cache rate, then the input rate. Optional `long_context` holds
+            rates for calls whose input, cache reads and writes included,
+            exceeds the list threshold (`list_long_context_threshold_tokens`
+            in the result); each missing tier rate uses the list tier rate.
+            Models without a list threshold reject `long_context`. Required;
+            pass null to clear.
         org_id: Organization ID. Required when the connection covers more than
             one organization; may be omitted for single-org connections.
     """
@@ -4364,7 +4371,7 @@ async def set_agent_catalog_customer_rates(
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except TracecatNotFoundError as e:
+    except (TracecatNotFoundError, TracecatValidationError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to set catalog customer rates", error=str(e))

@@ -8,7 +8,7 @@ from enum import Enum, auto
 from typing import Any, Literal, NamedTuple, NotRequired, Self, TypedDict
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
 from tracecat.agent.catalog.reasoning import read_reasoning_levels
@@ -159,10 +159,57 @@ class PricingRowValues(TypedDict):
     output_cost_per_token: Decimal
     cache_read_input_token_cost: Decimal | None
     cache_creation_input_token_cost: Decimal | None
+    long_context_threshold_tokens: int | None
+    long_context_input_cost_per_token: Decimal | None
+    long_context_output_cost_per_token: Decimal | None
+    long_context_cache_read_input_token_cost: Decimal | None
+    long_context_cache_creation_input_token_cost: Decimal | None
 
 
-class AgentCatalogTokenRates(BaseModel):
-    """USD per-token rates."""
+class AgentCatalogLongContextRates(BaseModel):
+    """List USD per-token rates for every token of a call whose input exceeds the threshold.
+
+    Input counts uncached, cache-read and cache-write tokens. A missing rate uses
+    the base rate of the same token type; a missing cache rate finally uses the
+    tier input rate.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    threshold_tokens: int = Field(gt=0, le=2_147_483_647)
+    input_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
+    output_cost_per_token: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    cache_read_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    cache_creation_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+
+
+class AgentCatalogCustomerLongContextRates(BaseModel):
+    """Negotiated rates for the list long-context tier; a missing one uses the list tier rate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input_cost_per_token: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    output_cost_per_token: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    cache_read_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    cache_creation_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+
+
+class AgentCatalogBaseTokenRates(BaseModel):
+    """USD per-token rates of calls below any long-context threshold."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -176,10 +223,35 @@ class AgentCatalogTokenRates(BaseModel):
     )
 
 
-class ModelProfile(AgentCatalogTokenRates):
+class AgentCatalogTokenRates(AgentCatalogBaseTokenRates):
+    """List USD per-token rates."""
+
+    long_context: AgentCatalogLongContextRates | None = Field(
+        default=None, description="Rates for calls whose input exceeds a threshold."
+    )
+
+
+class AgentCatalogCustomerRates(AgentCatalogBaseTokenRates):
+    """Negotiated USD per-token rates, each overriding only its list counterpart."""
+
+    long_context: AgentCatalogCustomerLongContextRates | None = Field(
+        default=None,
+        description="Rates for the list long-context tier; rejected when the list price has none.",
+    )
+
+    @field_validator("long_context")
+    @classmethod
+    def _drop_empty_tier(
+        cls, tier: AgentCatalogCustomerLongContextRates | None
+    ) -> AgentCatalogCustomerLongContextRates | None:
+        # A tier without rates is stored and read back as no tier.
+        return tier if tier and tier.model_dump(exclude_none=True) else None
+
+
+class ModelProfile(AgentCatalogBaseTokenRates):
     """Facts a first-party platform row's metadata carries for metering and runtimes."""
 
-    # Metadata also carries long-context tier rates and run capability flags.
+    # Metadata also carries tier rates in ``*_above_*`` keys and capability flags.
     model_config = ConfigDict(extra="ignore", frozen=True)
 
     max_input_tokens: int = Field(gt=0)
@@ -235,4 +307,4 @@ class CatalogCallPricing:
     model_provider: str
     model_metadata: dict[str, Any]
     list_rates: AgentCatalogTokenRates | None
-    customer_rates: AgentCatalogTokenRates | None
+    customer_rates: AgentCatalogCustomerRates | None

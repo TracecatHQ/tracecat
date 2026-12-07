@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
-from pydantic import TypeAdapter
+from fastapi import HTTPException
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,13 +29,14 @@ from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminListResponse,
     AgentCatalogAdminRead,
+    AgentCatalogCreate,
     AgentCatalogRead,
     AgentCatalogUpdate,
     BedrockCatalogUpdate,
 )
 from tracecat.agent.catalog.service import AgentCatalogService, PlatformCatalogEntry
 from tracecat.agent.catalog.types import (
-    AgentCatalogTokenRates,
+    AgentCatalogCustomerRates,
     CatalogModelFacts,
     ModelKey,
     ModelLifecycle,
@@ -1374,8 +1376,8 @@ async def _row_with_rates(session: AsyncSession, org_id: uuid.UUID) -> AgentCata
     await session.flush()
     await AgentCatalogPricingService(session).set_customer_rates(
         org_id=org_id,
-        catalog_id=row.id,
-        customer_rates=AgentCatalogTokenRates.model_validate(_RATES),
+        row=row,
+        customer_rates=AgentCatalogCustomerRates.model_validate(_RATES),
     )
     await session.commit()
     return row
@@ -1415,6 +1417,7 @@ async def test_org_admin_reads_and_sets_customer_rates(
         "output_cost_per_token": 8e-6,
         "cache_read_input_token_cost": None,
         "cache_creation_input_token_cost": None,
+        "long_context": None,
     }
 
     async def patch(**fields: object) -> AgentCatalogAdminRead:
@@ -1455,6 +1458,125 @@ async def test_org_admin_reads_and_sets_customer_rates(
     assert cleared.customer_rates is None
     # Rates live in their own table, never in the metadata.
     assert cleared.model_metadata == {"deployment_name": "gpt-4o-v3"}
+
+
+@pytest.mark.anyio
+async def test_customer_tier_rates_need_a_list_tier(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    role = _user_role(org_id, scopes=ORG_ADMIN_SCOPES)
+    rates = {**_RATES, "long_context": {"input_cost_per_token": 4e-6}}
+    tiered = _catalog(
+        org_id,
+        "vertex_ai",
+        "gemini-tiered",
+        metadata={"vertex_model": "gemini-2.5-pro"},
+    )
+    session.add(tiered)
+    await session.commit()
+
+    with _acting_as(org_id, role=role):
+        unlisted = await _row_with_rates(session, org_id)
+        with pytest.raises(HTTPException) as updated:
+            await catalog_router.update_catalog_entry(
+                catalog_id=unlisted.id,
+                role=role,
+                session=session,
+                params=_patch_body(
+                    "azure_openai", deployment_name="gpt-4o", customer_rates=rates
+                ),
+            )
+        with pytest.raises(HTTPException) as created:
+            await catalog_router.create_catalog_entry(
+                role=role,
+                session=session,
+                params=TypeAdapter(AgentCatalogCreate).validate_python(
+                    {
+                        "model_provider": "azure_openai",
+                        "model_name": "gpt-4o-tiered",
+                        "deployment_name": "gpt-4o",
+                        "customer_rates": rates,
+                    }
+                ),
+            )
+        read = await catalog_router.update_catalog_entry(
+            catalog_id=tiered.id,
+            role=role,
+            session=session,
+            params=_patch_body(
+                "vertex_ai", vertex_model="gemini-2.5-pro", customer_rates=rates
+            ),
+        )
+
+    assert created.value.status_code == updated.value.status_code == 400
+    assert "no list long-context tier" in str(updated.value.detail)
+    assert isinstance(read, AgentCatalogAdminRead)
+    assert read.list_long_context_threshold_tokens == 200_000
+    assert await _stored_customer_rates(session, org_id, tiered.id) == rates
+    # The threshold comes only from the list price.
+    with pytest.raises(ValidationError):
+        _patch_body(
+            "vertex_ai",
+            vertex_model="gemini-2.5-pro",
+            customer_rates={**_RATES, "long_context": {"threshold_tokens": 1}},
+        )
+
+
+@pytest.mark.anyio
+async def test_stored_list_rates_gate_customer_tier_rates_over_a_live_lookup(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    role = _user_role(org_id, scopes=ORG_ADMIN_SCOPES)
+    # The live lookup has a 200k tier; the stored list rates pricing uses do not.
+    row = _catalog(
+        org_id,
+        "vertex_ai",
+        "gemini-stored",
+        metadata={"vertex_model": "gemini-2.5-pro"},
+    )
+    session.add(row)
+    await session.flush()
+    session.add(
+        AgentCatalogPricing(
+            organization_id=org_id,
+            catalog_id=row.id,
+            source=PricingSource.LIST,
+            input_cost_per_token=Decimal("0.000001"),
+            output_cost_per_token=Decimal("0.000002"),
+        )
+    )
+    await session.commit()
+
+    async def patch(long_context: dict[str, float]) -> AgentCatalogAdminRead:
+        read = await catalog_router.update_catalog_entry(
+            catalog_id=row.id,
+            role=role,
+            session=session,
+            params=_patch_body(
+                "vertex_ai",
+                vertex_model="gemini-2.5-pro",
+                customer_rates={**_RATES, "long_context": long_context},
+            ),
+        )
+        assert isinstance(read, AgentCatalogAdminRead)
+        return read
+
+    with _acting_as(org_id, role=role):
+        with pytest.raises(HTTPException) as rejected:
+            await patch({"input_cost_per_token": 4e-6})
+        # A tier without rates is no tier, so it passes the gate.
+        read = await patch({})
+
+    assert rejected.value.status_code == 400
+    assert read.has_list_rates is True
+    assert read.list_long_context_threshold_tokens is None
+    assert read.customer_rates is not None
+    assert read.customer_rates.long_context is None
+    assert await _stored_customer_rates(session, org_id, row.id) == _RATES
 
 
 @pytest.mark.anyio
@@ -1506,7 +1628,7 @@ async def test_org_wide_editor_patches_metadata_but_not_customer_rates(
             model_provider="azure_openai",
             model_name="gpt-4o-editor",
             metadata={"deployment_name": "gpt-4o"},
-            customer_rates=AgentCatalogTokenRates.model_validate(_RATES),
+            customer_rates=AgentCatalogCustomerRates.model_validate(_RATES),
         )
 
     with _acting_as(org_id, role=role):
@@ -1516,7 +1638,7 @@ async def test_org_wide_editor_patches_metadata_but_not_customer_rates(
                 model_provider="azure_openai",
                 model_name="gpt-4o-editor-rated",
                 metadata={"deployment_name": "gpt-4o"},
-                customer_rates=AgentCatalogTokenRates.model_validate(_RATES),
+                customer_rates=AgentCatalogCustomerRates.model_validate(_RATES),
             )
         with pytest.raises(ScopeDeniedError) as denied:
             await catalog_router.update_catalog_entry(

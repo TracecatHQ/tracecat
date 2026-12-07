@@ -467,7 +467,15 @@ export type AgentCatalogAdminRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
+  /**
+   * Whether the model has list rates; without them only customer rates price it.
+   */
+  has_list_rates: boolean
+  /**
+   * Input tokens above which list long-context rates apply; customer long-context rates need it.
+   */
+  list_long_context_threshold_tokens?: number | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
@@ -476,6 +484,30 @@ export type AgentCatalogAdminRead = {
    * Reasoning efforts the model accepts; ``None`` when unknown.
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
+}
+
+/**
+ * Negotiated rates for the list long-context tier; a missing one uses the list tier rate.
+ */
+export type AgentCatalogCustomerLongContextRates = {
+  input_cost_per_token?: number | null
+  output_cost_per_token?: number | null
+  cache_read_input_token_cost?: number | null
+  cache_creation_input_token_cost?: number | null
+}
+
+/**
+ * Negotiated USD per-token rates, each overriding only its list counterpart.
+ */
+export type AgentCatalogCustomerRates = {
+  input_cost_per_token: number
+  output_cost_per_token: number
+  cache_read_input_token_cost?: number | null
+  cache_creation_input_token_cost?: number | null
+  /**
+   * Rates for the list long-context tier; rejected when the list price has none.
+   */
+  long_context?: AgentCatalogCustomerLongContextRates | null
 }
 
 /**
@@ -506,16 +538,6 @@ export type AgentCatalogRead = {
    * Reasoning efforts the model accepts; ``None`` when unknown.
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
-}
-
-/**
- * USD per-token rates.
- */
-export type AgentCatalogTokenRates = {
-  input_cost_per_token: number
-  output_cost_per_token: number
-  cache_read_input_token_cost?: number | null
-  cache_creation_input_token_cost?: number | null
 }
 
 /**
@@ -2654,7 +2676,7 @@ export type AzureAICatalogCreate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "azure_ai"
   model_name: string
   azure_ai_model_name: string
@@ -2665,7 +2687,7 @@ export type AzureAICatalogUpdate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "azure_ai"
   azure_ai_model_name: string
 }
@@ -2711,7 +2733,7 @@ export type AzureOpenAICatalogCreate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "azure_openai"
   model_name: string
   deployment_name: string
@@ -2722,7 +2744,7 @@ export type AzureOpenAICatalogUpdate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "azure_openai"
   deployment_name: string
 }
@@ -2743,7 +2765,7 @@ export type BedrockCatalogCreate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "bedrock"
   model_name: string
   inference_profile_id?: string | null
@@ -2756,7 +2778,7 @@ export type BedrockCatalogUpdate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "bedrock"
   inference_profile_id?: string | null
   model_id?: string | null
@@ -17490,7 +17512,7 @@ export type VertexAICatalogCreate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "vertex_ai"
   model_name: string
   vertex_model: string
@@ -17501,7 +17523,7 @@ export type VertexAICatalogUpdate = {
   /**
    * Rates to store; on update, null clears them.
    */
-  customer_rates?: AgentCatalogTokenRates | null
+  customer_rates?: AgentCatalogCustomerRates | null
   model_provider: "vertex_ai"
   vertex_model: string
 }

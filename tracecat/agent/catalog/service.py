@@ -34,7 +34,7 @@ from tracecat.agent.catalog.schemas import (
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     UNCHANGED,
-    AgentCatalogTokenRates,
+    AgentCatalogCustomerRates,
     CatalogModelFacts,
     ModelKey,
     ModelLifecycle,
@@ -163,7 +163,9 @@ class AgentCatalogService(BaseService):
         )
         upserted = (await self.session.execute(stmt)).tuples().all()
         list_rates_by_key = {
-            (entry.model_provider, entry.model_name): parse_token_rates(entry.metadata)
+            (entry.model_provider, entry.model_name): parse_token_rates(
+                entry.metadata, model_name=entry.model_name
+            )
             for entry in entries
         }
         await AgentCatalogPricingService(self.session).sync_platform_list_rates(
@@ -704,12 +706,14 @@ class AgentCatalogService(BaseService):
         model_provider: str,
         model_name: str,
         metadata: dict[str, Any] | None = None,
-        customer_rates: AgentCatalogTokenRates | None = None,
+        customer_rates: AgentCatalogCustomerRates | None = None,
     ) -> AgentCatalog:
         """Create a new org-scoped catalog entry.
 
         Raises:
             ScopeDeniedError: ``customer_rates`` is set without ``org:update``.
+            MissingListLongContextTierError: ``customer_rates`` sets long-context
+                rates but the model's list rates have no long-context tier.
             TracecatValidationError: A row already exists for
                 ``(org_id, model_provider, model_name)``.
         """
@@ -729,7 +733,7 @@ class AgentCatalogService(BaseService):
             if customer_rates is not None:
                 await self.session.flush()
                 await AgentCatalogPricingService(self.session).set_customer_rates(
-                    org_id=org_id, catalog_id=row.id, customer_rates=customer_rates
+                    org_id=org_id, row=row, customer_rates=customer_rates
                 )
             await self.session.commit()
         except IntegrityError as err:
@@ -754,7 +758,7 @@ class AgentCatalogService(BaseService):
         org_id: UUID,
         expected_provider: str,
         metadata: dict[str, Any] | None,
-        customer_rates: AgentCatalogTokenRates | None | Unchanged = UNCHANGED,
+        customer_rates: AgentCatalogCustomerRates | None | Unchanged = UNCHANGED,
     ) -> AgentCatalog:
         """Update metadata, and optionally customer rates, on a pre-fetched org row.
 
@@ -763,6 +767,13 @@ class AgentCatalogService(BaseService):
         the correct metadata schema. ``customer_rates=None`` clears the rates.
         Platform rows (``organization_id IS NULL``) and rows from other orgs
         are rejected. Setting or clearing rates requires ``org:update``.
+
+        Raises:
+            ScopeDeniedError: ``customer_rates`` is passed without ``org:update``.
+            TracecatNotFoundError: ``row`` is not ``org_id``'s.
+            MissingListLongContextTierError: ``customer_rates`` sets long-context
+                rates but the model's list rates have no long-context tier.
+            TracecatValidationError: ``expected_provider`` does not match.
         """
         if customer_rates is not UNCHANGED:
             check_scopes(None, CUSTOMER_RATES_SCOPE)
@@ -802,7 +813,7 @@ class AgentCatalogService(BaseService):
             await pricing_service.delete_list_rates(org_id=org_id, catalog_id=row.id)
         if customer_rates is not UNCHANGED:
             await pricing_service.set_customer_rates(
-                org_id=org_id, catalog_id=row.id, customer_rates=customer_rates
+                org_id=org_id, row=row, customer_rates=customer_rates
             )
         await self.session.commit()
         await self.session.refresh(row)

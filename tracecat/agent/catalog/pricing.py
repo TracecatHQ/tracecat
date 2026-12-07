@@ -6,18 +6,22 @@ LiteLLM's bundled cost map on their first priced call.
 """
 
 import importlib.util
+import re
 from collections.abc import Mapping
 from decimal import Decimal
 from functools import cache
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import orjson
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from tracecat.agent.bedrock import resolve_foundation_model_id
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
+    AgentCatalogCustomerLongContextRates,
+    AgentCatalogCustomerRates,
     AgentCatalogTokenRates,
 )
 from tracecat.agent.usage.types import LLMUsage
@@ -25,6 +29,14 @@ from tracecat.logger import logger
 
 # Shipped with the pinned LiteLLM; read as a file so the API never imports LiteLLM.
 _LITELLM_COST_MAP_FILENAME = "model_prices_and_context_window_backup.json"
+# LiteLLM's long-context keys, e.g. ``input_cost_per_token_above_200k_tokens``.
+_LONG_CONTEXT_RATE_KEY = re.compile(
+    r"(?P<rate>input_cost_per_token|output_cost_per_token"
+    r"|cache_read_input_token_cost|cache_creation_input_token_cost)"
+    r"_above_(?P<threshold>\d+)(?P<thousands>k?)_tokens"
+)
+# Per-token rate fields shared by base and long-context tier rates.
+_TOKEN_RATE_FIELDS = set(AgentCatalogCustomerLongContextRates.model_fields)
 
 
 def _string(value: object) -> str | None:
@@ -61,16 +73,49 @@ def _litellm_cost_map() -> dict[str, Any]:
     }
 
 
+def _long_context_tiers(values: Mapping[str, Any]) -> dict[int, dict[str, Any]]:
+    """Group LiteLLM-style long-context rates in ``values`` by threshold.
+
+    Like LiteLLM, a threshold without an input rate is not a tier.
+    """
+    tiers: dict[int, dict[str, Any]] = {}
+    for key, rate in values.items():
+        if rate is None or not (match := _LONG_CONTEXT_RATE_KEY.fullmatch(key)):
+            continue
+        threshold = int(match["threshold"]) * (1000 if match["thousands"] else 1)
+        tiers.setdefault(threshold, {"threshold_tokens": threshold})[match["rate"]] = (
+            rate
+        )
+    return {
+        threshold: tier
+        for threshold, tier in tiers.items()
+        if "input_cost_per_token" in tier
+    }
+
+
 def parse_token_rates(
-    values: Mapping[str, Any] | None,
+    values: Mapping[str, Any] | None, *, model_name: str
 ) -> AgentCatalogTokenRates | None:
-    """Return the per-token rates in ``values`` when its input and output rates are valid."""
+    """Return the per-token rates in LiteLLM-style ``values`` when they are valid.
+
+    Rates with more than one long-context threshold are rejected, never guessed.
+    """
     if not values:
         return None
-    fields = AgentCatalogTokenRates.model_fields
+    tiers = _long_context_tiers(values)
+    if len(tiers) > 1:
+        logger.warning(
+            "Rejected rates with more than one long-context threshold",
+            model_name=model_name,
+            thresholds=sorted(tiers),
+        )
+        return None
     try:
         return AgentCatalogTokenRates.model_validate(
-            {key: values.get(key) for key in fields}
+            {
+                **{key: values.get(key) for key in AgentCatalogTokenRates.model_fields},
+                "long_context": next(iter(tiers.values()), None),
+            }
         )
     except ValidationError:
         return None
@@ -103,42 +148,63 @@ def lookup_list_rates(
                 entry.get("litellm_provider"), model_provider
             ):
                 continue
-            if rates := parse_token_rates(entry):
+            if rates := parse_token_rates(entry, model_name=key):
                 return rates
     return None
 
 
-def _first_set(*rates: float | None) -> float:
-    return next(rate for rate in rates if rate is not None)
+def resolve_list_rates(
+    *,
+    organization_id: UUID | None,
+    model_provider: str,
+    model_name: str,
+    metadata: Mapping[str, Any],
+) -> AgentCatalogTokenRates | None:
+    """Return a catalog row's list rates.
+
+    Platform rows carry theirs in metadata; org rows look theirs up in LiteLLM.
+    """
+    if organization_id is None:
+        return parse_token_rates(metadata, model_name=model_name)
+    return lookup_list_rates(model_provider, metadata)
 
 
 def price_usage(
     usage: LLMUsage,
     *,
-    customer_rates: AgentCatalogTokenRates | None,
+    customer_rates: AgentCatalogCustomerRates | None,
     list_rates: AgentCatalogTokenRates | None,
 ) -> Decimal | None:
-    """Price ``usage`` at customer rates when set, else list rates, else None.
+    """Price ``usage`` rate by rate: the customer rate, else the list rate.
 
-    A missing cache rate falls back to the list cache rate, then the input rate.
+    A call whose total input exceeds the list tier threshold is priced entirely
+    at tier rates: the customer tier rate, else the list tier rate, else the base
+    rate of the same token type. A missing cache rate finally uses the input rate
+    in effect. None without any rates.
     """
-    rates = customer_rates or list_rates
-    if rates is None:
+    if customer_rates is None and list_rates is None:
         return None
-    fallback = list_rates or rates
-    cache_read = _first_set(
-        rates.cache_read_input_token_cost,
-        fallback.cache_read_input_token_cost,
-        rates.input_cost_per_token,
-    )
-    cache_write = _first_set(
-        rates.cache_creation_input_token_cost,
-        fallback.cache_creation_input_token_cost,
-        rates.input_cost_per_token,
-    )
+    sources: list[BaseModel | None] = [customer_rates, list_rates]
+    list_tier = list_rates.long_context if list_rates else None
+    if list_tier and usage.total_input_tokens > list_tier.threshold_tokens:
+        # Customer tier rates apply only while the list price defines the tier.
+        customer_tier = customer_rates.long_context if customer_rates else None
+        sources = [customer_tier, list_tier, *sources]
+    rates: dict[str, float] = {}
+    for source in sources:
+        if source is None:
+            continue
+        for field, rate in source.model_dump(
+            include=_TOKEN_RATE_FIELDS, exclude_none=True
+        ).items():
+            rates.setdefault(field, rate)
+    # Input and output rates are required, so some source sets both.
+    input_rate = rates["input_cost_per_token"]
+    cache_read = rates.get("cache_read_input_token_cost", input_rate)
+    cache_write = rates.get("cache_creation_input_token_cost", input_rate)
     return (
-        usage.input_tokens * Decimal(str(rates.input_cost_per_token))
-        + usage.output_tokens * Decimal(str(rates.output_cost_per_token))
+        usage.input_tokens * Decimal(str(input_rate))
+        + usage.output_tokens * Decimal(str(rates["output_cost_per_token"]))
         + usage.cache_read_tokens * Decimal(str(cache_read))
         + usage.cache_write_tokens * Decimal(str(cache_write))
     )

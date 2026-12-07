@@ -9,7 +9,7 @@ from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
 from tracecat.agent.catalog.reasoning import read_reasoning_levels
 from tracecat.agent.catalog.types import (
-    AgentCatalogTokenRates,
+    AgentCatalogCustomerRates,
     ModelLifecycle,
     ModelLifecycleStatus,
 )
@@ -63,7 +63,15 @@ class AgentCatalogListResponse(BaseModel):
 class AgentCatalogAdminRead(AgentCatalogRead):
     """Catalog entry with the negotiated rates only org admins may read."""
 
-    customer_rates: AgentCatalogTokenRates | None = None
+    customer_rates: AgentCatalogCustomerRates | None = None
+
+    has_list_rates: bool = Field(
+        description="Whether the model has list rates; without them only customer rates price it."
+    )
+    list_long_context_threshold_tokens: int | None = Field(
+        default=None,
+        description="Input tokens above which list long-context rates apply; customer long-context rates need it.",
+    )
 
 
 class AgentCatalogAdminListResponse(BaseModel):
@@ -114,7 +122,7 @@ class CloudCatalogModelBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     display_name: str | None = None
-    customer_rates: AgentCatalogTokenRates | None = Field(
+    customer_rates: AgentCatalogCustomerRates | None = Field(
         default=None, description="Rates to store; on update, null clears them."
     )
 
