@@ -13,7 +13,7 @@ from sqlalchemy import cast, select
 from sqlalchemy.dialects.postgresql import UUID, insert
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, raiseload, selectinload
+from sqlalchemy.orm import aliased, load_only, raiseload, selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.sql.elements import ColumnElement
@@ -1810,6 +1810,11 @@ class CasesService(BaseWorkspaceService):
                 )
                 .order_by(Case.id)
                 .with_for_update()
+                # The events need only these; don't load each child's relations.
+                .options(
+                    load_only(Case.id, Case.workspace_id, Case.case_number),
+                    raiseload("*"),
+                )
             )
         ).all()
         if children:
