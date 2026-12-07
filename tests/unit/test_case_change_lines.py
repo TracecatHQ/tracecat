@@ -359,6 +359,10 @@ async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> No
         _case_create().model_copy(update={"parent_id": one.id})
     )
     child_id = child.id
+    batch_child = await cases.create_case(
+        _case_create().model_copy(update={"parent_id": two.id})
+    )
+    batch_child_id = batch_child.id
 
     # Deleting the tag and the field removes their values from every case,
     # and records that on each case.
@@ -383,8 +387,13 @@ async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> No
 
     one_id = one.id
     await cases.delete_case(one)
-    result = await cases.batch_delete_cases([two.id, three.id])
-    assert result.succeeded == 2
+    result = await cases.batch_delete_cases([two.id, three.id, batch_child_id])
+    assert result.succeeded == 3
+    # Whichever order the batch deleted them in, the sub-case's last snapshot
+    # agrees with its history: no parent once it recorded losing it.
+    child_lines = await _lines(session, batch_child_id)
+    lost_parent = any(line[0] == "parent_changed" for line in child_lines)
+    assert child_lines[-1][2]["parent_id"] == (None if lost_parent else str(two.id))
 
     assert (
         await session.scalar(

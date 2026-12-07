@@ -1791,13 +1791,17 @@ class CasesService(BaseWorkspaceService):
             for case in cases
         }
 
-    async def _record_case_deleted(self, case: Case, snapshot: CaseSnapshot) -> None:
+    async def _record_case_deleted(
+        self, case: Case, snapshots: dict[uuid.UUID, CaseSnapshot]
+    ) -> None:
         """Record a case's last event, which outlives the case.
 
         Its sub-cases lose their parent when it is deleted (the foreign key
         sets it to null), so each gets a parent changed event in the same
-        change set, keeping their history replayable.
+        change set, keeping their history replayable. A sub-case deleted
+        later in the same batch has its taken snapshot updated to match.
         """
+        snapshot = snapshots[case.id]
         children = (
             await self.session.scalars(
                 select(Case)
@@ -1815,6 +1819,9 @@ class CasesService(BaseWorkspaceService):
                     for child in children
                 ]
             )
+            for child in children:
+                if (taken := snapshots.get(child.id)) is not None:
+                    snapshots[child.id] = taken.model_copy(update={"parent_id": None})
         await self.events.create_event(
             case=case,
             event=CaseDeletedEvent(snapshot=snapshot),
@@ -1833,7 +1840,7 @@ class CasesService(BaseWorkspaceService):
         snapshots: dict[uuid.UUID, CaseSnapshot] = {}
 
         async def apply(case: Case) -> None:
-            await self._record_case_deleted(case, snapshots[case.id])
+            await self._record_case_deleted(case, snapshots)
             # Rely on database ON DELETE CASCADE instead of ORM cascades, which
             # lazy-load every child collection per case. Reply comments must be
             # unlinked first: the (case_id, parent_id) self-FK is ON DELETE
@@ -1884,7 +1891,7 @@ class CasesService(BaseWorkspaceService):
             # Deleted concurrently: its own delete recorded the history.
             return
         snapshots = await self._snapshots([case])
-        await self._record_case_deleted(case, snapshots[case.id])
+        await self._record_case_deleted(case, snapshots)
         await self.session.delete(case)
         await self.session.commit()
 
