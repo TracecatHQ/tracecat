@@ -34671,6 +34671,11 @@ export const $OverriddenChangeRead = {
       title: "Id",
       description: "The replaced change line.",
     },
+    old: {
+      title: "Old",
+      description:
+        "The value before it, in the same shape as value. Null when there was none, for example when it created the case or inserted the row.",
+    },
     value: {
       title: "Value",
       description:

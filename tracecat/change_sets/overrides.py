@@ -10,6 +10,8 @@ together, newest first.
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -18,17 +20,20 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import QueryableAttribute, aliased
 
+from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope, require_scope
-from tracecat.change_sets.enums import OverrideKind
+from tracecat.change_sets.enums import ChangeActorType, OverrideKind
 from tracecat.change_sets.schemas import (
     ChangeSetRead,
     OverriddenChangeRead,
+    OverrideExportPage,
     OverrideListRead,
     OverrideRead,
+    OverrideRecord,
 )
 from tracecat.change_sets.service import ChangeSetService
-from tracecat.change_sets.types import OverrideFilters, OverrideRow
+from tracecat.change_sets.types import OverrideFilters
 from tracecat.change_sets.values import stub_unserializable_cells
 from tracecat.db.models import CaseEventChange, ChangeSet, TableRowChange
 from tracecat.exceptions import TracecatValidationError
@@ -36,6 +41,13 @@ from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 
 _SCOPES = {OverrideKind.CASE: "case:read", OverrideKind.TABLE_ROW: "table:read"}
+
+EXPORT_MAX_RECORDS = 50_000
+"""Most records one export stream returns. To export more, split the time
+range with ``since`` and ``until``."""
+
+EXPORT_PAGE_SIZE = config.TRACECAT__LIMIT_CURSOR_MAX
+"""Overrides an export stream reads per query."""
 
 
 def select_overrides(
@@ -103,7 +115,7 @@ class OverridesService(BaseWorkspaceService):
             sa.select(*overrides.c),
             page=page,
             order_by=(overrides.c.created_at.desc(), overrides.c.id.desc()),
-            row_factory=_override_row,
+            row_factory=_Row.from_values,
         )
         actors = await self.change_sets.named_actors_by_id(
             change_set_id
@@ -112,13 +124,61 @@ class OverridesService(BaseWorkspaceService):
         )
         users = await self.change_sets.users_named(actors.values())
         return OverrideListRead(
-            items=[_override_read(row, actors) for row in result.items],
+            items=[row.read(actors) for row in result.items],
             next_cursor=result.next_cursor,
             prev_cursor=result.prev_cursor,
             has_more=result.has_more,
             has_previous=result.has_previous,
             users=users,
         )
+
+    @require_scope("case:read", "table:read", require_all=False)
+    async def export_overrides(
+        self, filters: OverrideFilters, page: PageParams
+    ) -> OverrideExportPage:
+        """A page of overrides as dataset records, newest first.
+
+        Same filters, scopes and errors as ``list_overrides``.
+        """
+        listed = await self.list_overrides(filters, page)
+        return OverrideExportPage(
+            items=[override_record(item, self.workspace_id) for item in listed.items],
+            next_cursor=listed.next_cursor,
+            prev_cursor=listed.prev_cursor,
+            has_more=listed.has_more,
+            has_previous=listed.has_previous,
+        )
+
+    async def iter_export(
+        self, filters: OverrideFilters, first: OverrideExportPage
+    ) -> AsyncIterator[OverrideRecord]:
+        """Every record from the first page on, reading one page at a time.
+
+        Stops after ``EXPORT_MAX_RECORDS`` records, so a stream's memory and
+        run time stay bounded however many overrides match.
+
+        Args:
+            filters: The filters ``first`` was read with.
+            first: The first page, read by the caller so that bad filters
+                and missing scopes fail before a response starts.
+        """
+        page = first
+        count = 0
+        while True:
+            for record in page.items:
+                if count >= EXPORT_MAX_RECORDS:
+                    return
+                yield record
+                count += 1
+            if (
+                count >= EXPORT_MAX_RECORDS
+                or not page.has_more
+                or page.next_cursor is None
+            ):
+                return
+            page = await self.export_overrides(
+                filters, PageParams(limit=EXPORT_PAGE_SIZE, cursor=page.next_cursor)
+            )
 
     def _kinds(self, filters: OverrideFilters) -> set[OverrideKind]:
         """The kinds to list: the one a filter names, else those the caller may read."""
@@ -154,6 +214,7 @@ class OverridesService(BaseWorkspaceService):
             line.created_at.label("created_at"),
             line.change_set_id.label("change_set_id"),
             overridden.id.label("overridden_id"),
+            overridden.old_value.label("overridden_old"),
             overridden.new_value.label("overridden_value"),
             overridden.created_at.label("overridden_at"),
             overridden.change_set_id.label("overridden_change_set_id"),
@@ -182,6 +243,7 @@ class OverridesService(BaseWorkspaceService):
             line.change_set_id.label("change_set_id"),
             overridden.id.label("overridden_id"),
             # Narrowed to the overridden columns when read.
+            overridden.old.label("overridden_old"),
             overridden.new.label("overridden_value"),
             overridden.created_at.label("overridden_at"),
             overridden.change_set_id.label("overridden_change_set_id"),
@@ -273,90 +335,178 @@ def _overridden_columns(
     )
 
 
-def _override_row(values: tuple[object, ...]) -> OverrideRow:
-    """One override as the union selects it, before actors are looked up."""
-    (
-        kind,
-        id,
-        case_id,
-        field_key,
-        table_id,
-        row_id,
-        columns,
-        old,
-        new,
-        created_at,
-        change_set_id,
-        overridden_id,
-        overridden_value,
-        overridden_at,
-        overridden_change_set_id,
-    ) = values
-    assert isinstance(kind, str)
-    assert isinstance(id, uuid.UUID)
-    assert case_id is None or isinstance(case_id, uuid.UUID)
-    assert field_key is None or isinstance(field_key, str)
-    assert table_id is None or isinstance(table_id, uuid.UUID)
-    assert row_id is None or isinstance(row_id, uuid.UUID)
-    assert columns is None or isinstance(columns, list)
-    assert isinstance(created_at, datetime)
-    assert isinstance(change_set_id, uuid.UUID)
-    assert isinstance(overridden_id, uuid.UUID)
-    assert isinstance(overridden_at, datetime)
-    assert isinstance(overridden_change_set_id, uuid.UUID)
-    if columns is not None and isinstance(overridden_value, dict):
-        # A table row's overridden value: only the columns overridden.
-        overridden_value = {
-            name: overridden_value[name] for name in columns if name in overridden_value
-        }
-    if columns is not None:
-        # Table lines are capped in SQL by size only, so a cell nested too
-        # deeply to serialize is stubbed here, as row history does.
-        if isinstance(old, dict):
-            old = stub_unserializable_cells(old)
-        if isinstance(new, dict):
-            new = stub_unserializable_cells(new)
-        if isinstance(overridden_value, dict):
-            overridden_value = stub_unserializable_cells(overridden_value)
-    return OverrideRow(
-        kind=OverrideKind(kind),
-        id=id,
-        case_id=case_id,
-        field_key=field_key,
-        table_id=table_id,
-        row_id=row_id,
-        columns=[str(name) for name in columns] if columns is not None else None,
-        old=old,
-        new=new,
-        created_at=created_at,
-        change_set_id=change_set_id,
-        overridden_id=overridden_id,
-        overridden_value=overridden_value,
-        overridden_at=overridden_at,
-        overridden_change_set_id=overridden_change_set_id,
-    )
-
-
-def _override_read(
-    row: OverrideRow, actors: dict[uuid.UUID, ChangeSetRead]
-) -> OverrideRead:
-    """An override as the API returns it, with both actors."""
-    return OverrideRead(
-        id=row.id,
-        kind=row.kind,
-        case_id=row.case_id,
-        field_key=row.field_key,
-        table_id=row.table_id,
-        row_id=row.row_id,
-        columns=row.columns,
-        old=row.old,
-        new=row.new,
-        created_at=row.created_at,
-        actor=actors[row.change_set_id],
-        overridden=OverriddenChangeRead(
-            id=row.overridden_id,
-            value=row.overridden_value,
-            created_at=row.overridden_at,
-            actor=actors[row.overridden_change_set_id],
+def override_record(item: OverrideRead, workspace_id: uuid.UUID) -> OverrideRecord:
+    """An override as a dataset record: the value before, the agent's, and the person's."""
+    agent = item.overridden.actor
+    session_id = agent.actor_id if agent.actor_type == ChangeActorType.AGENT else None
+    human = item.actor
+    return OverrideRecord(
+        kind=item.kind,
+        override_id=item.id,
+        overridden_id=item.overridden.id,
+        case_id=item.case_id,
+        field_key=item.field_key,
+        table_id=item.table_id,
+        row_id=item.row_id,
+        columns=item.columns,
+        before_value=item.overridden.old,
+        agent_value=item.overridden.value,
+        human_value=(
+            pick_columns(item.new, item.columns)
+            if item.columns is not None
+            else item.new
+        ),
+        agent_changed_at=item.overridden.created_at,
+        human_changed_at=item.created_at,
+        agent_actor_type=agent.actor_type,
+        agent_via=agent.via,
+        agent_preset_id=agent.agent_preset_id,
+        agent_preset_version_id=agent.agent_preset_version_id,
+        agent_session_id=session_id,
+        tool_call_id=agent.tool_call_id,
+        wf_exec_id=agent.wf_exec_id,
+        transcript_url=(
+            agent_session_url(workspace_id, session_id, agent.agent_preset_id)
+            if session_id is not None
+            else None
+        ),
+        human_user_id=(
+            human.actor_id if human.actor_type == ChangeActorType.USER else None
         ),
     )
+
+
+def agent_session_url(
+    workspace_id: uuid.UUID, session_id: uuid.UUID, agent_preset_id: uuid.UUID | None
+) -> str:
+    """App-relative link to an agent session's transcript, as the app routes to it.
+
+    A preset agent's session opens in the preset's live chat tab, as the
+    trigger runs list links it. A session without a preset opens as a
+    workspace chat.
+    """
+    if agent_preset_id is not None:
+        return (
+            f"/workspaces/{workspace_id}/agents/{agent_preset_id}"
+            f"?tab=live-chat&session={session_id}"
+        )
+    return f"/workspaces/{workspace_id}/chat/{session_id}"
+
+
+def pick_columns(
+    values: dict[str, Any] | None, columns: Sequence[str]
+) -> dict[str, Any] | None:
+    """The given columns of a row line's values; null when the line has none."""
+    if values is None:
+        return None
+    return {name: values[name] for name in columns if name in values}
+
+
+@dataclass(frozen=True, slots=True)
+class _Row:
+    """One override as the union selects it, before actors are looked up."""
+
+    kind: OverrideKind
+    id: uuid.UUID
+    case_id: uuid.UUID | None
+    field_key: str | None
+    table_id: uuid.UUID | None
+    row_id: uuid.UUID | None
+    columns: list[str] | None
+    old: Any
+    new: Any
+    created_at: datetime
+    change_set_id: uuid.UUID
+    overridden_id: uuid.UUID
+    overridden_old: Any
+    overridden_value: Any
+    overridden_at: datetime
+    overridden_change_set_id: uuid.UUID
+
+    @classmethod
+    def from_values(cls, values: tuple[object, ...]) -> _Row:
+        (
+            kind,
+            id,
+            case_id,
+            field_key,
+            table_id,
+            row_id,
+            columns,
+            old,
+            new,
+            created_at,
+            change_set_id,
+            overridden_id,
+            overridden_old,
+            overridden_value,
+            overridden_at,
+            overridden_change_set_id,
+        ) = values
+        assert isinstance(kind, str)
+        assert isinstance(id, uuid.UUID)
+        assert case_id is None or isinstance(case_id, uuid.UUID)
+        assert field_key is None or isinstance(field_key, str)
+        assert table_id is None or isinstance(table_id, uuid.UUID)
+        assert row_id is None or isinstance(row_id, uuid.UUID)
+        assert columns is None or isinstance(columns, list)
+        assert isinstance(created_at, datetime)
+        assert isinstance(change_set_id, uuid.UUID)
+        assert isinstance(overridden_id, uuid.UUID)
+        assert isinstance(overridden_at, datetime)
+        assert isinstance(overridden_change_set_id, uuid.UUID)
+        if columns is not None:
+            # A table row's overridden values: only the columns overridden.
+            columns = [str(name) for name in columns]
+            assert overridden_old is None or isinstance(overridden_old, dict)
+            assert overridden_value is None or isinstance(overridden_value, dict)
+            overridden_old = pick_columns(overridden_old, columns)
+            overridden_value = pick_columns(overridden_value, columns)
+            # Table lines are capped in SQL by size only, so a cell nested too
+            # deeply to serialize is stubbed here, as row history does.
+            if isinstance(old, dict):
+                old = stub_unserializable_cells(old)
+            if isinstance(new, dict):
+                new = stub_unserializable_cells(new)
+            overridden_old = stub_unserializable_cells(overridden_old)
+            overridden_value = stub_unserializable_cells(overridden_value)
+        return cls(
+            kind=OverrideKind(kind),
+            id=id,
+            case_id=case_id,
+            field_key=field_key,
+            table_id=table_id,
+            row_id=row_id,
+            columns=columns,
+            old=old,
+            new=new,
+            created_at=created_at,
+            change_set_id=change_set_id,
+            overridden_id=overridden_id,
+            overridden_old=overridden_old,
+            overridden_value=overridden_value,
+            overridden_at=overridden_at,
+            overridden_change_set_id=overridden_change_set_id,
+        )
+
+    def read(self, actors: dict[uuid.UUID, ChangeSetRead]) -> OverrideRead:
+        return OverrideRead(
+            id=self.id,
+            kind=self.kind,
+            case_id=self.case_id,
+            field_key=self.field_key,
+            table_id=self.table_id,
+            row_id=self.row_id,
+            columns=self.columns,
+            old=self.old,
+            new=self.new,
+            created_at=self.created_at,
+            actor=actors[self.change_set_id],
+            overridden=OverriddenChangeRead(
+                id=self.overridden_id,
+                old=self.overridden_old,
+                value=self.overridden_value,
+                created_at=self.overridden_at,
+                actor=actors[self.overridden_change_set_id],
+            ),
+        )

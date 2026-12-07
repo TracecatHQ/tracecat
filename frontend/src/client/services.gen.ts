@@ -837,6 +837,8 @@ import type {
   OrganizationTraceOrgMemberAccessResponse,
   OrganizationUpdateOrgMemberData,
   OrganizationUpdateOrgMemberResponse,
+  OverridesExportOverridesData,
+  OverridesExportOverridesResponse,
   OverridesListOverridesData,
   OverridesListOverridesResponse,
   ProvidersCreateCustomProviderData,
@@ -12905,6 +12907,49 @@ export const overridesListOverrides = (
       until: data.until,
       limit: data.limit,
       cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Export Overrides
+ * Export overrides as NDJSON for feedback and evaluation datasets.
+ *
+ * Streams one ``OverrideRecord`` per line, newest first: the value before
+ * the agent's change, the agent's value, the person's value, and the agent
+ * preset, session, tool call and run behind it. Takes the same filters and
+ * scopes as ``GET /overrides``. A stream ends after 50,000 records; to
+ * export more, split the time range with ``since`` and ``until``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.caseId Only this case's overrides. Needs case:read.
+ * @param data.tableId Only this table's row overrides. Needs table:read.
+ * @param data.rowId Only this row's overrides. Needs table_id.
+ * @param data.agentPresetVersionId Only overrides of changes an agent made with this preset version.
+ * @param data.since Only overrides made at or after this time.
+ * @param data.until Only overrides made before this time.
+ * @returns unknown One OverrideRecord JSON object per line, newest first.
+ * @throws ApiError
+ */
+export const overridesExportOverrides = (
+  data: OverridesExportOverridesData
+): CancelablePromise<OverridesExportOverridesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/overrides/export",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      case_id: data.caseId,
+      table_id: data.tableId,
+      row_id: data.rowId,
+      agent_preset_version_id: data.agentPresetVersionId,
+      since: data.since,
+      until: data.until,
     },
     errors: {
       422: "Validation Error",

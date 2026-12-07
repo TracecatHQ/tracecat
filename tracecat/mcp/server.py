@@ -224,7 +224,7 @@ from tracecat.cases.service import (
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.change_sets.overrides import OverridesService
-from tracecat.change_sets.schemas import OverrideListRead
+from tracecat.change_sets.schemas import OverrideExportPage, OverrideListRead
 from tracecat.change_sets.types import OverrideFilters
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.db.engine import get_async_session_context_manager
@@ -11869,11 +11869,11 @@ async def list_overrides(
     MCP client) or a workflow set. Each item has `kind` (`case` or
     `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and
     `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and
-    `overridden`: the replaced change (`value`, `created_at`, `actor`). `users`
-    holds the people the actors name. Case overrides need `case:read` and
-    table row overrides `table:read`. Without one, that kind is left out of an
-    unfiltered list, and filtering by `case_id` or `table_id` without its
-    scope fails.
+    `overridden`: the replaced change (`old`, `value`, `created_at`,
+    `actor`). `users` holds the people the actors name. Case overrides need
+    `case:read` and table row overrides `table:read`. Without one, that kind
+    is left out of an unfiltered list, and filtering by `case_id` or
+    `table_id` without its scope fails.
 
     Args:
         workspace_id: The workspace ID.
@@ -11925,6 +11925,83 @@ async def list_overrides(
     except Exception as e:
         logger.error("Failed to list overrides", error=str(e))
         raise ToolError(f"Failed to list overrides: {e}") from None
+
+
+@mcp.tool()
+async def export_overrides(
+    workspace_id: uuid.UUID,
+    case_id: uuid.UUID | None = None,
+    table_id: uuid.UUID | None = None,
+    row_id: uuid.UUID | None = None,
+    agent_preset_version_id: uuid.UUID | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> OverrideExportPage:
+    """Export overrides as flat dataset records, newest first, one page at a time.
+
+    The same overrides, filters and scopes as `list_overrides`, as records for
+    feedback and evaluation datasets (`GET /overrides/export` streams the
+    same records as NDJSON). Each record has `kind`, `override_id`,
+    `overridden_id`, `case_id` and `field_key` or `table_id`, `row_id` and
+    `columns`; `before_value` (before the agent's change), `agent_value` and
+    `human_value` (for a table row, only the overridden columns);
+    `agent_changed_at` and `human_changed_at`; the overridden change's
+    `agent_actor_type`, `agent_via`, `agent_preset_id`,
+    `agent_preset_version_id`, `agent_session_id`, `tool_call_id` and
+    `wf_exec_id`; `transcript_url`, an app-relative link to the agent
+    session (null without one, as for MCP clients and workflows); and
+    `human_user_id`.
+
+    Args:
+        workspace_id: The workspace ID.
+        case_id: Only this case's overrides.
+        table_id: Only this table's row overrides. Not with case_id.
+        row_id: Only this row's overrides; needs table_id.
+        agent_preset_version_id: Only overrides of changes an agent made with
+            this preset version.
+        since: Only overrides made at or after this time (ISO 8601).
+        until: Only overrides made before this time (ISO 8601).
+        limit: Maximum records per page.
+        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
+            is true.
+    """
+
+    try:
+        filters = OverrideFilters(
+            case_id=_coerce_uuid_arg(case_id, "case_id") if case_id else None,
+            table_id=_coerce_uuid_arg(table_id, "table_id") if table_id else None,
+            row_id=_coerce_uuid_arg(row_id, "row_id") if row_id else None,
+            agent_preset_version_id=(
+                _coerce_uuid_arg(agent_preset_version_id, "agent_preset_version_id")
+                if agent_preset_version_id
+                else None
+            ),
+            since=coerce_optional_to_utc_datetime(since),
+            until=coerce_optional_to_utc_datetime(until),
+        )
+        _, role = await _resolve_workspace_role(workspace_id)
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with OverridesService.with_session(role=role) as svc:
+            return await svc.export_overrides(filters, page)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatValidationError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to export overrides", error=str(e))
+        raise ToolError(f"Failed to export overrides: {e}") from None
 
 
 @mcp.tool()

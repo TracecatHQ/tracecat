@@ -101,8 +101,10 @@ from tracecat.change_sets.overrides import OverridesService
 from tracecat.change_sets.schemas import (
     ChangeSetRead,
     OverriddenChangeRead,
+    OverrideExportPage,
     OverrideListRead,
     OverrideRead,
+    OverrideRecord,
 )
 from tracecat.change_sets.types import OverrideFilters
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
@@ -14045,6 +14047,78 @@ async def test_list_overrides_needs_the_kinds_read_scope(
             workspace_id=str(workspace_id), **filters
         )
     session.execute.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_export_overrides_returns_a_page_of_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    session_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _OverridesService:
+        async def export_overrides(
+            self, filters: OverrideFilters, page: PageParams
+        ) -> OverrideExportPage:
+            captured.update(filters=filters, page=page)
+            return OverrideExportPage(
+                items=[
+                    OverrideRecord(
+                        kind=OverrideKind.CASE,
+                        override_id=uuid.uuid4(),
+                        overridden_id=uuid.uuid4(),
+                        case_id=case_id,
+                        field_key="severity",
+                        before_value="low",
+                        agent_value="high",
+                        human_value="medium",
+                        agent_changed_at=datetime.now(UTC),
+                        human_changed_at=datetime.now(UTC),
+                        agent_actor_type=ChangeActorType.AGENT,
+                        agent_session_id=session_id,
+                        transcript_url=f"/workspaces/{workspace_id}/chat/{session_id}",
+                    )
+                ],
+                next_cursor="cursor-2",
+                has_more=True,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.OverridesService,
+        "with_session",
+        lambda role: _AsyncContext(_OverridesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.export_overrides)(
+            workspace_id=str(workspace_id),
+            case_id=str(case_id),
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "filters": OverrideFilters(case_id=case_id),
+        "page": PageParams(
+            limit=mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX, cursor="cursor-1"
+        ),
+    }
+    [record] = result["items"]
+    assert (
+        record["before_value"],
+        record["agent_value"],
+        record["human_value"],
+    ) == ("low", "high", "medium")
+    assert record["agent_session_id"] == str(session_id)
+    assert record["transcript_url"] == f"/workspaces/{workspace_id}/chat/{session_id}"
+    assert result["next_cursor"] == "cursor-2"
 
 
 @pytest.mark.anyio

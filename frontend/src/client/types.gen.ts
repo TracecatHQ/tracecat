@@ -10917,6 +10917,10 @@ export type OverriddenChangeRead = {
    */
   id: string
   /**
+   * The value before it, in the same shape as value. Null when there was none, for example when it created the case or inserted the row.
+   */
+  old?: unknown
+  /**
    * The value it set: the field's value for a case, or the values of the overridden columns for a table row. Null if it cleared it.
    */
   value?: unknown
@@ -22832,6 +22836,36 @@ export type OverridesListOverridesData = {
 
 export type OverridesListOverridesResponse = OverrideListRead
 
+export type OverridesExportOverridesData = {
+  /**
+   * Only overrides of changes an agent made with this preset version.
+   */
+  agentPresetVersionId?: string | null
+  /**
+   * Only this case's overrides. Needs case:read.
+   */
+  caseId?: string | null
+  /**
+   * Only this row's overrides. Needs table_id.
+   */
+  rowId?: string | null
+  /**
+   * Only overrides made at or after this time.
+   */
+  since?: string | null
+  /**
+   * Only this table's row overrides. Needs table:read.
+   */
+  tableId?: string | null
+  /**
+   * Only overrides made before this time.
+   */
+  until?: string | null
+  workspaceId: string
+}
+
+export type OverridesExportOverridesResponse = unknown
+
 export type ProvidersCreateCustomProviderData = {
   requestBody: CustomOAuthProviderCreate
   workspaceId: string
@@ -31776,6 +31810,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: OverrideListRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/overrides/export": {
+    get: {
+      req: OverridesExportOverridesData
+      res: {
+        /**
+         * One OverrideRecord JSON object per line, newest first.
+         */
+        200: unknown
         /**
          * Validation Error
          */
