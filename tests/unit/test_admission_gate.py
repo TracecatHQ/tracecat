@@ -62,7 +62,61 @@ def _store(admission: Admitted | Busy) -> MagicMock:
     store.try_acquire = AsyncMock(return_value=admission)
     store.renew = AsyncMock(return_value=True)
     store.release = AsyncMock(return_value=None)
+    store.pool_exhausted = MagicMock(return_value=False)
     return store
+
+
+class _FakeRuntime:
+    """In-loop stand-in for ``LeaseStoreRuntime`` in mocked gate unit tests."""
+
+    def __init__(
+        self,
+        get_store: AsyncMock,
+        *,
+        io_lag: float | None = 0.0,
+    ) -> None:
+        self.get_store = get_store
+        self.io_lag_sampler = MagicMock()
+        self.io_lag_sampler.max_lag_seconds = MagicMock(return_value=io_lag)
+
+    def current_io_loop_lag_seconds(self) -> float | None:
+        return self.io_lag_sampler.max_lag_seconds()
+
+    async def run(self, fn: Any) -> Any:
+        return await fn(self.get_store, self.io_lag_sampler)
+
+    async def run_store_op(
+        self, op: Any, *, timeout_seconds: float | None = None
+    ) -> Any:
+        if timeout_seconds is not None:
+            async with asyncio.timeout(timeout_seconds):
+                store = await self.get_store()
+                return await op(store)
+        store = await self.get_store()
+        return await op(store)
+
+
+@contextmanager
+def _patch_runtime(
+    store_or_factory: MagicMock | AsyncMock,
+    *,
+    io_lag: float | None = 0.0,
+) -> Iterator[AsyncMock]:
+    get_store = (
+        store_or_factory
+        if isinstance(store_or_factory, AsyncMock)
+        else AsyncMock(return_value=store_or_factory)
+    )
+    runtime = _FakeRuntime(get_store, io_lag=io_lag)
+    with (
+        patch.object(gate, "get_lease_store_runtime", return_value=runtime),
+        patch.object(
+            gate,
+            "current_io_loop_lag_seconds",
+            side_effect=runtime.current_io_loop_lag_seconds,
+        ),
+    ):
+        yield get_store
 
 
 async def _admit(units: int = 1) -> gate.Lease | None:
@@ -82,7 +136,7 @@ async def test_flag_off_touches_nothing(monkeypatch: pytest.MonkeyPatch) -> None
     create = AsyncMock()
     with (
         patch.object(gate, "resolve_limit", new=resolve),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
     ):
         assert await _admit() is None
     resolve.assert_not_awaited()
@@ -94,7 +148,7 @@ async def test_unlimited_org_never_reaches_redis() -> None:
     create = AsyncMock()
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=None)),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
     ):
         assert await _admit() is None
     create.assert_not_awaited()
@@ -105,7 +159,7 @@ async def test_units_are_clamped_to_the_limit() -> None:
     store = _store(Admitted(in_use=2, limit=2))
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=2)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
     ):
         lease = await _admit(units=8)
     assert lease is not None
@@ -120,7 +174,7 @@ async def test_busy_raises_with_usage() -> None:
     store = _store(Busy(in_use=3, limit=3))
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=3)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit()
@@ -130,27 +184,75 @@ async def test_busy_raises_with_usage() -> None:
 
 
 @pytest.mark.anyio
-async def test_redis_down_fails_open_then_breaker_skips_retries() -> None:
+async def test_redis_down_fails_open_then_breaker_opens_after_three_failures() -> None:
     create = AsyncMock(side_effect=ConnectionError("redis down"))
     log = MagicMock()
+    exec_lag = MagicMock()
+    exec_lag.max_lag_seconds = MagicMock(return_value=0.012)
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=1)),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create, io_lag=0.003),
+        patch.object(gate, "loop_lag", new=exec_lag),
         patch.object(gate, "logger", new=log),
     ):
         first = await _admit()
-        attempts_before_breaker = create.await_count
+        assert gate._breaker_open_until == 0.0
         second = await _admit()
+        assert gate._breaker_open_until == 0.0
+        third = await _admit()
+        assert gate._breaker_open_until > 0.0
+        attempts_before_breaker = create.await_count
+        fourth = await _admit()
 
-    assert first is None
-    assert second is None
-    assert attempts_before_breaker >= 2
-    # The breaker is open: the second call didn't try Redis again.
+    assert (first, second, third, fourth) == (None, None, None, None)
+    assert attempts_before_breaker >= 6
+    # The breaker is open: the fourth call didn't try Redis again.
     assert create.await_count == attempts_before_breaker
     events = [c.args[0] for c in log.warning.call_args_list]
-    assert events.count("concurrency.fail_open") == 2
+    assert events == ["concurrency.fail_open"] * 4
     reasons = [c.kwargs["reason"] for c in log.warning.call_args_list]
-    assert reasons == ["store_unavailable", "breaker_open"]
+    assert reasons == [
+        "store_unavailable",
+        "store_unavailable",
+        "store_unavailable",
+        "breaker_open",
+    ]
+    for call in log.warning.call_args_list:
+        assert call.kwargs["loop_lag_seconds"] == pytest.approx(0.012)
+        assert call.kwargs["io_loop_lag_seconds"] == pytest.approx(0.003)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "recovery",
+    [
+        pytest.param(Admitted(in_use=1, limit=5), id="admitted"),
+        pytest.param(Busy(in_use=5, limit=5), id="busy"),
+    ],
+)
+async def test_breaker_failure_counter_resets_on_redis_response(
+    recovery: Admitted | Busy,
+) -> None:
+    failing = AsyncMock(side_effect=ConnectionError("redis down"))
+    healthy = _store(recovery)
+    with patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)):
+        with _patch_runtime(failing):
+            assert await _admit() is None
+            assert await _admit() is None
+            assert gate._breaker_open_until == 0.0
+        with _patch_runtime(healthy):
+            if isinstance(recovery, Admitted):
+                assert await _admit() is not None
+            else:
+                with pytest.raises(NotAdmittedError):
+                    await _admit()
+        # Counter was reset: two more failures still keep the breaker closed.
+        with _patch_runtime(failing):
+            assert await _admit() is None
+            assert await _admit() is None
+            assert gate._breaker_open_until == 0.0
+            assert await _admit() is None
+            assert gate._breaker_open_until > 0.0
 
 
 @pytest.mark.anyio
@@ -161,7 +263,7 @@ async def test_failed_limit_lookup_defers_without_the_breaker() -> None:
     resolve = AsyncMock(side_effect=LimitUnavailableError("db down"))
     with (
         patch.object(gate, "resolve_limit", new=resolve),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit()
@@ -172,7 +274,7 @@ async def test_failed_limit_lookup_defers_without_the_breaker() -> None:
     # The breaker stayed closed: the next call is enforced.
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
     ):
         assert await _admit() is not None
 
@@ -242,13 +344,10 @@ async def test_classifier_tells_overload_from_outage(
     store_factory: Callable[[], MagicMock], lag: float | None, local: bool
 ) -> None:
     store = store_factory()
-    lag_sampler = MagicMock()
-    lag_sampler.max_lag_seconds = MagicMock(return_value=lag)
     log = MagicMock()
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
-        patch.object(gate, "loop_lag", new=lag_sampler),
+        _patch_runtime(store, io_lag=lag),
         patch.object(gate, "logger", new=log),
     ):
         if local:
@@ -261,13 +360,16 @@ async def test_classifier_tells_overload_from_outage(
             assert store.try_acquire.await_count == 1
             # Local overload never moves the shared breaker.
             assert gate._breaker_open_until == 0.0
+            assert gate._consecutive_failures == 0
             events = [c.args[0] for c in log.warning.call_args_list]
             assert "concurrency.fail_open" not in events
         else:
-            # An outage keeps today's behaviour: retry, fail open, open the breaker.
+            # An outage retries and fails open; 1 failure increments the counter
+            # without tripping the breaker until BREAKER_FAILURE_THRESHOLD.
             assert await _admit(units=2) is None
             assert store.try_acquire.await_count >= 2
-            assert gate._breaker_open_until > 0.0
+            assert gate._breaker_open_until == 0.0
+            assert gate._consecutive_failures == 1
     if store.pool_exhausted():
         # The acquire never left the pool, so nothing is held: no second call.
         store.release.assert_not_awaited()
@@ -278,23 +380,16 @@ async def test_classifier_tells_overload_from_outage(
 
 @pytest.mark.anyio
 async def test_overload_deferral_leaves_the_next_call_enforced() -> None:
-    lag_sampler = MagicMock()
-    lag_sampler.max_lag_seconds = MagicMock(return_value=1.0)
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(
-            gate.LeaseStore,
-            "create",
-            new=AsyncMock(return_value=_timeout_store(TimeoutError())),
-        ),
-        patch.object(gate, "loop_lag", new=lag_sampler),
+        _patch_runtime(_timeout_store(TimeoutError()), io_lag=1.0),
         pytest.raises(NotAdmittedError),
     ):
         await _admit()
     store = _store(Admitted(in_use=1, limit=5))
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
     ):
         assert await _admit() is not None
     store.try_acquire.assert_awaited_once()
@@ -307,7 +402,7 @@ async def test_giving_up_on_redis_releases_a_possibly_taken_lease() -> None:
     store.try_acquire = AsyncMock(side_effect=TimeoutError("reply lost"))
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
     ):
         assert await _admit(units=2) is None
     store.release.assert_awaited_once_with(ORG_ID, ACTIONS, "run:1:1", units=2)
@@ -318,7 +413,7 @@ async def test_non_positive_limit_runs_uncounted() -> None:
     create = AsyncMock()
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=0)),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
     ):
         assert await _admit() is None
     create.assert_not_awaited()
@@ -329,7 +424,7 @@ async def test_lease_release_returns_its_units() -> None:
     store = _store(Admitted(in_use=1, limit=5))
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
     ):
         lease = await _admit()
     assert lease is not None
@@ -346,7 +441,7 @@ async def test_release_and_renew_failures_never_raise() -> None:
     store.renew = AsyncMock(side_effect=ConnectionError("redis down"))
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
     ):
         lease = await _admit()
     assert lease is not None
@@ -643,7 +738,7 @@ async def test_cold_cache_slow_read_admits_concurrent_callers_with_one_db_read()
     store = _store(Admitted(in_use=1, limit=4))
     with (
         _patch_tier_read(read) as (session_factory, _, _),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
     ):
         leases = await asyncio.gather(
             *(
@@ -669,7 +764,7 @@ async def test_cold_cache_failing_read_defers_admission() -> None:
     create = AsyncMock()
     with (
         _patch_tier_read(AsyncMock(side_effect=RuntimeError("db down"))),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit()
@@ -695,7 +790,7 @@ async def test_cold_cache_stalled_read_defers_at_read_ceiling(
     create = AsyncMock()
     with (
         _patch_tier_read(hung_read) as (_, session_cm, _),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit()
@@ -730,7 +825,7 @@ async def test_cold_cache_hung_session_exit_defers_within_caller_cap(
     create = AsyncMock()
     with (
         _patch_tier_read(hung_read) as (_, session_cm, _),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
     ):
         session_cm.__aexit__ = AsyncMock(side_effect=shielded_hung_exit)
         # Caller cap is READ_TIMEOUT_SECONDS + LOOKUP_TIMEOUT_SECONDS (0.2 s);
@@ -860,7 +955,7 @@ async def test_slow_cold_limit_read_preserves_redis_retry_budget(
 
     with (
         _patch_tier_read(AsyncMock(side_effect=slow_read)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
     ):
         lease = await _admit()
 
@@ -988,7 +1083,7 @@ async def test_lookup_deferral_after_a_lost_reply_releases_the_lease() -> None:
     resolve = AsyncMock(side_effect=[5, LimitUnavailableError("db down")])
     with (
         patch.object(gate, "resolve_limit", new=resolve),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        _patch_runtime(store),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit(units=2)
@@ -1006,7 +1101,7 @@ async def test_first_attempt_lookup_deferral_never_touches_redis() -> None:
             "resolve_limit",
             new=AsyncMock(side_effect=LimitUnavailableError("db down")),
         ),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
         pytest.raises(NotAdmittedError),
     ):
         await _admit()
@@ -1053,7 +1148,7 @@ async def test_pool_exhausted_deferral_makes_no_second_redis_call() -> None:
     create = AsyncMock(return_value=store)
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=create),
+        _patch_runtime(create),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit()
@@ -1071,13 +1166,10 @@ async def test_pool_exhausted_after_a_lost_reply_still_releases() -> None:
         side_effect=[TimeoutError("reply lost"), RedisConnectionError("full")]
     )
     store.pool_exhausted = MagicMock(return_value=True)
-    # A responsive loop makes the timeout an outage, so the gate retries.
-    lag_sampler = MagicMock()
-    lag_sampler.max_lag_seconds = MagicMock(return_value=0.0)
+    # A responsive I/O loop makes the timeout an outage, so the gate retries.
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
-        patch.object(gate, "loop_lag", new=lag_sampler),
+        _patch_runtime(store, io_lag=0.0),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit(units=2)
@@ -1121,47 +1213,29 @@ def _outcome_counts(reader: InMemoryMetricReader) -> dict[tuple[str, ...], int]:
 async def test_gate_outcomes_are_counted_by_resource_and_reason(
     reader: InMemoryMetricReader,
 ) -> None:
-    lag_sampler = MagicMock()
-    lag_sampler.max_lag_seconds = MagicMock(return_value=1.0)
     with patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)):
-        with patch.object(
-            gate.LeaseStore,
-            "create",
-            new=AsyncMock(return_value=_store(Admitted(in_use=1, limit=5))),
-        ):
+        with _patch_runtime(_store(Admitted(in_use=1, limit=5))):
             await _admit()
         with (
-            patch.object(
-                gate.LeaseStore,
-                "create",
-                new=AsyncMock(return_value=_store(Busy(in_use=5, limit=5))),
-            ),
+            _patch_runtime(_store(Busy(in_use=5, limit=5))),
             pytest.raises(NotAdmittedError),
         ):
             await _admit()
         with (
-            patch.object(
-                gate.LeaseStore,
-                "create",
-                new=AsyncMock(return_value=_timeout_store(TimeoutError())),
-            ),
-            patch.object(gate, "loop_lag", new=lag_sampler),
+            _patch_runtime(_timeout_store(TimeoutError()), io_lag=1.0),
             pytest.raises(NotAdmittedError),
         ):
             await _admit()
-        with patch.object(
-            gate.LeaseStore,
-            "create",
-            new=AsyncMock(side_effect=ConnectionError("redis down")),
-        ):
-            await _admit()
+        with _patch_runtime(AsyncMock(side_effect=ConnectionError("redis down"))):
+            for _ in range(gate.BREAKER_FAILURE_THRESHOLD):
+                await _admit()
             await _admit()
 
     assert _outcome_counts(reader) == {
         ("actions", "admitted"): 1,
         ("actions", "busy"): 1,
         ("actions", "deferred", "executor_overloaded"): 1,
-        ("actions", "fail_open", "store_unavailable"): 1,
+        ("actions", "fail_open", "store_unavailable"): gate.BREAKER_FAILURE_THRESHOLD,
         ("actions", "fail_open", "breaker_open"): 1,
     }
 

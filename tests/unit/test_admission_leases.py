@@ -4,14 +4,30 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
+import time
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import redis.asyncio as redis
 
-from tracecat.admission.leases import LeaseStore, Waiter, lease_key, waiter_key
+from tracecat import config
+from tracecat.admission import gate, limits
+from tracecat.admission.io_thread import IO_THREAD_NAME
+from tracecat.admission.leases import (
+    LeaseStore,
+    Waiter,
+    lease_key,
+    shutdown_lease_store,
+    waiter_key,
+)
 from tracecat.admission.types import Admitted, Busy, ConcurrencyResource
+from tracecat.feature_flags.enums import FeatureFlag
+from tracecat.redis import client as redis_client_module
 
 ACTIONS = ConcurrencyResource.ACTIONS
 
@@ -573,3 +589,62 @@ def test_waiter_member_round_trips_a_workflow_id_with_colons() -> None:
     assert Waiter.from_member(waiter.member()) == waiter
     assert Waiter.from_member(waiter.member().encode()) == waiter
     assert Waiter.from_member("no-separator") is None
+
+
+@pytest.mark.anyio
+async def test_gate_acquires_against_real_redis_while_main_loop_is_blocked(
+    redis_server: None,
+    org_id: uuid.UUID,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real-Redis regression: blocking the main loop > 2 s still acquires and releases."""
+    del redis_server
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.WORKFLOW_CONCURRENCY_LIMITS}
+    )
+    monkeypatch.setattr(redis_client_module, "REDIS_URL", os.environ["REDIS_URL"])
+    gate.reset_breaker()
+    limits.clear_limits_cache()
+    await shutdown_lease_store()
+
+    entered = threading.Event()
+    real_try_acquire = LeaseStore.try_acquire
+
+    async def tracked_try_acquire(self: LeaseStore, *args: Any, **kwargs: Any) -> Any:
+        assert threading.current_thread().name == IO_THREAD_NAME
+        entered.set()
+        await asyncio.sleep(0.05)
+        return await real_try_acquire(self, *args, **kwargs)
+
+    monkeypatch.setattr(LeaseStore, "try_acquire", tracked_try_acquire)
+
+    async def block_main_loop() -> None:
+        while not entered.is_set():
+            await asyncio.sleep(0.001)
+        time.sleep(gate.FAIL_OPEN_AFTER_SECONDS + 0.1)
+
+    try:
+        with patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)):
+            acquire_task = asyncio.create_task(
+                gate.acquire(
+                    org_id=org_id,
+                    resource=ACTIONS,
+                    lease_id="real-redis-regression:1:1",
+                    units=1,
+                    deadline=datetime.now(UTC) + timedelta(minutes=5),
+                )
+            )
+            blocker_task = asyncio.create_task(block_main_loop())
+            lease, _ = await asyncio.gather(acquire_task, blocker_task)
+
+        assert lease is not None
+        assert gate._breaker_open_until == 0.0
+        store = await LeaseStore.create()
+        assert await store.in_use(org_id, ACTIONS) == 1
+        await lease.release()
+        assert await store.in_use(org_id, ACTIONS) == 0
+    finally:
+        await shutdown_lease_store()
+        gate.reset_breaker()
+        limits.clear_limits_cache()
+        assert [t for t in threading.enumerate() if t.name == IO_THREAD_NAME] == []

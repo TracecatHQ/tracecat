@@ -19,11 +19,18 @@ The scripts read the clock with Redis ``TIME``, so client clocks don't matter.
 
 from __future__ import annotations
 
+import asyncio
+import threading
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Self
 
+from tracecat import config
+from tracecat.admission.io_thread import IO_THREAD_NAME, BackgroundLoopThread
 from tracecat.admission.types import Admitted, Busy, ConcurrencyResource
-from tracecat.redis.client import get_redis_client
+from tracecat.observability.loop_lag import LoopLagSampler
+from tracecat.redis.auth import close_redis_client, create_redis_client
+from tracecat.redis.client import resolve_redis_url
 
 if TYPE_CHECKING:
     import redis.asyncio as redis
@@ -36,6 +43,15 @@ MAX_LEASE_TTL_SECONDS: Final = 90.0
 
 _KEY_TTL_MS: Final = int(MAX_LEASE_TTL_SECONDS * 1000) * 2
 """Expiry of the whole set, refreshed on every write, so idle keys disappear."""
+
+LEASE_STORE_MAX_CONNECTIONS: Final = 8
+"""Small dedicated connection pool for admission lease I/O."""
+
+LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS: Final = 1.0
+"""TCP connect ceiling for admission lease Redis connections."""
+
+LEASE_STORE_SOCKET_TIMEOUT_SECONDS: Final = 1.0
+"""Socket read/write ceiling for admission lease Redis commands."""
 
 # Shared prelude: Redis server time in ms, then prune expired members.
 _PRELUDE = """
@@ -189,10 +205,9 @@ class LeaseStore:
         self._in_use: AsyncScript = client.register_script(_IN_USE_SCRIPT)
 
     @classmethod
-    async def create(cls) -> Self:
-        """Build a store on the process Redis client."""
-        redis_client = await get_redis_client()
-        return cls(await redis_client._get_client())
+    async def create(cls) -> ThreadedLeaseStore:
+        """Return a thread-bridging handle to the process's cached lease store."""
+        return ThreadedLeaseStore(get_lease_store_runtime())
 
     def pool_exhausted(self) -> bool:
         """Whether every connection in the client's pool is checked out.
@@ -326,3 +341,265 @@ class LeaseStore:
         """Count unexpired units held for an organization and resource."""
         result = await self._in_use(keys=[lease_key(org_id, resource)], args=[])
         return int(result)
+
+
+def create_lease_redis_client(url: str) -> redis.Redis:
+    """Build the dedicated small-pool Redis client for admission leases."""
+    return create_redis_client(
+        url,
+        encoding="utf-8",
+        decode_responses=True,
+        max_connections=LEASE_STORE_MAX_CONNECTIONS,
+        lib_name=None,
+        lib_version=None,
+        health_check_interval=0,
+        socket_keepalive=True,
+        socket_connect_timeout=LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS,
+        socket_timeout=LEASE_STORE_SOCKET_TIMEOUT_SECONDS,
+    )
+
+
+class LeaseStoreRuntime:
+    """Process-wide dedicated I/O thread and cached ``LeaseStore``."""
+
+    def __init__(self, *, name: str = IO_THREAD_NAME) -> None:
+        self._io = BackgroundLoopThread(name=name)
+        self._client: redis.Redis | None = None
+        self._store: LeaseStore | None = None
+        self._init_lock: asyncio.Lock | None = None
+
+    @property
+    def closed(self) -> bool:
+        """Whether shutdown has been initiated."""
+        return self._io.closed
+
+    @property
+    def loop_lag(self) -> LoopLagSampler:
+        """The ``LoopLagSampler`` running on the I/O thread's event loop."""
+        return self._io.loop_lag
+
+    def is_alive(self) -> bool:
+        """Whether the underlying I/O thread is alive."""
+        return self._io.is_alive()
+
+    def current_io_loop_lag_seconds(self) -> float | None:
+        """Recent loop lag of the I/O thread, safe to read from any thread."""
+        return self._io.current_loop_lag_seconds()
+
+    def start(self) -> None:
+        """Start the underlying background event-loop thread."""
+        self._io.start()
+
+    async def _get_store_on_io_loop(self) -> LeaseStore:
+        """Return the cached ``LeaseStore``, initializing it on the I/O loop."""
+        if self._store is not None:
+            return self._store
+        if self._init_lock is None:
+            self._init_lock = asyncio.Lock()
+        async with self._init_lock:
+            if self._store is not None:
+                return self._store
+            url = (
+                await asyncio.to_thread(resolve_redis_url)
+                if config.REDIS_URL__ARN
+                else resolve_redis_url()
+            )
+            client = create_lease_redis_client(url)
+            self._client = client
+            self._store = LeaseStore(client)
+            return self._store
+
+    async def run[T](
+        self,
+        fn: Callable[
+            [Callable[[], Awaitable[LeaseStore]], LoopLagSampler], Awaitable[T]
+        ],
+    ) -> T:
+        """Run ``fn(get_store, io_loop_lag)`` inside the dedicated I/O thread."""
+        return await self._io.run(
+            lambda: fn(self._get_store_on_io_loop, self._io.loop_lag)
+        )
+
+    async def run_store_op[T](
+        self,
+        op: Callable[[LeaseStore], Awaitable[T]],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> T:
+        """Run one ``LeaseStore`` operation inside the I/O thread.
+
+        When ``timeout_seconds`` is set, the timeout is enforced inside the I/O
+        thread's event loop rather than on the caller's loop.
+        """
+
+        async def _execute() -> T:
+            if timeout_seconds is not None:
+                async with asyncio.timeout(timeout_seconds):
+                    store = await self._get_store_on_io_loop()
+                    return await op(store)
+            store = await self._get_store_on_io_loop()
+            return await op(store)
+
+        return await self._io.run(_execute)
+
+    async def _close_client_on_io_loop(self) -> None:
+        client = self._client
+        self._client = None
+        self._store = None
+        self._init_lock = None
+        if client is not None:
+            await close_redis_client(client)
+
+    async def aclose(self) -> None:
+        """Close the Redis client and pool on the I/O loop and join the thread."""
+        await self._io.aclose(on_loop_shutdown=self._close_client_on_io_loop)
+
+
+class ThreadedLeaseStore:
+    """Async handle that runs every ``LeaseStore`` method on ``LeaseStoreRuntime``."""
+
+    def __init__(self, runtime: LeaseStoreRuntime) -> None:
+        self._runtime = runtime
+
+    async def try_acquire(
+        self,
+        org_id: OrganizationID,
+        resource: ConcurrencyResource,
+        lease_id: str,
+        *,
+        units: int,
+        limit: int,
+        ttl_seconds: float,
+        waiter: Waiter | None = None,
+        dequeue_waiter: bool = False,
+        timeout_seconds: float | None = None,
+    ) -> Admitted | Busy:
+        """Take ``units`` if they fit under ``limit`` on the I/O thread."""
+        return await self._runtime.run_store_op(
+            lambda store: store.try_acquire(
+                org_id,
+                resource,
+                lease_id,
+                units=units,
+                limit=limit,
+                ttl_seconds=ttl_seconds,
+                waiter=waiter,
+                dequeue_waiter=dequeue_waiter,
+            ),
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def renew(
+        self,
+        org_id: OrganizationID,
+        resource: ConcurrencyResource,
+        lease_id: str,
+        *,
+        units: int,
+        ttl_seconds: float,
+        timeout_seconds: float | None = None,
+    ) -> bool:
+        """Extend a held lease on the I/O thread."""
+        return await self._runtime.run_store_op(
+            lambda store: store.renew(
+                org_id,
+                resource,
+                lease_id,
+                units=units,
+                ttl_seconds=ttl_seconds,
+            ),
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def release(
+        self,
+        org_id: OrganizationID,
+        resource: ConcurrencyResource,
+        lease_id: str,
+        *,
+        units: int,
+        timeout_seconds: float | None = None,
+    ) -> None:
+        """Remove a lease on the I/O thread."""
+        await self._runtime.run_store_op(
+            lambda store: store.release(org_id, resource, lease_id, units=units),
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def release_and_pop_waiters(
+        self,
+        org_id: OrganizationID,
+        resource: ConcurrencyResource,
+        lease_id: str,
+        *,
+        units: int,
+        timeout_seconds: float | None = None,
+    ) -> list[Waiter]:
+        """Remove a lease and pop up to one oldest waiter per freed unit."""
+        return await self._runtime.run_store_op(
+            lambda store: store.release_and_pop_waiters(
+                org_id, resource, lease_id, units=units
+            ),
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def pop_waiter(
+        self,
+        org_id: OrganizationID,
+        resource: ConcurrencyResource,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> Waiter | None:
+        """Pop the oldest waiter on the I/O thread."""
+        return await self._runtime.run_store_op(
+            lambda store: store.pop_waiter(org_id, resource),
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def in_use(
+        self,
+        org_id: OrganizationID,
+        resource: ConcurrencyResource,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> int:
+        """Count unexpired units held for an organization and resource."""
+        return await self._runtime.run_store_op(
+            lambda store: store.in_use(org_id, resource),
+            timeout_seconds=timeout_seconds,
+        )
+
+
+_runtime_lock = threading.Lock()
+_runtime: LeaseStoreRuntime | None = None
+
+
+def get_lease_store_runtime() -> LeaseStoreRuntime:
+    """Return the process-wide lease-store I/O runtime, starting it lazily."""
+    global _runtime
+    if (runtime := _runtime) is not None and not runtime.closed:
+        return runtime
+    with _runtime_lock:
+        if (runtime := _runtime) is not None and not runtime.closed:
+            return runtime
+        runtime = LeaseStoreRuntime()
+        runtime.start()
+        _runtime = runtime
+        return runtime
+
+
+def current_io_loop_lag_seconds() -> float | None:
+    """Recent loop lag of the admission I/O thread, or ``None`` if not started."""
+    if (runtime := _runtime) is None or runtime.closed:
+        return None
+    return runtime.current_io_loop_lag_seconds()
+
+
+async def shutdown_lease_store() -> None:
+    """Close the process-wide lease-store Redis pool and stop its I/O thread."""
+    global _runtime
+    with _runtime_lock:
+        runtime = _runtime
+        _runtime = None
+    if runtime is not None:
+        await runtime.aclose()

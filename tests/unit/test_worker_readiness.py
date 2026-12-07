@@ -33,6 +33,7 @@ def worker_module(
     for name in TELEMETRY_LIFECYCLE:
         monkeypatch.setattr(module, name, getattr(telemetry, name))
     monkeypatch.setattr(module, "close_storage_client_cache", AsyncMock())
+    monkeypatch.setattr(module, "shutdown_lease_store", AsyncMock())
     if module is worker:
         monkeypatch.setattr(
             module, "initialize_executor_sentry_from_environment", Mock()
@@ -93,6 +94,8 @@ async def test_readiness_ends_before_worker_drain(
         await worker_module.main(shutdown_event=shutdown)
     assert drained
     assert not ready.exists()
+    module_shutdown_lease_store = worker_module.shutdown_lease_store
+    module_shutdown_lease_store.assert_awaited_once()
     # Metrics start after tracing and flush before it.
     assert [c[0] for c in telemetry.mock_calls] == TELEMETRY_LIFECYCLE
 
@@ -126,6 +129,7 @@ async def test_cleanup_failure_still_flushes_telemetry(
     monkeypatch.setattr(worker_module, "Worker", Mock(return_value=FakeWorker()))
     with pytest.raises(RuntimeError, match="cleanup failed"):
         await worker_module.main(shutdown_event=shutdown)
+    worker_module.shutdown_lease_store.assert_awaited_once()
     assert [c[0] for c in telemetry.mock_calls] == TELEMETRY_LIFECYCLE
 
 
