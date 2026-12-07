@@ -314,6 +314,10 @@ async def test_deeply_nested_values_are_served_as_a_stub(
     dumped = history.model_dump(mode="json")
     blob = dumped["items"][0]["new"]["blob"]
     assert set(blob) == {"truncated", "sha256", "bytes"}
+    assert blob["truncated"] is True
+    assert len(blob["sha256"]) == 64
+    int(blob["sha256"], 16)
+    assert isinstance(blob["bytes"], int) and blob["bytes"] > 0
     assert dumped["items"][0]["new"]["key"] == "a"
 
 
