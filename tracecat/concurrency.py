@@ -1,6 +1,5 @@
 import asyncio
 import contextvars
-import functools
 import os
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
@@ -161,10 +160,33 @@ async def run_blocking_rejoin_on_cancel[T](
     and runs ``operation`` on ``executor`` (or the loop's default executor when
     ``None``). If the caller is cancelled mid-flight, waits for the worker
     thread to finish before propagating ``CancelledError``.
+
+    Guards worker execution behind a submission barrier so that if
+    ``ThreadPoolExecutor.submit`` enqueues the work item before failing to
+    start a worker thread (e.g. temporary thread exhaustion), any worker that
+    later dequeues the abandoned item skips ``operation`` rather than creating
+    unowned resources.
     """
     loop = asyncio.get_running_loop()
     ctx = contextvars.copy_context()
-    future = loop.run_in_executor(executor, functools.partial(ctx.run, operation))
+    submit_thread_id = threading.get_ident()
+    submission_settled = threading.Event()
+    aborted = False
+
+    def _guarded_operation() -> T:
+        if threading.get_ident() != submit_thread_id:
+            submission_settled.wait()
+            if aborted:
+                raise RuntimeError("Blocking submission aborted before execution")
+        return ctx.run(operation)
+
+    try:
+        future = loop.run_in_executor(executor, _guarded_operation)
+    except BaseException:
+        aborted = True
+        submission_settled.set()
+        raise
+    submission_settled.set()
     return await rejoin_future_on_cancel(future)
 
 

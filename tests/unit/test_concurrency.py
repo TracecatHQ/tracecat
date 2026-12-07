@@ -3,6 +3,7 @@ import contextvars
 import random
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
@@ -482,3 +483,32 @@ async def test_blocking_io_executor_resets_after_fork() -> None:
     result = await run_blocking_rejoin_on_cancel(lambda: 42, executor=after)
     assert result == 42
     before.shutdown(wait=False)
+
+
+@pytest.mark.anyio
+async def test_run_blocking_aborts_queued_work_if_thread_start_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A queued item whose Thread.start() fails must never run on a later worker."""
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-abort")
+    abandoned_ran: list[bool] = []
+    real_start = threading.Thread.start
+
+    def fail_once(self: threading.Thread) -> None:
+        monkeypatch.setattr(threading.Thread, "start", real_start)
+        raise RuntimeError("can't start new thread")
+
+    try:
+        monkeypatch.setattr(threading.Thread, "start", fail_once)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            await run_blocking_rejoin_on_cancel(
+                lambda: abandoned_ran.append(True),
+                executor=pool,
+            )
+
+        # Restore thread creation and submit harmless work so a worker drains
+        # the pool's queue; the abandoned submission must be skipped.
+        assert await run_blocking_rejoin_on_cancel(lambda: "ok", executor=pool) == "ok"
+        assert abandoned_ran == []
+    finally:
+        pool.shutdown(wait=True)
