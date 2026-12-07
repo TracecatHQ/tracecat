@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: Delete ruleset rule
+  description: >-
+    Deletes an existing rule from an account or zone ruleset.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rulesets/subresources/rules/methods/delete/
+  namespace: tools.cloudflare_waf
+  name: delete_ruleset_rule
+  expects:
+    rule_id:
+      type: str
+      description: >-
+        The unique ID of the rule.
+    ruleset_id:
+      type: str
+      description: >-
+        The unique ID of the ruleset.
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+  steps:
+    - ref: delete_ruleset_rule
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rulesets.rules
+        method_name: delete
+        params:
+          rule_id: ${{ inputs.rule_id }}
+          ruleset_id: ${{ inputs.ruleset_id }}
+          account_id: ${{ inputs.account_id }}
+          zone_id: ${{ inputs.zone_id }}
+  returns: ${{ steps.delete_ruleset_rule.result }}

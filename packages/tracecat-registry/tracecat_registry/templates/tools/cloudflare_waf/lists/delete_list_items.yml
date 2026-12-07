@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Delete list items
+  description: >-
+    Removes one or more items from a list. This operation is asynchronous: poll the returned
+    `operation_id` with get_bulk_operation. There is a limit of 1 pending bulk operation per
+    account.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rules/subresources/lists/subresources/items/methods/delete/
+  namespace: tools.cloudflare_waf
+  name: delete_list_items
+  expects:
+    list_id:
+      type: str
+      description: >-
+        The unique ID of the list.
+    account_id:
+      type: str
+      description: >-
+        The Account ID for this resource.
+    items:
+      type: list[dict[str, Any]]
+      description: >-
+        The items to remove. Each item sets `id`, the unique ID of the item in the list.
+  steps:
+    - ref: delete_list_items
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rules.lists.items
+        method_name: delete
+        params:
+          list_id: ${{ inputs.list_id }}
+          account_id: ${{ inputs.account_id }}
+          items: ${{ inputs.items }}
+  returns: ${{ steps.delete_list_items.result }}

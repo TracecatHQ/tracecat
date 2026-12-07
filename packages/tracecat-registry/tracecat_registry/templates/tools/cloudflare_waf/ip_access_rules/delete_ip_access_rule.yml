@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Delete IP Access rule
+  description: >-
+    Deletes an existing IP Access rule defined. This operation will affect all zones in the
+    account or zone.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/firewall/subresources/access_rules/methods/delete/
+  namespace: tools.cloudflare_waf
+  name: delete_ip_access_rule
+  expects:
+    rule_id:
+      type: str
+      description: >-
+        Unique identifier for a rule.
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+  steps:
+    - ref: delete_ip_access_rule
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: firewall.access_rules
+        method_name: delete
+        params:
+          rule_id: ${{ inputs.rule_id }}
+          account_id: ${{ inputs.account_id }}
+          zone_id: ${{ inputs.zone_id }}
+  returns: ${{ steps.delete_ip_access_rule.result }}

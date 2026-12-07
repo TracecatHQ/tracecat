@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: Update IP Access rule
+  description: >-
+    Updates an IP Access rule defined. This operation will affect all zones in the account
+    or zone.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/firewall/subresources/access_rules/methods/edit/
+  namespace: tools.cloudflare_waf
+  name: update_ip_access_rule
+  expects:
+    rule_id:
+      type: str
+      description: >-
+        Unique identifier for a rule.
+    configuration:
+      type: dict[str, Any]
+      description: >-
+        The rule configuration. Fields: `target` (`ip`, `ip6`, `ip_range`, `asn` or
+        `country`) and `value`.
+    mode:
+      type: str
+      description: >-
+        The action to apply to a matched request. Valid values: `block`, `challenge`,
+        `whitelist`, `js_challenge`, `managed_challenge`.
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+    notes:
+      type: str | None
+      description: >-
+        An informative summary of the rule, typically used as a reminder or explanation.
+      default: null
+  steps:
+    - ref: build_params
+      action: core.script.run_python
+      args:
+        inputs:
+          params:
+            rule_id: ${{ inputs.rule_id }}
+            configuration: ${{ inputs.configuration }}
+            mode: ${{ inputs.mode }}
+            account_id: ${{ inputs.account_id }}
+            zone_id: ${{ inputs.zone_id }}
+            notes: ${{ inputs.notes }}
+        script: |
+          def main(params):
+              # The Cloudflare SDK sends None as a JSON null, and these body fields are not nullable.
+              return {key: value for key, value in params.items() if value is not None}
+    - ref: update_ip_access_rule
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: firewall.access_rules
+        method_name: edit
+        params: ${{ steps.build_params.result }}
+  returns: ${{ steps.update_ip_access_rule.result }}

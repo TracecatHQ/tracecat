@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Get ruleset
+  description: >-
+    Fetches the latest version of an account or zone ruleset.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rulesets/methods/get/
+  namespace: tools.cloudflare_waf
+  name: get_ruleset
+  expects:
+    ruleset_id:
+      type: str
+      description: >-
+        The unique ID of the ruleset.
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+  steps:
+    - ref: get_ruleset
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rulesets
+        method_name: get
+        params:
+          ruleset_id: ${{ inputs.ruleset_id }}
+          account_id: ${{ inputs.account_id }}
+          zone_id: ${{ inputs.zone_id }}
+  returns: ${{ steps.get_ruleset.result }}
