@@ -38,9 +38,10 @@ def _reported_cost(usage: Mapping[str, Any]) -> Decimal | None:
         return None
     if usage.get("is_byok") is not True:
         return cost
-    # With BYOK, OpenRouter reports its fee as ``cost`` and the upstream apart.
+    # With BYOK, OpenRouter reports its fee as ``cost`` and the upstream apart;
+    # without the upstream amount the call is priced from rates instead.
     upstream = _usd(_details(usage, "cost_details").get("upstream_inference_cost"))
-    return cost + (upstream or 0)
+    return None if upstream is None else cost + upstream
 
 
 def usage_from_messages(usage: Mapping[str, Any]) -> LLMUsage:

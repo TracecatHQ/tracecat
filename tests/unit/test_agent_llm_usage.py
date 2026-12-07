@@ -208,6 +208,14 @@ _CHAT_USAGE_OBJECT = {
             0,
             id="openrouter-byok",
         ),
+        pytest.param(
+            "openrouter",
+            {"cost": 0, "is_byok": True, "cost_details": {}},
+            _CUSTOMER,
+            "0.0013",
+            0,
+            id="openrouter-byok-without-upstream",
+        ),
         pytest.param("openai", {"cost": 0.5}, _CUSTOMER, "0.0013", 0, id="customer"),
         pytest.param("openai", {}, None, "0.00013", 0, id="list"),
         pytest.param("anthropic", {}, None, "0", 1, id="unpriced"),
@@ -711,3 +719,27 @@ def test_messages_stream_without_usage_is_not_counted() -> None:
     assert meter is not None
     meter.observe(b'event: message_stop\ndata: {"type": "message_stop"}\n\n')
     assert meter.finish() is None
+
+
+@pytest.mark.anyio
+async def test_record_llm_usage_skips_calls_without_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[object] = []
+    monkeypatch.setattr(
+        usage_service.AgentSessionUsageService,
+        "with_session",
+        lambda **kwargs: opened.append(kwargs),
+    )
+    await record_llm_usage(
+        LLMUsageAttribution(
+            session_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        service_id="tracecat-llm-gateway",
+        model_provider="openai",
+        catalog_id=None,
+        usage=LLMUsage(),
+    )
+    assert opened == []

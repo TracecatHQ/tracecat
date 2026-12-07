@@ -21,6 +21,7 @@ from tracecat.agent.usage.parsers import (
 )
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.logger import logger
 
 RESPONSES_PATH = "/v1/responses"
 CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
@@ -224,5 +225,14 @@ class LLMUsageRecorder:
 
     async def drain(self) -> None:
         """Wait, bounded, for in-flight usage writes."""
-        if self._tasks:
-            await asyncio.wait(tuple(self._tasks), timeout=_USAGE_RECORD_DRAIN_SECONDS)
+        if not self._tasks:
+            return
+        _, pending = await asyncio.wait(
+            tuple(self._tasks), timeout=_USAGE_RECORD_DRAIN_SECONDS
+        )
+        if pending:
+            logger.warning(
+                "LLM usage writes still pending at proxy stop",
+                pending=len(pending),
+                session_id=str(self._attribution.session_id),
+            )

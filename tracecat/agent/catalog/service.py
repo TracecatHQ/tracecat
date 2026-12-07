@@ -767,6 +767,8 @@ class AgentCatalogService(BaseService):
                 f"got {expected_provider!r}"
             )
         current_metadata = dict(row.model_metadata or {})
+        reference_keys = MODEL_REFERENCE_METADATA_KEYS.get(row.model_provider, ())
+        previous_reference = [current_metadata.get(key) for key in reference_keys]
         if (
             row.model_provider == "bedrock"
             and metadata
@@ -779,14 +781,11 @@ class AgentCatalogService(BaseService):
             for key in MODEL_REFERENCE_METADATA_KEYS["bedrock"]:
                 if key not in metadata:
                     current_metadata.pop(key, None)
-        retargeted = bool(
-            metadata
-            and any(
-                key in metadata and metadata[key] != current_metadata.get(key)
-                for key in MODEL_REFERENCE_METADATA_KEYS.get(row.model_provider, ())
-            )
-        )
-        row.model_metadata = {**current_metadata, **(metadata or {})}
+        merged_metadata = {**current_metadata, **(metadata or {})}
+        retargeted = previous_reference != [
+            merged_metadata.get(key) for key in reference_keys
+        ]
+        row.model_metadata = merged_metadata
         row.last_refreshed_at = datetime.now(UTC)
         pricing_service = AgentCatalogPricingService(self.session)
         if retargeted:
