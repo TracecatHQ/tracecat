@@ -40,7 +40,7 @@ from tracecat.exceptions import (
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock import service as lock_service_module
 from tracecat.registry.lock.service import RegistryLockService
-from tracecat.registry.lock.types import RegistryLock
+from tracecat.registry.lock.types import LockIndex
 from tracecat.registry.versions.schemas import (
     RegistryVersionManifest,
     registry_manifest_fingerprint,
@@ -825,23 +825,33 @@ async def test_resolve_lock_retries_when_a_version_is_replaced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A version deleted between reading its ID and its manifest re-reads the IDs."""
+    old_version = await _add_platform_version(
+        session, "platform_registry", "1.0.0", _make_manifest(["platform.old"])
+    )
+    await session.commit()
     service = RegistryLockService(session, role=svc_role)
-    resolve_once = service._resolve_lock_once
-    calls = 0
+    get_index = service._get_platform_lock_index
+    replaced = False
 
-    async def replaced_once(action_names: set[str]) -> RegistryLock:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            # The real miss path for a version row that no longer exists.
-            await service._get_platform_lock_index(uuid.uuid4())
-        return await resolve_once(action_names)
+    async def replace_then_get(version_id: uuid.UUID) -> LockIndex:
+        nonlocal replaced
+        if version_id == old_version.id and not replaced:
+            # The IDs are read; promote a new version and delete the old row
+            # before its manifest is fetched.
+            replaced = True
+            await _add_platform_version(
+                session, "platform_registry", "2.0.0", _make_manifest(["platform.new"])
+            )
+            await session.delete(old_version)
+            await session.commit()
+        return await get_index(version_id)
 
-    monkeypatch.setattr(service, "_resolve_lock_once", replaced_once)
-    lock = await service.resolve_lock_with_bindings({"core.transform.reshape"})
+    monkeypatch.setattr(service, "_get_platform_lock_index", replace_then_get)
+    lock = await service.resolve_lock_with_bindings({"platform.new"})
 
-    assert calls == 2
-    assert lock.actions["core.transform.reshape"] == DEFAULT_REGISTRY_ORIGIN
+    assert replaced
+    assert lock.origins["platform_registry"] == "2.0.0"
+    assert lock.actions["platform.new"] == "platform_registry"
 
 
 @pytest.mark.anyio
