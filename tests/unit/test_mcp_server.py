@@ -96,6 +96,8 @@ from tracecat.cases.enums import (
 from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
+from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
@@ -126,6 +128,8 @@ from tracecat.mcp.middleware import (
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
+from tracecat.tables.enums import TableSchemaEventType
+from tracecat.tables.schemas import TableSchemaEventRead
 from tracecat.tables.service import TablesService
 from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
 from tracecat.triggers.schemas import (
@@ -5665,6 +5669,65 @@ async def test_list_case_events(monkeypatch):
     assert len(payload["events"]) == 1
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
+
+
+@pytest.mark.anyio
+async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    table_id = uuid.uuid4()
+    event = TableSchemaEventRead(
+        id=uuid.uuid4(),
+        type=TableSchemaEventType.COLUMN_RENAMED,
+        data={"old": {"name": "ip"}, "new": {"name": "source_ip"}},
+        created_at=datetime.now(UTC),
+        actor=ChangeSetRead(actor_type=ChangeActorType.USER, actor_id=uuid.uuid4()),
+    )
+    requests: list[tuple[uuid.UUID, PageParams]] = []
+
+    async def _list_events(
+        requested_table_id: uuid.UUID, page: PageParams
+    ) -> CursorPaginatedResponse[TableSchemaEventRead]:
+        requests.append((requested_table_id, page))
+        return CursorPaginatedResponse(items=[event], next_cursor="next", has_more=True)
+
+    tables_service = SimpleNamespace(
+        schema_events=SimpleNamespace(list_events=_list_events)
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "TablesService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(tables_service)),
+    )
+    scopes: set[str] = set()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        workspace_id = uuid.uuid4()
+        return workspace_id, Role(
+            type="service",
+            service_id="tracecat-mcp",
+            workspace_id=workspace_id,
+            organization_id=uuid.uuid4(),
+            scopes=frozenset(scopes),
+        )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    # Same scope as reading the table.
+    with pytest.raises(ToolError, match="table:read"):
+        await _tool(mcp_server.list_table_schema_events)(
+            workspace_id=str(uuid.uuid4()), table_id=str(table_id)
+        )
+    assert requests == []
+
+    scopes.add("table:read")
+    result = await _tool(mcp_server.list_table_schema_events)(
+        workspace_id=str(uuid.uuid4()), table_id=str(table_id), limit=5
+    )
+    payload = _payload(result)
+    assert [item["type"] for item in payload["items"]] == ["column_renamed"]
+    assert payload["items"][0]["actor"]["actor_type"] == "user"
+    assert payload["next_cursor"] == "next"
+    assert payload["has_more"] is True
+    assert requests == [(table_id, PageParams(limit=5))]
 
 
 # ---------------------------------------------------------------------------

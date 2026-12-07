@@ -703,6 +703,12 @@
   Update table metadata.
 </ResponseField>
 
+<ResponseField name="list_table_schema_events" type="tool">
+  List a table's schema changes, newest first, with who made each.
+
+  Each event has a ``type``: ``table_created``, ``table_renamed``, ``table_updated``, ``table_deleted``, ``column_created``, ``column_renamed``, ``column_type_changed``, ``column_updated`` (nullable, default, options or unique index) or ``column_deleted``. ``data`` holds the table or column definition, or the ``old`` and ``new`` values of what changed. Row values are never recorded, so a dropped column's values and a deleted table's rows cannot be read back. A deleted table's history stays readable by its ID. ``actor`` has the same shape as on case events (see ``list_case_events``). Needs ``table:read``.
+</ResponseField>
+
 <ResponseField name="list_table_tree" type="tool">
   List table folders and tables under a path.
 </ResponseField>

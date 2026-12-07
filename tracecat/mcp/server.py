@@ -376,6 +376,7 @@ from tracecat.tables.schemas import (
     TableColumnUpdate,
     TableCreate,
     TableRowInsert,
+    TableSchemaEventRead,
     TableUpdate,
 )
 from tracecat.tables.service import TablesService
@@ -11634,6 +11635,68 @@ async def update_table(
     except Exception as e:
         logger.error("Failed to update table", error=str(e))
         raise ToolError(f"Failed to update table: {e}") from None
+
+
+@mcp.tool()
+async def list_table_schema_events(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[TableSchemaEventRead]:
+    """List a table's schema changes, newest first, with who made each.
+
+    Each event has a ``type``: ``table_created``, ``table_renamed``,
+    ``table_updated``, ``table_deleted``, ``column_created``,
+    ``column_renamed``, ``column_type_changed``, ``column_updated`` (nullable,
+    default, options or unique index) or ``column_deleted``. ``data`` holds
+    the table or column definition, or the ``old`` and ``new`` values of what
+    changed. Row values are never recorded, so a dropped column's values and a
+    deleted table's rows cannot be read back. A deleted table's history stays
+    readable by its ID. ``actor`` has the same shape as on case events (see
+    ``list_case_events``). Needs ``table:read``.
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID, including that of a deleted table.
+        limit: Maximum number of events to return.
+        cursor: ``next_cursor`` from a previous page.
+
+    Returns JSON with ``items`` (id, type, data, created_at, actor) and the
+    cursor fields.
+    """
+
+    try:
+        table_id = _coerce_uuid_arg(table_id, "table_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with TablesService.with_session(role=role) as svc:
+            events = await svc.schema_events.list_events(table_id, page)
+        return MCPPaginatedResponse(
+            items=events.items,
+            next_cursor=events.next_cursor,
+            prev_cursor=events.prev_cursor,
+            has_more=events.has_more,
+            has_previous=events.has_previous,
+        )
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list table schema events", error=str(e))
+        raise ToolError(f"Failed to list table schema events: {e}") from None
 
 
 @mcp.tool()

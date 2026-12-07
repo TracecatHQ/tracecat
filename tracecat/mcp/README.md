@@ -493,6 +493,10 @@ Notes:
 - `create_table(workspace_id, name, columns_json=None)`
 - `get_table(workspace_id, table_id)`
 - `update_table(workspace_id, table_id, name=None)`
+- `list_table_schema_events(workspace_id, table_id, limit=20, cursor=None)`: schema
+  changes (table and column creates, renames, type and setting changes,
+  deletes), newest first, each with its `actor`. Needs `table:read`. Works for
+  deleted tables; row values are never recorded.
 - `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`
 - `create_table_folder(workspace_id, path, parents=False)`
 - `rename_table_folder(workspace_id, path, new_name)`
