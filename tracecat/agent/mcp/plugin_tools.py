@@ -286,11 +286,16 @@ async def _peer_grant(
     """
     if role.workspace_id is None:
         return ()
-    try:
+
+    async def group_of() -> uuid.UUID | None:
         async with AgentPeerRosterService.with_session(role=role) as roster:
-            group_id = await asyncio.wait_for(
-                roster.group_of(session_id), timeout=PLUGIN_GRANT_TIMEOUT_SECONDS
-            )
+            return await roster.group_of(session_id)
+
+    try:
+        # The bound covers checking out a connection, not just the query.
+        group_id = await asyncio.wait_for(
+            group_of(), timeout=PLUGIN_GRANT_TIMEOUT_SECONDS
+        )
     except Exception as e:
         logger.warning(
             "Failed to look up the session's peer group; omitting peer tools",

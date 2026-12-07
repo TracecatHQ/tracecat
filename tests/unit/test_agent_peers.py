@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -244,6 +245,31 @@ async def _other_user(
     session.add(user)
     await session.commit()
     return user.id
+
+
+def test_a_group_name_cannot_be_blank() -> None:
+    with pytest.raises(ValidationError):
+        AgentPeerGroupCreate(name="   ")
+    assert AgentPeerGroupCreate(name="  triage  ").name == "triage"
+
+
+@pytest.mark.anyio
+async def test_managing_members_needs_only_its_own_scope(
+    session: AsyncSession, role: Role
+) -> None:
+    """Adding, removing and deleting don't also need agent:read."""
+    assert role.workspace_id is not None
+    group_id, _ = await _grouped_sessions(session, role, 1)
+    own = await _add_session(session, role.workspace_id, created_by=role.user_id)
+    runner = AgentPeerGroupService(
+        session, role.model_copy(update={"scopes": frozenset({"agent:execute"})})
+    )
+    await runner.add_member(group_id, own.id)
+    await runner.remove_member(group_id, own.id)
+    deleter = AgentPeerGroupService(
+        session, role.model_copy(update={"scopes": frozenset({"agent:delete"})})
+    )
+    await deleter.delete_group(group_id)
 
 
 @pytest.mark.anyio
@@ -648,6 +674,9 @@ async def test_an_idle_peer_starts_a_turn_with_the_attributed_message(
     assert call.kwargs["hop_count"] == 3
     assert str(delivery.sender) in call.kwargs["text"]
     assert call.kwargs["text"].endswith("hello")
+    # The sender's title is only for those who may act on it; the recipient's
+    # readers may not, so the header names the sender by ID alone.
+    assert "Sender" not in call.kwargs["text"]
     delivery.roster.withdraw.assert_not_awaited()
 
 
@@ -1029,8 +1058,9 @@ async def test_one_message_id_only_ever_queues_or_only_ever_steers(
     )
     unused.assert_not_awaited()
     assert used.await_count == 2
-    # The choice was made once for the delivery, not per attempt.
-    assert delivery.owner_only.await_count <= 1
+    # The choice was made once for the delivery, not per attempt: only an
+    # interrupt asks whether the turn is the sender's alone.
+    assert delivery.owner_only.await_count == (1 if interrupt else 0)
     # Every attempt used the one server-generated ID.
     assert {call.args[1] for call in used.await_args_list} == {delivery.message_run}
     assert {call.kwargs["request_id"] for call in delivery.start.await_args_list} == {

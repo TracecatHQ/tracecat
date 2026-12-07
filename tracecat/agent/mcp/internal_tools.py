@@ -501,8 +501,8 @@ async def get_session(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
 def _peer_role(claims: MCPTokenClaims) -> Role:
     """The role peer tools look up sessions as: the workspace's gateway.
 
-    It never borrows the identity of whoever started the sending session's
-    turn; delivery itself acts as the sending session's owner.
+    Delivery itself acts as the person running the sending turn
+    (``claims.user_id``), not as the sending session's owner.
     """
     return Role(
         type="service",

@@ -245,8 +245,6 @@ _background_tasks: set[asyncio.Task[None]] = set()
 _MESSAGE_ADMISSION_TRIES = 5
 # Base wait before retrying a peer message whose recipient's turn is settling.
 _PEER_SETTLE_BACKOFF_SECONDS = 0.5
-# How much of a sender's title a peer message's header quotes.
-_PEER_TITLE_MAX_LENGTH = 120
 
 # How a peer message joins a busy session; see ``_peer_join``.
 type _PeerJoin = Literal["steer", "queue", "wait"]
@@ -438,19 +436,15 @@ class MessageAdmission:
             )
 
 
-def _peer_message_text(
-    from_session_id: uuid.UUID, from_title: str | None, text: str
-) -> str:
+def _peer_message_text(from_session_id: uuid.UUID, text: str) -> str:
     """A peer agent's message as its recipient reads it: who sent it, then the text.
 
-    The sender's title is flattened to one line and capped, so it can't pose as
-    more of this header than a name.
+    It names the sender by ID only: its title is shown only to those who may act
+    on it, and the recipient's readers may not.
     """
-    title = " ".join((from_title or "").split())[:_PEER_TITLE_MAX_LENGTH]
-    sender = f"{title!r} ({from_session_id})" if title else from_session_id
     return (
-        f"Message from peer agent session {sender}. Reply by sending a peer"
-        f" message to session {from_session_id} if a reply is needed.\n\n{text}"
+        f"Message from peer agent session {from_session_id}. Reply by sending a"
+        f" peer message to session {from_session_id} if a reply is needed.\n\n{text}"
     )
 
 
@@ -3361,9 +3355,6 @@ class AgentSessionService(BaseWorkspaceService):
         await roster.shared_group(
             from_session_id=from_session_id, to_session_id=to_session_id
         )
-        sender = await self.get_session(from_session_id)
-        if sender is None:
-            raise PeerAccessError("This session is not in a peer group")
         # Act as the person running the sending turn, so the peer's turn gets
         # that person's tools and access, never more.
         acting = await self._peer_sender_service(sender_user_id)
@@ -3372,7 +3363,7 @@ class AgentSessionService(BaseWorkspaceService):
             from_session_id=from_session_id, to_session_id=to_session_id
         )
         try:
-            body = _peer_message_text(from_session_id, sender.title, text)
+            body = _peer_message_text(from_session_id, text)
             # Scope checks read the context role: make it the sender's, not the
             # gateway's, for the whole dispatch and the tasks it spawns.
             role_token = ctx_role.set(acting.role)

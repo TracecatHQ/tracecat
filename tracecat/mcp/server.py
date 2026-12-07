@@ -8711,7 +8711,10 @@ def _peer_group_tool_error(e: Exception, action: str) -> ToolError:
         ):
             return ToolError(str(e))
         case _:
-            logger.error(f"Failed to {action}", error_type=type(e).__name__)
+            logger.error(
+                f"Failed to {action}", error_type=type(e).__name__, error=str(e)
+            )
+            # Keep internal details in the log, not in the agent-facing message.
             return ToolError(f"Failed to {action}")
 
 
@@ -8840,9 +8843,9 @@ async def add_agent_peer_group_member(
     group_id: uuid.UUID,
     session_id: uuid.UUID,
 ) -> AgentPeerGroupMemberRead:
-    """Add a root agent session you can act on to a peer group.
+    """Add a root agent session you can act on to a peer group you own.
 
-    Needs ``agent:execute``. A session is in at most one group, and subagent
+    Needs ``agent:execute``. Only the group's owner can add sessions to it. A session is in at most one group, and subagent
     sessions cannot join. Adding a session to its own group again is a no-op.
     The session's next turn gets the peer messaging tools.
 
@@ -8868,9 +8871,10 @@ async def remove_agent_peer_group_member(
     group_id: uuid.UUID,
     session_id: uuid.UUID,
 ) -> MCPMessageResponse:
-    """Remove an agent session you can act on from a peer group.
+    """Remove an agent session from a peer group.
 
-    Needs ``agent:execute``. The session stays; it can no longer message the
+    Needs ``agent:execute``. The group's owner can remove any member, and a
+    session's owner can take their own session out. The session stays; it can no longer message the
     group, and the group can no longer message it. Add it back with
     add_agent_peer_group_member.
 

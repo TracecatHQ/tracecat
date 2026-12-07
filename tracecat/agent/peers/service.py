@@ -82,6 +82,10 @@ class AgentPeerGroupService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: If no such group is in the workspace.
         """
+        return await self._load_group(group_id)
+
+    async def _load_group(self, group_id: uuid.UUID) -> AgentPeerGroup:
+        """Load a group for a caller whose own scope check has already passed."""
         group = await self.session.scalar(
             select(AgentPeerGroup).where(
                 AgentPeerGroup.workspace_id == self.workspace_id,
@@ -103,7 +107,7 @@ class AgentPeerGroupService(BaseWorkspaceService):
             TracecatNotFoundError: If no such group is in the workspace.
             TracecatAuthorizationError: If the caller does not own the group.
         """
-        group = await self.get_group(group_id)
+        group = await self._load_group(group_id)
         if not is_session_owner(self.role, group.created_by):
             raise TracecatAuthorizationError(
                 "Only the peer group's owner can delete it"
@@ -187,7 +191,7 @@ class AgentPeerGroupService(BaseWorkspaceService):
                 may not act on the session.
             TracecatConflictError: If the session is already in another group.
         """
-        group = await self.get_group(group_id)
+        group = await self._load_group(group_id)
         if not is_session_owner(self.role, group.created_by):
             raise TracecatAuthorizationError(
                 "Only the peer group's owner can add sessions to it"
@@ -240,7 +244,7 @@ class AgentPeerGroupService(BaseWorkspaceService):
             TracecatAuthorizationError: If the caller neither owns the group nor
                 owns the session.
         """
-        group = await self.get_group(group_id)
+        group = await self._load_group(group_id)
         if not is_session_owner(self.role, group.created_by):
             own = await self.session.scalar(
                 select(AgentSession.created_by).where(
@@ -248,7 +252,8 @@ class AgentPeerGroupService(BaseWorkspaceService):
                     AgentSession.id == session_id,
                 )
             )
-            if own is None or not is_session_owner(self.role, own):
+            # An ownerless session belongs to service accounts, as for sessions.
+            if not is_session_owner(self.role, own):
                 raise TracecatAuthorizationError(
                     "Only the peer group's owner or the session's owner can remove it"
                 )
