@@ -1,0 +1,220 @@
+"""A queued message's turn acts as the person it runs as, resolved when it starts."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.agent.session import service as session_service
+from tracecat.agent.session.enums import UserMessageOrigin
+from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.types import AgentConfig
+from tracecat.auth.types import Role
+from tracecat.db.models import AgentSession, User
+from tracecat.exceptions import TracecatAuthorizationError
+from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
+
+pytestmark = pytest.mark.anyio
+
+
+def _user(name: str) -> User:
+    return User(
+        id=uuid.uuid4(),
+        email=f"{name}-{uuid.uuid4()}@example.com",
+        first_name=name,
+        hashed_password="unused",
+        is_active=True,
+        is_verified=True,
+        is_superuser=False,
+        last_login_at=None,
+    )
+
+
+class LiveScopes:
+    """Each user's scopes as the database holds them now."""
+
+    def __init__(self) -> None:
+        self.by_user: dict[UserID, frozenset[str]] = {}
+
+    async def __call__(
+        self,
+        session: AsyncSession,
+        user_id: UserID,
+        organization_id: OrganizationID,
+        workspace_id: WorkspaceID | None,
+    ) -> frozenset[str]:
+        return self.by_user.get(user_id, frozenset())
+
+
+@pytest.fixture
+def live_scopes(monkeypatch: pytest.MonkeyPatch) -> LiveScopes:
+    scopes = LiveScopes()
+    monkeypatch.setattr(session_service, "query_effective_scopes", scopes)
+
+    @asynccontextmanager
+    async def build_agent_config(
+        self: AgentSessionService, agent_session: AgentSession
+    ) -> AsyncIterator[AgentConfig]:
+        # The config is built for this service's role: record whose it is.
+        yield AgentConfig(
+            instructions=f"built for {self.role.user_id}",
+            model_name="m",
+            model_provider="p",
+        )
+
+    async def no_mentions(role: Role, agent_session: AgentSession) -> None:
+        return None
+
+    monkeypatch.setattr(AgentSessionService, "_build_agent_config", build_agent_config)
+    monkeypatch.setattr(session_service, "artifact_mention_prompt", no_mentions)
+    return scopes
+
+
+async def _session(
+    session: AsyncSession,
+    role: Role,
+    entity: AgentSessionEntity,
+    created_by: uuid.UUID | None,
+) -> AgentSession:
+    agent_session = AgentSession(
+        id=uuid.uuid4(),
+        title="Peer",
+        workspace_id=role.workspace_id,
+        entity_type=entity.value,
+        entity_id=uuid.uuid4(),
+        created_by=created_by,
+        backend_id="oss",
+    )
+    session.add(agent_session)
+    await session.commit()
+    return agent_session
+
+
+async def test_a_demoted_senders_queued_message_runs_with_their_new_role(
+    session: AsyncSession, svc_role: Role, live_scopes: LiveScopes
+) -> None:
+    sender = _user("sender")
+    session.add(sender)
+    await session.flush()
+    agent_session = await _session(
+        session, svc_role, AgentSessionEntity.AGENT_PRESET, sender.id
+    )
+    # Queued while an admin; demoted before the running turn settled.
+    live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+    service = AgentSessionService(session, role=svc_role)
+    run_id, peer_id = uuid.uuid4(), uuid.uuid4()
+
+    async with service.queued_turn_context(
+        agent_session.id,
+        run_as_user_id=sender.id,
+        run_id=run_id,
+        prompt="hello",
+        origin=UserMessageOrigin.TRACECAT,
+        author_id=None,
+        from_session_id=peer_id,
+        hop_count=2,
+    ) as context:
+        assert context.role.type == "user"
+        assert context.role.user_id == sender.id
+        assert context.role.scopes is not None
+        assert "agent:execute" in context.role.scopes
+        assert "workflow:create" not in context.role.scopes
+        assert context.config.instructions == f"built for {sender.id}"
+        assert (context.run_id, context.stream_id) == (run_id, run_id)
+        assert (context.prompt, context.origin, context.author_id) == (
+            "hello",
+            UserMessageOrigin.TRACECAT,
+            None,
+        )
+        assert (context.from_session_id, context.hop_count) == (peer_id, 2)
+
+
+async def test_a_sender_who_can_no_longer_run_agents_is_refused(
+    session: AsyncSession, svc_role: Role, live_scopes: LiveScopes
+) -> None:
+    sender = _user("sender")
+    session.add(sender)
+    await session.flush()
+    agent_session = await _session(
+        session, svc_role, AgentSessionEntity.AGENT_PRESET, sender.id
+    )
+    live_scopes.by_user[sender.id] = frozenset({"agent:read"})
+    service = AgentSessionService(session, role=svc_role)
+
+    with pytest.raises(TracecatAuthorizationError):
+        async with service.queued_turn_context(
+            agent_session.id,
+            run_as_user_id=sender.id,
+            run_id=uuid.uuid4(),
+            prompt="hello",
+            origin=UserMessageOrigin.TRACECAT,
+            author_id=None,
+            from_session_id=uuid.uuid4(),
+            hop_count=1,
+        ):
+            pytest.fail("A refused sender's turn must not be built")
+
+
+@pytest.mark.parametrize(
+    "entity",
+    [AgentSessionEntity.WORKFLOW, AgentSessionEntity.EXTERNAL_CHANNEL],
+    ids=["workflow", "channel"],
+)
+async def test_a_queued_message_to_a_shared_peer_runs_as_its_sender(
+    session: AsyncSession,
+    svc_role: Role,
+    live_scopes: LiveScopes,
+    entity: AgentSessionEntity,
+) -> None:
+    sender = _user("sender")
+    session.add(sender)
+    await session.flush()
+    # Not the sender's session: a workflow's, or a channel a service started.
+    agent_session = await _session(session, svc_role, entity, None)
+    live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+    service = AgentSessionService(session, role=svc_role)
+
+    async with service.queued_turn_context(
+        agent_session.id,
+        run_as_user_id=sender.id,
+        run_id=uuid.uuid4(),
+        prompt="hello",
+        origin=UserMessageOrigin.TRACECAT,
+        author_id=None,
+        from_session_id=uuid.uuid4(),
+        hop_count=1,
+    ) as context:
+        assert context.role.user_id == sender.id
+        assert context.config.instructions == f"built for {sender.id}"
+
+
+async def test_a_sender_who_may_not_act_on_the_session_is_refused(
+    session: AsyncSession, svc_role: Role, live_scopes: LiveScopes
+) -> None:
+    sender, owner = _user("sender"), _user("owner")
+    session.add_all([sender, owner])
+    await session.flush()
+    # A teammate's channel session the sender never wrote in.
+    agent_session = await _session(
+        session, svc_role, AgentSessionEntity.EXTERNAL_CHANNEL, owner.id
+    )
+    live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+    service = AgentSessionService(session, role=svc_role)
+
+    with pytest.raises(TracecatAuthorizationError):
+        async with service.queued_turn_context(
+            agent_session.id,
+            run_as_user_id=sender.id,
+            run_id=uuid.uuid4(),
+            prompt="hello",
+            origin=UserMessageOrigin.TRACECAT,
+            author_id=None,
+            from_session_id=uuid.uuid4(),
+            hop_count=1,
+        ):
+            pytest.fail("A refused sender's turn must not be built")
