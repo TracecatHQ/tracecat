@@ -182,6 +182,7 @@ async def test_an_existing_trigger_session_takes_the_turn() -> None:
     target = _agent_target()
     existing = MagicMock(
         created_by=None,
+        is_shared=True,
         entity_type=AgentSessionEntity.AGENT_PRESET.value,
         entity_id=target.agent_preset_id,
     )
@@ -200,6 +201,7 @@ async def test_someone_elses_session_under_the_id_is_refused() -> None:
     target = _agent_target()
     foreign = MagicMock(
         created_by=uuid.uuid4(),
+        is_shared=False,
         entity_type=AgentSessionEntity.AGENT_PRESET.value,
         entity_id=target.agent_preset_id,
     )

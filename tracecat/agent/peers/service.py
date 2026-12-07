@@ -4,6 +4,7 @@ import uuid
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import load_only
 
 from tracecat.agent.peers.schemas import (
     AgentPeerGroupCreate,
@@ -12,6 +13,7 @@ from tracecat.agent.peers.schemas import (
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import is_session_owner
 from tracecat.audit.logger import audit_log
+from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import AgentPeerGroup, AgentPeerGroupMember, AgentSession
@@ -21,11 +23,21 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.identifiers import UserID
 from tracecat.pagination import Page, PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 
 _GROUP_NAME_CONSTRAINT = "uq_agent_peer_group_workspace_id_name"
 _MEMBER_PK_CONSTRAINT = "pk_agent_peer_group_member"
+
+
+def owns_peer_group(role: Role, created_by: UserID | None) -> bool:
+    """Its creator owns a group; one whose creator is gone belongs to service accounts."""
+    if role.type == "service_account":
+        return created_by is None
+    if role.user_id is not None:
+        return created_by == role.user_id
+    return True
 
 
 class AgentPeerGroupService(BaseWorkspaceService):
@@ -108,7 +120,7 @@ class AgentPeerGroupService(BaseWorkspaceService):
             TracecatAuthorizationError: If the caller does not own the group.
         """
         group = await self._load_group(group_id)
-        if not is_session_owner(self.role, group.created_by):
+        if not owns_peer_group(self.role, group.created_by):
             raise TracecatAuthorizationError(
                 "Only the peer group's owner can delete it"
             )
@@ -192,7 +204,7 @@ class AgentPeerGroupService(BaseWorkspaceService):
             TracecatConflictError: If the session is already in another group.
         """
         group = await self._load_group(group_id)
-        if not is_session_owner(self.role, group.created_by):
+        if not owns_peer_group(self.role, group.created_by):
             raise TracecatAuthorizationError(
                 "Only the peer group's owner can add sessions to it"
             )
@@ -245,15 +257,16 @@ class AgentPeerGroupService(BaseWorkspaceService):
                 owns the session.
         """
         group = await self._load_group(group_id)
-        if not is_session_owner(self.role, group.created_by):
+        if not owns_peer_group(self.role, group.created_by):
             own = await self.session.scalar(
-                select(AgentSession.created_by).where(
+                select(AgentSession)
+                .options(load_only(AgentSession.created_by, AgentSession.is_shared))
+                .where(
                     AgentSession.workspace_id == self.workspace_id,
                     AgentSession.id == session_id,
                 )
             )
-            # An ownerless session belongs to service accounts, as for sessions.
-            if not is_session_owner(self.role, own):
+            if own is None or not is_session_owner(self.role, own):
                 raise TracecatAuthorizationError(
                     "Only the peer group's owner or the session's owner can remove it"
                 )

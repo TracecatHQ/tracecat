@@ -5116,6 +5116,12 @@ class AgentSession(WorkspaceModel):
     __table_args__ = (
         # Composite FK target for enterprise tables: a link never crosses workspaces.
         UniqueConstraint("id", "workspace_id"),
+        # Serves the ON DELETE SET NULL lookup when a user is deleted.
+        Index(
+            "ix_agent_session_created_by",
+            "created_by",
+            postgresql_where=text("created_by IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -5133,9 +5139,16 @@ class AgentSession(WorkspaceModel):
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
-        ForeignKey("user.id", ondelete="CASCADE"),
+        ForeignKey("user.id", ondelete="SET NULL"),
         nullable=True,
-        doc="User who created this session (nullable for workflow-initiated sessions)",
+        doc="User who started this session; attribution only, never ownership",
+    )
+    is_shared: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        doc="Has no individual owner; anyone who may run agents may act on it",
     )
     entity_type: Mapped[str] = mapped_column(
         String,

@@ -262,6 +262,7 @@ def _existing(**overrides: Any) -> SimpleNamespace:
         "entity_id": _WORKFLOW_ID,
         "forked_from_session_id": None,
         "created_by": None,
+        "is_shared": True,
     }
     return SimpleNamespace(**(fields | overrides))
 
@@ -592,9 +593,12 @@ async def test_channel_reply_action_never_continues_a_session_on_any_backend(
         ("user", "self", False),
         # including against runs no user is attributed to, such as webhooks.
         ("background", "teammate", True),
-        # Background runs leave no user creator; later runs may continue them.
-        ("user", None, False),
-        ("background", None, False),
+        # A shared session, such as one a background run started, is no one's.
+        ("user", "shared", False),
+        ("background", "shared", False),
+        # A private session whose creator was deleted stays closed.
+        ("user", None, True),
+        ("background", None, True),
     ],
 )
 async def test_action_continues_only_sessions_its_user_may_write(
@@ -602,8 +606,13 @@ async def test_action_continues_only_sessions_its_user_may_write(
 ) -> None:
     user_id = uuid.uuid4() if actor == "user" else None
     role = _role().model_copy(update={"user_id": user_id})
-    created_by = {"teammate": uuid.uuid4(), "self": user_id, None: None}[creator]
-    existing = _existing(created_by=created_by)
+    created_by = {
+        "teammate": uuid.uuid4(),
+        "self": user_id,
+        "shared": uuid.uuid4(),
+        None: None,
+    }[creator]
+    existing = _existing(created_by=created_by, is_shared=creator == "shared")
     service = _service(existing=existing)
     service.role = role
     args = _continuing(existing)

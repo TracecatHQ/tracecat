@@ -1,8 +1,8 @@
 """Who may act on, and decide approvals in, an agent session.
 
-A user may act on a session they own; with ``agent:execute`` they may also act
-on a workflow session, an ownerless channel or preset session (one a service
-started, such as a trigger), or one they sent a message in. Deciding approvals
+A user may act on a private session they own; with ``agent:execute`` they may
+also act on a shared session or one they sent a message in. A shared session
+names who started it but has no owner. Deciding approvals
 is acting plus ``agent:execute``.
 
 Pinned through the surfaces that decide access, not the predicates behind them.
@@ -23,51 +23,36 @@ from tracecat.agent.session.schemas import (
     AgentSessionRead,
 )
 from tracecat.agent.session.service import AgentSessionService
-from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.session.types import AgentSessionEntity, is_shared_at_creation
 from tracecat.auth.types import Role
 from tracecat.chat.enums import MessageKind
 from tracecat.db.models import AgentSession, AgentSessionHistory, User
 
 pytestmark = pytest.mark.anyio
 
-WF, CH, PRESET = (
-    AgentSessionEntity.WORKFLOW,
-    AgentSessionEntity.EXTERNAL_CHANNEL,
-    AgentSessionEntity.AGENT_PRESET,
-)
-
-# entity, creator, participated, agent:execute -> act, decide.
+# creator, shared, participated, agent:execute -> act, decide.
 # creator: "none" = no user creator, "me" = the actor, "other" = a teammate.
-TRUTH_TABLE: list[tuple[AgentSessionEntity, str, bool, bool, bool, bool]] = [
-    # Owner: always acts; decides only with agent:execute.
+# The entity type never decides access; only `is_shared` shares a session.
+TRUTH_TABLE: list[tuple[str, bool, bool, bool, bool, bool]] = [
+    # Owner of a private session: always acts; decides only with agent:execute.
+    *[("me", False, p, x, True, x) for p in (False, True) for x in (False, True)],
+    # A shared session is everyone's who may run agents, its starter included.
     *[
-        (e, "me", p, False, True, False)
-        for e in (WF, CH, PRESET)
+        (c, True, p, x, x, x)
+        for c in ("none", "me", "other")
         for p in (False, True)
+        for x in (False, True)
     ],
-    *[(e, "me", p, True, True, True) for e in (WF, CH, PRESET) for p in (False, True)],
-    # Without agent:execute a non-owner never acts or decides.
+    # Someone else's private session, or one whose creator was deleted: only
+    # participation with agent:execute opens it.
     *[
-        (e, c, p, False, False, False)
-        for e in (WF, CH, PRESET)
+        (c, False, p, x, p and x, p and x)
         for c in ("none", "other")
         for p in (False, True)
-    ],
-    # Workflow sessions are shared with everyone who may run agents.
-    *[(WF, c, p, True, True, True) for c in ("none", "other") for p in (False, True)],
-    # Channel and preset sessions: shared when ownerless, else by participation.
-    *[
-        row
-        for e in (CH, PRESET)
-        for row in (
-            (e, "none", False, True, True, True),
-            (e, "none", True, True, True, True),
-            (e, "other", False, True, False, False),
-            (e, "other", True, True, True, True),
-        )
+        for x in (False, True)
     ],
 ]
-assert len(TRUTH_TABLE) == 36
+assert len(TRUTH_TABLE) == 24
 
 
 def _user(name: str) -> User:
@@ -84,7 +69,7 @@ def _user(name: str) -> User:
 
 
 @pytest.mark.parametrize(
-    ("entity", "creator", "participated", "execute", "act", "decide"),
+    ("creator", "shared", "participated", "execute", "act", "decide"),
     TRUTH_TABLE,
     ids=lambda v: str(v),
 )
@@ -92,8 +77,8 @@ async def test_session_access_truth_table(
     session: AsyncSession,
     svc_role: Role,
     monkeypatch: pytest.MonkeyPatch,
-    entity: AgentSessionEntity,
     creator: str,
+    shared: bool,
     participated: bool,
     execute: bool,
     act: bool,
@@ -107,9 +92,10 @@ async def test_session_access_truth_table(
         id=uuid.uuid4(),
         title="Access",
         workspace_id=svc_role.workspace_id,
-        entity_type=entity.value,
+        entity_type=AgentSessionEntity.EXTERNAL_CHANNEL.value,
         entity_id=uuid.uuid4(),
         created_by=created_by,
+        is_shared=shared,
         backend_id="oss",
     )
     session.add(agent_session)
@@ -158,3 +144,59 @@ async def test_session_access_truth_table(
     row = next(item for item in listed if item.id == agent_session.id)
     assert isinstance(row, AgentSessionRead)
     assert (row.is_readonly, row.can_decide_approvals) == (not act, decide)
+
+
+async def test_deleting_a_user_keeps_their_sessions_and_their_privacy(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    creator, teammate = _user("creator"), _user("teammate")
+    session.add_all([creator, teammate])
+    await session.flush()
+    private, shared = (
+        AgentSession(
+            id=uuid.uuid4(),
+            title="Kept",
+            workspace_id=svc_role.workspace_id,
+            entity_type=AgentSessionEntity.EXTERNAL_CHANNEL.value,
+            entity_id=uuid.uuid4(),
+            created_by=creator.id,
+            is_shared=is_shared,
+            backend_id="oss",
+        )
+        for is_shared in (False, True)
+    )
+    session.add_all([private, shared])
+    await session.commit()
+
+    await session.delete(creator)
+    await session.commit()
+    await session.refresh(private)
+    await session.refresh(shared)
+
+    assert (private.created_by, private.is_shared) == (None, False)
+    assert (shared.created_by, shared.is_shared) == (None, True)
+
+
+@pytest.mark.parametrize(
+    ("with_user", "entity", "fork", "shared"),
+    [
+        # A service's sessions and forks are shared,
+        (False, AgentSessionEntity.WORKSPACE_CHAT, False, True),
+        (False, AgentSessionEntity.WORKFLOW, True, True),
+        # a user's own session or fork is theirs,
+        (True, AgentSessionEntity.WORKSPACE_CHAT, False, False),
+        (True, AgentSessionEntity.WORKFLOW, True, False),
+        # and a workflow's session is shared whoever creates it.
+        (True, AgentSessionEntity.WORKFLOW, False, True),
+    ],
+)
+def test_shared_at_creation(
+    with_user: bool, entity: AgentSessionEntity, fork: bool, shared: bool
+) -> None:
+    role = Role(
+        type="user" if with_user else "service",
+        service_id="tracecat-api",
+        user_id=uuid.uuid4() if with_user else None,
+        workspace_id=uuid.uuid4(),
+    )
+    assert is_shared_at_creation(role, entity, fork=fork) is shared

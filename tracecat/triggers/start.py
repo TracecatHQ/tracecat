@@ -34,7 +34,7 @@ from tracecat.agent.session.service import (
     AgentSessionService,
     SessionAwaitingApprovalsError,
 )
-from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.session.types import AgentSessionEntity, is_trigger_session
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import AgentPreset, AgentSession, Workflow, WorkflowDefinition
@@ -340,7 +340,6 @@ async def start_agent_target(
 def _is_trigger_session(agent_session: AgentSession, target: AgentTarget) -> bool:
     """Whether an existing session is the one a trigger start creates for a target."""
     return (
-        agent_session.created_by is None
-        and agent_session.entity_type == AgentSessionEntity.AGENT_PRESET.value
+        is_trigger_session(agent_session)
         and agent_session.entity_id == target.agent_preset_id
     )

@@ -83,6 +83,7 @@ async def _session(
     created_by: uuid.UUID | None,
     spawned_by: uuid.UUID | None = None,
     backend_id: str = "oss",
+    is_shared: bool = False,
 ) -> AgentSession:
     agent_session = AgentSession(
         id=uuid.uuid4(),
@@ -91,6 +92,7 @@ async def _session(
         entity_type=entity.value,
         entity_id=uuid.uuid4(),
         created_by=created_by,
+        is_shared=is_shared,
         backend_id=backend_id,
         spawned_by_session_id=spawned_by,
     )
@@ -179,7 +181,7 @@ async def test_a_queued_message_to_a_shared_peer_runs_as_its_sender(
     session.add(sender)
     await session.flush()
     # Not the sender's session: a workflow's, or a channel a service started.
-    agent_session = await _session(session, svc_role, entity, None)
+    agent_session = await _session(session, svc_role, entity, None, is_shared=True)
     live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
     service = AgentSessionService(session, role=svc_role)
 

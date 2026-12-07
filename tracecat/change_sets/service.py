@@ -237,11 +237,14 @@ class ChangeSetService(BaseWorkspaceService):
         agent_ids = ids.get(ChangeActorType.AGENT)
         if agent_ids and self._can_read("agent:read"):
             rows = await self.session.execute(
-                select(
-                    AgentSession.id,
-                    AgentPreset.name,
-                    AgentSession.title,
-                    AgentSession.created_by,
+                select(AgentSession, AgentPreset.name)
+                .options(
+                    load_only(
+                        AgentSession.id,
+                        AgentSession.title,
+                        AgentSession.created_by,
+                        AgentSession.is_shared,
+                    )
                 )
                 .outerjoin(AgentPreset, AgentPreset.id == AgentSession.agent_preset_id)
                 .where(
@@ -249,12 +252,14 @@ class ChangeSetService(BaseWorkspaceService):
                     AgentSession.id.in_(agent_ids),
                 )
             )
-            for session_id, preset, title, created_by in rows.tuples():
+            for agent_session, preset in rows.tuples():
                 # Session titles are private to the session's owner.
                 if name := preset or (
-                    title if is_session_owner(self.role, created_by) else None
+                    agent_session.title
+                    if is_session_owner(self.role, agent_session)
+                    else None
                 ):
-                    names[session_id] = name
+                    names[agent_session.id] = name
         if workflow_ids and self._can_read("workflow:read"):
             rows = await self.session.execute(
                 select(Workflow.id, Workflow.title).where(

@@ -29,6 +29,7 @@ from tracecat.agent.session.types import (
     AgentSessionItemStatus,
     AgentSessionItemType,
     AgentSessionStatusGroup,
+    is_trigger_session,
 )
 from tracecat.authz.controls import has_scope
 from tracecat.chat.enums import MessageKind
@@ -289,6 +290,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
                 AgentSession.id,
                 AgentSession.title,
                 AgentSession.created_by,
+                AgentSession.is_shared,
                 AgentSession.entity_type,
                 AgentSession.entity_id,
                 AgentSession.curr_run_id,
@@ -961,11 +963,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
 
         trigger_id_by_session: dict[uuid.UUID, uuid.UUID] = {}
         for session in sessions:
-            if (
-                session.entity_type == AgentSessionEntity.AGENT_PRESET
-                and session.created_by is None
-                and session.trigger_chain
-            ):
+            if is_trigger_session(session) and session.trigger_chain:
                 trigger_id_by_session[session.id] = session.trigger_chain[-1]
 
         if not trigger_id_by_session:

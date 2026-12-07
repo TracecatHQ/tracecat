@@ -113,6 +113,8 @@ async def _add_session(
         entity_id=uuid.uuid4(),
         spawned_by_session_id=spawned_by,
         created_by=created_by,
+        # As Tracecat creates them: a workflow's session is shared.
+        is_shared=entity_type is AgentSessionEntity.WORKFLOW,
     )
     session.add(agent_session)
     await session.commit()
@@ -279,7 +281,12 @@ async def test_only_the_group_owner_adds_members(
     assert role.workspace_id is not None
     group_id, (member,) = await _grouped_sessions(session, role, 1)
     stranger = role.model_copy(update={"user_id": await _other_user(session)})
-    own = await _add_session(session, role.workspace_id, created_by=stranger.user_id)
+    own = await _add_session(
+        session,
+        role.workspace_id,
+        entity_type=AgentSessionEntity.WORKSPACE_CHAT,
+        created_by=stranger.user_id,
+    )
     groups = AgentPeerGroupService(session, stranger)
 
     # A stranger can't put even their own session into someone else's group...
@@ -301,7 +308,17 @@ async def test_only_the_group_owner_adds_members(
     # Nor delete the group.
     with pytest.raises(TracecatAuthorizationError):
         await groups.delete_group(group_id)
-    # The owner may add a stranger's session they can act on; its owner can leave.
+    # The owner may add a stranger's session they wrote in; its owner can leave.
+    session.add(
+        AgentSessionHistory(
+            workspace_id=role.workspace_id,
+            session_id=own.id,
+            kind=MessageKind.CHAT_MESSAGE.value,
+            author_id=role.user_id,
+            content={"type": "user", "message": {"role": "user", "content": "x"}},
+        )
+    )
+    await session.commit()
     await AgentPeerGroupService(session, role).add_member(group_id, own.id)
     await groups.remove_member(group_id, own.id)
     listed = await groups.list_members(group_id, PageParams())

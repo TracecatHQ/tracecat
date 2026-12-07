@@ -109,6 +109,8 @@ async def _make_session(
         entity_id=entity_id,
         agent_preset_id=agent_preset_id,
         created_by=created_by,
+        # As create_session stores it: a session made without a user is shared.
+        is_shared=created_by is None,
         harness_type=HarnessType.CLAUDE_CODE.value,
         trigger_chain=list(trigger_chain or []),
         source_wf_exec_id=source_wf_exec_id,

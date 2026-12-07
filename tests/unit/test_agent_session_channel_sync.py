@@ -594,12 +594,17 @@ def test_a_thread_missing_an_id_has_no_link(thread_id: dict[str, JsonValue]) -> 
 
 
 def _agent_session(
-    workspace_id: uuid.UUID, *, created_by: uuid.UUID | None, entity_type: str
+    workspace_id: uuid.UUID,
+    *,
+    created_by: uuid.UUID | None,
+    entity_type: str,
+    is_shared: bool = False,
 ) -> AgentSession:
     return AgentSession(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
         created_by=created_by,
+        is_shared=is_shared,
         title="t",
         entity_type=entity_type,
         entity_id=uuid.uuid4(),
@@ -626,21 +631,32 @@ def _client(
 
 
 @pytest.mark.parametrize(
-    ("created_by", "entity_type", "participated", "allowed"),
+    ("created_by", "entity_type", "shared", "participated", "allowed"),
     [
-        pytest.param(USER_ID, "agent_preset", False, True, id="own-session"),
-        pytest.param(None, "external_channel", False, True, id="channel-started"),
-        pytest.param(uuid.uuid4(), "agent_preset", False, False, id="teammate-session"),
-        pytest.param(uuid.uuid4(), "agent_preset", True, True, id="teammate-who-sent"),
+        pytest.param(USER_ID, "agent_preset", False, False, True, id="own-session"),
+        pytest.param(None, "external_channel", True, False, True, id="channel-started"),
+        pytest.param(
+            uuid.uuid4(), "agent_preset", False, False, False, id="teammate-session"
+        ),
+        pytest.param(
+            uuid.uuid4(), "agent_preset", False, True, True, id="teammate-who-sent"
+        ),
     ],
 )
 def test_toggling_needs_the_right_to_talk_to_the_agent(
-    created_by: uuid.UUID | None, entity_type: str, participated: bool, allowed: bool
+    created_by: uuid.UUID | None,
+    entity_type: str,
+    shared: bool,
+    participated: bool,
+    allowed: bool,
 ) -> None:
     role = _user_role()
     assert role.workspace_id is not None
     agent_session = _agent_session(
-        role.workspace_id, created_by=created_by, entity_type=entity_type
+        role.workspace_id,
+        created_by=created_by,
+        entity_type=entity_type,
+        is_shared=shared,
     )
     app, get_session = _client(
         role, agent_session, [agent_session.id] if participated else None
