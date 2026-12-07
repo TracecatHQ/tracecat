@@ -123,6 +123,12 @@ describe("CaseTaskDetailsDrawer", () => {
     renderDrawer([makeRun({ revertible: true })])
 
     fireEvent.click(screen.getByRole("button", { name: "Revert" }))
+    expect(mockRevert).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Revert",
+      })
+    )
 
     expect(mockRevert).toHaveBeenCalledWith(
       "wf_abc/exec_123",
@@ -155,6 +161,23 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(rows).toHaveLength(3)
     expect(rows[0]).not.toHaveTextContent(/Revert · /)
     expect(rows[2]).toHaveTextContent(/Revert · /)
+  })
+
+  it("keeps a failed revert under its run after a retry", () => {
+    renderDrawer([
+      makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_5" }),
+      makeRun({ id: "wf_def/exec_5", reverts_wf_exec_id: "wf_abc/exec_123" }),
+      makeRun({
+        id: "wf_def/exec_4",
+        status: "FAILED",
+        reverts_wf_exec_id: "wf_abc/exec_123",
+      }),
+    ])
+
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(3)
+    expect(rows[1]).toHaveTextContent(/Revert · /)
+    expect(rows[2]).toHaveTextContent(/Revert · failed/i)
   })
 
   it("lists the revert target of a revertible response action", () => {

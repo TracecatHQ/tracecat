@@ -4599,13 +4599,22 @@ class ResponseAction(WorkspaceModel):
 
 
 class ResponseActionRevert(WorkspaceModel):
-    """The run that reverts a run of a response action.
+    """One attempt to revert a run of a response action.
 
-    Unique on the reverted run, so a run is reverted at most once at a time.
+    Unique on the reverted run and attempt, so only one attempt starts at a
+    time. The highest attempt is the run's current revert.
     """
 
     __tablename__ = "response_action_revert"
-    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id", "run_id"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "wf_exec_id",
+            "run_id",
+            "attempt",
+            name="uq_response_action_revert_run_attempt",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -4621,6 +4630,12 @@ class ResponseActionRevert(WorkspaceModel):
         String,
         nullable=False,
         doc="Its Temporal run ID. A reset gives the run a new one.",
+    )
+    attempt: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        doc="1 for the first revert of the run, then one more per retry.",
     )
     revert_wf_exec_id: Mapped[str | None] = mapped_column(
         String,

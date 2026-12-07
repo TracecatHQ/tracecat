@@ -550,29 +550,39 @@ function CaseTaskWorkflowRunsList({
 function groupReverts(
   runs: readonly WorkflowRunReadMinimal[]
 ): { run: WorkflowRunReadMinimal; nested: boolean }[] {
-  const reverts = new Map<string, WorkflowRunReadMinimal>()
+  const originals = runs.filter((run) => !run.reverts_wf_exec_id)
+  // Each revert nests under one original: the run it currently reverts, else
+  // (an earlier failed attempt) a run of that ID that has been reverted, else
+  // any run of that ID. A reset run shares its ID with the run it replaced.
+  const nestedUnder = new Map<
+    WorkflowRunReadMinimal,
+    WorkflowRunReadMinimal[]
+  >()
   for (const run of runs) {
-    if (run.reverts_wf_exec_id) {
-      reverts.set(run.id, run)
+    if (!run.reverts_wf_exec_id) {
+      continue
+    }
+    const sameId = originals.filter(
+      (original) => original.id === run.reverts_wf_exec_id
+    )
+    const owner =
+      originals.find(
+        (original) => original.reverted_by_wf_exec_id === run.id
+      ) ??
+      sameId.find((original) => original.reverted_by_wf_exec_id) ??
+      sameId[0]
+    if (owner) {
+      nestedUnder.set(owner, [...(nestedUnder.get(owner) ?? []), run])
     }
   }
-  const nested = new Set<string>()
-  for (const run of runs) {
-    const revert = reverts.get(run.reverted_by_wf_exec_id ?? "")
-    if (revert && revert.reverts_wf_exec_id === run.id) {
-      nested.add(revert.id)
-    }
-  }
-  const placed = new Set<string>()
+  const nested = new Set([...nestedUnder.values()].flat())
   const grouped: { run: WorkflowRunReadMinimal; nested: boolean }[] = []
   for (const run of runs) {
-    if (nested.has(run.id)) {
+    if (nested.has(run)) {
       continue
     }
     grouped.push({ run, nested: false })
-    const revert = reverts.get(run.reverted_by_wf_exec_id ?? "")
-    if (revert && placed.has(revert.id) === false && nested.has(revert.id)) {
-      placed.add(revert.id)
+    for (const revert of nestedUnder.get(run) ?? []) {
       grouped.push({ run: revert, nested: true })
     }
   }
@@ -644,6 +654,7 @@ function WorkflowRunLink({
     nested ? "pl-10" : "pl-3"
   )
   const revertRun = useRevertResponseActionRun(workspaceId)
+  const [revertConfirmOpen, setRevertConfirmOpen] = useState(false)
 
   function handleRevert() {
     revertRun.mutate(run.id, {
@@ -677,9 +688,11 @@ function WorkflowRunLink({
     revertState = (
       <button
         type="button"
-        className="mr-2 flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-        disabled={revertRun.isPending}
-        onClick={handleRevert}
+        className="mr-2 flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
+        aria-disabled={revertRun.isPending}
+        onClick={
+          revertRun.isPending ? undefined : () => setRevertConfirmOpen(true)
+        }
       >
         <Undo2 className="size-3" />
         {run.reverted_by_wf_exec_id ? "Retry revert" : "Revert"}
@@ -704,6 +717,16 @@ function WorkflowRunLink({
         <div className={className}>{content}</div>
       )}
       {revertState}
+      <CaseTaskRunConfirmDialog
+        open={revertConfirmOpen}
+        onOpenChange={setRevertConfirmOpen}
+        title={
+          run.reverted_by_wf_exec_id ? "Retry this revert?" : "Revert this run?"
+        }
+        description={`The revert of "${title}" starts as soon as you confirm.`}
+        confirmLabel="Revert"
+        onConfirm={handleRevert}
+      />
     </div>
   )
 }

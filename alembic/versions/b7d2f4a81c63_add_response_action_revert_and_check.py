@@ -30,7 +30,13 @@ _CHECK = "response_action_check"
 _CALLS = ("revert", "check")
 
 
-def _run_table(name: str, *columns: sa.Column, unique: tuple[str, ...]) -> None:
+def _run_table(
+    name: str,
+    *columns: sa.Column,
+    unique: tuple[str, ...],
+    unique_name: str | None = None,
+) -> None:
+    unique_name = unique_name or "_".join(unique)
     op.create_table(
         name,
         sa.Column("surrogate_id", sa.Integer(), nullable=False),
@@ -56,7 +62,7 @@ def _run_table(name: str, *columns: sa.Column, unique: tuple[str, ...]) -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("surrogate_id", name=op.f(f"pk_{name}")),
-        sa.UniqueConstraint(*unique, name=op.f(f"uq_{name}_{'_'.join(unique)}")),
+        sa.UniqueConstraint(*unique, name=op.f(f"uq_{name}_{unique_name}")),
     )
     op.create_index(op.f(f"ix_{name}_id"), name, ["id"], unique=True)
     op.execute(enable_workspace_table_rls(name))
@@ -102,8 +108,11 @@ def upgrade() -> None:
         _REVERT,
         sa.Column("wf_exec_id", sa.String(), nullable=False),
         sa.Column("run_id", sa.String(), nullable=False),
+        sa.Column("attempt", sa.Integer(), nullable=False),
         sa.Column("revert_wf_exec_id", sa.String(), nullable=True),
-        unique=("workspace_id", "wf_exec_id", "run_id"),
+        unique=("workspace_id", "wf_exec_id", "run_id", "attempt"),
+        # The column names together exceed the 63-character identifier limit
+        unique_name="run_attempt",
     )
     op.create_index(
         op.f("ix_response_action_revert_revert_wf_exec_id"),

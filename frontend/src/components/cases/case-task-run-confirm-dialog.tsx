@@ -1,6 +1,5 @@
 "use client"
 
-import { useRef } from "react"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { useReturnFocus } from "@/hooks/use-return-focus"
 
 /** Props for {@link CaseTaskRunConfirmDialog}. */
 export interface CaseTaskRunConfirmDialogProps {
@@ -31,25 +31,10 @@ export function CaseTaskRunConfirmDialog({
   confirmLabel,
   onConfirm,
 }: CaseTaskRunConfirmDialogProps) {
-  // The dialog has no trigger, so it cannot return focus by itself: remember
-  // the control that opened it and hand focus back on close.
-  const openerRef = useRef<HTMLElement | null>(null)
+  const returnFocus = useReturnFocus()
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent
-        onOpenAutoFocus={() => {
-          openerRef.current =
-            document.activeElement instanceof HTMLElement
-              ? document.activeElement
-              : null
-        }}
-        onCloseAutoFocus={(event) => {
-          if (openerRef.current?.isConnected) {
-            event.preventDefault()
-            openerRef.current.focus()
-          }
-        }}
-      >
+      <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

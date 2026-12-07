@@ -721,16 +721,17 @@ class ResponseActionsService(BaseWorkspaceService):
         Args:
             wf_exec_id: The run to revert.
             run_id: Its Temporal run ID.
-            replace: An earlier revert of the run that did not succeed.
+            replace: The run's latest revert, which did not succeed. It is
+                kept, and the new revert becomes the next attempt.
 
         Raises:
             TracecatConflictError: If the run already has a revert.
         """
-        if replace is not None:
-            await self.session.delete(replace)
-            await self.session.flush()
         revert = ResponseActionRevert(
-            workspace_id=self.workspace_id, wf_exec_id=wf_exec_id, run_id=run_id
+            workspace_id=self.workspace_id,
+            wf_exec_id=wf_exec_id,
+            run_id=run_id,
+            attempt=1 if replace is None else replace.attempt + 1,
         )
         self.session.add(revert)
         try:
@@ -753,16 +754,19 @@ class ResponseActionsService(BaseWorkspaceService):
     async def get_revert(
         self, wf_exec_id: str, run_id: str
     ) -> ResponseActionRevert | None:
-        """The revert of a run, if one was started.
+        """The latest revert of a run, if one was started.
 
         A reset gives a run a new run ID, and with it a revert of its own.
         """
         return await self.session.scalar(
-            select(ResponseActionRevert).where(
+            select(ResponseActionRevert)
+            .where(
                 ResponseActionRevert.workspace_id == self.workspace_id,
                 ResponseActionRevert.wf_exec_id == wf_exec_id,
                 ResponseActionRevert.run_id == run_id,
             )
+            .order_by(ResponseActionRevert.attempt.desc())
+            .limit(1)
         )
 
     async def revert_states(
@@ -787,13 +791,16 @@ class ResponseActionsService(BaseWorkspaceService):
                 ResponseActionRevert.run_id,
                 ResponseActionRevert.revert_wf_exec_id,
                 ResponseActionRevert.updated_at,
-            ).where(
+            )
+            .where(
                 ResponseActionRevert.workspace_id == self.workspace_id,
                 sa.or_(
                     ResponseActionRevert.wf_exec_id.in_(wf_exec_ids),
                     ResponseActionRevert.revert_wf_exec_id.in_(wf_exec_ids),
                 ),
             )
+            # Oldest first, so a run ends up reverted by its latest attempt
+            .order_by(ResponseActionRevert.attempt)
         )
         for reverted, run_id, revert, started_at in reverts.tuples().all():
             # A reset run is a new run that the earlier revert does not cover
