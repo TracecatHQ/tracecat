@@ -3572,8 +3572,9 @@ class AgentSessionService(BaseWorkspaceService):
         """The role a peer message acts as: the sending turn's person, in this workspace.
 
         Raises:
-            PeerAccessError: If no person runs the sending turn, or they no
-                longer hold ``agent:execute`` here.
+            PeerAccessError: If no person runs the sending turn, they or their
+                organization are inactive, or they no longer hold
+                ``agent:execute`` here.
         """
         if sender_user_id is None:
             raise PeerAccessError(
@@ -3581,6 +3582,17 @@ class AgentSessionService(BaseWorkspaceService):
             )
         if self.role.organization_id is None:
             raise PeerAccessError("Peer messages need an organization")
+        # A suspension keeps role assignments, so scopes alone would still pass.
+        user = await self.session.get(User, sender_user_id)
+        organization_active = await self.session.scalar(
+            select(Organization.is_active).where(
+                Organization.id == self.role.organization_id
+            )
+        )
+        if user is None or not user.is_active or not organization_active:
+            raise PeerAccessError(
+                "The person running this session, or their organization, is inactive"
+            )
         # Live, not cached: a revoked role stops delivery at once.
         scopes = await query_effective_scopes(
             self.session,

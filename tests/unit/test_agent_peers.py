@@ -62,6 +62,7 @@ from tracecat.db.models import (
     AgentPeerMessage,
     AgentSession,
     AgentSessionHistory,
+    Organization,
     User,
     Workspace,
 )
@@ -1039,30 +1040,47 @@ async def test_one_message_id_only_ever_queues_or_only_ever_steers(
 
 @pytest.mark.anyio
 async def test_a_peer_message_acts_as_the_person_running_the_sending_turn(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, role: Role
 ) -> None:
-    owner = uuid.uuid4()
+    assert role.user_id is not None and role.organization_id is not None
+    owner = role.user_id
     scopes = frozenset({"agent:read", "agent:execute"})
     compute = AsyncMock(return_value=scopes)
     monkeypatch.setattr(session_service_module, "query_effective_scopes", compute)
     gateway = Role(
         type="service",
         service_id="tracecat-mcp",
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+        workspace_id=role.workspace_id,
+        organization_id=role.organization_id,
         scopes=frozenset({"agent:execute"}),
     )
-    service = AgentSessionService(cast(Any, SimpleNamespace()), gateway)
+    service = AgentSessionService(session, gateway)
 
-    role = await service._peer_sender_role(owner)
-    assert (role.type, role.user_id, role.scopes) == ("user", owner, scopes)
-    assert role.workspace_id == gateway.workspace_id
+    sender = await service._peer_sender_role(owner)
+    assert (sender.type, sender.user_id, sender.scopes) == ("user", owner, scopes)
+    assert sender.workspace_id == gateway.workspace_id
 
     # No owner, or an owner who can no longer run agents here: refused.
     with pytest.raises(PeerAccessError):
         await service._peer_sender_role(None)
     compute.return_value = frozenset({"agent:read"})
     with pytest.raises(PeerAccessError):
+        await service._peer_sender_role(owner)
+    compute.return_value = scopes
+
+    # A suspension keeps role assignments, so scopes would still pass: refused.
+    organization = await session.get(Organization, role.organization_id)
+    assert organization is not None
+    organization.is_active = False
+    await session.flush()
+    with pytest.raises(PeerAccessError, match="inactive"):
+        await service._peer_sender_role(owner)
+    organization.is_active = True
+    user = await session.get(User, owner)
+    assert user is not None
+    user.is_active = False
+    await session.flush()
+    with pytest.raises(PeerAccessError, match="inactive"):
         await service._peer_sender_role(owner)
 
 
