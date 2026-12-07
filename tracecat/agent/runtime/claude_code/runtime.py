@@ -40,6 +40,7 @@ from claude_agent_sdk.types import (
     McpHttpServerConfig,
     McpServerConfig,
     McpStdioServerConfig,
+    PostToolUseFailureHookSpecificOutput,
     PostToolUseHookSpecificOutput,
     PreToolUseHookSpecificOutput,
     ResultMessage,
@@ -138,6 +139,8 @@ ROOT_MESSAGE_DONE_TIMEOUT_SECONDS = 120.0
 # timeout), before it denies the call. The hook must outlive both: the CLI's
 # default hook timeout (60 s) would otherwise give up before the deny.
 PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS = ROOT_MESSAGE_DONE_TIMEOUT_SECONDS + 90.0
+# Stays under the CLI's default 60 s hook timeout; a late status is shown stale.
+RUN_LIMITS_STATUS_WAIT_SECONDS = 30.0
 
 
 def _claude_project_dir_name(cwd: Path) -> str:
@@ -1425,10 +1428,17 @@ class ClaudeAgentRuntime:
         tool_use_id: str | None,
         context: HookContext,
     ) -> SyncHookJSONOutput:
-        """PostToolUse hook: show the agent what remains of its run limits."""
+        """Show the agent what remains of its run limits after a tool call ends."""
         # Subagents have their own context; the root's status would mislead them.
         if self._is_subagent_scope(input_data):
             return {}
+        # The CLI runs a tool as soon as its block streams; wait for the root
+        # call's usage so the status includes it.
+        with suppress(TimeoutError):
+            await asyncio.wait_for(
+                self._root_message_done.wait(),
+                timeout=RUN_LIMITS_STATUS_WAIT_SECONDS,
+            )
         budget = self._run_budget
         status = "\n".join(
             line
@@ -1444,9 +1454,16 @@ class ClaudeAgentRuntime:
             return {}
         self._last_status = status
         # Hook context reaches the model as a harness reminder, not tool output.
+        additional_context = "\n".join(filter(None, (status, directive)))
+        if input_data["hook_event_name"] == "PostToolUseFailure":
+            failure_output: PostToolUseFailureHookSpecificOutput = {
+                "hookEventName": "PostToolUseFailure",
+                "additionalContext": additional_context,
+            }
+            return {"hookSpecificOutput": failure_output}
         hook_output: PostToolUseHookSpecificOutput = {
             "hookEventName": "PostToolUse",
-            "additionalContext": "\n".join(filter(None, (status, directive))),
+            "additionalContext": additional_context,
         }
         return {"hookSpecificOutput": hook_output}
 
@@ -1755,6 +1772,7 @@ class ClaudeAgentRuntime:
                 ],
                 "Stop": [HookMatcher(hooks=[self._stop_hook])],
                 "PostToolUse": [HookMatcher(hooks=[self._post_tool_use_hook])],
+                "PostToolUseFailure": [HookMatcher(hooks=[self._post_tool_use_hook])],
             },
             cwd=self._cwd,
             max_buffer_size=CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,

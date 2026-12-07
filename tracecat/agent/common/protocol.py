@@ -104,7 +104,9 @@ class RuntimeInitPayload:
             is_approval_continuation=data.get("is_approval_continuation", False),
             is_fork=data.get("is_fork", False),
             agent_otel_sandbox_env=data.get("agent_otel_sandbox_env"),
-            context_window_tokens=data.get("context_window_tokens"),
+            context_window_tokens=optional_integer(
+                data, "context_window_tokens", path="runtime_init_payload"
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:

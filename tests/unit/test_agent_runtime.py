@@ -4006,6 +4006,45 @@ class TestClaudeAgentRuntimeRunLimits:
         )
 
     @pytest.mark.anyio
+    async def test_status_waits_for_the_streaming_root_call(
+        self,
+        mock_socket_writer: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        run_budget = RunBudget(
+            Decimal(1),
+            root_price=ModelPrice("anthropic", flat_rates(1e-6)),
+            prices_by_model={},
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _: MagicMock(),
+            run_budget=run_budget,
+        )
+        options = self._options(runtime, sample_init_payload)
+        [matcher] = options.hooks["PostToolUseFailure"]
+        # A fast tool ends while its root call is still streaming.
+        runtime._root_message_done.clear()
+        hook = asyncio.create_task(
+            matcher.hooks[0](
+                cast(Any, {"hook_event_name": "PostToolUseFailure"}),
+                "tool-1",
+                cast(HookContext, {"signal": None}),
+            )
+        )
+        await asyncio.sleep(0)
+        assert not hook.done()
+
+        run_budget.record(None, LLMUsage(input_tokens=200_000))
+        runtime._root_message_done.set()
+        output = await hook
+
+        assert output["hookSpecificOutput"] == {
+            "hookEventName": "PostToolUseFailure",
+            "additionalContext": "Budget: $0.200 of $1.00 used; $0.800 remaining.",
+        }
+
+    @pytest.mark.anyio
     async def test_post_tool_use_hook_shows_budget_and_root_context(
         self,
         mock_socket_writer: MagicMock,
