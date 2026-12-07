@@ -6,7 +6,7 @@ import {
   type TableRowChangeRead,
   tablesListRowHistory,
 } from "@/client"
-import { ChangeActor } from "@/components/audit/change-actor"
+import { ChangeActor, OverriddenByBadge } from "@/components/audit/change-actor"
 import { HistoryPagesView, HistoryTime } from "@/components/audit/history-pages"
 import { InlineDotSeparator } from "@/components/separator"
 import {
@@ -125,6 +125,12 @@ function RowChange({
         <span>{verb}</span>
         <InlineDotSeparator />
         <HistoryTime createdAt={change.created_at} />
+        {change.overridden_by && (
+          <OverriddenByBadge
+            overriddenBy={change.overridden_by}
+            users={users}
+          />
+        )}
       </div>
       {values.length > 0 && (
         <dl className="space-y-1 pl-4">

@@ -1,13 +1,14 @@
 "use client"
 
 import { AlertCircle, Clock, Link2, PlusIcon, Unlink2 } from "lucide-react"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import type { CaseEventRead, CaseFieldRead } from "@/client"
 import {
   ActorVia,
   EventActor,
   getFeedActor,
   getOnBehalfOf,
+  OverriddenByBadge,
   usersById,
 } from "@/components/audit/change-actor"
 import {
@@ -58,7 +59,9 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import type { User } from "@/lib/auth"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
 import { useCaseEvents } from "@/lib/hooks"
@@ -324,9 +327,20 @@ function CaseFeedEvent({
           )}
           <ActorVia actor={event.actor} />
         </div>
+        {event.overridden_by && (
+          <OverriddenByBadge overriddenBy={event.overridden_by} users={users} />
+        )}
       </div>
     </div>
   )
+}
+
+/**
+ * An agent's or a workflow's event a person later overrode, or the person's
+ * event that overrode it.
+ */
+function isOverrideEvent(event: CaseEventRead): boolean {
+  return Boolean(event.overridden_by) || Boolean(event.is_override)
 }
 
 // Group events by date for better organization
@@ -371,7 +385,13 @@ export function CaseFeed({
     caseId,
     workspaceId,
   })
-  const events = caseEvents?.events ?? []
+  const [overridesOnly, setOverridesOnly] = useState(false)
+  const allEvents = caseEvents?.events ?? []
+  const hasOverrides = allEvents.some(isOverrideEvent)
+  const events =
+    overridesOnly && hasOverrides
+      ? allEvents.filter(isOverrideEvent)
+      : allEvents
   const users = useMemo(() => usersById(caseEvents?.users ?? []), [caseEvents])
   const caseFieldDisplayNameById = useMemo(
     () => createCaseFieldDisplayNameMap(caseFields),
@@ -432,6 +452,21 @@ export function CaseFeed({
 
   return (
     <div className="mx-auto w-full">
+      {hasOverrides && (
+        <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+          <Switch
+            id="case-feed-overrides-only"
+            checked={overridesOnly}
+            onCheckedChange={setOverridesOnly}
+          />
+          <Label
+            htmlFor="case-feed-overrides-only"
+            className="text-xs font-normal"
+          >
+            Overrides only
+          </Label>
+        </div>
+      )}
       <div className="space-y-4">
         {groupedEvents.map(({ date, events: dateEvents }) => (
           <div key={date.toISOString()} className="space-y-2">
