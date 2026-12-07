@@ -12,6 +12,7 @@ from tracecat.agent.common.types import (
     MCPHttpServerConfig,
     MCPServerConfig,
     MCPStdioServerConfig,
+    SandboxAgentConfig,
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.tool_search import (
@@ -22,6 +23,12 @@ from tracecat.agent.tool_search import (
     select_always_load_actions,
     should_enable_tool_search,
 )
+from tracecat.agent.types import AgentConfig
+from tracecat.agent.workflow_config import (
+    agent_config_from_payload,
+    agent_config_to_payload,
+)
+from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.auth.types import Role
 from tracecat.integrations.schemas import MCPToolSummary
 
@@ -230,12 +237,26 @@ class TestToolSearchPolicy:
         ref = cast(MCPStdioServerConfig, refs[0])
         assert len(ref.get("tools") or []) == 1
         assert ref.get("discovered_tool_count") == 150
-        counted = count_stdio_mcp_tools(refs)
+
+        # Round-trip through the Temporal workflow payload boundary and
+        # SandboxAgentConfig to verify discovered_tool_count survives end to end.
+        resolved_cfg = AgentConfig(
+            model_provider="openai",
+            model_name="gpt-6-luna",
+            mcp_servers=refs,
+        )
+        wire_json = agent_config_to_payload(resolved_cfg).model_dump_json()
+        rehydrated_cfg = agent_config_from_payload(
+            AgentConfigPayload.model_validate_json(wire_json)
+        )
+        sandbox_cfg = SandboxAgentConfig.from_agent_config(rehydrated_cfg)
+
+        counted = count_stdio_mcp_tools(sandbox_cfg.mcp_servers)
         assert counted == 150
         assert (
             should_enable_tool_search(
-                model_provider="openai",
-                model_name="gpt-6-luna",
+                model_provider=sandbox_cfg.model_provider,
+                model_name=sandbox_cfg.model_name,
                 mcp_tool_count=counted,
             )
             is True
