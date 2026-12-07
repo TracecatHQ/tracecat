@@ -5,6 +5,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
+
+from tracecat.change_sets.enums import OverrideKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,3 +51,24 @@ class OverrideFilters:
     """Only people's changes made at or after this time."""
     until: datetime | None = None
     """Only people's changes made before this time."""
+
+
+@dataclass(frozen=True, slots=True)
+class OverrideRow:
+    """One override as the overrides query selects it, before actors are looked up."""
+
+    kind: OverrideKind
+    id: uuid.UUID
+    case_id: uuid.UUID | None
+    field_key: str | None
+    table_id: uuid.UUID | None
+    row_id: uuid.UUID | None
+    columns: list[str] | None
+    old: Any
+    new: Any
+    created_at: datetime
+    change_set_id: uuid.UUID
+    overridden_id: uuid.UUID
+    overridden_value: Any
+    overridden_at: datetime
+    overridden_change_set_id: uuid.UUID

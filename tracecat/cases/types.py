@@ -49,3 +49,13 @@ class CustomFieldDefinition:
     sql_type: SqlType
     kind: CaseFieldKind | None
     options: tuple[str, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class CaseOverrides:
+    """Which of a case's events were overridden, and which did the overriding."""
+
+    overriders: dict[UUID, UUID]
+    """The change set of the first person to override each event, by event ID."""
+    override_event_ids: set[UUID]
+    """The events that overrode another."""

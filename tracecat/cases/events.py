@@ -5,7 +5,6 @@ from __future__ import annotations
 import itertools
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
@@ -40,6 +39,7 @@ from tracecat.cases.event_schemas import (
 )
 from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_triggers
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
+from tracecat.cases.types import CaseOverrides
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.overrides import select_overrides
 from tracecat.change_sets.schemas import ChangeSetRead
@@ -180,7 +180,7 @@ class CaseEventsService(BaseWorkspaceService):
         )
         return case is not None
 
-    async def _overrides(self, case_id: uuid.UUID) -> _CaseOverrides:
+    async def _overrides(self, case_id: uuid.UUID) -> CaseOverrides:
         """Which of a case's events were overridden, by whom, and which overrode."""
         overridden = aliased(CaseEventChange)
         rows = await self.session.execute(
@@ -195,7 +195,7 @@ class CaseEventsService(BaseWorkspaceService):
             .where(CaseEventChange.case_id == case_id)
             .order_by(CaseEventChange.created_at, CaseEventChange.id)
         )
-        result = _CaseOverrides(overriders={}, override_event_ids=set())
+        result = CaseOverrides(overriders={}, override_event_ids=set())
         for event_id, overridden_event_id, change_set_id in rows.tuples():
             result.override_event_ids.add(event_id)
             if change_set_id is not None:
@@ -509,14 +509,6 @@ class CaseEventsService(BaseWorkspaceService):
                 return None
 
         return await self.create_event(case=case, event=CaseViewedEvent())
-
-
-@dataclass(frozen=True, slots=True)
-class _CaseOverrides:
-    overriders: dict[uuid.UUID, uuid.UUID]
-    """The change set of the first person to override each event, by event ID."""
-    override_event_ids: set[uuid.UUID]
-    """The events that overrode another."""
 
 
 def _legacy_event_actor(event: CaseEvent) -> ChangeSetRead:
