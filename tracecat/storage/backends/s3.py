@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
+from tracecat.concurrency import (
+    get_blocking_io_executor,
+    run_blocking_rejoin_on_cancel,
+)
 from tracecat.logger import logger
 from tracecat.storage import blob
 from tracecat.storage.collection import (
@@ -25,6 +30,19 @@ from tracecat.storage.utils import (
     deserialize_object,
     serialize_object,
 )
+
+# Offload JSON encode/decode above this size so multi-megabyte payloads do not
+# stall the event loop. Matches _SHA256_OFFLOAD_THRESHOLD_BYTES in storage.utils.
+_JSON_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
+
+
+def _is_small_scalar(data: Any) -> bool:
+    """Return True when ``data`` is known in O(1) to serialize cheaply inline."""
+    if data is None or isinstance(data, bool | int | float):
+        return True
+    if isinstance(data, str | bytes):
+        return len(data) < _JSON_OFFLOAD_THRESHOLD_BYTES
+    return False
 
 
 class S3ObjectStorage(ObjectStorage):
@@ -54,7 +72,14 @@ class S3ObjectStorage(ObjectStorage):
         data: Any,
     ) -> StoredObject:
         """Store data, externalizing if over threshold."""
-        return await self.store_serialized(key, data, serialize_object(data))
+        if _is_small_scalar(data):
+            serialized = serialize_object(data)
+        else:
+            serialized = await run_blocking_rejoin_on_cancel(
+                functools.partial(serialize_object, data),
+                executor=get_blocking_io_executor(),
+            )
+        return await self.store_serialized(key, data, serialized)
 
     async def store_serialized(
         self,
@@ -133,6 +158,11 @@ class S3ObjectStorage(ObjectStorage):
                         f"expected {ref.sha256}, got {actual_sha256}"
                     )
 
+                if len(content) >= _JSON_OFFLOAD_THRESHOLD_BYTES:
+                    return await run_blocking_rejoin_on_cancel(
+                        functools.partial(deserialize_object, content),
+                        executor=get_blocking_io_executor(),
+                    )
                 return deserialize_object(content)
             case CollectionObject() as coll:
                 if coll.index is not None:

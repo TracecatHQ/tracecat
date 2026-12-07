@@ -1,5 +1,7 @@
 import asyncio
+import contextvars
 import random
+import threading
 import time
 from unittest.mock import patch
 
@@ -11,8 +13,10 @@ from tracecat.concurrency import (
     cooperative,
     cooperative_every,
     drain_future_through_cancellation,
+    get_blocking_io_executor,
     map_bounded,
     rejoin_future_through_cancellation,
+    run_blocking_rejoin_on_cancel,
 )
 
 
@@ -400,3 +404,67 @@ async def test_map_bounded_propagates_caller_cancellation_to_workers() -> None:
         await task
 
     assert cancelled == 4
+
+
+@pytest.mark.anyio
+async def test_run_blocking_rejoin_on_cancel_uses_dedicated_pool_and_preserves_context() -> (
+    None
+):
+    """Explicit executor runs off-loop on the named pool and copies contextvars."""
+    var: contextvars.ContextVar[str] = contextvars.ContextVar("test_var", default="")
+    token = var.set("propagated")
+    loop_thread_id = threading.get_ident()
+    pool = get_blocking_io_executor()
+
+    try:
+
+        def _capture() -> tuple[int, str, str]:
+            return (
+                threading.get_ident(),
+                threading.current_thread().name,
+                var.get(),
+            )
+
+        worker_id, worker_name, seen_var = await run_blocking_rejoin_on_cancel(
+            _capture,
+            executor=pool,
+        )
+    finally:
+        var.reset(token)
+
+    assert worker_id != loop_thread_id
+    assert worker_name.startswith("tracecat-blocking-io")
+    assert seen_var == "propagated"
+    assert 4 <= pool._max_workers <= 8
+
+
+@pytest.mark.anyio
+async def test_run_blocking_rejoin_on_cancel_waits_for_worker_on_repeated_cancel() -> (
+    None
+):
+    """Caller cancellation joins the worker thread before propagating."""
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def _blocking() -> None:
+        started.set()
+        release.wait(timeout=5)
+        finished.set()
+
+    task = asyncio.create_task(
+        run_blocking_rejoin_on_cancel(_blocking, executor=get_blocking_io_executor())
+    )
+    assert await asyncio.to_thread(started.wait, 5)
+
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    assert not finished.is_set()
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished.is_set()

@@ -1,14 +1,62 @@
 import asyncio
+import contextvars
+import functools
+import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import (
+    Executor,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+)
 from enum import Enum
 from typing import Any, TypeVar, override
 
 import cloudpickle
 
+from tracecat import config
 from tracecat.logger import logger
 
 T = TypeVar("T")
+
+_BLOCKING_IO_POOL_MIN_WORKERS = 4
+_BLOCKING_IO_POOL_MAX_WORKERS = 8
+_blocking_io_executor_lock = threading.Lock()
+_blocking_io_executor: ThreadPoolExecutor | None = None
+
+
+def _blocking_io_max_workers() -> int:
+    """Return the bounded worker count for the dedicated blocking-I/O pool.
+
+    Tracks executor activity concurrency up to a small cap so concurrent
+    sandbox file I/O and large JSON encode/decode overlap without starving the
+    event loop's default executor or amplifying GIL contention during bursts.
+    """
+    return max(
+        _BLOCKING_IO_POOL_MIN_WORKERS,
+        min(
+            _BLOCKING_IO_POOL_MAX_WORKERS,
+            config.TRACECAT__EXECUTOR_MAX_CONCURRENT_ACTIVITIES,
+        ),
+    )
+
+
+def get_blocking_io_executor() -> ThreadPoolExecutor:
+    """Return the dedicated bounded thread pool for sandbox and payload I/O.
+
+    Kept separate from the event loop's default executor so concurrent bursts
+    of sandbox file operations and large JSON encode/decode cannot starve
+    other callers of ``asyncio.to_thread`` or ``loop.run_in_executor(None, ...)``.
+    """
+    global _blocking_io_executor
+    if _blocking_io_executor is None:
+        with _blocking_io_executor_lock:
+            if _blocking_io_executor is None:
+                _blocking_io_executor = ThreadPoolExecutor(
+                    max_workers=_blocking_io_max_workers(),
+                    thread_name_prefix="tracecat-blocking-io",
+                )
+    return _blocking_io_executor
 
 
 async def drain_future_through_cancellation[T](
@@ -74,11 +122,22 @@ async def rejoin_future_through_cancellation[T](future: asyncio.Future[T]) -> T:
     return result
 
 
-async def run_blocking_rejoin_on_cancel[T](operation: Callable[[], T]) -> T:
-    """Run blocking work without abandoning its worker thread."""
-    return await rejoin_future_on_cancel(
-        asyncio.ensure_future(asyncio.to_thread(operation))
-    )
+async def run_blocking_rejoin_on_cancel[T](
+    operation: Callable[[], T],
+    *,
+    executor: Executor | None = None,
+) -> T:
+    """Run blocking work without abandoning its worker thread.
+
+    Copies the current ``contextvars`` context (matching ``asyncio.to_thread``)
+    and runs ``operation`` on ``executor`` (or the loop's default executor when
+    ``None``). If the caller is cancelled mid-flight, waits for the worker
+    thread to finish before propagating ``CancelledError``.
+    """
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    future = loop.run_in_executor(executor, functools.partial(ctx.run, operation))
+    return await rejoin_future_on_cancel(future)
 
 
 def apartial[T](coro: Callable[..., Awaitable[T]], /, *bind_args, **bind_kwargs):

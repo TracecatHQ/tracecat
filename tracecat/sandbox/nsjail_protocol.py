@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import re
 import tempfile
@@ -11,6 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from tracecat.concurrency import (
+    get_blocking_io_executor,
+    run_blocking_rejoin_on_cancel,
+)
 from tracecat.sandbox.exceptions import (
     SandboxInfrastructureError,
     SandboxTimeoutError,
@@ -88,28 +93,49 @@ async def invoke_nsjail(
     Filesystem and process-launch failures occur before workload code can run,
     so this boundary normalizes them as typed platform infrastructure failures.
     """
+    if workload_launcher_name is not None and (
+        workload_launcher_script is None or workload_started_marker is None
+    ):
+        raise ValueError("A workload launcher requires its script and start marker")
+
     config_path = job_dir / "nsjail.cfg"
-    launcher_path: Path | None = None
+    launcher_path: Path | None = (
+        job_dir / workload_launcher_name if workload_launcher_name is not None else None
+    )
     # An unlinked file outside the jail. NsJail marks every descriptor except
     # stdio close-on-exec before starting the workload, so only NsJail writes it.
-    log_file = None
-    try:
-        log_file = tempfile.TemporaryFile()
-        if workload_launcher_name is not None:
-            if workload_launcher_script is None or workload_started_marker is None:
-                raise ValueError(
-                    "A workload launcher requires its script and start marker"
-                )
-            launcher_path = job_dir / workload_launcher_name
+    # Tracked in a shared list so finally closes it even if cancelled mid-prep.
+    log_file_ref: list[BinaryIO] = []
+    blocking_executor = get_blocking_io_executor()
+
+    def _prepare_invocation_files() -> BinaryIO:
+        opened_log = tempfile.TemporaryFile()
+        log_file_ref.append(opened_log)
+        if launcher_path is not None:
+            assert workload_launcher_script is not None
             _cleanup_executor_file(launcher_path)
             launcher_path.write_text(workload_launcher_script)
             launcher_path.chmod(0o600)
 
         # Pin INFO: the fatal-signal record that attributes drain kills is LOG_I.
         config_path.write_text(
-            f"{config_text}\nlog_fd: {log_file.fileno()}\nlog_level: INFO\n"
+            f"{config_text}\nlog_fd: {opened_log.fileno()}\nlog_level: INFO\n"
         )
         config_path.chmod(0o600)
+        return opened_log
+
+    def _cleanup_invocation_files() -> None:
+        if log_file_ref:
+            log_file_ref[0].close()
+        _cleanup_executor_file(config_path)
+        if launcher_path is not None:
+            _cleanup_executor_file(launcher_path)
+
+    try:
+        log_file = await run_blocking_rejoin_on_cancel(
+            _prepare_invocation_files,
+            executor=blocking_executor,
+        )
         env_args = [arg for key in env for arg in ("--env", key)]
         spawned_ns = time.time_ns()
         process = await asyncio.create_subprocess_exec(
@@ -136,7 +162,10 @@ async def invoke_nsjail(
         if workload_started_marker is not None and workload_started_marker in stderr:
             workload_started = True
             stderr = stderr.replace(workload_started_marker, b"", 1)
-        log_scan = await asyncio.to_thread(scan_nsjail_log, log_file)
+        log_scan = await run_blocking_rejoin_on_cancel(
+            functools.partial(scan_nsjail_log, log_file),
+            executor=blocking_executor,
+        )
         return NsjailCompletedProcess(
             returncode=process.returncode,
             stdout=stdout,
@@ -152,8 +181,7 @@ async def invoke_nsjail(
             "Sandbox host failed to prepare or launch nsjail"
         ) from error
     finally:
-        if log_file is not None:
-            log_file.close()
-        _cleanup_executor_file(config_path)
-        if launcher_path is not None:
-            _cleanup_executor_file(launcher_path)
+        await run_blocking_rejoin_on_cancel(
+            _cleanup_invocation_files,
+            executor=blocking_executor,
+        )

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import orjson
+
 from tracecat.sandbox.exceptions import SandboxFileSafetyError
 
 
@@ -253,12 +255,17 @@ def read_json_object_beneath(
     if data is None:
         return None
     try:
-        # Sandbox wrappers use stdlib json.dumps(), which emits NaN and
-        # +/-Infinity by default. Match that established wire format while the
-        # descriptor-relative read above preserves the safety boundary.
-        value = json.loads(data)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
-        raise SandboxFileSafetyError("Sandbox result is not valid JSON") from exc
+        value = orjson.loads(data)
+    except orjson.JSONDecodeError:
+        try:
+            # Sandbox wrappers use stdlib json.dumps(), which emits NaN,
+            # +/-Infinity, huge integers overflowing f64, lone surrogates, and
+            # deep nesting that orjson rejects. Fall back to stdlib json to
+            # match that established wire format while the descriptor-relative
+            # read above preserves the safety boundary.
+            value = json.loads(data)
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+            raise SandboxFileSafetyError("Sandbox result is not valid JSON") from exc
     if not isinstance(value, dict):
         raise SandboxFileSafetyError("Sandbox result is not a JSON object")
     return value

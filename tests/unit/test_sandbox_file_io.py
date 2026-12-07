@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import json
+import math
 import os
 from pathlib import Path
 
@@ -293,3 +295,120 @@ def test_file_io_imports_without_posix_flags_and_fails_at_call_time(
             )
 
     importlib.reload(file_io_module)
+
+
+def test_read_json_object_beneath_uses_orjson_fast_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Standard RFC-8259 payloads decode through orjson without touching stdlib json."""
+    (tmp_path / "result.json").write_text('{"success": true, "result": {"n": 42}}')
+
+    def _forbid_stdlib_json(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("stdlib json.loads should not be called on fast path")
+
+    monkeypatch.setattr(file_io_module.json, "loads", _forbid_stdlib_json)
+
+    assert file_io_module.read_json_object_beneath(
+        tmp_path, Path("result.json"), max_bytes=1024
+    ) == {
+        "success": True,
+        "result": {"n": 42},
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw", "check"),
+    [
+        pytest.param(
+            b'{"v": NaN}',
+            lambda result: isinstance(result["v"], float) and math.isnan(result["v"]),
+            id="nan",
+        ),
+        pytest.param(
+            b'{"v": Infinity}',
+            lambda result: result["v"] == math.inf,
+            id="positive-infinity",
+        ),
+        pytest.param(
+            b'{"v": -Infinity}',
+            lambda result: result["v"] == -math.inf,
+            id="negative-infinity",
+        ),
+        pytest.param(
+            f'{{"v": {10**400}}}'.encode(),
+            lambda result: isinstance(result["v"], int) and result["v"] == 10**400,
+            id="huge-int-overflowing-f64",
+        ),
+        pytest.param(
+            b'{"v": 1e400}',
+            lambda result: result["v"] == math.inf,
+            id="overflow-float",
+        ),
+        pytest.param(
+            b'{"v": "\\ud800"}',
+            lambda result: result["v"] == "\ud800",
+            id="lone-surrogate",
+        ),
+        pytest.param(
+            '{"v": 7}'.encode("utf-16"),
+            lambda result: result == {"v": 7},
+            id="utf16-bom",
+        ),
+        pytest.param(
+            b'{"v": ' + b"[" * 1200 + b"1" + b"]" * 1200 + b"}",
+            lambda result: isinstance(result["v"], list),
+            id="deep-nesting-over-orjson-limit",
+        ),
+    ],
+)
+def test_read_json_object_beneath_falls_back_to_stdlib_for_orjson_rejections(
+    tmp_path: Path,
+    raw: bytes,
+    check: object,
+) -> None:
+    """Payloads rejected by orjson but accepted by stdlib json decode identically."""
+    (tmp_path / "result.json").write_bytes(raw)
+
+    result = read_json_object_beneath(
+        tmp_path,
+        Path("result.json"),
+        max_bytes=max(1024, len(raw) + 16),
+    )
+
+    assert result is not None
+    assert callable(check)
+    assert check(result)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        pytest.param(b"", "not valid JSON", id="empty"),
+        pytest.param(b"\xff\xfe", "not valid JSON", id="invalid-utf8"),
+        pytest.param(b'{"broken": ', "not valid JSON", id="truncated"),
+        pytest.param(
+            b'{"d": ' + b"[" * 50000 + b"1" + b"]" * 50000 + b"}",
+            "not valid JSON",
+            id="excessive-recursion",
+        ),
+        pytest.param(b"[1, 2, 3]", "not a JSON object", id="array-root"),
+    ],
+)
+def test_read_json_object_beneath_preserves_error_messages(
+    tmp_path: Path,
+    raw: bytes,
+    message: str,
+) -> None:
+    """Invalid and non-object JSON still raise the exact SandboxFileSafetyError."""
+    (tmp_path / "result.json").write_bytes(raw)
+
+    with pytest.raises(SandboxFileSafetyError, match=message):
+        read_json_object_beneath(
+            tmp_path,
+            Path("result.json"),
+            max_bytes=max(1024, len(raw) + 16),
+        )
+    # Keep parity with direct stdlib decode for non-object JSON.
+    if message == "not a JSON object":
+        assert not isinstance(json.loads(raw), dict)

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import math
 import os
 import shutil
@@ -37,6 +38,10 @@ from tracecat_ee.tunnels.routing import (
 )
 
 from tracecat import config
+from tracecat.concurrency import (
+    get_blocking_io_executor,
+    run_blocking_rejoin_on_cancel,
+)
 from tracecat.contexts import ctx_secret_masks
 from tracecat.executor.action_gateway.config import (
     ACTION_GATEWAY_SANDBOX_SOCKET,
@@ -294,8 +299,10 @@ class ActionRunner:
         """
         timeout = timeout or config.TRACECAT__EXECUTOR_CLIENT_TIMEOUT
 
-        # Create temporary directory for file-based IPC
-        job_dir = Path(tempfile.mkdtemp(prefix="tracecat_action_"))
+        # Track the job directory in a shared container so cleanup still runs if
+        # cancellation arrives while preparation is executing in a worker thread.
+        job_dir_ref: list[Path] = []
+        minimal_runner_src = Path(__file__).with_name("minimal_runner.py")
 
         try:
             with platform_span("tracecat.action.sandbox.prepare"):
@@ -316,17 +323,18 @@ class ActionRunner:
                     timeout + config.TRACECAT__EXECUTOR_SUBPROCESS_STARTUP_GRACE
                 )
 
-                # Write input JSON to job directory
-                input_json = to_json(payload)
-                input_path = job_dir / "input.json"
-                input_path.write_bytes(input_json)
+                def _prepare_job_dir() -> Path:
+                    created = Path(tempfile.mkdtemp(prefix="tracecat_action_"))
+                    job_dir_ref.append(created)
+                    input_json = to_json(payload)
+                    (created / "input.json").write_bytes(input_json)
+                    shutil.copy2(minimal_runner_src, created / "minimal_runner.py")
+                    return created
 
-                # Copy minimal_runner.py to job directory
-                from tracecat.executor import minimal_runner as minimal_runner_module
-
-                minimal_runner_src = Path(minimal_runner_module.__file__)
-                minimal_runner_dst = job_dir / "minimal_runner.py"
-                shutil.copy2(minimal_runner_src, minimal_runner_dst)
+                job_dir = await run_blocking_rejoin_on_cancel(
+                    _prepare_job_dir,
+                    executor=get_blocking_io_executor(),
+                )
 
                 # Build environment variables for sandbox (untrusted mode only)
                 # NOTE: DB credentials are intentionally NOT passed
@@ -444,15 +452,21 @@ class ActionRunner:
             )
 
         finally:
-            # Delete before tracing: input.json holds resolved secrets, so its
-            # removal must never depend on the telemetry path.
-            cleanup_started_ns = time.time_ns()
-            shutil.rmtree(job_dir, ignore_errors=True)
-            record_platform_span(
-                "tracecat.action.sandbox.cleanup",
-                start_time_ns=cleanup_started_ns,
-                end_time_ns=time.time_ns(),
-            )
+            if job_dir_ref:
+                # Delete before tracing: input.json holds resolved secrets, so its
+                # removal must never depend on the telemetry path.
+                cleanup_started_ns = time.time_ns()
+                await run_blocking_rejoin_on_cancel(
+                    functools.partial(
+                        shutil.rmtree, job_dir_ref[0], ignore_errors=True
+                    ),
+                    executor=get_blocking_io_executor(),
+                )
+                record_platform_span(
+                    "tracecat.action.sandbox.cleanup",
+                    start_time_ns=cleanup_started_ns,
+                    end_time_ns=time.time_ns(),
+                )
 
     async def _execute_direct(
         self,
@@ -479,7 +493,10 @@ class ActionRunner:
             masks = ctx_secret_masks.get()
             payload["secret_mask_values"] = sorted(masks.values) if masks else []
         payload["timeout_seconds"] = timeout
-        input_json = to_json(payload)
+        input_json = await run_blocking_rejoin_on_cancel(
+            functools.partial(to_json, payload),
+            executor=get_blocking_io_executor(),
+        )
         # The runner times the function call; this only backstops startup and
         # serialization around it.
         hard_timeout = timeout + config.TRACECAT__EXECUTOR_SUBPROCESS_STARTUP_GRACE
@@ -596,7 +613,10 @@ class ActionRunner:
 
         # Parse result from stdout. Child-controlled bytes are never logged.
         try:
-            result_data = orjson.loads(stdout)
+            result_data = await run_blocking_rejoin_on_cancel(
+                functools.partial(orjson.loads, stdout),
+                executor=get_blocking_io_executor(),
+            )
         except orjson.JSONDecodeError as e:
             logger.error(
                 "Failed to parse subprocess output",
