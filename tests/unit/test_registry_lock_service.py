@@ -645,13 +645,15 @@ async def test_resolve_lock_cache_hit_skips_manifest_query(
     service = RegistryLockService(session, role=svc_role)
     service.has_entitlement = AsyncMock(return_value=True)  # pyright: ignore[reportAttributeAccessIssue]
     first = await service.resolve_lock_with_bindings({"org.action"})
-    assert len(builds) == 2  # builtin platform + org
+    # Other tests may leave current versions behind, so count rather than assume.
+    cold_builds = len(builds)
+    assert cold_builds >= 2  # at least builtin platform + org
 
     statements = _record_statements(session, monkeypatch)
     second = await service.resolve_lock_with_bindings({"org.action"})
 
     assert second == first
-    assert len(builds) == 2
+    assert len(builds) == cold_builds
     # One round trip for the current platform and org version rows.
     assert len(statements) == 1
     assert "manifest" not in statements[0]
@@ -664,7 +666,9 @@ async def test_org_without_registries_skips_entitlement_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With no org registry rows there is nothing to gate, so no entitlement call."""
-    service = RegistryLockService(session, role=svc_role)
+    # A fresh org: shared fixtures may seed registries for the test org.
+    role = svc_role.model_copy(update={"organization_id": uuid.uuid4()})
+    service = RegistryLockService(session, role=role)
     has_entitlement = AsyncMock(return_value=False)
     service.has_entitlement = has_entitlement  # pyright: ignore[reportAttributeAccessIssue]
     await service.resolve_lock_with_bindings({"core.transform.reshape"})
