@@ -146,7 +146,12 @@ from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.cases.versions.schemas import CaseVersionRestoreRead
 from tracecat.cases.versions.service import CaseVersionsService
-from tracecat.change_sets.values import cap_jsonable, cap_value, truncation_stub
+from tracecat.change_sets.values import (
+    cap_jsonable,
+    cap_value,
+    json_equal,
+    truncation_stub,
+)
 from tracecat.core.json_patch import json_patch
 from tracecat.custom_fields import CustomFieldsService
 from tracecat.custom_fields.schemas import CustomFieldUpdate
@@ -1225,7 +1230,7 @@ class CasesService(BaseWorkspaceService):
             diffs = []
             for field, value in normalized_fields.items():
                 old_value = existing_fields.get(field)
-                if old_value != value:
+                if not json_equal(old_value, value):
                     diffs.append(FieldDiff(field=field, old=old_value, new=value))
             if diffs:
                 await self.events.create_event(
@@ -1292,7 +1297,7 @@ class CasesService(BaseWorkspaceService):
                     )
             elif key == "payload":
                 # Only record event if payload actually changed
-                if old != value:
+                if not json_equal(old, value):
                     events.append(_payload_changed_event(old, value))
 
         # If there are any remaining changed fields, record a general update activity
@@ -3863,7 +3868,7 @@ class CaseTasksService(BaseWorkspaceService):
                 await self._validate_response_action_values(
                     response_action, new_default_values
                 )
-            if task.default_trigger_values != new_default_values:
+            if not json_equal(task.default_trigger_values, new_default_values):
                 changes.append(
                     FieldDiff(
                         field="default_trigger_values",

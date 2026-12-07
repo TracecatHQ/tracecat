@@ -207,10 +207,11 @@ async def test_table_schema_changes_record_events(
 
 
 async def test_changed_compares_settings_as_json() -> None:
-    """A default moving between 1 and true is a change; an enum and its value are not."""
+    """1 → true is a change, at any depth; 1 → 1.0 and an enum → its value are not."""
     change = changed({"default": 1}, {"default": True})
     assert change is not None and change.new == {"default": True}
     assert changed({"default": {"a": [1]}}, {"default": {"a": [True]}}) is not None
-    assert changed({"default": 1}, {"default": 1.0}) is not None
+    # Numbers compare by value, as JSONB does.
+    assert changed({"default": 1}, {"default": 1.0}) is None
     assert changed({"default": {"a": [1]}}, {"default": {"a": [1]}}) is None
     assert changed({"type": "TEXT"}, {"type": SqlType.TEXT}) is None

@@ -38,23 +38,27 @@ def cap_value(value: Any) -> Any:
 
 
 def json_equal(a: Any, b: Any) -> bool:
-    """Whether two JSON values are equal, telling booleans from numbers.
+    """Whether two values are equal as JSON, telling booleans from numbers.
 
-    Python's ``==`` treats ``True == 1`` and ``1 == 1.0``, which JSON (and
-    JSONB) keep apart, so types are compared at every level.
+    Like ``==``, except that a boolean never equals a number, at any depth:
+    Python treats ``True == 1``, which JSON (and JSONB) keep apart. Numbers
+    still compare by value, so ``1``, ``1.0`` and ``Decimal("1")`` are equal,
+    as they are in JSONB, and a string enum equals its value.
 
     Args:
-        a: A JSON value.
-        b: Another JSON value.
+        a: A value.
+        b: Another value.
     """
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, dict):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
         return a.keys() == b.keys() and all(json_equal(a[key], b[key]) for key in a)
-    if isinstance(a, list):
+    if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(
             json_equal(x, y) for x, y in zip(a, b, strict=True)
         )
+    if isinstance(a, dict | list) or isinstance(b, dict | list):
+        return False
     return a == b
 
 

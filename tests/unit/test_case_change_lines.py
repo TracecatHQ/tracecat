@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -65,6 +66,7 @@ from tracecat.cases.versions.service import CaseVersionsService
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.change_sets.service import ChangeSetService
 from tracecat.change_sets.types import AgentActor
+from tracecat.change_sets.values import json_equal
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
@@ -792,3 +794,29 @@ async def test_batch_delete_keeps_a_sub_cases_parent_when_the_parent_delete_fail
     assert [line for line in child_lines if line[0] == "parent_changed"] == [
         ("parent_changed", "parent", None, str(parent_id))
     ]
+
+
+async def test_json_equal_tells_booleans_from_numbers() -> None:
+    assert not json_equal(1, True)
+    assert not json_equal({"flag": [1]}, {"flag": [True]})
+    assert json_equal(1, 1.0) and json_equal(Decimal("1.5"), 1.5)
+    assert json_equal(CaseStatus.NEW, "new")
+    assert json_equal({"a": [1, {"b": None}]}, {"a": [1.0, {"b": None}]})
+    assert not json_equal({"a": 1}, [1])
+
+
+async def test_payload_change_from_number_to_boolean_is_recorded(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Python treats 1 == True; the payload change must still be recorded."""
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(
+        _case_create().model_copy(update={"payload": {"flag": 1}})
+    )
+    await cases.update_case(case, CaseUpdate(payload={"flag": True}))
+    assert (await _lines(session, case.id))[-1] == (
+        "payload_changed",
+        "payload",
+        {"flag": 1},
+        {"flag": True},
+    )
