@@ -8,6 +8,7 @@ import {
   WorkflowIcon,
 } from "lucide-react"
 import Link from "next/link"
+import { usePathname } from "next/navigation"
 import type { ChangeSetRead, UserRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { UserHoverCard } from "@/components/user-hover-card"
@@ -183,8 +184,23 @@ function AgentLink({
 }) {
   const canViewSessions = useScopeCheck("agent:read")
   const { openChatSession } = useCaseChatSession()
+  const workspaceId = useWorkspaceId()
+  const pathname = usePathname()
   if (!sessionId || !canViewSessions) {
     return children
+  }
+  // Only the case panel's chat sidebar opens a session by ID; elsewhere (table
+  // history) link to the session's own page.
+  if (!pathname?.includes("/cases/")) {
+    return (
+      <Link
+        href={`/workspaces/${workspaceId}/chat/${sessionId}`}
+        title="Open agent session"
+        className="hover:underline"
+      >
+        {children}
+      </Link>
+    )
   }
   return (
     <button
