@@ -6,7 +6,7 @@ import {
   PlusIcon,
   WorkflowIcon,
 } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 import type { ResponseActionCallRead, ResponseActionRead } from "@/client"
 import { getIcon } from "@/components/icons"
 import { ResponseActionAgentDialog } from "@/components/response-actions/response-action-agent-dialog"
@@ -204,6 +204,10 @@ export function ResponseActionEditorDrawer({
     if (responseAction) setEditor({ id: responseAction.id, part })
   }
   const closeEditor = () => setEditor(null)
+  const isOpen = responseAction !== null
+  useEffect(() => {
+    if (!isOpen) setEditor(null)
+  }, [isOpen])
 
   return (
     <>

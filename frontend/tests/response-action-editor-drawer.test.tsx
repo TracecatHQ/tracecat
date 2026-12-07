@@ -116,6 +116,16 @@ describe("ResponseActionEditorDrawer", () => {
       />
     )
     expect(screen.queryByText("check dialog")).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit check" }))
+    rerender(<ResponseActionEditorDrawer responseAction={null} {...props} />)
+    rerender(
+      <ResponseActionEditorDrawer
+        responseAction={{ ...AGENT, id: "ra-2" }}
+        {...props}
+      />
+    )
+    expect(screen.queryByText("check dialog")).toBeNull()
   })
 
   it("renders nothing while closed", () => {
