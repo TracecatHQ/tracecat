@@ -1,7 +1,9 @@
 import { render, screen } from "@testing-library/react"
 import type { CaseEventRead, ChangeSetRead } from "@/client"
-import { OverriddenByBadge } from "@/components/audit/change-actor"
-import { isOverrideEvent } from "@/components/cases/cases-feed"
+import {
+  isOverrideEvent,
+  OverriddenByBadge,
+} from "@/components/audit/change-actor"
 
 const SERVICE_ACCOUNT: ChangeSetRead = {
   actor_type: "service_account",

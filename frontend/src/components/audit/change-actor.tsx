@@ -156,6 +156,17 @@ export function OverriddenByBadge({
 }
 
 /**
+ * An agent's or a workflow's change a person later overrode, or the person's
+ * change that overrode it.
+ */
+export function isOverrideEvent(event: {
+  overridden_by?: ChangeSetRead | null
+  is_override?: boolean
+}): boolean {
+  return Boolean(event.overridden_by) || Boolean(event.is_override)
+}
+
+/**
  * The name of an agent or service account with its icon. Agents open their
  * session, for viewers allowed to see it.
  */

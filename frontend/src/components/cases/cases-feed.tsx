@@ -8,6 +8,7 @@ import {
   EventActor,
   getFeedActor,
   getOnBehalfOf,
+  isOverrideEvent,
   OverriddenByBadge,
   usersById,
 } from "@/components/audit/change-actor"
@@ -335,14 +336,6 @@ function CaseFeedEvent({
   )
 }
 
-/**
- * An agent's or a workflow's event a person later overrode, or the person's
- * event that overrode it.
- */
-export function isOverrideEvent(event: CaseEventRead): boolean {
-  return Boolean(event.overridden_by) || Boolean(event.is_override)
-}
-
 // Group events by date for better organization
 function groupEventsByDate(events: CaseEventRead[]) {
   if (!events || events.length === 0) return []
@@ -425,18 +418,38 @@ export function CaseFeed({
     )
   }
 
+  // Rendered above the empty state too, and kept while checked, so it can be
+  // unchecked when the filter leaves no events.
+  const overridesToggle = (hasOverrides || overridesOnly) && (
+    <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+      <Switch
+        id="case-feed-overrides-only"
+        checked={overridesOnly}
+        onCheckedChange={setOverridesOnly}
+      />
+      <Label htmlFor="case-feed-overrides-only" className="text-xs font-normal">
+        Overrides only
+      </Label>
+    </div>
+  )
+
   if (events.length === 0) {
     return (
       <div className="mx-auto w-full">
+        {overridesToggle}
         <div>
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <Clock className="size-6" />
               </EmptyMedia>
-              <EmptyTitle>No events yet</EmptyTitle>
+              <EmptyTitle>
+                {overridesOnly ? "No overrides" : "No events yet"}
+              </EmptyTitle>
               <EmptyDescription>
-                Events will appear here when changes are made to the case.
+                {overridesOnly
+                  ? "No one has overridden an agent's or a workflow's change on this case."
+                  : "Events will appear here when changes are made to the case."}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -449,22 +462,7 @@ export function CaseFeed({
 
   return (
     <div className="mx-auto w-full">
-      {/* Stays while checked, so it can be unchecked once overrides are gone. */}
-      {(hasOverrides || overridesOnly) && (
-        <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
-          <Switch
-            id="case-feed-overrides-only"
-            checked={overridesOnly}
-            onCheckedChange={setOverridesOnly}
-          />
-          <Label
-            htmlFor="case-feed-overrides-only"
-            className="text-xs font-normal"
-          >
-            Overrides only
-          </Label>
-        </div>
-      )}
+      {overridesToggle}
       <div className="space-y-4">
         {groupedEvents.map(({ date, events: dateEvents }) => (
           <div key={date.toISOString()} className="space-y-2">
