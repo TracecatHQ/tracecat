@@ -261,6 +261,20 @@ describe("Proofpoint registry icon mappings", () => {
   })
 })
 
+describe("IPGeolocation.io registry icon mappings", () => {
+  it.each(["tools.ipgeolocation", "tools.ipgeolocation.lookup_ip_geolocation"])(
+    "renders the IPGeolocation.io mark for %s",
+    (key) => {
+      expect(svgTitle(getIcon(key))).toBe("IPGeolocation.io")
+    }
+  )
+
+  it("renders the IPGeolocation.io mark for the ipgeolocation secret", () => {
+    const Icon = secretIcons.ipgeolocation
+    expect(svgTitle(<Icon />)).toBe("IPGeolocation.io")
+  })
+})
+
 describe("Spur registry icon mappings", () => {
   it.each(["tools.spur", "tools.spur.lookup_ip"])(
     "renders the Spur mark for %s",

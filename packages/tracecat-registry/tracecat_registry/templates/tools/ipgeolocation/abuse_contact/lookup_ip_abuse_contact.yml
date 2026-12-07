@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Lookup IP abuse contact
+  description: >-
+    Look up abuse contact information (contact name, organization, emails,
+    phone numbers and address) for a single IPv4 or IPv6 address. Requires a
+    paid plan. Calls GET /v3/abuse directly.
+  display_group: IPGeolocation.io
+  doc_url: https://ipgeolocation.io/documentation/ip-abuse-contact-api.html
+  namespace: tools.ipgeolocation
+  name: lookup_ip_abuse_contact
+  secrets:
+    - name: ipgeolocation
+      keys: ["IPGEOLOCATION_API_KEY"]
+  expects:
+    ip:
+      type: str | None
+      description: An IPv4 address or IPv6 address to look up. When omitted, the API resolves the public IP of the requesting client.
+      default: null
+    fields:
+      type: str | None
+      description: "Comma-separated list of fields or objects to return. Everything else is omitted. The `ip` field is always returned regardless of this filter. Supports dot-notation for nested fields: `abuse.route`, `abuse.organization`."
+      default: null
+    excludes:
+      type: str | None
+      description: "Comma-separated list of fields or objects to remove from the response. The `ip` field cannot be excluded. Supports dot-notation for nested fields: `abuse.name`."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.ipgeolocation.io/v3/abuse
+        method: GET
+        headers:
+          Accept: application/json
+          X-IPGeolocation-API-Key: ${{ SECRETS.ipgeolocation.IPGEOLOCATION_API_KEY }}
+        params:
+          ip: ${{ inputs.ip }}
+          fields: ${{ inputs.fields }}
+          excludes: ${{ inputs.excludes }}
+  returns: ${{ steps.request.result }}

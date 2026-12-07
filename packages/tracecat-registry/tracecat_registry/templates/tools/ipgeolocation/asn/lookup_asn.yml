@@ -1,0 +1,54 @@
+type: action
+definition:
+  title: Lookup ASN
+  description: >-
+    Look up detailed ASN data for a single IPv4 address, IPv6 address, or ASN
+    number: organization, type, country, domain, RIR and allocation date, plus
+    optional peers, upstreams, downstreams, routes and WHOIS through
+    `include`. Requires a paid plan. Basic ASN data (`as_number`,
+    `organization`, `country`) is also returned by `lookup_ip_geolocation` on
+    all plans. Calls GET /v3/asn directly.
+  display_group: IPGeolocation.io
+  doc_url: https://ipgeolocation.io/documentation/asn-api.html
+  namespace: tools.ipgeolocation
+  name: lookup_asn
+  secrets:
+    - name: ipgeolocation
+      keys: ["IPGEOLOCATION_API_KEY"]
+  expects:
+    ip:
+      type: str | None
+      description: An IPv4 address or IPv6 address to look up. When omitted, the API resolves the public IP of the requesting client. If both `ip` and a non-empty `asn` are sent, the lookup uses `asn` and ignores `ip`.
+      default: null
+    asn:
+      type: str | None
+      description: An Autonomous System Number (ASN) to look up. Accepted numeric values (after stripping an optional `AS` prefix) range from 1 to 4294967295. A non-numeric value or a value outside this range returns HTTP 400.
+      default: null
+    include:
+      type: str | None
+      description: "Comma-separated list of optional data modules to add to the response. These are not returned by default. Supported ASN modules: `peers`, `downstreams`, `upstreams`, `routes`, `whois_response`. Use `*` (or `all`, `any`) to add all five modules."
+      default: null
+    fields:
+      type: str | None
+      description: "Comma-separated list of fields or objects to return. Everything else is omitted. Supports dot-notation for nested fields: `asn.organization`, `asn.domain`."
+      default: null
+    excludes:
+      type: str | None
+      description: "Comma-separated list of fields or objects to remove from the response. The `ip` field cannot be excluded. Supports dot-notation for nested fields: `asn.domain`."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.ipgeolocation.io/v3/asn
+        method: GET
+        headers:
+          Accept: application/json
+          X-IPGeolocation-API-Key: ${{ SECRETS.ipgeolocation.IPGEOLOCATION_API_KEY }}
+        params:
+          ip: ${{ inputs.ip }}
+          asn: ${{ inputs.asn }}
+          include: ${{ inputs.include }}
+          fields: ${{ inputs.fields }}
+          excludes: ${{ inputs.excludes }}
+  returns: ${{ steps.request.result }}

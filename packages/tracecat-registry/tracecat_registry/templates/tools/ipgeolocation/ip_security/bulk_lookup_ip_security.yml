@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: Bulk lookup IP security
+  description: >-
+    Look up security intelligence for up to 50,000 IPv4 or IPv6 addresses in a
+    single request. Requires a paid plan. Calls POST /v3/security-bulk directly.
+  display_group: IPGeolocation.io
+  doc_url: https://ipgeolocation.io/documentation/ip-security-api.html
+  namespace: tools.ipgeolocation
+  name: bulk_lookup_ip_security
+  secrets:
+    - name: ipgeolocation
+      keys: ["IPGEOLOCATION_API_KEY"]
+  expects:
+    ips:
+      type: list[str]
+      description: Array of IPv4 addresses or IPv6 addresses to look up. Must not be empty. Maximum 50,000 entries per request.
+    fields:
+      type: str | None
+      description: "Comma-separated list of fields or objects to return. Everything else is omitted. The `ip` field is always returned regardless of this filter. Supports dot-notation for nested fields: `security.is_tor`, `security.threat_score`."
+      default: null
+    excludes:
+      type: str | None
+      description: "Comma-separated list of fields or objects to remove from the response. The `ip` field cannot be excluded. Supports dot-notation for nested fields: `security.is_relay`."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.ipgeolocation.io/v3/security-bulk
+        method: POST
+        headers:
+          Accept: application/json
+          X-IPGeolocation-API-Key: ${{ SECRETS.ipgeolocation.IPGEOLOCATION_API_KEY }}
+        params:
+          fields: ${{ inputs.fields }}
+          excludes: ${{ inputs.excludes }}
+        payload:
+          ips: ${{ inputs.ips }}
+  returns: ${{ steps.request.result }}

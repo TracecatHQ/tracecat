@@ -1,0 +1,55 @@
+type: action
+definition:
+  title: Lookup IP geolocation
+  description: >-
+    Look up geolocation and enrichment data for a single IPv4 address, IPv6
+    address, or domain name. All plans return location and basic ASN data
+    (`asn.as_number`, `asn.organization`, `asn.country`). Paid plans also
+    return the `company` and `network` objects and more ASN fields (`type`,
+    `domain`, `rir`, `date_allocated`). `asn.organization` is the organization
+    registered for the AS number that announces the address; `company.name` is
+    the organization the address is assigned to. Calls GET /v3/ipgeo directly.
+  display_group: IPGeolocation.io
+  doc_url: https://ipgeolocation.io/documentation/ip-location-api.html
+  namespace: tools.ipgeolocation
+  name: lookup_ip_geolocation
+  secrets:
+    - name: ipgeolocation
+      keys: ["IPGEOLOCATION_API_KEY"]
+  expects:
+    ip:
+      type: str | None
+      description: An IPv4 address, IPv6 address, or domain name to look up. When omitted, the API resolves the public IP of the requesting client. Domain lookups require a paid plan.
+      default: null
+    lang:
+      type: str | None
+      description: "Language code for translated location names. Defaults to `en`. Supported values: `en`, `de`, `ru`, `ja`, `fr`, `cn`, `es`, `cs`, `it`, `ko`, `fa`, `pt`, `ar`; any other value returns HTTP 400. Non-English values need a paid plan; on the Free plan they return HTTP 401."
+      default: null
+    include:
+      type: str | None
+      description: "Comma-separated list of optional data modules to add to the response. These are not returned by default. Requires a paid plan. Available values: `geo_accuracy`, `dma_code`, `user_agent`, `security` (+2 credits), `abuse` (+1 credit), `hostname`, `liveHostname`, `hostnameFallbackLive`, and `*` (or `all`, `any`)."
+      default: null
+    fields:
+      type: str | None
+      description: "Comma-separated list of fields or objects to return. Fields and objects not listed are omitted, except add-ons requested with `include`. Supports dot-notation for nested fields: `location.city`, `asn.organization`. Available on all plans including Free."
+      default: null
+    excludes:
+      type: str | None
+      description: "Comma-separated list of fields or objects to remove from the response. The `ip` field, and `domain` on domain lookups, cannot be excluded. Supports dot-notation for nested fields: `location.continent_code`. Available on all plans including Free."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.ipgeolocation.io/v3/ipgeo
+        method: GET
+        headers:
+          Accept: application/json
+          X-IPGeolocation-API-Key: ${{ SECRETS.ipgeolocation.IPGEOLOCATION_API_KEY }}
+        params:
+          ip: ${{ inputs.ip }}
+          lang: ${{ inputs.lang }}
+          include: ${{ inputs.include }}
+          fields: ${{ inputs.fields }}
+          excludes: ${{ inputs.excludes }}
+  returns: ${{ steps.request.result }}
