@@ -72,6 +72,20 @@ def stub_if_unserializable(value: Any) -> Any:
     return value
 
 
+def stub_unserializable_cells(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Apply ``stub_if_unserializable`` to each cell of a table row change.
+
+    Table lines are written in SQL, which caps a cell by size but cannot see
+    how deeply it nests, so a cell is checked when it is served instead.
+
+    Args:
+        row: Column names and values, or None.
+    """
+    if row is None:
+        return None
+    return {column: stub_if_unserializable(value) for column, value in row.items()}
+
+
 def truncation_stub(value: Any) -> TruncatedValue:
     """Return the stub ``cap_value`` stores for a value, whatever its size.
 

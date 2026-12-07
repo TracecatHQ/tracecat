@@ -29,9 +29,11 @@ from tracecat.auth.types import Role
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.change_sets.values import MAX_VALUE_BYTES
 from tracecat.db.models import Table, TableRowChange, User, Workspace
+from tracecat.pagination import PageParams
 from tracecat.tables import history_router
 from tracecat.tables.enums import RowChangeOperation, SqlType
 from tracecat.tables.row_change_partitions import maintain_partitions
+from tracecat.tables.row_history import TableRowHistoryService
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableCreate,
@@ -289,6 +291,30 @@ async def test_large_values_are_stored_as_a_stub(
         "sha256": hashlib.sha256(encoded).hexdigest(),
         "bytes": len(encoded),
     }
+
+
+async def test_deeply_nested_values_are_served_as_a_stub(
+    session: AsyncSession, tables: TablesService, table: Table, role: Role
+) -> None:
+    """A cell nested too deeply for Pydantic is stubbed when history is read.
+
+    SQL caps cells by size only, so the line keeps the value and the reader
+    stubs it; otherwise one such cell would fail the whole history page.
+    """
+    deep: Any = 1
+    for _ in range(260):
+        deep = {"a": deep}
+    row = await tables.insert_row(
+        table, TableRowInsert(data={"key": "a", "severity": "low", "blob": deep})
+    )
+
+    history = await TableRowHistoryService(session, role=role).list_row_history(
+        table.id, row["id"], PageParams(limit=10)
+    )
+    dumped = history.model_dump(mode="json")
+    blob = dumped["items"][0]["new"]["blob"]
+    assert set(blob) == {"truncated", "sha256", "bytes"}
+    assert dumped["items"][0]["new"]["key"] == "a"
 
 
 async def test_history_can_be_turned_off_per_table_and_globally(

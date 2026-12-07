@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.change_sets.service import ChangeSetService, with_change_set
+from tracecat.change_sets.values import stub_unserializable_cells
 from tracecat.db.models import ChangeSet, TableRowChange
 from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
@@ -68,8 +69,8 @@ class TableRowHistoryService(BaseWorkspaceService):
                 TableRowChangeRead(
                     id=line.id,
                     operation=line.operation,
-                    old=line.old,
-                    new=line.new,
+                    old=stub_unserializable_cells(line.old),
+                    new=stub_unserializable_cells(line.new),
                     created_at=line.created_at,
                     actor=actors[change_set.id] if change_set is not None else None,
                 )
