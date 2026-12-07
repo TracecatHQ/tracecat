@@ -13,7 +13,6 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from temporalio.service import RPCError, RPCStatusCode
 
-from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.preset.types import SkillBindingSpec
@@ -22,6 +21,7 @@ from tracecat.auth.types import Role
 from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.content_pack.schemas import (
     ConnectionTestOutcome,
@@ -110,7 +110,7 @@ type _ApplyTrigger = Literal["startup", "install"]
 
 
 class ContentPackDisabledError(TracecatAuthorizationError):
-    """Installing the content pack is disabled on multi-tenant deployments."""
+    """The content pack is disabled: multi-tenant, or the feature flag is off."""
 
 
 class ContentPackService(BaseWorkspaceService):
@@ -161,10 +161,11 @@ class ContentPackService(BaseWorkspaceService):
         client_factory: Callable[[str], httpx.AsyncClient] | None = None,
     ) -> ConnectionTestRead:
         """Run one advisory read probe for ``connection_id`` and optionally record it."""
-        if config.TRACECAT__EE_MULTI_TENANT:
+        if not content_pack_enabled():
             raise ContentPackDisabledError(
                 "Built-in content pack connection testing is only available on "
-                "single-tenant (OSS) deployments."
+                "single-tenant (OSS) deployments with the builtin-content-pack feature "
+                "flag enabled."
             )
         connection = next(
             (c for c in self.manifest.connections if c.id == connection_id),
@@ -504,10 +505,11 @@ class ContentPackService(BaseWorkspaceService):
                 (spec 13a) or non-pack resources use the pack's reserved names.
             TracecatValidationError: When the pack's import fails.
         """
-        if config.TRACECAT__EE_MULTI_TENANT:
+        if not content_pack_enabled():
             raise ContentPackDisabledError(
                 "Built-in content pack installation is only available on "
-                "single-tenant (OSS) deployments.",
+                "single-tenant (OSS) deployments with the builtin-content-pack feature "
+                "flag enabled.",
                 detail={"code": "content_pack_disabled"},
             )
         await hold_ownership_lock(self.session, self.workspace_id, shared=False)
@@ -1150,10 +1152,10 @@ def _find_collisions(
 async def apply_content_pack_on_startup() -> None:
     """Apply the content pack to every eligible workspace after registry sync.
 
-    Single-tenant only. Each workspace applies in its own session; a failure
+    Single-tenant with the builtin-content-pack flag only. Each workspace applies in its own session; a failure
     is logged and leaves the Install button as the fallback.
     """
-    if config.TRACECAT__EE_MULTI_TENANT:
+    if not content_pack_enabled():
         return
     async with get_async_session_bypass_rls_context_manager() as session:
         workspaces = (

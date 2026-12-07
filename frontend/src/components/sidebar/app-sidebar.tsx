@@ -64,6 +64,7 @@ import {
   SidebarMenuSubItem,
   SidebarRail,
 } from "@/components/ui/sidebar"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { VIEW_PARAM } from "@/hooks/use-case-view-state"
 import { useCaseViews } from "@/hooks/use-case-views"
 import { useContentPack } from "@/hooks/use-content-pack"
@@ -72,7 +73,6 @@ import { useFormsAccess } from "@/hooks/use-forms-access"
 import { usePendingApprovalsCount } from "@/hooks/use-pending-approvals-count"
 import { SAVED_VIEW_PARAM, useSavedViews } from "@/hooks/use-saved-views"
 import { formatPendingApprovalCount } from "@/lib/approvals"
-import { useAppInfo } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 function SidebarHeaderContent({ workspaceId }: { workspaceId: string }) {
@@ -214,9 +214,7 @@ function SidebarNavGroup({
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  const { appInfo, appInfoIsLoading } = useAppInfo()
-  const ossSetupEnabled =
-    !appInfoIsLoading && appInfo?.ee_multi_tenant === false
+  const ossSetupEnabled = useBuiltinContentPackEnabled()
   const workspaceId = useWorkspaceId()
   const basePath = `/workspaces/${workspaceId}`
   const [lockedFeatureDialogOpen, setLockedFeatureDialogOpen] = useState(false)

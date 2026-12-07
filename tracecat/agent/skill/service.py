@@ -81,6 +81,7 @@ from tracecat.agent.skill.validation import (
     get_mcp_grant_support_error,
 )
 from tracecat.authz.controls import require_scope
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.types import BUILTIN_SLUG_PREFIX
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
@@ -1850,7 +1851,7 @@ class SkillService(SkillBindingService):
         creation uses ``_allocate_skill_slug`` instead.
         """
         if (
-            not config.TRACECAT__EE_MULTI_TENANT
+            content_pack_enabled()
             and not bypass_active()
             and slug.startswith(BUILTIN_SLUG_PREFIX)
         ):
@@ -1928,7 +1929,7 @@ class SkillService(SkillBindingService):
     ) -> Skill:
         """Create a skill and draft, then atomically run optional preparation."""
         if (
-            not config.TRACECAT__EE_MULTI_TENANT
+            content_pack_enabled()
             and not bypass_active()
             and name.startswith(BUILTIN_SLUG_PREFIX)
         ):

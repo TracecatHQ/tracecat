@@ -19,6 +19,7 @@ from tracecat.content_pack.evaluate import (
     evaluate_connection,
     evaluate_content_pack,
 )
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.gate import (
     BuiltinAgentUnavailableError,
     gate_resolved_skills,
@@ -42,6 +43,7 @@ from tracecat.content_pack.types import (
     SecretAuth,
 )
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
+from tracecat.feature_flags import FeatureFlag
 
 TEMPLATES_DIR = (
     Path(__file__).resolve().parents[2]
@@ -690,6 +692,9 @@ async def test_reserved_tc_prefix_rejected_on_customer_writes_and_allowed_under_
     from tracecat.tables.service import BaseTablesService
 
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
 
     skill_svc = SkillService(cast(Any, None), role=workspace_role)
     with pytest.raises(TracecatValidationError, match="reserved 'tc-' prefix"):
@@ -1245,6 +1250,10 @@ async def test_run_connection_test_classifies_ok_auth_failed_errors_and_ssrf(
     assert "timed out" in timeout_res.message.lower()
 
     # 6. Unknown connection returns 404 on router
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
     test_role = workspace_role.model_copy(
         update={"scopes": frozenset({"secret:update", "variable:update"})}
     )
@@ -1279,6 +1288,9 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
 
     monkeypatch.setattr(config, "TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS", "")
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
 
     dispatched: list[str] = []
 
@@ -1427,6 +1439,74 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
             session=cast(Any, None),
         )
     assert mt_exc.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("multi_tenant", "flag_on", "expected"),
+    [
+        (False, True, True),
+        (False, False, False),
+        (True, True, False),
+        (True, False, False),
+    ],
+)
+def test_content_pack_enabled_needs_single_tenant_and_flag(
+    monkeypatch: pytest.MonkeyPatch,
+    multi_tenant: bool,
+    flag_on: bool,
+    expected: bool,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", multi_tenant)
+    flags = {FeatureFlag.BUILTIN_CONTENT_PACK} if flag_on else set()
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", flags)
+    assert content_pack_enabled() is expected
+
+
+@pytest.mark.anyio
+async def test_install_endpoint_refused_when_flag_off(
+    monkeypatch: pytest.MonkeyPatch, workspace_role: Role
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    install_role = workspace_role.model_copy(
+        update={
+            "scopes": frozenset(
+                {
+                    "agent:create",
+                    "agent:update",
+                    "table:create",
+                    "workflow:create",
+                    "schedule:create",
+                }
+            )
+        }
+    )
+    with pytest.raises(HTTPException) as exc:
+        await pack_router.install_content_pack(
+            role=install_role, session=cast(Any, None)
+        )
+    assert exc.value.status_code == 403
+    detail: object = exc.value.detail
+    assert isinstance(detail, dict)
+    assert detail.get("code") == "content_pack_disabled"
+
+
+@pytest.mark.anyio
+async def test_startup_apply_skipped_when_flag_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.content_pack import service as pack_service
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    def _no_session() -> Any:
+        raise AssertionError("startup apply opened a session with the flag off")
+
+    monkeypatch.setattr(
+        pack_service, "get_async_session_bypass_rls_context_manager", _no_session
+    )
+    await pack_service.apply_content_pack_on_startup()
 
 
 def test_evaluate_content_pack_workflow_status_and_schedules() -> None:

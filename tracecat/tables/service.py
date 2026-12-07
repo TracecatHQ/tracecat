@@ -38,6 +38,7 @@ from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.references import CaseTypeReferenceKind, ensure_not_referenced
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
@@ -809,7 +810,7 @@ class BaseTablesService(BaseWorkspaceService):
         schema_name = self._get_schema_name(self.ws_uuid)
         table_name = validate_identifier(params.name)
         if (
-            not config.TRACECAT__EE_MULTI_TENANT
+            content_pack_enabled()
             and not bypass_active()
             and table_name.startswith(BUILTIN_NAME_PREFIX)
         ):
@@ -928,7 +929,7 @@ class BaseTablesService(BaseWorkspaceService):
         if new_name := set_fields.get("name"):
             sanitized_new_name = validate_identifier(new_name)
             if (
-                not config.TRACECAT__EE_MULTI_TENANT
+                content_pack_enabled()
                 and not bypass_active()
                 and sanitized_new_name != table.name
                 and sanitized_new_name.startswith(BUILTIN_NAME_PREFIX)

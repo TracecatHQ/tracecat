@@ -65,6 +65,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/use-toast"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import {
   CONNECT_PARAM,
   isSetupStep,
@@ -79,7 +80,6 @@ import { useConnectProvider } from "@/hooks/use-integration-actions"
 import { getApiErrorDetail } from "@/lib/errors"
 import {
   useAgentDefaultModel,
-  useAppInfo,
   useModelProvidersStatus,
   useProviderCredentialConfigs,
   useUserScopes,
@@ -134,9 +134,7 @@ export function useSetupTracecat() {
 export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const pathname = usePathname()
   const { step, connectId, open, close } = useSetupTracecat()
-  const { appInfo, appInfoIsLoading } = useAppInfo()
-  const ossSetupEnabled =
-    !appInfoIsLoading && appInfo?.ee_multi_tenant === false
+  const ossSetupEnabled = useBuiltinContentPackEnabled()
   const { contentPack: bundle } = useContentPack(workspaceId, {
     enabled: ossSetupEnabled,
   })

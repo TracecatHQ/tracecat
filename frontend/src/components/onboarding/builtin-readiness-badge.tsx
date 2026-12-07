@@ -8,8 +8,8 @@ import {
   type BuiltinReadinessType,
   builtinReadinessFor,
 } from "@/components/onboarding/setup-tracecat-model"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useContentPack } from "@/hooks/use-content-pack"
-import { useAppInfo } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
@@ -26,8 +26,7 @@ export function BuiltinReadinessBadge({
   id: string
 }) {
   const workspaceId = useWorkspaceId()
-  const { appInfo } = useAppInfo()
-  const ossSetupEnabled = appInfo?.ee_multi_tenant === false
+  const ossSetupEnabled = useBuiltinContentPackEnabled()
   const { contentPack } = useContentPack(workspaceId, {
     enabled: ossSetupEnabled,
   })

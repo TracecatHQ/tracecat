@@ -93,6 +93,7 @@ from tracecat.agent.types import (
 )
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.gate import (
     gate_resolved_skills,
 )
@@ -2254,7 +2255,7 @@ class AgentPresetService(BaseWorkspaceService):
         if not slug:
             raise TracecatValidationError("Agent preset slug cannot be empty")
         if (
-            not config.TRACECAT__EE_MULTI_TENANT
+            content_pack_enabled()
             and not bypass_active()
             and slug.startswith(BUILTIN_SLUG_PREFIX)
         ):

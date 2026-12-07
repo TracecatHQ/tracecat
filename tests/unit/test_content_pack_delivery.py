@@ -53,6 +53,7 @@ from tracecat.db.models import (
     WorkspaceSyncResourceMapping,
 )
 from tracecat.exceptions import TracecatConflictError
+from tracecat.feature_flags import FeatureFlag
 from tracecat.managed_resources.guard import (
     ManagedResourceLockedError,
     managed_write_bypass,
@@ -83,6 +84,9 @@ def workflow_bucket() -> Iterator[None]:
 def single_tenant_mode(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Run delivery tests in single-tenant OSS mode without requiring registry index sync."""
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
 
     async def _no_missing_tools(self: Any, _tool_ids: Any) -> list[str]:
         return []

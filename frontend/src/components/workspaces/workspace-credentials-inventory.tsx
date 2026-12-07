@@ -66,11 +66,11 @@ import {
   SecretReferenceCheckHint,
   SecretReferenceCheckScope,
 } from "@/components/workspaces/secret-reference-check-button"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import {
-  useAppInfo,
   useSecretDefinitions,
   useWorkspaceSecrets,
   type WorkspaceSecretListItem,
@@ -105,9 +105,9 @@ export function WorkspaceCredentialsInventory() {
   // Managed secrets keep values editable but cannot be deleted.
   const { isManaged } = useManagedResources(workspaceId)
   // Built-in connections: show what Getting started still needs.
-  const { appInfo } = useAppInfo()
+  const builtinEnabled = useBuiltinContentPackEnabled()
   const { contentPack } = useContentPack(workspaceId, {
-    enabled: appInfo?.ee_multi_tenant === false,
+    enabled: builtinEnabled,
   })
   const { open: openSetup } = useSetupTracecat()
   const [searchQuery, setSearchQuery] = useState("")

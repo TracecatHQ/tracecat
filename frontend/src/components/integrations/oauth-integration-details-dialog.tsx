@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useContentPack } from "@/hooks/use-content-pack"
 import {
   useConnectProvider,
@@ -40,7 +41,7 @@ import {
   useDisconnectProvider,
   useTestProvider,
 } from "@/hooks/use-integration-actions"
-import { useAppInfo, useIntegrationProvider } from "@/lib/hooks"
+import { useIntegrationProvider } from "@/lib/hooks"
 import { isCustomOAuthProvider } from "@/lib/integrations"
 import { getProviderCredentialInputs } from "@/lib/providers"
 import { formatRelative } from "@/lib/time"
@@ -92,15 +93,11 @@ export function OAuthIntegrationDetailsDialog({
   const testMutation = useTestProvider(workspaceId)
   const disconnectMutation = useDisconnectProvider(workspaceId)
   const deleteMutation = useDeleteProvider(workspaceId)
-  const { appInfo, appInfoIsLoading } = useAppInfo()
+  const builtinEnabled = useBuiltinContentPackEnabled()
   const canViewAgents = useScopeCheck("agent:read")
   const { contentPack } = useContentPack(workspaceId, {
     enabled:
-      !appInfoIsLoading &&
-      appInfo?.ee_multi_tenant === false &&
-      canViewAgents === true &&
-      open &&
-      confirmDisconnectOpen,
+      builtinEnabled && canViewAgents === true && open && confirmDisconnectOpen,
   })
   const affectedWorkflows = affectedOnlineWorkflowsForOAuthProvider(
     contentPack,

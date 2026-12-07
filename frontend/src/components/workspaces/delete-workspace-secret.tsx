@@ -14,12 +14,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useContentPack } from "@/hooks/use-content-pack"
-import {
-  useAppInfo,
-  useWorkspaceSecrets,
-  type WorkspaceSecretListItem,
-} from "@/lib/hooks"
+import { useWorkspaceSecrets, type WorkspaceSecretListItem } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 export function DeleteSecretAlertDialog({
@@ -34,12 +31,11 @@ export function DeleteSecretAlertDialog({
   const { deleteSecretById } = useWorkspaceSecrets(workspaceId, {
     listEnabled: false,
   })
-  const { appInfo, appInfoIsLoading } = useAppInfo()
+  const builtinEnabled = useBuiltinContentPackEnabled()
   const canViewAgents = useScopeCheck("agent:read")
   const { contentPack } = useContentPack(workspaceId, {
     enabled:
-      !appInfoIsLoading &&
-      appInfo?.ee_multi_tenant === false &&
+      builtinEnabled &&
       canViewAgents === true &&
       selectedSecret !== null &&
       selectedSecret.environment === "default",

@@ -27,9 +27,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat import config
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.common import DBConstraints
 from tracecat.db.errors import is_unique_violation
@@ -801,7 +801,7 @@ async def _raise_if_alias_taken(
     ``validate_only``) instead of bubbling out of the commit as a 500.
     """
     if (
-        not config.TRACECAT__EE_MULTI_TENANT
+        content_pack_enabled()
         and not bypass_active()
         and alias.startswith(BUILTIN_NAME_PREFIX)
     ):

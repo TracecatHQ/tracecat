@@ -26,6 +26,16 @@ let mockCaseViews: { builtins: MockCaseView[]; pinned: MockCaseView[] } = {
   pinned: [],
 }
 
+let mockBuiltinFlagOn = true
+jest.mock("@/hooks/use-feature-flags", () => ({
+  useFeatureFlag: () => ({
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
+    isLoading: false,
+    hasFeatureData: true,
+  }),
+}))
+
 jest.mock("next/navigation", () => ({
   useParams: () => ({}),
   usePathname: () => mockPathname,
@@ -207,6 +217,7 @@ jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
 
 describe("AppSidebar", () => {
   beforeEach(() => {
+    mockBuiltinFlagOn = true
     mockUseScopeCheck.mockReset()
     mockSearchParams = new URLSearchParams()
     mockCaseViews = { builtins: [], pinned: [] }
@@ -475,6 +486,23 @@ describe("AppSidebar", () => {
     mockScopes = { "agent:read": true }
     mockAppInfo = { ee_multi_tenant: true }
     mockAppInfoIsLoading = false
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: /Resources/i })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("setup-tracecat-dialog")
+    ).not.toBeInTheDocument()
+  })
+
+  it("hides Getting started, Resources, and the setup dialog on OSS with the builtin-content-pack flag off", () => {
+    mockScopes = { "agent:read": true, "secret:create": true }
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
+    mockBuiltinFlagOn = false
 
     render(<AppSidebar />)
 

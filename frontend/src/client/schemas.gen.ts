@@ -24695,6 +24695,7 @@ export const $FeatureFlag = {
     "workflow-concurrency-limits",
     "agent-fs-persistence",
     "workspace-sync-github-archive",
+    "builtin-content-pack",
   ],
   title: "FeatureFlag",
   description: "Feature flag enum reserved for engineering rollouts.",

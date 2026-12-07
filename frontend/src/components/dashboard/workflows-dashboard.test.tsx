@@ -10,6 +10,15 @@ const WORKFLOW_SHORT_ID = "wf_3nF1fBrbY6AIX7Mr2qhEpR"
 
 const mockSearchParams = { current: new URLSearchParams() }
 
+// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
+jest.mock("@/hooks/use-feature-flags", () => ({
+  useFeatureFlag: () => ({
+    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isLoading: false,
+    hasFeatureData: true,
+  }),
+}))
+
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/workspaces/workspace-1/workflows",

@@ -48,6 +48,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import {
   useContentPack,
   useInstallContentPack,
@@ -55,7 +56,6 @@ import {
 } from "@/hooks/use-content-pack"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { getApiErrorDetail } from "@/lib/errors"
-import { useAppInfo } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
 type Kind = "skills" | "agents" | "workflows"
@@ -87,9 +87,7 @@ function ResourcesView({
   bundle: ContentPackRead
 }) {
   const setup = useSetupTracecat()
-  const { appInfo, appInfoIsLoading } = useAppInfo()
-  const ossSetupEnabled =
-    !appInfoIsLoading && appInfo?.ee_multi_tenant === false
+  const ossSetupEnabled = useBuiltinContentPackEnabled()
   const canCreateAgents = useScopeCheck("agent:create")
   const canUpdateAgents = useScopeCheck("agent:update")
   const canCreateTables = useScopeCheck("table:create")

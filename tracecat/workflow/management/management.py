@@ -15,11 +15,11 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import selectinload
 from temporalio import activity
 
-from tracecat import config
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.case_types.references import ensure_workflows_not_referenced
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.contexts import ctx_logical_time
 from tracecat.db.models import (
@@ -169,7 +169,7 @@ def is_reserved_workflow_alias(
     return (
         isinstance(alias, str)
         and alias != current_alias
-        and not config.TRACECAT__EE_MULTI_TENANT
+        and content_pack_enabled()
         and not bypass_active()
         and alias.startswith(BUILTIN_NAME_PREFIX)
     )

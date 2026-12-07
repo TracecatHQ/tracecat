@@ -14,6 +14,15 @@ import {
 } from "@/hooks/use-integration-actions"
 import { useIntegrationProvider } from "@/lib/hooks"
 
+// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
+jest.mock("@/hooks/use-feature-flags", () => ({
+  useFeatureFlag: () => ({
+    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isLoading: false,
+    hasFeatureData: true,
+  }),
+}))
+
 jest.mock("@/components/confirm-destructive-dialog", () => ({
   ConfirmDestructiveDialog: () => null,
 }))
