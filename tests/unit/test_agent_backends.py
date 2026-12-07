@@ -1195,6 +1195,7 @@ async def test_backends_do_not_steer_enqueue_or_withdraw_by_default():
             "Next",
             author_id=None,
             origin=UserMessageOrigin.TRACECAT,
+            run_as_user_id=uuid4(),
             from_session_id=uuid4(),
             hop_count=1,
         )

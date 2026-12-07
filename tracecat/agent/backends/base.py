@@ -765,9 +765,9 @@ class AgentBackend[InputT, OutputT](ABC):
         *,
         author_id: UUID | None,
         origin: UserMessageOrigin,
+        run_as_user_id: UUID | None,
         from_session_id: UUID | None = None,
         hop_count: int | None = None,
-        run_as_user_id: UUID | None = None,
     ) -> bool:
         """Queue a message to start a turn once the running turn settles.
 
@@ -777,8 +777,8 @@ class AgentBackend[InputT, OutputT](ABC):
         ``run_as_user_id`` names the person that turn acts as: its role, scopes
         and agent config are resolved for them when it starts, through
         ``AgentSessionService.queued_turn_context``, and it is dropped if they
-        may no longer act on the session. None runs it as the running turn's
-        role and config. False
+        may no longer act on the session. None, which every caller must state,
+        runs it as the running turn's role and config. False
         means the message was definitely not queued, for example because the
         turn is already settling or its queue is full; the caller then starts a
         new turn instead. A retry with the same
