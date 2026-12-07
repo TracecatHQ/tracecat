@@ -727,8 +727,10 @@ async def test_advisory_connection_test_persists_last_test_without_changing_conf
     )
     from tracecat.content_pack.types import ConnectionStatus
     from tracecat.secrets.enums import SecretType
-    from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
+    from tracecat.secrets.schemas import SecretCreate, SecretKeyValue, SecretUpdate
     from tracecat.secrets.service import SecretsService
+    from tracecat.variables.schemas import VariableCreate, VariableUpdate
+    from tracecat.variables.service import VariablesService
 
     workspace = await _new_workspace(
         session, svc_organization, name="connection-test-ws"
@@ -796,6 +798,66 @@ async def test_advisory_connection_test_persists_last_test_without_changing_conf
     assert cs_after_ok.last_test is not None
     assert cs_after_ok.last_test.outcome == ConnectionTestOutcome.OK
     assert cs_after_ok.last_test.http_status == 201
+
+    # 4. Changing the secret through SecretsService hides the stored test.
+    secrets_svc = SecretsService(session, role=role)
+    secret = await secrets_svc.get_secret_by_name("crowdstrike", environment="default")
+    await secrets_svc.update_secret(
+        secret,
+        SecretUpdate(
+            keys=[
+                SecretKeyValue(key="CROWDSTRIKE_CLIENT_ID", value=SecretStr("cid")),
+                SecretKeyValue(
+                    key="CROWDSTRIKE_CLIENT_SECRET", value=SecretStr("new-secret")
+                ),
+            ]
+        ),
+    )
+    cs_after_edit = next(
+        c for c in (await svc.get_status()).connections if c.id == "crowdstrike"
+    )
+    assert cs_after_edit.status == ConnectionStatus.CONNECTED
+    assert cs_after_edit.last_test is None
+
+    # 5. So does creating or changing the connection's base URL variable.
+    await svc.test_connection(
+        "crowdstrike",
+        ConnectionTestRequest(persist=True),
+        client_factory=lambda _origin: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200))
+        ),
+    )
+    cs_retested = next(
+        c for c in (await svc.get_status()).connections if c.id == "crowdstrike"
+    )
+    assert cs_retested.last_test is not None
+    variables_svc = VariablesService(session, role=role)
+    variable = await variables_svc.create_variable(
+        VariableCreate(
+            name="crowdstrike",
+            values={"base_url": "https://api.eu-1.crowdstrike.com"},
+        )
+    )
+    cs_after_var = next(
+        c for c in (await svc.get_status()).connections if c.id == "crowdstrike"
+    )
+    assert cs_after_var.last_test is None
+
+    await svc.test_connection(
+        "crowdstrike",
+        ConnectionTestRequest(persist=True),
+        client_factory=lambda _origin: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200))
+        ),
+    )
+    await variables_svc.update_variable(
+        variable,
+        VariableUpdate(values={"base_url": "https://api.us-2.crowdstrike.com"}),
+    )
+    cs_after_var_edit = next(
+        c for c in (await svc.get_status()).connections if c.id == "crowdstrike"
+    )
+    assert cs_after_var_edit.last_test is None
 
 
 async def test_reserved_tc_prefix_rejected_on_workflow_create_dsl_import_and_allowed_under_bypass(

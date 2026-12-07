@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Mapping
+from typing import Any
+
+import orjson
 from sqlalchemy import select
 
 from tracecat.content_pack.manifest import load_manifest
-from tracecat.content_pack.types import ConnectionFacts, OAuthAuth, SecretAuth
+from tracecat.content_pack.types import (
+    Connection,
+    ConnectionFacts,
+    OAuthAuth,
+    SecretAuth,
+)
 from tracecat.db.models import OAuthIntegration, Secret, WorkspaceVariable
 from tracecat.integrations.enums import IntegrationStatus
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
@@ -50,6 +60,72 @@ class ContentPackFactsService(BaseWorkspaceService):
                 variable_names, environment=environment
             ),
         )
+
+    async def connection_fingerprints(
+        self, *, environment: str = DEFAULT_SECRETS_ENVIRONMENT
+    ) -> dict[str, str]:
+        """Digest each connection's saved secrets, OAuth integration and settings.
+
+        Any create, update or delete of those rows changes the digest, whatever
+        path made the change, so a stored connection test can be matched to the
+        exact state it ran against.
+        """
+        connections = load_manifest().connections
+        secret_names = {
+            auth.secret
+            for c in connections
+            for auth in c.auth
+            if isinstance(auth, SecretAuth)
+        }
+        provider_ids = {
+            auth.provider_id
+            for c in connections
+            for auth in c.auth
+            if isinstance(auth, OAuthAuth)
+        }
+        variable_names = {c.settings.variable for c in connections if c.settings}
+        secrets = {
+            name: (str(secret_id), encrypted_keys)
+            for name, secret_id, encrypted_keys in (
+                await self.session.execute(
+                    select(Secret.name, Secret.id, Secret.encrypted_keys).where(
+                        Secret.workspace_id == self.workspace_id,
+                        Secret.environment == environment,
+                        Secret.name.in_(secret_names),
+                    )
+                )
+            ).tuples()
+        }
+        integrations = {
+            integration.provider_id: f"{integration.id}:{integration.status}"
+            for integration in (
+                await self.session.execute(
+                    select(OAuthIntegration).where(
+                        OAuthIntegration.workspace_id == self.workspace_id,
+                        OAuthIntegration.provider_id.in_(provider_ids),
+                    )
+                )
+            ).scalars()
+        }
+        variables = {
+            name: (str(variable_id), values)
+            for name, variable_id, values in (
+                await self.session.execute(
+                    select(
+                        WorkspaceVariable.name,
+                        WorkspaceVariable.id,
+                        WorkspaceVariable.values,
+                    ).where(
+                        WorkspaceVariable.workspace_id == self.workspace_id,
+                        WorkspaceVariable.environment == environment,
+                        WorkspaceVariable.name.in_(variable_names),
+                    )
+                )
+            ).tuples()
+        }
+        return {
+            c.id: _fingerprint(c, secrets, integrations, variables) for c in connections
+        }
 
     async def _populated_secret_keys(
         self, names: set[str], *, environment: str = DEFAULT_SECRETS_ENVIRONMENT
@@ -112,3 +188,29 @@ class ContentPackFactsService(BaseWorkspaceService):
             )
             for name, values in rows
         }
+
+
+def _fingerprint(
+    connection: Connection,
+    secrets: Mapping[str, tuple[str, bytes]],
+    integrations: Mapping[str, str],
+    variables: Mapping[str, tuple[str, Mapping[str, Any] | None]],
+) -> str:
+    digest = hashlib.sha256()
+    for auth in connection.auth:
+        match auth:
+            case SecretAuth():
+                secret_id, encrypted = secrets.get(auth.secret, ("absent", b""))
+                digest.update(f"secret:{auth.secret}:{secret_id}:".encode())
+                digest.update(encrypted)
+            case OAuthAuth():
+                state = integrations.get(auth.provider_id, "absent")
+                digest.update(f"oauth:{auth.provider_id}:{state}".encode())
+        digest.update(b"\0")
+    if connection.settings is not None:
+        variable_id, values = variables.get(
+            connection.settings.variable, ("absent", None)
+        )
+        digest.update(f"vars:{connection.settings.variable}:{variable_id}:".encode())
+        digest.update(orjson.dumps(values or {}, option=orjson.OPT_SORT_KEYS))
+    return digest.hexdigest()

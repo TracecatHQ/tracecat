@@ -143,9 +143,14 @@ class ContentPackService(BaseWorkspaceService):
             workflow_schedules=workflow_schedules,
         )
         last_tests = await self._load_last_tests()
+        fingerprints = await self._connection_fingerprints()
         for connection in pack.connections:
-            if connection.status != ConnectionStatus.NOT_CONNECTED:
-                connection.last_test = last_tests.get(connection.id)
+            if connection.status == ConnectionStatus.NOT_CONNECTED:
+                continue
+            stored = last_tests.get(connection.id)
+            # A test only describes the credentials it ran against.
+            if stored is not None and stored[1] == fingerprints.get(connection.id):
+                connection.last_test = stored[0]
         return pack
 
     async def test_connection(
@@ -182,10 +187,19 @@ class ContentPackService(BaseWorkspaceService):
             and result.outcome != ConnectionTestOutcome.NOT_CONFIGURED
             and self.session is not None
         ):
-            await self._save_last_test(connection_id, result)
+            fingerprints = await self._connection_fingerprints()
+            await self._save_last_test(
+                connection_id, result, fingerprints[connection_id]
+            )
         return result
 
-    async def _load_last_tests(self) -> dict[str, ConnectionTestRead]:
+    async def _connection_fingerprints(self) -> dict[str, str]:
+        return await ContentPackFactsService(
+            self.session, role=self.role
+        ).connection_fingerprints()
+
+    async def _load_last_tests(self) -> dict[str, tuple[ConnectionTestRead, str]]:
+        """Return each stored test with the connection fingerprint it ran against."""
         if self.session is None:
             return {}
         workspace = await self._load_workspace()
@@ -194,18 +208,21 @@ class ContentPackService(BaseWorkspaceService):
         raw = workspace.settings.get(_LAST_TESTS_SETTINGS_KEY)
         if not isinstance(raw, dict):
             return {}
-        parsed: dict[str, ConnectionTestRead] = {}
-        for connection_id, payload in raw.items():
-            if not isinstance(connection_id, str) or not isinstance(payload, dict):
-                continue
-            try:
-                parsed[connection_id] = ConnectionTestRead.model_validate(payload)
-            except ValidationError:
-                continue
+        parsed: dict[str, tuple[ConnectionTestRead, str]] = {}
+        for connection_id, entry in raw.items():
+            match entry:
+                case {"result": dict() as payload, "fingerprint": str() as fingerprint}:
+                    try:
+                        result = ConnectionTestRead.model_validate(payload)
+                    except ValidationError:
+                        continue
+                    parsed[str(connection_id)] = (result, fingerprint)
+                case _:
+                    continue
         return parsed
 
     async def _save_last_test(
-        self, connection_id: str, result: ConnectionTestRead
+        self, connection_id: str, result: ConnectionTestRead, fingerprint: str
     ) -> None:
         workspace = await self.session.scalar(
             select(Workspace)
@@ -220,7 +237,10 @@ class ContentPackService(BaseWorkspaceService):
         last_tests: dict[str, Any] = (
             dict(existing) if isinstance(existing, dict) else {}
         )
-        last_tests[connection_id] = result.model_dump(mode="json")
+        last_tests[connection_id] = {
+            "result": result.model_dump(mode="json"),
+            "fingerprint": fingerprint,
+        }
         settings[_LAST_TESTS_SETTINGS_KEY] = last_tests
         workspace.settings = settings  # type: ignore[assignment]
         await self.session.commit()
