@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -748,6 +749,48 @@ def _assert_stub(value: Any) -> None:
     assert len(value["sha256"]) == 64
     int(value["sha256"], 16)
     assert isinstance(value["bytes"], int) and value["bytes"] > 0
+
+
+async def test_table_delete_takes_the_search_lock_before_the_table(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The workspace search lock comes first, as row writes take it."""
+    tables = TablesService(session=session, role=svc_role)
+    table = await tables.create_table(
+        TableCreate(
+            name=f"iocs_{uuid.uuid4().hex[:8]}",
+            columns=[TableColumnCreate(name="value", type=SqlType.TEXT)],
+        )
+    )
+    await session.commit()
+    statements: list[str] = []
+
+    def record(
+        conn: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    connection = (await session.connection()).sync_connection
+    assert connection is not None
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        await CaseTableRowsService(session=session, role=svc_role).record_table_deleted(
+            table
+        )
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    locks = [
+        "search" if "pg_advisory_xact_lock(" in s else "table"
+        for s in statements
+        if "pg_advisory_xact_lock(" in s or "LOCK TABLE" in s
+    ]
+    assert locks[:2] == ["search", "table"]
 
 
 async def test_batch_delete_keeps_a_sub_cases_parent_when_the_parent_delete_fails(

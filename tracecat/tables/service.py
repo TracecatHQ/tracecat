@@ -595,14 +595,16 @@ class BaseTablesService(BaseWorkspaceService):
         return f'"{schema_name}"."{sanitized_table_name}"'
 
     async def lock_for_delete(self, table: Table) -> None:
-        """Take the lock deleting a table needs, before any other lock it takes.
+        """Take the locks deleting a table needs, before any other lock it takes.
 
-        ``DROP TABLE`` needs ACCESS EXCLUSIVE on the table. Taking it first
-        keeps the order a case row link uses (the table, then its metadata
-        row), so the two can't deadlock. The lock is taken by the table's
-        current name: if a rename commits between reading the name and taking
-        the lock, the old name is gone, so this reads the name again and
-        retries. Once held, no rename can happen until the delete commits.
+        First the workspace's search lock, exclusive, as ``delete_table`` takes
+        it: row writes take it shared before the table, so taking the table
+        first could deadlock with one. Then ACCESS EXCLUSIVE on the table,
+        which ``DROP TABLE`` needs, before its metadata row, the order a case
+        row link uses. The table lock is taken by the table's current name: if
+        a rename commits between reading the name and taking the lock, the old
+        name is gone, so this reads the name again and retries. Once held, no
+        rename can happen until the delete commits.
 
         Args:
             table: The table about to be deleted.
@@ -610,6 +612,7 @@ class BaseTablesService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: If the table is gone.
         """
+        await self.search.lock_scope()
         for _ in range(_LOCK_FOR_DELETE_ATTEMPTS):
             name = await self.session.scalar(
                 select(Table.name).where(
