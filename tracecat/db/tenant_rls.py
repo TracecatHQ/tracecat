@@ -125,6 +125,8 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_type",
     "case_type_version",
     "case_task_run",
+    "response_action_check",
+    "response_action_revert",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (

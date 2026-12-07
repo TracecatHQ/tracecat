@@ -219,6 +219,12 @@ class ExprEvaluator(Transformer[Token, Any]):
         return self._eval_jsonpath(expr)
 
     @v_args(inline=True)
+    def run(self, jsonpath: str):
+        logger.trace("Visiting run:", length=len(jsonpath))
+        expr = ExprContext.RUN + jsonpath
+        return self._eval_jsonpath(expr)
+
+    @v_args(inline=True)
     def template_action_inputs(self, jsonpath: str):
         logger.trace("Visiting template_action_inputs:", length=len(jsonpath))
         expr = ExprContext.TEMPLATE_ACTION_INPUTS + jsonpath

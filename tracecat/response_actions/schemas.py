@@ -16,7 +16,10 @@ from tracecat.core.schemas import Schema
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
 from tracecat.response_actions.enums import DefendTactic, ResponseActionKind
-from tracecat.response_actions.refs import ResponseActionRef, looks_like_uuid
+from tracecat.response_actions.refs import (
+    ResponseActionRef,
+    looks_like_uuid,
+)
 
 DEFEND_TECHNIQUE_ID_PATTERN = r"^D3-[A-Z0-9]+$"
 DEFEND_TECHNIQUE_ID_MAX_LENGTH = 16
@@ -72,6 +75,20 @@ _REF_DESCRIPTION = (
 )
 _DESCRIPTION_DESCRIPTION = (
     "Description. Defaults to the description of the workflow or registry action."
+)
+_REVERT_DESCRIPTION = (
+    "The workflow or registry action that undoes a run of this response "
+    "action, and the arguments it is called with. The arguments may be "
+    "expressions over the run being reverted: `RUN.inputs` is what it was "
+    "started with and `RUN.result` is what it returned, for example "
+    "`${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts "
+    "with the reverted run's inputs."
+)
+_CHECK_DESCRIPTION = (
+    "The workflow or registry action that checks a run of this response "
+    "action before it starts, and the arguments it is called with. The "
+    "arguments may read the inputs the run would start with from `TRIGGER`. "
+    "A workflow with no arguments starts with those inputs."
 )
 
 
@@ -143,6 +160,45 @@ class ResponseActionClassificationRead(Schema):
     )
 
 
+class ResponseActionCall(Schema):
+    """A workflow or registry action to call, and the arguments to call it with."""
+
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None, description="Workflow to run."
+    )
+    action_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Registry action to run, for example `core.http_request`.",
+    )
+    args: dict[str, Any] | None = Field(
+        default=None,
+        description="An action's arguments, or a workflow's trigger inputs.",
+    )
+
+    @model_validator(mode="after")
+    def exactly_one_target(self) -> Self:
+        if (self.workflow_id is None) == (self.action_name is None):
+            raise ValueError("Provide exactly one of workflow_id or action_name")
+        return self
+
+
+class ResponseActionCallRead(Schema):
+    workflow_id: WorkflowIDShort | None = None
+    workflow_alias: str | None = None
+    workflow_title: str | None = None
+    action_name: str | None = None
+    args: dict[str, Any] | None = None
+
+    @field_validator("workflow_id", mode="before")
+    @classmethod
+    def convert_workflow_id(cls, v: AnyWorkflowID | None) -> WorkflowIDShort | None:
+        if v is None:
+            return None
+        return WorkflowUUID.new(v).short()
+
+
 class ResponseActionRead(Schema):
     """A workflow or registry action that case tasks and comment commands may run."""
 
@@ -172,6 +228,15 @@ class ResponseActionRead(Schema):
     classification: ResponseActionClassificationRead = Field(
         default_factory=ResponseActionClassificationRead,
         description="Security framework mappings, resolved to names.",
+    )
+    revert: ResponseActionCallRead | None = Field(
+        default=None, description=_REVERT_DESCRIPTION + " Null when it has none."
+    )
+    check: ResponseActionCallRead | None = Field(
+        default=None, description=_CHECK_DESCRIPTION + " Null when it has none."
+    )
+    revertible: bool = Field(
+        default=False, description="Whether it has a revert workflow or action."
     )
     task_count: int = Field(default=0, description="Case tasks that use it.")
     created_at: datetime
@@ -224,6 +289,12 @@ class ResponseActionCreate(Schema):
         description=_CLASSIFICATION_DESCRIPTION
         + " D3FEND IDs must be in the bundled catalog.",
     )
+    revert: ResponseActionCall | None = Field(
+        default=None, description=_REVERT_DESCRIPTION
+    )
+    check: ResponseActionCall | None = Field(
+        default=None, description=_CHECK_DESCRIPTION
+    )
 
     @field_validator("ref")
     @classmethod
@@ -272,11 +343,31 @@ class ResponseActionUpdate(Schema):
         "an empty list clears it. Frameworks left out keep their value. Null "
         "clears every framework.",
     )
+    revert: ResponseActionCall | None = Field(
+        default=None,
+        description=_REVERT_DESCRIPTION
+        + " Replaces the current one as a whole. Null removes it.",
+    )
+    check: ResponseActionCall | None = Field(
+        default=None,
+        description=_CHECK_DESCRIPTION
+        + " Replaces the current one as a whole. Null removes it.",
+    )
 
     @field_validator("ref")
     @classmethod
     def ref_is_not_an_id(cls, value: str | None) -> str | None:
         return _check_ref(value)
+
+
+class ResponseActionRevertRunCreate(Schema):
+    wf_exec_id: str = Field(
+        ...,
+        description=(
+            "Completed run to revert. It must be a run of a response action "
+            "that has a revert workflow or action."
+        ),
+    )
 
 
 class ResponseActionRunCreate(Schema):

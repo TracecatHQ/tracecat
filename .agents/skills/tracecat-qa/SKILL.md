@@ -48,6 +48,14 @@ the QA report, including what in-app browser setup step failed.
 8. Inspect visible UI state, console errors, failed network requests, and relevant service logs. Use `just cluster logs <service>` or `just cluster restart <service>` when needed.
 9. Report the inferred intent, cluster URL used, steps performed, pass/fail status, screenshots or observations when useful, and any blockers.
 
+## Case task workflows
+
+A run started from a case task has `case_id` and `task_id` added to its trigger
+inputs. A workflow with a strict input schema must declare both as optional
+string fields, including the inverse workflow of a revertible response action.
+Otherwise the run is accepted and then fails input validation in the worker
+before any action executes.
+
 ## Cluster Safety
 
 - Before starting a new cluster, check whether an existing Tracecat cluster is already running if doing so could affect the user's environment.

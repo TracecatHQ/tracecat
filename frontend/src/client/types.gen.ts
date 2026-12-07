@@ -7398,6 +7398,7 @@ export type ExprType =
   | "iterator"
   | "ternary"
   | "trigger"
+  | "run"
   | "template_action_step"
   | "template_action_input"
   | "variable"
@@ -11616,6 +11617,36 @@ export type ResourceRef = {
 }
 
 /**
+ * A workflow or registry action to call, and the arguments to call it with.
+ */
+export type ResponseActionCall = {
+  /**
+   * Workflow to run.
+   */
+  workflow_id?: string | null
+  /**
+   * Registry action to run, for example `core.http_request`.
+   */
+  action_name?: string | null
+  /**
+   * An action's arguments, or a workflow's trigger inputs.
+   */
+  args?: {
+    [key: string]: unknown
+  } | null
+}
+
+export type ResponseActionCallRead = {
+  workflow_id?: string | null
+  workflow_alias?: string | null
+  workflow_title?: string | null
+  action_name?: string | null
+  args?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
  * Security framework IDs a response action maps to, one list per framework.
  *
  * Only IDs are stored. Names and groupings come from the catalogs bundled
@@ -11677,6 +11708,14 @@ export type ResponseActionCreate = {
    * Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. D3FEND IDs must be in the bundled catalog.
    */
   classification?: ResponseActionClassification | null
+  /**
+   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs.
+   */
+  revert?: ResponseActionCall | null
+  /**
+   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.
+   */
+  check?: ResponseActionCall | null
 }
 
 /**
@@ -11728,11 +11767,30 @@ export type ResponseActionRead = {
    */
   classification?: ResponseActionClassificationRead
   /**
+   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.
+   */
+  revert?: ResponseActionCallRead | null
+  /**
+   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.
+   */
+  check?: ResponseActionCallRead | null
+  /**
+   * Whether it has a revert workflow or action.
+   */
+  revertible?: boolean
+  /**
    * Case tasks that use it.
    */
   task_count?: number
   created_at: string
   updated_at: string
+}
+
+export type ResponseActionRevertRunCreate = {
+  /**
+   * Completed run to revert. It must be a run of a response action that has a revert workflow or action.
+   */
+  wf_exec_id: string
 }
 
 export type ResponseActionRunCreate = {
@@ -11776,6 +11834,14 @@ export type ResponseActionUpdate = {
    * Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. Each framework that is set replaces its current list, and null or an empty list clears it. Frameworks left out keep their value. Null clears every framework.
    */
   classification?: ResponseActionClassification | null
+  /**
+   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.
+   */
+  revert?: ResponseActionCall | null
+  /**
+   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.
+   */
+  check?: ResponseActionCall | null
 }
 
 export type ResultMessage = {
@@ -17131,6 +17197,26 @@ export type WorkflowRunReadMinimal = {
    * Description of the case type task as it read when this run started.
    */
   case_task_description?: string | null
+  /**
+   * Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a check.
+   */
+  revertible?: boolean
+  /**
+   * The run that reverts this run.
+   */
+  reverted_by_wf_exec_id?: string | null
+  /**
+   * The run this run reverts.
+   */
+  reverts_wf_exec_id?: string | null
+  /**
+   * The Temporal run ID of the run this run reverts. A reset run keeps its execution ID and gets a new run ID.
+   */
+  reverts_run_id?: string | null
+  /**
+   * Whether the run checks a run of a response action.
+   */
+  check?: boolean
 }
 
 export type WorkflowRunViewOrder = "start_time" | "close_time"
@@ -21829,6 +21915,10 @@ export type ResponseActionsListResponseActionsData = {
   descending?: boolean
   kind?: ResponseActionKind | null
   limit?: number
+  /**
+   * True for those with a revert action, false for the rest.
+   */
+  revertible?: boolean | null
   search?: string | null
   sortBy?: ResponseActionSortBy
   workspaceId: string
@@ -21875,6 +21965,26 @@ export type ResponseActionsCreateResponseActionRunData = {
 }
 
 export type ResponseActionsCreateResponseActionRunResponse =
+  WorkflowExecutionCreateResponse
+
+export type ResponseActionsCreateResponseActionCheckRunData = {
+  requestBody: ResponseActionRunCreate
+  /**
+   * The response action's ref or ID.
+   */
+  responseActionId: string
+  workspaceId: string
+}
+
+export type ResponseActionsCreateResponseActionCheckRunResponse =
+  WorkflowExecutionCreateResponse
+
+export type ResponseActionsCreateResponseActionRevertRunData = {
+  requestBody: ResponseActionRevertRunCreate
+  workspaceId: string
+}
+
+export type ResponseActionsCreateResponseActionRevertRunResponse =
   WorkflowExecutionCreateResponse
 
 export type ResponseActionsListDefendCatalogTechniquesData = {
@@ -31059,6 +31169,36 @@ export type $OpenApiTs = {
   "/workspaces/{workspace_id}/response-actions/{response_action_id}/runs": {
     post: {
       req: ResponseActionsCreateResponseActionRunData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions/{response_action_id}/check-runs": {
+    post: {
+      req: ResponseActionsCreateResponseActionCheckRunData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions/revert-runs": {
+    post: {
+      req: ResponseActionsCreateResponseActionRevertRunData
       res: {
         /**
          * Successful Response
