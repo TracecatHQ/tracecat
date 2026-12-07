@@ -1756,7 +1756,11 @@ class CasesService(BaseWorkspaceService):
                 CaseDropdownDefinition,
                 CaseDropdownDefinition.id == CaseDropdownValue.definition_id,
             )
-            .where(CaseDropdownValue.case_id.in_(case_ids))
+            # A cleared selection is left out, as empty custom fields are.
+            .where(
+                CaseDropdownValue.case_id.in_(case_ids),
+                CaseDropdownValue.option_id.is_not(None),
+            )
         )
         for case_id, definition_id, ref, option_id in dropdown_rows.tuples():
             dropdowns.setdefault(case_id, {})[str(definition_id)] = (
