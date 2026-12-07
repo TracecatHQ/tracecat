@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from typing import Any
 
 from pydantic import Field
 
-from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.auth.schemas import UserRead
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.core.schemas import Schema
+from tracecat.pagination import CursorPaginatedResponse
 
 
 class ChangeSetRead(Schema):
@@ -75,4 +79,73 @@ class ChangeSetRead(Schema):
     )
     tool_call_id: str | None = Field(
         default=None, description="The agent tool call that made the change."
+    )
+
+
+class OverriddenChangeRead(Schema):
+    """The change an override replaced, made by an agent or via a workflow."""
+
+    id: uuid.UUID = Field(..., description="The replaced change line.")
+    value: Any = Field(
+        default=None,
+        description=(
+            "The value it set: the field's value for a case, or the values of "
+            "the overridden columns for a table row. Null if it cleared it."
+        ),
+    )
+    created_at: datetime
+    actor: ChangeSetRead | None = Field(
+        default=None, description="Who made it, and how."
+    )
+
+
+class OverrideRead(Schema):
+    """A person's direct change that replaced a value an agent or a workflow set."""
+
+    id: uuid.UUID = Field(..., description="The person's change line.")
+    kind: OverrideKind
+    case_id: uuid.UUID | None = Field(default=None, description="For a case.")
+    field_key: str | None = Field(
+        default=None,
+        description=(
+            "For a case, the field: status, severity, field:<ref>, tag:<ref> "
+            "and so on (the keys of case change lines)."
+        ),
+    )
+    table_id: uuid.UUID | None = Field(default=None, description="For a table row.")
+    row_id: uuid.UUID | None = Field(default=None, description="For a table row.")
+    columns: list[str] | None = Field(
+        default=None,
+        description=(
+            "For a table row, the columns the person changed that the "
+            "replaced change also set (for a delete, every column it set)."
+        ),
+    )
+    old: Any = Field(
+        default=None,
+        description=(
+            "Value before the person's change: the field's value, or for a "
+            "table row the changed columns (the whole row for a delete)."
+        ),
+    )
+    new: Any = Field(
+        default=None,
+        description=(
+            "Value after it: the field's value, or for a table row the "
+            "changed columns (null for a delete)."
+        ),
+    )
+    created_at: datetime = Field(..., description="When the person changed it.")
+    actor: ChangeSetRead | None = Field(
+        default=None, description="The person who changed it."
+    )
+    overridden: OverriddenChangeRead
+
+
+class OverrideListRead(CursorPaginatedResponse[OverrideRead]):
+    """A page of overrides, newest first, with the people they name."""
+
+    users: list[UserRead] = Field(
+        default_factory=list,
+        description="The people the page's actors name, by user ID.",
     )

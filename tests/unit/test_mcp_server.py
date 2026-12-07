@@ -96,8 +96,14 @@ from tracecat.cases.enums import (
 from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
-from tracecat.change_sets.enums import ChangeActorType, ChangeVia
-from tracecat.change_sets.schemas import ChangeSetRead
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
+from tracecat.change_sets.overrides import OverrideFilters, OverridesService
+from tracecat.change_sets.schemas import (
+    ChangeSetRead,
+    OverriddenChangeRead,
+    OverrideListRead,
+    OverrideRead,
+)
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
@@ -13906,6 +13912,138 @@ async def test_list_table_row_history_returns_changes_with_actors(
     )
     assert (line["actor"]["actor_type"], line["actor"]["via"]) == ("agent", "mcp")
     assert result["next_cursor"] == "cursor-2"
+
+
+@pytest.mark.anyio
+async def test_list_overrides_passes_filters_and_returns_both_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _OverridesService:
+        async def list_overrides(
+            self, filters: OverrideFilters, page: PageParams
+        ) -> OverrideListRead:
+            captured.update(filters=filters, page=page)
+            return OverrideListRead(
+                items=[
+                    OverrideRead(
+                        id=uuid.uuid4(),
+                        kind=OverrideKind.TABLE_ROW,
+                        table_id=table_id,
+                        row_id=row_id,
+                        columns=["severity"],
+                        old={"severity": "high"},
+                        new={"severity": "low"},
+                        created_at=datetime.now(UTC),
+                        actor=ChangeSetRead(actor_type=ChangeActorType.USER),
+                        overridden=OverriddenChangeRead(
+                            id=uuid.uuid4(),
+                            value={"severity": "high"},
+                            created_at=datetime.now(UTC),
+                            actor=ChangeSetRead(
+                                actor_type=ChangeActorType.AGENT,
+                                agent_preset_version_id=version_id,
+                            ),
+                        ),
+                    )
+                ],
+                next_cursor="cursor-2",
+                has_more=True,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.OverridesService,
+        "with_session",
+        lambda role: _AsyncContext(_OverridesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.list_overrides)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            row_id=str(row_id),
+            agent_preset_version_id=str(version_id),
+            since=since,
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "filters": OverrideFilters(
+            table_id=table_id,
+            row_id=row_id,
+            agent_preset_version_id=version_id,
+            since=since,
+        ),
+        "page": PageParams(
+            limit=mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX, cursor="cursor-1"
+        ),
+    }
+    [item] = result["items"]
+    assert (item["kind"], item["columns"], item["new"]) == (
+        "table_row",
+        ["severity"],
+        {"severity": "low"},
+    )
+    assert item["overridden"]["value"] == {"severity": "high"}
+    assert item["overridden"]["actor"]["actor_type"] == "agent"
+    assert result["next_cursor"] == "cursor-2"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("scopes", "filters", "missing"),
+    [
+        # A table's overrides need table:read, even with case:read.
+        ({"case:read"}, {"table_id": str(uuid.uuid4())}, "table:read"),
+        ({"workflow:read"}, {}, "case:read"),
+    ],
+)
+async def test_list_overrides_needs_the_kinds_read_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    scopes: set[str],
+    filters: dict[str, str],
+    missing: str,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset(scopes),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.OverridesService,
+        "with_session",
+        lambda role: _AsyncContext(OverridesService(session, role)),
+    )
+
+    with pytest.raises(ToolError, match=f"Missing required scope: .*{missing}"):
+        await _tool(mcp_server.list_overrides)(
+            workspace_id=str(workspace_id), **filters
+        )
+    session.execute.assert_not_called()
 
 
 @pytest.mark.anyio

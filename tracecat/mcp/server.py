@@ -223,6 +223,8 @@ from tracecat.cases.service import (
 )
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
+from tracecat.change_sets.overrides import OverrideFilters, OverridesService
+from tracecat.change_sets.schemas import OverrideListRead
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
@@ -10041,6 +10043,10 @@ async def list_case_events(
     A deleted case's events stay readable by its ID; they end with a
     ``case_deleted`` event holding the case's last ``snapshot``.
 
+    An event an agent made, or one made via a workflow, has ``overridden_by``:
+    the first person who later changed one of its values directly. That
+    person's event has ``is_override`` true. See ``list_overrides``.
+
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including user actors and
     the people agents acted for).
@@ -11838,6 +11844,80 @@ async def list_table_row_history(
     except Exception as e:
         logger.error("Failed to list table row history", error=str(e))
         raise ToolError(f"Failed to list table row history: {e}") from None
+
+
+@mcp.tool()
+async def list_overrides(
+    workspace_id: uuid.UUID,
+    case_id: uuid.UUID | None = None,
+    table_id: uuid.UUID | None = None,
+    row_id: uuid.UUID | None = None,
+    agent_preset_version_id: uuid.UUID | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> OverrideListRead:
+    """List overrides, newest first.
+
+    An override is a person's direct change (not through a workflow or an MCP
+    client) to a case field or a table row value that an agent (including an
+    MCP client) or a workflow set. Each item has `kind` (`case` or
+    `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and
+    `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and
+    `overridden`: the replaced change (`value`, `created_at`, `actor`). `users`
+    holds the people the actors name. Case overrides need `case:read` and
+    table row overrides `table:read`; without one, that kind is left out
+    unless a filter asks for it.
+
+    Args:
+        workspace_id: The workspace ID.
+        case_id: Only this case's overrides.
+        table_id: Only this table's row overrides. Not with case_id.
+        row_id: Only this row's overrides; needs table_id.
+        agent_preset_version_id: Only overrides of changes an agent made with
+            this preset version.
+        since: Only overrides made at or after this time (ISO 8601).
+        until: Only overrides made before this time (ISO 8601).
+        limit: Maximum overrides per page.
+        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
+            is true.
+    """
+
+    try:
+        filters = OverrideFilters(
+            case_id=_coerce_uuid_arg(case_id, "case_id") if case_id else None,
+            table_id=_coerce_uuid_arg(table_id, "table_id") if table_id else None,
+            row_id=_coerce_uuid_arg(row_id, "row_id") if row_id else None,
+            agent_preset_version_id=(
+                _coerce_uuid_arg(agent_preset_version_id, "agent_preset_version_id")
+                if agent_preset_version_id
+                else None
+            ),
+            since=since,
+            until=until,
+        )
+        _, role = await _resolve_workspace_role(workspace_id)
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with OverridesService.with_session(role=role) as svc:
+            return await svc.list_overrides(filters, page)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatValidationError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list overrides", error=str(e))
+        raise ToolError(f"Failed to list overrides: {e}") from None
 
 
 @mcp.tool()

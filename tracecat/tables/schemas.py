@@ -457,6 +457,14 @@ class TableRowChangeRead(Schema):
         default=None,
         description="Who made the change, and how. Null if it was not recorded.",
     )
+    overridden_by: ChangeSetRead | None = Field(
+        default=None,
+        description=(
+            "For a change an agent made, or one made via a workflow: the first "
+            "person who later changed one of its columns (or deleted the row) "
+            "directly. Null if no one has."
+        ),
+    )
 
 
 class TableRowHistoryRead(CursorPaginatedResponse[TableRowChangeRead]):

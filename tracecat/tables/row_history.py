@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
-from tracecat.change_sets.service import ChangeSetService, with_change_set
+from tracecat.change_sets.service import (
+    ChangeSetService,
+    is_automated,
+    with_change_set,
+)
 from tracecat.change_sets.values import stub_unserializable_cells
 from tracecat.db.models import ChangeSet, TableRowChange
 from tracecat.pagination import PageParams, paginate
@@ -60,8 +66,14 @@ class TableRowHistoryService(BaseWorkspaceService):
             order_by=(TableRowChange.created_at.desc(), TableRowChange.id.desc()),
             row_factory=with_change_set(TableRowChange),
         )
+        overriders = await self._overriders(
+            table_id, row_id, [line for line, _ in result.items]
+        )
         actors = await self.change_sets.named_actors(
-            [change_set for _, change_set in result.items if change_set is not None]
+            [
+                *(change_set for _, change_set in result.items if change_set),
+                *overriders.values(),
+            ]
         )
         users = await self.change_sets.users_named(actors.values())
         return TableRowHistoryRead(
@@ -73,6 +85,11 @@ class TableRowHistoryService(BaseWorkspaceService):
                     new=stub_unserializable_cells(line.new),
                     created_at=line.created_at,
                     actor=actors[change_set.id] if change_set is not None else None,
+                    overridden_by=(
+                        actors[overrider.id]
+                        if (overrider := overriders.get(line.id)) is not None
+                        else None
+                    ),
                 )
                 for line, change_set in result.items
             ],
@@ -82,3 +99,47 @@ class TableRowHistoryService(BaseWorkspaceService):
             has_previous=result.has_previous,
             users=users,
         )
+
+    async def _overriders(
+        self,
+        table_id: uuid.UUID,
+        row_id: uuid.UUID,
+        lines: Sequence[TableRowChange],
+    ) -> dict[uuid.UUID, ChangeSet]:
+        """The first person to override each automated line, by line ID."""
+        overridden_ids = [line.id for line in lines]
+        if not overridden_ids:
+            return {}
+        overridden = aliased(TableRowChange)
+        overridden_change_set = aliased(ChangeSet)
+        rows = await self.session.execute(
+            select(TableRowChange.supersedes_change_id, ChangeSet)
+            .join(
+                ChangeSet,
+                (ChangeSet.id == TableRowChange.change_set_id)
+                & (ChangeSet.workspace_id == TableRowChange.workspace_id),
+            )
+            .join(
+                overridden,
+                (overridden.id == TableRowChange.supersedes_change_id)
+                & (overridden.table_id == TableRowChange.table_id),
+            )
+            .join(
+                overridden_change_set,
+                (overridden_change_set.id == overridden.change_set_id)
+                & (overridden_change_set.workspace_id == overridden.workspace_id),
+            )
+            .where(
+                TableRowChange.workspace_id == self.workspace_id,
+                TableRowChange.table_id == table_id,
+                TableRowChange.row_id == row_id,
+                TableRowChange.supersedes_change_id.in_(overridden_ids),
+                is_automated(overridden_change_set),
+            )
+            .order_by(TableRowChange.created_at, TableRowChange.id)
+        )
+        overriders: dict[uuid.UUID, ChangeSet] = {}
+        for overridden_id, change_set in rows.tuples():
+            if overridden_id is not None:
+                overriders.setdefault(overridden_id, change_set)
+        return overriders
