@@ -88,6 +88,7 @@ from tracecat.cases.enums import (
     CaseVersionField,
     CaseViewVisibility,
 )
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.forms.enums import FormStatus
 from tracecat.identifiers import (
     OrganizationID,
@@ -4342,6 +4343,15 @@ class CaseEvent(WorkspaceModel):
         nullable=True,
         doc="The ID of the user who made the event. If null, the event is system generated.",
     )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "The change set (who, on whose behalf, through what) this event "
+            "belongs to. Null for events recorded before change sets existed. "
+            "No foreign key, so writing an event costs no extra index lookup."
+        ),
+    )
     case_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
         ForeignKey("case.id", ondelete="CASCADE"),
@@ -4349,6 +4359,90 @@ class CaseEvent(WorkspaceModel):
     )
 
     case: Mapped[Case] = relationship("Case", back_populates="events")
+
+
+class ChangeSet(WorkspaceModel):
+    """The receipt for the changes one transaction made: who made them and why.
+
+    Each change line (a case event, later a table row change) points at one
+    change set. Rows are only ever inserted, never updated.
+    """
+
+    __tablename__ = "change_set"
+    __table_args__ = (
+        CheckConstraint(
+            "actor_type IN ('user', 'agent', 'service_account', 'system')",
+            name="actor_type",
+        ),
+        CheckConstraint("via IN ('workflow', 'mcp')", name="via"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    actor_type: Mapped[ChangeActorType] = mapped_column(
+        String,
+        nullable=False,
+        doc="Who made the changes: user, agent, service_account or system.",
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "The actor's ID: user, agent session or service account. Null for "
+            "system and for agents with no Tracecat session (MCP clients). No "
+            "foreign key, so it outlives a deleted session or account."
+        ),
+    )
+    on_behalf_of_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="For an agent, the person whose authority it acted under, if any.",
+    )
+    via: Mapped[ChangeVia | None] = mapped_column(
+        String,
+        nullable=True,
+        doc="How the actor made the changes: workflow, mcp, or null for directly.",
+    )
+    wf_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Workflow whose action made the changes, for changes made via a workflow.",
+    )
+    wf_exec_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        doc=(
+            "Execution of the run behind the changes: the run that made them via "
+            "a workflow, or the run that started an agent's session."
+        ),
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Agent preset of that session when the change was made.",
+    )
+    agent_preset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Agent preset version of that session when the change was made.",
+    )
+    tool_call_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        doc="The agent's tool call that made the change, if known.",
+    )
+    trigger_chain: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc="IDs of the triggers that led to the change, oldest first.",
+    )
 
 
 class CaseTriggerOutbox(WorkspaceModel):

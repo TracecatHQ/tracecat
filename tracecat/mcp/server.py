@@ -138,7 +138,6 @@ from tracecat.agent.types import OutputType
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.case_types.schemas import (
@@ -183,13 +182,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
-from tracecat.cases.event_schemas import (
-    AssigneeChangedEventRead,
-    CaseEventRead,
-    CommentDeletedEventRead,
-    CommentReplyDeletedEventRead,
-    TaskAssigneeChangedEventRead,
-)
+from tracecat.cases.event_schemas import CaseEventsWithUsers
 from tracecat.cases.schemas import (
     DEFAULT_CASE_TYPE,
     CaseBatchResponse,
@@ -1601,13 +1594,6 @@ class CaseCreatedResponse(BaseModel):
     message: str
     id: uuid.UUID
     short_id: str
-
-
-class CaseEventsResponse(BaseModel):
-    """Case activity events plus referenced users."""
-
-    events: list[CaseEventRead] = Field(default_factory=list)
-    users: list[UserRead] = Field(default_factory=list)
 
 
 class AgentPresetListItem(BaseModel):
@@ -9777,7 +9763,7 @@ async def run_case_task(
 async def list_case_events(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-) -> CaseEventsResponse:
+) -> CaseEventsWithUsers:
     """List activity events for a case. Events are system-generated audit
     entries that track every change to a case — status changes, priority
     changes, assignee changes, comments, tasks, tags, field changes, etc.
@@ -9786,62 +9772,31 @@ async def list_case_events(
         workspace_id: The workspace ID.
         case_id: Case UUID.
 
+    Each event has an ``actor`` saying who made it (``user``, ``agent``,
+    ``service_account`` or ``system``; older events read as ``user`` when they
+    recorded a user, otherwise ``unknown``) and how
+    (``via``: ``workflow``, ``mcp`` or null for directly); see the ``actor``
+    field descriptions. Needs ``case:read``.
+
     Returns JSON with ``events`` (array of event objects) and ``users``
-    (array of user objects referenced by events).
+    (array of user objects referenced by events, including user actors and
+    the people agents acted for).
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
                 raise ToolError(f"Case {case_id!r} not found")
-            db_events = await svc.events.list_events(case)
-            user_ids: set[uuid.UUID] = set()
-            events: list[CaseEventRead] = []
-            for db_evt in db_events:
-                evt = CaseEventRead.model_validate(
-                    {
-                        "type": db_evt.type,
-                        "user_id": db_evt.user_id,
-                        "created_at": db_evt.created_at,
-                        **db_evt.data,
-                    }
-                )
-                root_evt = evt.root
-                if isinstance(root_evt, AssigneeChangedEventRead):
-                    if root_evt.old is not None:
-                        user_ids.add(root_evt.old)
-                    if root_evt.new is not None:
-                        user_ids.add(root_evt.new)
-                if isinstance(root_evt, TaskAssigneeChangedEventRead):
-                    if root_evt.old is not None:
-                        user_ids.add(root_evt.old)
-                    if root_evt.new is not None:
-                        user_ids.add(root_evt.new)
-                if (
-                    isinstance(
-                        root_evt, CommentDeletedEventRead | CommentReplyDeletedEventRead
-                    )
-                    and root_evt.author_id is not None
-                ):
-                    user_ids.add(root_evt.author_id)
-                if root_evt.user_id is not None:
-                    user_ids.add(root_evt.user_id)
-                events.append(evt)
-
-            users: list[UserRead] = []
-            if user_ids:
-                user_models = await search_users(session=svc.session, user_ids=user_ids)
-                users = [
-                    UserRead.model_validate(u, from_attributes=True)
-                    for u in user_models
-                ]
-
-            return CaseEventsResponse(events=events, users=users)
+            return await svc.events.list_events_with_users(case)
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:

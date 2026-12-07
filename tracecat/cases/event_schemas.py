@@ -18,6 +18,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
+from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.core.schemas import Schema
 from tracecat.identifiers.workflow import AnyWorkflowID
 
@@ -26,9 +27,16 @@ class CaseEventReadBase(Schema):
     """Base for reading events - rich user data."""
 
     user_id: uuid.UUID | None = Field(
-        default=None, description="The user who performed the action."
+        default=None,
+        description=(
+            "The user whose authority the change ran under, which for an "
+            "agent or a workflow is not who made it. Use actor instead."
+        ),
     )
     created_at: datetime = Field(..., description="The timestamp of the event.")
+    actor: ChangeSetRead = Field(
+        ..., description="Who made the event and how it arrived."
+    )
 
 
 class CaseEventBase(Schema):
