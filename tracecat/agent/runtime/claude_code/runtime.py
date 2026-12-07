@@ -77,6 +77,7 @@ from tracecat.agent.common.types import (
     MCPServerToolSummary,
     MCPStdioServerConfig,
     MCPToolDefinition,
+    SessionLine,
     requires_sandbox_internet_access,
 )
 from tracecat.agent.error_policy import (
@@ -168,10 +169,10 @@ class RuntimeEventWriter(Protocol):
     async def send_stream_event(self, event: UnifiedStreamEvent) -> None:
         """Send a unified stream event."""
 
-    async def send_session_line(
-        self, sdk_session_id: str, line: str, *, internal: bool = False
+    async def send_session_lines(
+        self, sdk_session_id: str, lines: Sequence[SessionLine]
     ) -> None:
-        """Send a raw Claude session line."""
+        """Persist raw Claude session lines, in order, all or none."""
 
     async def send_result(
         self,
@@ -1059,12 +1060,15 @@ class ClaudeAgentRuntime:
                 if not tail:
                     return
 
+                # Persist every complete line in this read together, so a turn
+                # costs one database transaction per flush instead of one per line.
+                batch: list[SessionLine] = []
                 line_offset = start_offset
+                incomplete = False
                 for raw_line in tail.splitlines(keepends=True):
                     next_offset = line_offset + len(raw_line)
                     line_bytes = raw_line.rstrip(b"\r\n")
                     if not line_bytes.strip():
-                        self._last_seen_byte_offset = next_offset
                         line_offset = next_offset
                         continue
 
@@ -1077,7 +1081,8 @@ class ClaudeAgentRuntime:
                             "Stopping at incomplete session line, will retry",
                             byte_offset=line_offset,
                         )
-                        return
+                        incomplete = True
+                        break
 
                     # The line parsed as JSON, so re-escaping it into the session
                     # envelope grows it at most ~2x. Reject a line whose
@@ -1088,6 +1093,9 @@ class ClaudeAgentRuntime:
                         and len(orjson.dumps(line)) + _SESSION_FRAME_MARGIN
                         > MAX_PAYLOAD_SIZE
                     ):
+                        await self._send_session_lines(
+                            sdk_session_id, batch, end_offset=line_offset
+                        )
                         raise SandboxFileSafetyError(
                             "Session line exceeds the socket frame limit"
                         )
@@ -1096,15 +1104,28 @@ class ClaudeAgentRuntime:
                         is_approval_continuation
                         and is_approval_continuation_prompt_line(line_data)
                     )
-
-                    await self._event_writer.send_session_line(
-                        sdk_session_id, line, internal=internal
-                    )
-
-                    # Only advance the offset after successfully sending the line,
-                    # so a failed send never causes duplicate re-sends on retry.
-                    self._last_seen_byte_offset = next_offset
+                    batch.append(SessionLine(line=line, internal=internal))
                     line_offset = next_offset
+
+                await self._send_session_lines(
+                    sdk_session_id, batch, end_offset=line_offset
+                )
+                if incomplete:
+                    return
+
+    async def _send_session_lines(
+        self,
+        sdk_session_id: str,
+        batch: Sequence[SessionLine],
+        *,
+        end_offset: int,
+    ) -> None:
+        """Send a batch of lines, then advance the read offset past them."""
+        if batch:
+            await self._event_writer.send_session_lines(sdk_session_id, batch)
+        # Only advance the offset after a successful send, so a failed send
+        # re-sends the same lines on retry instead of skipping them.
+        self._last_seen_byte_offset = end_offset
 
     async def _handle_approval_request(
         self,
