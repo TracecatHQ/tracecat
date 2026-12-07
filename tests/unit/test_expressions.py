@@ -122,6 +122,18 @@ def test_eval_jsonpath():
     )
 
 
+def test_run_expression_reads_run_inputs_and_result():
+    operand: dict[str, Any] = {
+        ExprContext.RUN: {"inputs": {"host": "a"}, "result": {"ids": [1, 2]}},
+    }
+    assert TemplateExpression("${{ RUN.inputs.host }}", operand=operand).result() == "a"
+    assert TemplateExpression("${{ RUN.result.ids[1] }}", operand=operand).result() == 2
+    assert (
+        TemplateExpression("${{ RUN.result.missing || 'x' }}", operand=operand).result()
+        == "x"
+    )
+
+
 @pytest.mark.parametrize(
     "expression,expected_result",
     [
@@ -1401,6 +1413,15 @@ async def test_template_action_validator(expr, expected):
                 "type": ExprType.TRIGGER,
                 "status": "error",
                 "contains_msg": "TRIGGER expressions are not supported in Template Actions",
+            },
+        ),
+        # Test that RUN expressions are not supported
+        (
+            "${{ RUN.result.some_data }}",
+            {
+                "type": ExprType.RUN,
+                "status": "error",
+                "contains_msg": "RUN expressions are not supported in Template Actions",
             },
         ),
         # Test that ENV expressions are not supported

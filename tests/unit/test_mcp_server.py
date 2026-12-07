@@ -5368,6 +5368,108 @@ async def test_response_action_tools_call_service(monkeypatch):
             workspace_id=workspace_id, response_action_id="reshape", ref="Not A Ref"
         )
 
+    # Revert and check: filter, set, keep when omitted, remove
+    assert calls["list"]["revertible"] is None
+    await _tool(mcp_server.list_response_actions)(
+        workspace_id=workspace_id, revertible=True
+    )
+    assert calls["list"]["revertible"] is True
+    revert = {
+        "action_name": "core.http_request",
+        "args": {"url": "https://example.com/${{ RUN.result.host_id }}"},
+    }
+    check = {"action_name": "core.http_request", "args": {"url": "x"}}
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        revert=revert,
+        check=check,
+    )
+    assert calls["create"].revert.model_dump(exclude_none=True) == revert
+    assert calls["create"].check.model_dump(exclude_none=True) == check
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id="reshape", revert=revert
+    )
+    assert calls["update"][1].model_fields_set == {"revert"}
+    assert calls["update"][1].revert.action_name == "core.http_request"
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id="reshape",
+        remove_revert=True,
+        remove_check=True,
+    )
+    assert calls["update"][1].model_fields_set == {"revert", "check"}
+    assert (calls["update"][1].revert, calls["update"][1].check) == (None, None)
+    with pytest.raises(ToolError, match="not both"):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id="reshape",
+            revert=revert,
+            remove_revert=True,
+        )
+
+    # Reverting a run goes through the same service path as the API
+    started: dict[str, Any] = {}
+
+    async def _start_revert_run(svc, executions, wf_exec_id):
+        started["wf_exec_id"] = wf_exec_id
+        if wf_exec_id == "reverted":
+            raise mcp_server.TracecatConflictError("already reverted")
+        return {
+            "message": "started",
+            "wf_id": uuid.uuid4(),
+            "wf_exec_id": "wf_1/exec_2",
+        }
+
+    async def _connect(role):
+        return SimpleNamespace()
+
+    required_scopes: list[str] = []
+    monkeypatch.setattr(
+        mcp_server, "check_scopes", lambda _role, scope: required_scopes.append(scope)
+    )
+    monkeypatch.setattr(mcp_server, "start_revert_run", _start_revert_run)
+    monkeypatch.setattr(
+        mcp_server, "WorkflowExecutionsService", SimpleNamespace(connect=_connect)
+    )
+    reverted = _payload(
+        await _tool(mcp_server.revert_response_action_run)(
+            workspace_id=workspace_id, execution_id="wf_1/exec_1"
+        )
+    )
+    assert started["wf_exec_id"] == "wf_1/exec_1"
+    assert required_scopes == ["workflow:execute"]
+    assert reverted["execution_id"] == "wf_1/exec_2"
+    with pytest.raises(ToolError, match="already reverted"):
+        await _tool(mcp_server.revert_response_action_run)(
+            workspace_id=workspace_id, execution_id="reverted"
+        )
+
+    # So does checking one
+    async def _start_check_run(svc, executions, response_action_id, params):
+        started["check"] = (response_action_id, params)
+        return {
+            "message": "started",
+            "wf_id": uuid.uuid4(),
+            "wf_exec_id": "wf_1/exec_3",
+        }
+
+    monkeypatch.setattr(mcp_server, "start_check_run", _start_check_run)
+    task_id = uuid.uuid4()
+    checked = _payload(
+        await _tool(mcp_server.check_response_action_run)(
+            workspace_id=workspace_id,
+            response_action_id="reshape",
+            inputs={"host_id": "host-1"},
+            case_task_id=task_id,
+        )
+    )
+    assert checked["execution_id"] == "wf_1/exec_3"
+    assert required_scopes == ["workflow:execute"] * 3
+    assert started["check"][0] == "reshape"
+    assert started["check"][1].inputs == {"host_id": "host-1"}
+    assert started["check"][1].case_task_id == task_id
+
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
         action_name="core.transform.reshape",

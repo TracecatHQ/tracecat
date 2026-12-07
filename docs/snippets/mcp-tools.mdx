@@ -582,9 +582,21 @@
 </ResponseField>
 
 <ResponseField name="update_response_action" type="tool">
-  Update a response action's ref, title, description, default arguments, icon or security framework classification.
+  Update a response action's ref, title, description, default arguments, icon, security framework classification, revert or check.
 
   Fields left out keep their current value. Changing the ref fails while a case type or case task uses the response action.
+</ResponseField>
+
+<ResponseField name="check_response_action_run" type="tool">
+  Check a run of a response action by running its check.
+
+  The check is the workflow or action the response action names as its ``check``, such as a check that the target exists. It gets the inputs the run would start with and the run itself is not started. Read what the check found from its execution. A check is advisory: a later run is not bound to what it saw.
+</ResponseField>
+
+<ResponseField name="revert_response_action_run" type="tool">
+  Revert a completed run of a response action by running its revert.
+
+  The revert is the workflow or action the response action names as its ``revert``. Its ``args`` read the run: ``RUN.inputs`` is what the run was started with and ``RUN.result`` is what it returned. A revert workflow without args starts with the run's inputs. A run started from a case task is reverted on that task. A run can be reverted once; a revert that failed can be retried.
 </ResponseField>
 
 <ResponseField name="list_defend_techniques" type="tool">

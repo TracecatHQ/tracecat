@@ -1,7 +1,7 @@
 """add agent peer groups
 
 Revision ID: cd0178e4cec9
-Revises: 18cf609a1822
+Revises: b7d2f4a81c63
 Create Date: 2026-12-06 20:22:34.790822
 
 """
@@ -17,7 +17,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "cd0178e4cec9"
-down_revision: str | None = "18cf609a1822"
+down_revision: str | None = "b7d2f4a81c63"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

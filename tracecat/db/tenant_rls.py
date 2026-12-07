@@ -128,6 +128,8 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "agent_peer_group",
     "agent_peer_group_member",
     "agent_peer_message",
+    "response_action_check",
+    "response_action_revert",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (

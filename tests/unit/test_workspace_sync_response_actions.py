@@ -1,4 +1,5 @@
 import uuid
+from typing import cast
 
 import pytest
 import yaml
@@ -19,6 +20,7 @@ from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapt
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
     RESPONSE_ACTION_ROOT,
+    ResponseActionCallSpec,
     ResponseActionResourceSpec,
     WorkspaceManifest,
     WorkspaceSpec,
@@ -462,3 +464,73 @@ async def test_preview_allows_a_new_response_action_on_a_vacated_target(
         "core.http_request": "reshape",
         ACTION_NAME: "reshape_again",
     }
+
+
+async def test_revert_and_check_round_trip(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    restore = await _workflow(session, svc_role, "Restore database", "restore_database")
+    source_id = str(uuid.uuid4())
+    response_action = ResponseActionResourceSpec(
+        id=source_id,
+        ref="delete_database",
+        title="Delete database",
+        action=ACTION_NAME,
+        check=ResponseActionCallSpec(
+            action="core.http_request",
+            args={"url": "https://example.com/${{ TRIGGER.db_instance_id }}"},
+        ),
+        revert=ResponseActionCallSpec(
+            workflow_alias="restore_database",
+            args={"snapshot_id": "${{ RUN.result.final_snapshot_id }}"},
+        ),
+    )
+    spec = WorkspaceSpec(response_actions={source_id: response_action})
+
+    await adapter.import_specs(sync, spec)
+    (row,) = await _response_actions(session, svc_role)
+    assert (row.revert_workflow_id, row.revert_action_name) == (restore.id, None)
+    assert (row.check_workflow_id, row.check_action_name) == (
+        None,
+        "core.http_request",
+    )
+    # The workflows that revert and check travel with the response action
+    assert await adapter.referenced_workflow_ids(sync, {row.id}) == {restore.id}
+
+    (projected,) = (await adapter.project(sync)).specs.values()
+    projected = cast(ResponseActionResourceSpec, projected)
+    assert projected.revert == response_action.revert
+    assert projected.check == response_action.check
+
+    def with_call(**update: ResponseActionCallSpec | None) -> WorkspaceSpec:
+        return WorkspaceSpec(
+            response_actions={source_id: response_action.model_copy(update=update)}
+        )
+
+    # A workflow found nowhere blocks the pull
+    missing = with_call(revert=ResponseActionCallSpec(workflow_alias="missing"))
+    diagnostics = await adapter.workflow_reference_diagnostics(
+        sync, missing, paths={adapter.resource_type: {source_id: "delete.yml"}}
+    )
+    assert len(diagnostics) == 1
+    with pytest.raises(TracecatValidationError, match="revert workflow"):
+        await adapter.import_specs(sync, missing)
+    # So do args that read a context they may not
+    with pytest.raises(TracecatValidationError, match="RUN"):
+        await adapter.import_specs(
+            sync,
+            with_call(
+                check=ResponseActionCallSpec(
+                    action="core.http_request", args={"url": "${{ RUN.inputs.url }}"}
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="exactly one"):
+        ResponseActionCallSpec(args={})
+
+    # A file without them removes them
+    await adapter.import_specs(sync, with_call(revert=None, check=None))
+    assert (row.revert_workflow_id, row.revert_args) == (None, None)
+    assert (row.check_action_name, row.check_args) == (None, None)

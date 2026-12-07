@@ -209,6 +209,31 @@ class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
         default=None,
         description="Description of the case type task as it read when this run started.",
     )
+    revertible: bool = Field(
+        default=False,
+        description=(
+            "Whether the run can be reverted: it completed, its response "
+            "action has a revert, it has no running or successful revert, and "
+            "it is not itself a revert or a check."
+        ),
+    )
+    reverted_by_wf_exec_id: str | None = Field(
+        default=None, description="The run that reverts this run."
+    )
+    reverts_wf_exec_id: str | None = Field(
+        default=None, description="The run this run reverts."
+    )
+    reverts_run_id: str | None = Field(
+        default=None,
+        description=(
+            "The Temporal run ID of the run this run reverts. A reset run "
+            "keeps its execution ID and gets a new run ID."
+        ),
+    )
+    check: bool = Field(
+        default=False,
+        description="Whether the run checks a run of a response action.",
+    )
 
     @staticmethod
     def from_dataclass(

@@ -10,6 +10,7 @@ import {
   DefendTacticBadges,
   DefendTechniqueBadges,
 } from "@/components/response-actions/defend-techniques"
+import type { ResponseActionCallKind } from "@/components/response-actions/response-action-call-dialog"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { CreatedAtTimestamp, UpdatedAtTimestamp } from "@/components/timestamps"
@@ -47,6 +48,7 @@ const COLUMNS: TableColumn[] = [
   { key: "type", label: "Type", width: 160 },
   { key: "tactics", label: "D3FEND tactics", width: 160 },
   { key: "techniques", label: "D3FEND techniques", width: 0 },
+  { key: "revertible", label: "Revertible", width: 88 },
   { key: "tasks", label: "Used by", width: 80 },
   { key: "updated", label: "Updated", width: 88, sortField: "updated_at" },
   { key: "created", label: "Created", width: 88, sortField: "created_at" },
@@ -81,6 +83,10 @@ export interface ResponseActionsTableProps {
   onSortChange: (value: ListSortValue<ResponseActionSortBy>) => void
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
+  onEditCall: (
+    responseAction: ResponseActionRead,
+    kind: ResponseActionCallKind
+  ) => void
   onEditIcon: (responseAction: ResponseActionRead) => void
   onEditDetails: (responseAction: ResponseActionRead) => void
   hasNextPage?: boolean
@@ -101,6 +107,7 @@ export function ResponseActionsTable({
   onSortChange,
   onDelete,
   onEditInputs,
+  onEditCall,
   onEditIcon,
   onEditDetails,
   hasNextPage = false,
@@ -164,6 +171,7 @@ export function ResponseActionsTable({
               canManage={canManage}
               onDelete={onDelete}
               onEditInputs={onEditInputs}
+              onEditCall={onEditCall}
               onEditIcon={onEditIcon}
               onEditDetails={onEditDetails}
             />
@@ -242,6 +250,7 @@ function ResponseActionTableRow({
   canManage,
   onDelete,
   onEditInputs,
+  onEditCall,
   onEditIcon,
   onEditDetails,
 }: {
@@ -250,6 +259,10 @@ function ResponseActionTableRow({
   canManage: boolean
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
+  onEditCall: (
+    responseAction: ResponseActionRead,
+    kind: ResponseActionCallKind
+  ) => void
   onEditIcon: (responseAction: ResponseActionRead) => void
   onEditDetails: (responseAction: ResponseActionRead) => void
 }) {
@@ -321,6 +334,13 @@ function ResponseActionTableRow({
       </div>
       <div
         role="gridcell"
+        className="truncate pr-3 text-xs text-muted-foreground"
+        title={revertedBy(responseAction)}
+      >
+        {responseAction.revertible ? "True" : "False"}
+      </div>
+      <div
+        role="gridcell"
         className="truncate pr-3 text-xs tabular-nums text-muted-foreground"
       >
         {usedByLabel(taskCount)}
@@ -366,6 +386,20 @@ function ResponseActionTableRow({
             ) : null}
             {canManage ? (
               <DropdownMenuItem
+                onSelect={() => onEditCall(responseAction, "check")}
+              >
+                Edit check
+              </DropdownMenuItem>
+            ) : null}
+            {canManage ? (
+              <DropdownMenuItem
+                onSelect={() => onEditCall(responseAction, "revert")}
+              >
+                Edit revert
+              </DropdownMenuItem>
+            ) : null}
+            {canManage ? (
+              <DropdownMenuItem
                 disabled={inUse}
                 className="text-destructive focus:text-destructive"
                 onSelect={() => onDelete(responseAction)}
@@ -378,4 +412,12 @@ function ResponseActionTableRow({
       </div>
     </div>
   )
+}
+
+function revertedBy(responseAction: ResponseActionRead): string | undefined {
+  const revert = responseAction.revert
+  if (!revert) return undefined
+  const target =
+    revert.action_name ?? revert.workflow_title ?? revert.workflow_id
+  return `Reverted by ${target}`
 }
