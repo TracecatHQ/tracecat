@@ -422,6 +422,17 @@ class CreatedEvent(TypedDict, total=False):
     snapshot: dict[str, Any] | None  # The case as created
 
 
+class CaseDeletedEvent(TypedDict, total=False):
+    """Event for when a case is deleted."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "case_deleted"
+    snapshot: dict[str, Any]  # The case just before deletion
+
+
 class StatusChangedEvent(TypedDict, total=False):
     """Event for when a case status is changed."""
 
@@ -527,8 +538,6 @@ class DescriptionChangedEvent(TypedDict, total=False):
     wf_exec_id: str | None
     actor: ChangeSetActor
     type: str  # "description_changed"
-    old: str | None
-    new: str | None
     version_id: str | None
     restored_from_version_id: str | None
 
@@ -770,6 +779,7 @@ class TableRowUnlinkedEvent(TypedDict, total=False):
 # Union type for all case events
 type CaseEvent = (
     CreatedEvent
+    | CaseDeletedEvent
     | StatusChangedEvent
     | PriorityChangedEvent
     | SeverityChangedEvent

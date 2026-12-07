@@ -333,22 +333,56 @@ class TableUpdate(BaseModel):
         return _validate_identifier_name(value, kind="Table")
 
 
+class TableSnapshot(Schema):
+    """A table's definition, as table created and deleted events record it."""
+
+    name: str
+    columns: list[TableColumnRead]
+
+
+class ColumnSnapshot(Schema):
+    """A column's definition, as column created and deleted events record it."""
+
+    column: TableColumnRead
+
+
+class TableSchemaChange(Schema):
+    """The settings a table or column update changed, before and after.
+
+    Only settings whose value changed are kept. A rename is a ``name``
+    change, a retype a ``type`` change, and a unique index change an
+    ``is_index`` change.
+    """
+
+    column_id: TableColumnID | None = Field(
+        default=None,
+        description="The column changed; absent for a table update.",
+        exclude_if=lambda value: value is None,
+    )
+    column_name: str | None = Field(
+        default=None,
+        description="The column's name after the change; absent for a table update.",
+        exclude_if=lambda value: value is None,
+    )
+    old: dict[str, Any]
+    new: dict[str, Any]
+
+
+type TableSchemaEventData = TableSnapshot | ColumnSnapshot | TableSchemaChange
+
+
 class TableSchemaEventRead(Schema):
     """One change to a table's schema, with who made it."""
 
     id: UUID
     type: TableSchemaEventType
-    data: dict[str, Any] = Field(
+    data: TableSchemaEventData = Field(
         ...,
         description=(
-            "What changed; the shape depends on `type`. `table_created` and "
-            "`table_deleted` have `name` and `columns`. `column_created` and "
-            "`column_deleted` have `column`. `table_updated` and "
-            "`column_updated` have `old` and `new`, holding only the settings "
-            "that changed (a rename is a `name` change, a retype a `type` "
-            "change, and a unique index change an `is_index` change); "
-            "`column_updated` also has `column_id` and `column_name`. Column "
-            "definitions match `TableColumnRead`. Row values are never "
+            "What changed; the shape depends on `type`: a `TableSnapshot` for "
+            "`table_created` and `table_deleted`, a `ColumnSnapshot` for "
+            "`column_created` and `column_deleted`, and a `TableSchemaChange` "
+            "for `table_updated` and `column_updated`. Row values are never "
             "recorded."
         ),
     )

@@ -19,7 +19,7 @@ from tracecat.cases.event_schemas import (
     AttachmentCreatedEvent,
     AttachmentDeletedEvent,
 )
-from tracecat.contexts import ctx_run
+from tracecat.cases.events import CaseEventsService
 from tracecat.db.models import Case, CaseAttachment, File, Workspace
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -80,23 +80,6 @@ class CaseAttachmentService(BaseWorkspaceService):
             # Rollback the database transaction if storage fails to keep DB/storage in sync
             await self.session.rollback()
             raise TracecatException("Failed to upload file") from e
-
-    async def _emit_case_event(
-        self, case: Case, event: AttachmentCreatedEvent | AttachmentDeletedEvent
-    ) -> None:
-        """Emit a case event with run context, avoiding circular imports at module import time."""
-        run_ctx = ctx_run.get()
-        # Import here to avoid circular dependency
-        from tracecat.cases.service import CaseEventsService
-
-        # Attach workflow execution id if available
-        if hasattr(event, "wf_exec_id"):
-            event.wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
-
-        await CaseEventsService(self.session, self.role).create_event(
-            case=case,
-            event=event,
-        )
 
     async def _get_workspace(self) -> Workspace:
         """Get the workspace for the current context, with caching."""
@@ -393,14 +376,13 @@ class CaseAttachmentService(BaseWorkspaceService):
 
         # Record attachment event (for new attachments or restorations)
         if should_create_event:
-            await self._emit_case_event(
+            await CaseEventsService(self.session, self.role).create_event(
                 case,
                 AttachmentCreatedEvent(
                     attachment_id=attachment.id,
                     file_name=file.name,
                     content_type=file.content_type,
                     size=file.size,  # This now uses the actual size from the File record
-                    wf_exec_id=None,  # populated by _emit_case_event if run context available
                 ),
             )
 
@@ -552,14 +534,13 @@ class CaseAttachmentService(BaseWorkspaceService):
             )
 
         # Record deletion event
-        await self._emit_case_event(
+        await CaseEventsService(self.session, self.role).create_event(
             case,
             AttachmentDeletedEvent(
                 attachment_id=attachment_id,
                 file_name=attachment.file.name,
                 content_type=attachment.file.content_type,
                 size=attachment.file.size,
-                wf_exec_id=None,  # populated by _emit_case_event if run context available
             ),
         )
 

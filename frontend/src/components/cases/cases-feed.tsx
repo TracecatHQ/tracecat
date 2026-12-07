@@ -10,11 +10,16 @@ import {
   getOnBehalfOf,
 } from "@/components/audit/change-actor"
 import {
+  CaseDeletedEvent,
+  DescriptionChangedEvent,
+  DurationChangedEvent,
+  TaskUpdatedEvent,
+} from "@/components/cases/cases-feed-change-events"
+import {
   AssigneeChangedEvent,
   AttachmentCreatedEvent,
   AttachmentDeletedEvent,
   CaseClosedEvent,
-  CaseDeletedEvent,
   CaseReopenedEvent,
   CaseUpdatedEvent,
   CaseViewedEvent,
@@ -24,9 +29,7 @@ import {
   CommentReplyDeletedEvent,
   CommentReplyUpdatedEvent,
   CommentUpdatedEvent,
-  DescriptionChangedEvent,
   DropdownValueChangedEvent,
-  DurationChangedEvent,
   EventIcon,
   FieldsChangedEvent,
   ParentChangedEvent,
@@ -43,7 +46,6 @@ import {
   TaskDeletedEvent,
   TaskPriorityChangedEvent,
   TaskStatusChangedEvent,
-  TaskUpdatedEvent,
   TaskWorkflowChangedEvent,
   VerdictChangedEvent,
 } from "@/components/cases/cases-feed-event"

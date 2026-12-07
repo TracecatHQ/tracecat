@@ -135,7 +135,7 @@ def _read_change_set(
     return actor
 
 
-def actor_user_ids(actor: ChangeSetRead) -> set[uuid.UUID]:
+def _actor_user_ids(actor: ChangeSetRead) -> set[uuid.UUID]:
     """The people an actor names: the user who acted, and whom an agent acted for."""
     user_ids: set[uuid.UUID] = set()
     if actor.actor_type == ChangeActorType.USER and actor.actor_id is not None:
@@ -290,41 +290,35 @@ class ChangeSetService(BaseWorkspaceService):
         )
         return change_set
 
-    async def read_actors(
-        self, change_sets: Sequence[ChangeSet]
-    ) -> tuple[dict[uuid.UUID, ChangeSetRead], list[UserRead]]:
-        """The actors of some change sets, and the people they name.
-
-        Each history API (case events, table rows, table schemas) returns its
-        lines' actors this way.
-
-        Returns:
-            Each change set as the API returns it, by change set ID, with the
-            names the viewer may see; and the users who acted or whom an agent
-            acted for.
-        """
-        actors = await self.named_actors(change_sets)
-        user_ids: set[uuid.UUID] = set()
-        for actor in actors.values():
-            user_ids |= actor_user_ids(actor)
-        return actors, await self.users(user_ids)
-
     async def named_actors(
         self, change_sets: Sequence[ChangeSet]
     ) -> dict[uuid.UUID, ChangeSetRead]:
-        """Each change set as the API returns it, by ID, with the names the viewer may see."""
-        names = await self.display_names(change_sets)
+        """Each change set as the API returns it, by ID, with the names the viewer may see.
+
+        Each history API (case events, table rows, table schemas) returns its
+        lines' actors this way, with ``users_named`` for the people they name.
+        """
+        names = await self._display_names(change_sets)
         return {
             change_set.id: _read_change_set(change_set, names)
             for change_set in change_sets
         }
 
-    async def users(self, user_ids: Iterable[uuid.UUID]) -> list[UserRead]:
-        """Load users by ID, in one query; unknown IDs are left out.
+    async def users_named(
+        self, actors: Iterable[ChangeSetRead], extra_ids: Iterable[uuid.UUID] = ()
+    ) -> list[UserRead]:
+        """The users some actors name, in one query; unknown IDs are left out.
 
+        An actor names the user who acted, and the person an agent acted for.
         Any viewer of a history sees the people it names, as on the case feed.
+
+        Args:
+            actors: The actors a history returns.
+            extra_ids: Other users the history names, such as assignees.
         """
-        ids = set(user_ids)
+        ids = set(extra_ids)
+        for actor in actors:
+            ids |= _actor_user_ids(actor)
         if not ids:
             return []
         # Same query as auth.users.search_users, which can't be imported here
@@ -334,7 +328,7 @@ class ChangeSetService(BaseWorkspaceService):
         )
         return [UserRead.model_validate(user, from_attributes=True) for user in users]
 
-    async def display_names(
+    async def _display_names(
         self, change_sets: Iterable[ChangeSet]
     ) -> dict[uuid.UUID, str]:
         """Current names of the agents, service accounts and workflows the viewer may see, by ID.

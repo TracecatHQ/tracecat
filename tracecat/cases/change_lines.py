@@ -8,7 +8,7 @@ listed on ``tracecat.db.models.CaseEventChange``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, assert_never
 
 from pydantic_core import to_jsonable_python
 
@@ -190,3 +190,5 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
             return [(f"duration:{duration_id}", old, new)]
         case CaseViewedEvent():
             return []
+        case _:
+            assert_never(event)

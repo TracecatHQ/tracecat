@@ -85,7 +85,7 @@ from tracecat.agent.skill.types import (
     SkillTableResource,
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
-from tracecat.auth.schemas import UserRead
+from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseFieldReadType,
@@ -134,6 +134,7 @@ from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
     TableRowChangeRead,
     TableRowHistoryRead,
+    TableSchemaChange,
     TableSchemaEventRead,
     TableSchemaEventsRead,
 )
@@ -5689,7 +5690,7 @@ async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None
     event = TableSchemaEventRead(
         id=uuid.uuid4(),
         type=TableSchemaEventType.COLUMN_UPDATED,
-        data={"old": {"name": "ip"}, "new": {"name": "source_ip"}},
+        data=TableSchemaChange(old={"name": "ip"}, new={"name": "source_ip"}),
         created_at=datetime.now(UTC),
         actor=ChangeSetRead(actor_type=ChangeActorType.USER, actor_id=user_id),
     )
@@ -5701,7 +5702,19 @@ async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None
         ) -> TableSchemaEventsRead:
             requests.append((requested_table_id, page))
             return TableSchemaEventsRead(
-                items=[event], next_cursor="next", has_more=True
+                items=[event],
+                next_cursor="next",
+                has_more=True,
+                users=[
+                    UserRead(
+                        id=user_id,
+                        email="analyst@example.com",
+                        role=UserRole.BASIC,
+                        first_name="Test",
+                        last_name="User",
+                        settings={},
+                    )
+                ],
             )
 
     monkeypatch.setattr(
@@ -5723,7 +5736,11 @@ async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None
     assert payload["items"][0]["actor"]["actor_type"] == "user"
     assert payload["next_cursor"] == "next"
     assert payload["has_more"] is True
-    assert payload["users"] == []
+    # The actor's user comes back with the page, so the actor can be named.
+    assert [(u["id"], u["email"]) for u in payload["users"]] == [
+        (str(user_id), "analyst@example.com")
+    ]
+    assert payload["items"][0]["actor"]["actor_id"] == str(user_id)
     assert requests == [(table_id, PageParams(limit=5))]
 
 

@@ -9,7 +9,6 @@ from sqlalchemy.exc import NoResultFound
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.event_schemas import TagAddedEvent, TagRemovedEvent
 from tracecat.cases.events import CaseEventsService
-from tracecat.contexts import ctx_run
 from tracecat.db.models import Case, CaseTag, CaseTagLink, CaseTrigger
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers import CaseTagID
@@ -59,10 +58,6 @@ class CaseTagsService(BaseWorkspaceService):
                 )
             case _:
                 raise ValueError(f"Unsupported tag event type: {event_type}")
-
-        run_ctx = ctx_run.get()
-        if hasattr(payload, "wf_exec_id"):
-            payload.wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
 
         events_service = CaseEventsService(session=self.session, role=self.role)
         await events_service.create_event(case=case, event=payload)
@@ -276,14 +271,23 @@ class CaseTagsService(BaseWorkspaceService):
         # Lock the tag, then its links, before reading them: a concurrent link
         # waits for this delete, and a concurrent unlink finishes first and
         # drops out of the list, so each removal is recorded once.
-        await self.session.execute(
-            select(CaseTag.id).where(CaseTag.id == tag.id).with_for_update()
+        locked = await self.session.scalar(
+            select(CaseTag.id)
+            .where(CaseTag.id == tag.id, CaseTag.workspace_id == self.workspace_id)
+            .with_for_update()
         )
+        if locked is None:
+            # Deleted concurrently: nothing is left to record or delete.
+            return
         case_ids = await self.session.scalars(
             select(CaseTagLink.case_id)
-            .where(CaseTagLink.tag_id == tag.id)
+            .join(Case, Case.id == CaseTagLink.case_id)
+            .where(
+                CaseTagLink.tag_id == tag.id,
+                Case.workspace_id == self.workspace_id,
+            )
             .order_by(CaseTagLink.case_id)
-            .with_for_update()
+            .with_for_update(of=CaseTagLink)
         )
         await CaseEventsService(
             session=self.session, role=self.role

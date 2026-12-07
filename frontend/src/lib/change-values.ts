@@ -1,20 +1,17 @@
-/**
- * The stub history stores in place of a value too large to keep (over 64 KB):
- * its size and a hash, not the value.
- */
-export type TruncatedValue = {
-  truncated: true
-  sha256: string
-  bytes: number
-}
+import type { TruncatedValue } from "@/client"
 
-/** Whether a recorded value is the stub for a value too large to keep. */
+/**
+ * Whether a recorded value is the stub history stores in place of a value too
+ * large to keep (over 64 KB): its size and a hash, not the value.
+ */
 export function isTruncatedValue(value: unknown): value is TruncatedValue {
   return (
     typeof value === "object" &&
     value !== null &&
     "truncated" in value &&
     value.truncated === true &&
+    "sha256" in value &&
+    typeof value.sha256 === "string" &&
     "bytes" in value &&
     typeof value.bytes === "number"
   )

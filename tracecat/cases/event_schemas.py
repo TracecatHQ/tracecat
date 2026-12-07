@@ -175,8 +175,10 @@ class UpdatedEvent(CaseEventBase):
 
 class DescriptionChangedEvent(CaseEventBase):
     type: Literal[CaseEventType.DESCRIPTION_CHANGED] = CaseEventType.DESCRIPTION_CHANGED
-    old: str | None
-    new: str | None
+    # The text goes to the description change line and the case version
+    # only, not the event.
+    old: str | None = Field(default=None, exclude=True)
+    new: str | None = Field(default=None, exclude=True)
     version_id: uuid.UUID | None = Field(
         default=None, description="The case version this change wrote."
     )

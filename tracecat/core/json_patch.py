@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 type JsonPatchScalar = None | bool | int | float | str
 type JsonPatchValue = JsonPatchScalar | list[JsonPatchValue] | dict[str, JsonPatchValue]
@@ -42,6 +49,18 @@ class JsonPatchOperation(BaseModel):
                         f"Patch operation {self.op!r} requires field 'from'"
                     )
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize_value(self, handler: SerializerFunctionWrapHandler):
+        """Keep ``value`` on operations that require it, even when null.
+
+        Without this, ``exclude_none`` (as API responses use) would drop a
+        ``null`` value and leave an invalid operation.
+        """
+        data = handler(self)
+        if self.op in ("add", "replace", "test") and isinstance(data, dict):
+            data.setdefault("value", self.value)
+        return data
 
 
 def json_patch(old: Any, new: Any) -> list[JsonPatchOperation]:

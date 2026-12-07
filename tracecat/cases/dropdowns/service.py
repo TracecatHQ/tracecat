@@ -21,7 +21,6 @@ from tracecat.cases.dropdowns.schemas import (
 )
 from tracecat.cases.event_schemas import DropdownValueChangedEvent
 from tracecat.cases.events import CaseEventsService
-from tracecat.contexts import ctx_run
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     Case,
@@ -220,24 +219,31 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
             resource_type=SyncResourceType.CASE_DROPDOWN,
             local_id=definition.id,
         )
-        await self._record_values_cleared(definition.id)
+        if not await self._record_values_cleared(definition.id):
+            return
         await self.session.delete(definition)
         await self.session.commit()
 
     async def _record_values_cleared(
         self, definition_id: uuid.UUID, option_id: uuid.UUID | None = None
-    ) -> None:
+    ) -> bool:
         """Record clearing the selections a definition (or one option) delete removes.
 
-        Locks the definition, then the selections, before reading them. A
-        first selection waits for this delete (its insert checks the
+        Locks the definition, then every selection of it, before reading them.
+        A first selection waits for this delete (its insert checks the
         definition), and a change to an existing selection finishes first and
         is read as it ends up, so each cleared value is the one removed.
+        Selections are filtered after locking, so one that changes while this
+        waits is still read.
 
         Args:
             definition_id: The dropdown whose values are going.
             option_id: Only the cases with this option selected, when one
                 option is deleted.
+
+        Returns:
+            False when the definition is already gone (a concurrent delete),
+            so there is nothing left to record or delete.
         """
         definition = (
             await self.session.execute(
@@ -248,24 +254,35 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
                 )
                 .with_for_update()
             )
-        ).one()
-        statement = (
-            select(
-                CaseDropdownValue.case_id,
-                CaseDropdownOption.id,
-                CaseDropdownOption.label,
+        ).one_or_none()
+        if definition is None:
+            return False
+        # Locks only the selections: a join to the options would drop a
+        # selection whose option changed while this waited for its lock.
+        selections = await self.session.execute(
+            select(CaseDropdownValue.case_id, CaseDropdownValue.option_id)
+            .join(Case, Case.id == CaseDropdownValue.case_id)
+            .where(
+                CaseDropdownValue.definition_id == definition_id,
+                Case.workspace_id == self.workspace_id,
             )
-            .join(
-                CaseDropdownOption,
-                CaseDropdownOption.id == CaseDropdownValue.option_id,
-            )
-            .where(CaseDropdownValue.definition_id == definition_id)
             .order_by(CaseDropdownValue.case_id)
             .with_for_update(of=CaseDropdownValue)
         )
-        if option_id is not None:
-            statement = statement.where(CaseDropdownValue.option_id == option_id)
-        rows = await self.session.execute(statement)
+        cleared = [
+            (case_id, old_option_id)
+            for case_id, old_option_id in selections.tuples()
+            if old_option_id is not None
+            and (option_id is None or old_option_id == option_id)
+        ]
+        labels: dict[uuid.UUID, str] = {}
+        if cleared:
+            rows = await self.session.execute(
+                select(CaseDropdownOption.id, CaseDropdownOption.label).where(
+                    CaseDropdownOption.id.in_({old for _, old in cleared})
+                )
+            )
+            labels = dict(rows.tuples().all())
         await CaseEventsService(
             session=self.session, role=self.role
         ).record_removed_values(
@@ -277,12 +294,13 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
                         definition_ref=definition.ref,
                         definition_name=definition.name,
                         old_option_id=str(old_option_id),
-                        old_option_label=old_option_label,
+                        old_option_label=labels.get(old_option_id),
                     ),
                 )
-                for case_id, old_option_id, old_option_label in rows.tuples()
+                for case_id, old_option_id in cleared
             ]
         )
+        return True
 
     # --- Option CRUD ---
 
@@ -388,7 +406,8 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
             local_id=definition_id,
         )
         option = await self._get_option(definition_id, option_id)
-        await self._record_values_cleared(definition_id, option.id)
+        if not await self._record_values_cleared(definition_id, option.id):
+            return
         await self.session.delete(option)
         await self.session.commit()
 
@@ -612,10 +631,6 @@ class CaseDropdownValuesService(BaseWorkspaceService):
         row.option_id = params.option_id
         await self.session.flush()
 
-        # Create event
-        run_ctx = ctx_run.get()
-        wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
-
         event = DropdownValueChangedEvent(
             definition_id=str(definition_id),
             definition_ref=definition.ref,
@@ -624,7 +639,6 @@ class CaseDropdownValuesService(BaseWorkspaceService):
             old_option_label=old_option_label,
             new_option_id=str(params.option_id) if params.option_id else None,
             new_option_label=new_option_label,
-            wf_exec_id=wf_exec_id,
         )
         events_service = CaseEventsService(session=self.session, role=self.role)
         await events_service.create_event(

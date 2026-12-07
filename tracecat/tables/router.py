@@ -22,7 +22,6 @@ from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import TableColumn
 from tracecat.exceptions import (
     TracecatConflictError,
     TracecatImportError,
@@ -33,16 +32,12 @@ from tracecat.logger import logger
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
-    PageParams,
-    PaginationError,
 )
 from tracecat.tables.common import ColumnHasDuplicateValuesError
-from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.service import TableFolderService
+from tracecat.tables.history_router import router as history_router
 from tracecat.tables.importer import CSVImporter, normalize_csv_header
-from tracecat.tables.row_history import TableRowHistoryService
-from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
     InferredColumn,
     TableColumnCreate,
@@ -57,17 +52,15 @@ from tracecat.tables.schemas import (
     TableRowBatchDeleteResponse,
     TableRowBatchUpdate,
     TableRowBatchUpdateResponse,
-    TableRowHistoryRead,
     TableRowInsert,
     TableRowInsertBatch,
     TableRowInsertBatchResponse,
     TableRowRead,
     TableRowUpdate,
-    TableSchemaEventsRead,
     TableUpdate,
 )
 from tracecat.tables.search.router import router as search_router
-from tracecat.tables.service import TablesService
+from tracecat.tables.service import TablesService, column_read, table_read
 
 router = APIRouter(prefix="/tables", tags=["tables"])
 
@@ -112,30 +105,7 @@ async def _read_csv_upload_with_limit(file: UploadFile, *, max_size: int) -> byt
 async def _build_table_read(service: TablesService, table_id: TableID) -> TableRead:
     """Load a table with its columns and unique-index metadata."""
     table = await service.get_table(table_id, populate_existing=True)
-    index_columns = await service.get_index(table)
-    return TableRead(
-        id=table.id,
-        name=table.name,
-        audit_enabled=table.audit_enabled,
-        columns=[
-            _build_column_read(column, index_columns=index_columns)
-            for column in table.columns
-        ],
-    )
-
-
-def _build_column_read(
-    column: TableColumn, *, index_columns: list[str]
-) -> TableColumnRead:
-    return TableColumnRead(
-        id=column.id,
-        name=column.name,
-        type=SqlType(column.type),
-        nullable=column.nullable,
-        default=column.default,
-        is_index=column.name in index_columns,
-        options=column.options,
-    )
+    return table_read(table, await service.get_index(table))
 
 
 @router.get("")
@@ -220,16 +190,7 @@ async def get_table(
             detail=str(e),
         ) from e
 
-    index_columns = await service.get_index(table)
-    return TableRead(
-        id=table.id,
-        name=table.name,
-        audit_enabled=table.audit_enabled,
-        columns=[
-            _build_column_read(column, index_columns=index_columns)
-            for column in table.columns
-        ],
-    )
+    return table_read(table, await service.get_index(table))
 
 
 @router.get(
@@ -263,39 +224,6 @@ async def get_table_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{table.name}.csv"'},
     )
-
-
-@router.get("/{table_id}/schema-events")
-@require_scope("table:read")
-async def list_table_schema_events(
-    role: WorkspaceActorRouteRole,
-    session: AsyncDBSession,
-    table_id: TableID,
-    limit: int = Query(
-        config.TRACECAT__LIMIT_DEFAULT,
-        ge=config.TRACECAT__LIMIT_MIN,
-        le=config.TRACECAT__LIMIT_CURSOR_MAX,
-        description="Maximum items per page",
-    ),
-    cursor: str | None = Query(
-        None, max_length=8192, description="Cursor for pagination"
-    ),
-) -> TableSchemaEventsRead:
-    """List a table's schema changes, newest first, with who made each.
-
-    Covers the table and its columns being created, changed (including
-    renames, type changes and unique indexes) or deleted. Row values are
-    never recorded. A deleted table's history stays readable by its ID.
-    """
-    service = TableSchemaEventsService(session, role=role)
-    try:
-        return await service.list_events(
-            table_id, PageParams(limit=limit, cursor=cursor)
-        )
-    except PaginationError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=e.detail or str(e)
-        ) from e
 
 
 @router.patch("/{table_id}", status_code=status.HTTP_200_OK)
@@ -428,7 +356,7 @@ async def create_column(
             detail="An unexpected error occurred",
         ) from e
     index_columns = await service.get_index(table)
-    return _build_column_read(column, index_columns=index_columns)
+    return column_read(column, is_index=column.name in index_columns)
 
 
 @router.patch(
@@ -479,7 +407,7 @@ async def update_column(
         ) from e
     table = await service.get_table(table_id)
     index_columns = await service.get_index(table)
-    return _build_column_read(updated_column, index_columns=index_columns)
+    return column_read(updated_column, is_index=updated_column.name in index_columns)
 
 
 @router.delete(
@@ -600,39 +528,6 @@ async def get_row(
             detail=str(e),
         ) from e
     return TableRowRead.model_validate(row)
-
-
-@router.get("/{table_id}/rows/{row_id}/history")
-@require_scope("table:read")
-async def list_row_history(
-    role: WorkspaceActorRouteRole,
-    session: AsyncDBSession,
-    table_id: TableID,
-    row_id: UUID,
-    limit: int = Query(
-        config.TRACECAT__LIMIT_DEFAULT,
-        ge=config.TRACECAT__LIMIT_MIN,
-        le=config.TRACECAT__LIMIT_CURSOR_MAX,
-        description="Maximum items per page",
-    ),
-    cursor: str | None = Query(
-        None, max_length=8192, description="Cursor for pagination"
-    ),
-) -> TableRowHistoryRead:
-    """List a row's recorded changes, newest first.
-
-    Works for deleted rows and for rows of deleted tables, by ID, while
-    retention keeps their history.
-    """
-    service = TableRowHistoryService(session, role=role)
-    try:
-        return await service.list_row_history(
-            table_id, row_id, PageParams(limit=limit, cursor=cursor)
-        )
-    except PaginationError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=e.detail or str(e)
-        ) from e
 
 
 @router.post("/{table_id}/rows", status_code=status.HTTP_201_CREATED)
@@ -866,26 +761,11 @@ async def import_table_from_csv(
             folder_id=folder.id if folder is not None else None,
         )
         table_with_columns = await service.get_table(table.id)
-        index_columns = await service.get_index(table_with_columns)
-        table_read = TableRead(
-            id=table_with_columns.id,
-            name=table_with_columns.name,
-            audit_enabled=table_with_columns.audit_enabled,
-            columns=[
-                TableColumnRead(
-                    id=column.id,
-                    name=column.name,
-                    type=SqlType(column.type),
-                    nullable=column.nullable,
-                    default=column.default,
-                    is_index=column.name in index_columns,
-                    options=column.options,
-                )
-                for column in table_with_columns.columns
-            ],
+        imported = table_read(
+            table_with_columns, await service.get_index(table_with_columns)
         )
         return TableImportResponse(
-            table=table_read,
+            table=imported,
             rows_inserted=rows_inserted,
             column_mapping=[
                 InferredColumn(
@@ -1027,3 +907,4 @@ async def import_csv(
 
 # Table lifecycle routes share the public table prefix, not internal query routes.
 router.include_router(search_router)
+router.include_router(history_router)

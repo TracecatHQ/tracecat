@@ -17203,41 +17203,6 @@ export const tablesGetTableCsv = (
 }
 
 /**
- * List Table Schema Events
- * List a table's schema changes, newest first, with who made each.
- *
- * Covers the table and its columns being created, changed (including
- * renames, type changes and unique indexes) or deleted. Row values are
- * never recorded. A deleted table's history stays readable by its ID.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.limit Maximum items per page
- * @param data.cursor Cursor for pagination
- * @returns TableSchemaEventsRead Successful Response
- * @throws ApiError
- */
-export const tablesListTableSchemaEvents = (
-  data: TablesListTableSchemaEventsData
-): CancelablePromise<TablesListTableSchemaEventsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/schema-events",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * Move Table
  * Move a table to a folder or the workspace root.
  * @param data The data for the request.
@@ -17504,42 +17469,6 @@ export const tablesUpdateRow = (
 }
 
 /**
- * List Row History
- * List a row's recorded changes, newest first.
- *
- * Works for deleted rows and for rows of deleted tables, by ID, while
- * retention keeps their history.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.rowId
- * @param data.workspaceId
- * @param data.limit Maximum items per page
- * @param data.cursor Cursor for pagination
- * @returns TableRowHistoryRead Successful Response
- * @throws ApiError
- */
-export const tablesListRowHistory = (
-  data: TablesListRowHistoryData
-): CancelablePromise<TablesListRowHistoryResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history",
-    path: {
-      table_id: data.tableId,
-      row_id: data.rowId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * Batch Insert Rows
  * Insert multiple rows into a table atomically.
  *
@@ -17798,6 +17727,77 @@ export const tablesGetTableSearchProgress = (
       400: "Bad Request",
       404: "Not Found",
       409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Table Schema Events
+ * List a table's schema changes, newest first, with who made each.
+ *
+ * Covers the table and its columns being created, changed (including
+ * renames, type changes and unique indexes) or deleted. Row values are
+ * never recorded. A deleted table's history stays readable by its ID.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @returns TableSchemaEventsRead Successful Response
+ * @throws ApiError
+ */
+export const tablesListTableSchemaEvents = (
+  data: TablesListTableSchemaEventsData
+): CancelablePromise<TablesListTableSchemaEventsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/schema-events",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Row History
+ * List a row's recorded changes, newest first.
+ *
+ * Works for deleted rows and for rows of deleted tables, by ID, while
+ * retention keeps their history.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @returns TableRowHistoryRead Successful Response
+ * @throws ApiError
+ */
+export const tablesListRowHistory = (
+  data: TablesListRowHistoryData
+): CancelablePromise<TablesListRowHistoryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
       422: "Validation Error",
     },
   })

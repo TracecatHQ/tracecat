@@ -10,7 +10,7 @@ import {
 import Link from "next/link"
 import type { ChangeSetRead, UserRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import { UserHoverCard } from "@/components/cases/case-panel-common"
+import { UserHoverCard } from "@/components/user-hover-card"
 import { useCaseChatSession } from "@/hooks/use-case-chat-session"
 import { SYSTEM_USER, User } from "@/lib/auth"
 import { getWorkflowExecutionUrl, tryExecutionId } from "@/lib/event-history"
@@ -114,9 +114,11 @@ export function ChangeActor({
           for <EventActor user={onBehalfOf} />
         </span>
       )}
-      <span className="text-muted-foreground">
-        <ActorVia actor={actor} />
-      </span>
+      {actor.via === "workflow" && (
+        <span className="text-muted-foreground">
+          <ActorVia actor={actor} />
+        </span>
+      )}
     </>
   )
 }

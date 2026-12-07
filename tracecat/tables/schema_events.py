@@ -26,13 +26,15 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.tables.enums import SqlType, TableSchemaEventType
 from tracecat.tables.schemas import (
     TableColumnRead,
+    TableSchemaChange,
+    TableSchemaEventData,
     TableSchemaEventRead,
     TableSchemaEventsRead,
 )
 
 
-def column_definition(column: TableColumn, *, is_index: bool) -> dict[str, Any]:
-    """A column's definition as schema events store it (a ``TableColumnRead``)."""
+def column_definition(column: TableColumn, *, is_index: bool) -> TableColumnRead:
+    """A column's definition as schema events store it, with a large default capped."""
     return TableColumnRead(
         id=column.id,
         name=column.name,
@@ -41,21 +43,33 @@ def column_definition(column: TableColumn, *, is_index: bool) -> dict[str, Any]:
         default=cap_value(column.default),
         is_index=is_index,
         options=column.options,
-    ).model_dump(mode="json")
+    )
 
 
 def changed(
-    old: dict[str, Any], new: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Keep only the settings whose value changed, as ``(old, new)``.
+    old: dict[str, Any],
+    new: dict[str, Any],
+    *,
+    column: TableColumn | None = None,
+) -> TableSchemaChange | None:
+    """The settings whose value changed, or None if none did.
 
     Settings are keyed by name; the values are whatever JSON the setting
     holds, which is why these are plain dictionaries.
+
+    Args:
+        old: Each setting before the change.
+        new: Each setting after it.
+        column: The column changed, for a column update.
     """
     keys = [key for key in new if old.get(key) != new[key]]
-    return (
-        {key: cap_value(to_jsonable_python(old.get(key))) for key in keys},
-        {key: cap_value(to_jsonable_python(new[key])) for key in keys},
+    if not keys:
+        return None
+    return TableSchemaChange(
+        column_id=column.id if column is not None else None,
+        column_name=column.name if column is not None else None,
+        old={key: cap_value(to_jsonable_python(old.get(key))) for key in keys},
+        new={key: cap_value(to_jsonable_python(new[key])) for key in keys},
     )
 
 
@@ -72,14 +86,14 @@ class TableSchemaEventsService(BaseWorkspaceService):
         self,
         table_id: uuid.UUID,
         event_type: TableSchemaEventType,
-        data: dict[str, Any],
+        data: TableSchemaEventData,
     ) -> None:
         """Write one event in the caller's transaction.
 
         Args:
             table_id: The table changed.
             event_type: What kind of change.
-            data: JSON for ``event_type``, as ``TableSchemaEventType`` describes.
+            data: What changed, of the shape ``event_type`` takes.
         """
         change_set_id = await self.change_sets.current_id()
         await self.session.execute(
@@ -88,7 +102,7 @@ class TableSchemaEventsService(BaseWorkspaceService):
                 workspace_id=self.workspace_id,
                 table_id=table_id,
                 type=event_type,
-                data=to_jsonable_python(data),
+                data=data.model_dump(mode="json"),
                 change_set_id=change_set_id,
                 # Not now(): events of one transaction keep the order they
                 # were written in.
@@ -127,17 +141,22 @@ class TableSchemaEventsService(BaseWorkspaceService):
             order_by=(TableSchemaEvent.created_at.desc(), TableSchemaEvent.id.desc()),
             row_factory=with_change_set(TableSchemaEvent),
         )
-        actors, users = await self.change_sets.read_actors(
+        actors = await self.change_sets.named_actors(
             [change_set for _, change_set in result.items if change_set is not None]
         )
+        users = await self.change_sets.users_named(actors.values())
         return TableSchemaEventsRead(
             items=[
-                TableSchemaEventRead(
-                    id=event.id,
-                    type=event.type,
-                    data=event.data,
-                    created_at=event.created_at,
-                    actor=actors[change_set.id] if change_set is not None else None,
+                TableSchemaEventRead.model_validate(
+                    {
+                        "id": event.id,
+                        "type": event.type,
+                        "data": event.data,
+                        "created_at": event.created_at,
+                        "actor": (
+                            actors[change_set.id] if change_set is not None else None
+                        ),
+                    }
                 )
                 for event, change_set in result.items
             ],

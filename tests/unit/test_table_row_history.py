@@ -30,7 +30,7 @@ from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.change_sets.values import MAX_VALUE_BYTES
 from tracecat.db.models import Table, TableRowChange, User, Workspace
-from tracecat.tables import router as tables_router
+from tracecat.tables import history_router
 from tracecat.tables.enums import RowChangeOperation, SqlType
 from tracecat.tables.row_change_partitions import maintain_partitions
 from tracecat.tables.schemas import (
@@ -115,7 +115,7 @@ async def _history(
     limit: int = 100,
     cursor: str | None = None,
 ) -> TableRowHistoryRead:
-    return await tables_router.list_row_history(
+    return await history_router.list_row_history(
         role=role,
         session=session,
         table_id=table_id,

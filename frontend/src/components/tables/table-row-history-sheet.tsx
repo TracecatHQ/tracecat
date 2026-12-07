@@ -1,12 +1,14 @@
 "use client"
 
 import { type LucideIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
-import { useMemo } from "react"
-import type { RowChangeOperation, TableRowChangeRead } from "@/client"
-import { ChangeActor, usersById } from "@/components/audit/change-actor"
+import {
+  type RowChangeOperation,
+  type TableRowChangeRead,
+  tablesListRowHistory,
+} from "@/client"
+import { ChangeActor } from "@/components/audit/change-actor"
+import { HistoryPagesView, HistoryTime } from "@/components/audit/history-pages"
 import { InlineDotSeparator } from "@/components/separator"
-import { compactTimeAgo } from "@/components/timestamps"
-import { Button } from "@/components/ui/button"
 import {
   Sheet,
   SheetContent,
@@ -14,10 +16,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { useTableRowHistory } from "@/hooks/use-table-row-history"
+import { useHistoryPages } from "@/hooks/use-history-pages"
 import type { User } from "@/lib/auth"
 import { formatChangeValue } from "@/lib/change-values"
 
+const PAGE_SIZE = 50
 const SYSTEM_COLUMNS = new Set(["id", "created_at", "updated_at"])
 
 const OPERATIONS: Record<
@@ -76,49 +79,31 @@ function RowHistoryList({
   tableId: string
   rowId: string
 }) {
-  const {
-    items: changes,
-    users,
-    isLoading,
-    error,
-    hasNextPage,
-    isFetchingNextPage,
-    fetchNextPage,
-  } = useTableRowHistory({ workspaceId, tableId, rowId })
-  const userMap = useMemo(() => usersById(users), [users])
-
-  if (isLoading) {
-    return <p className="text-xs text-muted-foreground">Loading history...</p>
-  }
-  if (error) {
-    return (
-      <p className="text-xs text-destructive">
-        Couldn&apos;t load the history: {error.message}
-      </p>
-    )
-  }
-  if (changes.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        No recorded changes. Rows written while history was off have none.
-      </p>
-    )
-  }
+  const history = useHistoryPages<TableRowChangeRead>({
+    // Under ["rows", tableId], so row writes refresh it.
+    queryKey: ["rows", tableId, rowId, "history", workspaceId],
+    fetchPage: (cursor) =>
+      tablesListRowHistory({
+        workspaceId,
+        tableId,
+        rowId,
+        limit: PAGE_SIZE,
+        cursor,
+      }),
+    enabled: Boolean(workspaceId && tableId && rowId),
+  })
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-2">
-      {changes.map((change) => (
-        <RowChange key={change.id} change={change} users={userMap} />
-      ))}
-      {hasNextPage && (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={isFetchingNextPage}
-          onClick={fetchNextPage}
-        >
-          {isFetchingNextPage ? "Loading..." : "Load more"}
-        </Button>
-      )}
+    <div className="min-h-0 flex-1 overflow-y-auto pr-2">
+      <HistoryPagesView
+        history={history}
+        empty="No recorded changes. Rows written while history was off have none."
+      >
+        <div className="space-y-4">
+          {history.items.map((change) => (
+            <RowChange key={change.id} change={change} users={history.users} />
+          ))}
+        </div>
+      </HistoryPagesView>
     </div>
   )
 }
@@ -132,7 +117,6 @@ function RowChange({
 }) {
   const { icon: Icon, verb } = OPERATIONS[change.operation]
   const values = changedValues(change)
-  const createdAt = new Date(change.created_at)
   return (
     <div className="space-y-1.5 text-xs">
       <div className="flex flex-wrap items-center gap-1">
@@ -140,12 +124,7 @@ function RowChange({
         <ChangeActor actor={change.actor} users={users} />
         <span>{verb}</span>
         <InlineDotSeparator />
-        <span
-          className="text-muted-foreground"
-          title={createdAt.toLocaleString()}
-        >
-          {compactTimeAgo(createdAt)}
-        </span>
+        <HistoryTime createdAt={change.created_at} />
       </div>
       {values.length > 0 && (
         <dl className="space-y-1 pl-4">

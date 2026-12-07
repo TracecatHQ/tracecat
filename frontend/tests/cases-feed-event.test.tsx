@@ -21,7 +21,7 @@ import {
 } from "@/components/cases/cases-feed-event"
 import { User } from "@/lib/auth"
 
-jest.mock("@/components/cases/case-panel-common", () => ({
+jest.mock("@/components/user-hover-card", () => ({
   UserHoverCard: ({ children }: { user: User; children?: ReactNode }) => (
     <>{children}</>
   ),

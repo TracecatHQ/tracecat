@@ -5662,6 +5662,13 @@ export type CollectionObject = {
 export type element_kind = "value" | "stored_object"
 
 /**
+ * A column's definition, as column created and deleted events record it.
+ */
+export type ColumnSnapshot = {
+  column: TableColumnRead
+}
+
+/**
  * Event for when a top-level comment is created.
  */
 export type CommentCreatedEventRead = {
@@ -7075,8 +7082,6 @@ export type DescriptionChangedEventRead = {
    */
   wf_exec_id?: string | null
   type?: "description_changed"
-  old: string | null
-  new: string | null
   /**
    * The case version this change wrote.
    */
@@ -14988,17 +14993,44 @@ export type TableRowUpdate = {
 }
 
 /**
+ * The settings a table or column update changed, before and after.
+ *
+ * Only settings whose value changed are kept. A rename is a ``name``
+ * change, a retype a ``type`` change, and a unique index change an
+ * ``is_index`` change.
+ */
+export type TableSchemaChange = {
+  /**
+   * The column changed; absent for a table update.
+   */
+  column_id?: string | null
+  /**
+   * The column's name after the change; absent for a table update.
+   */
+  column_name?: string | null
+  old: {
+    [key: string]: unknown
+  }
+  new: {
+    [key: string]: unknown
+  }
+}
+
+export type TableSchemaEventData =
+  | TableSnapshot
+  | ColumnSnapshot
+  | TableSchemaChange
+
+/**
  * One change to a table's schema, with who made it.
  */
 export type TableSchemaEventRead = {
   id: string
   type: TableSchemaEventType
   /**
-   * What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. `table_updated` and `column_updated` have `old` and `new`, holding only the settings that changed (a rename is a `name` change, a retype a `type` change, and a unique index change an `is_index` change); `column_updated` also has `column_id` and `column_name`. Column definitions match `TableColumnRead`. Row values are never recorded.
+   * What changed; the shape depends on `type`: a `TableSnapshot` for `table_created` and `table_deleted`, a `ColumnSnapshot` for `column_created` and `column_deleted`, and a `TableSchemaChange` for `table_updated` and `column_updated`. Row values are never recorded.
    */
-  data: {
-    [key: string]: unknown
-  }
+  data: TableSchemaEventData
   created_at: string
   /**
    * Who made the change and how. Null if it was not recorded.
@@ -15139,6 +15171,14 @@ export type TableSearchSelection = {
  */
 export type TableSearchSelectionErrorResponse = {
   detail: TableSearchErrorRead | Array<TableSearchRequestValidationError>
+}
+
+/**
+ * A table's definition, as table created and deleted events record it.
+ */
+export type TableSnapshot = {
+  name: string
+  columns: Array<TableColumnRead>
 }
 
 /**
@@ -23471,21 +23511,6 @@ export type TablesGetTableCsvData = {
 
 export type TablesGetTableCsvResponse = unknown
 
-export type TablesListTableSchemaEventsData = {
-  /**
-   * Cursor for pagination
-   */
-  cursor?: string | null
-  /**
-   * Maximum items per page
-   */
-  limit?: number
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesListTableSchemaEventsResponse = TableSchemaEventsRead
-
 export type TablesMoveTableData = {
   requestBody: TableMoveToFolder
   tableId: string
@@ -23578,22 +23603,6 @@ export type TablesUpdateRowData = {
 
 export type TablesUpdateRowResponse = TableRowRead
 
-export type TablesListRowHistoryData = {
-  /**
-   * Cursor for pagination
-   */
-  cursor?: string | null
-  /**
-   * Maximum items per page
-   */
-  limit?: number
-  rowId: string
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesListRowHistoryResponse = TableRowHistoryRead
-
 export type TablesBatchInsertRowsData = {
   requestBody: TableRowInsertBatch
   tableId: string
@@ -23665,6 +23674,37 @@ export type TablesGetTableSearchProgressData = {
 }
 
 export type TablesGetTableSearchProgressResponse = TableSearchProgressPage
+
+export type TablesListTableSchemaEventsData = {
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListTableSchemaEventsResponse = TableSchemaEventsRead
+
+export type TablesListRowHistoryData = {
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListRowHistoryResponse = TableRowHistoryRead
 
 export type TagsListTagsData = {
   workspaceId: string
@@ -33647,21 +33687,6 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/tables/{table_id}/schema-events": {
-    get: {
-      req: TablesListTableSchemaEventsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableSchemaEventsRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
   "/workspaces/{workspace_id}/tables/{table_id}/move": {
     post: {
       req: TablesMoveTableData
@@ -33782,21 +33807,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: TableRowRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history": {
-    get: {
-      req: TablesListRowHistoryData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableRowHistoryRead
         /**
          * Validation Error
          */
@@ -33968,6 +33978,36 @@ export type $OpenApiTs = {
          * Conflict
          */
         409: TableSearchErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/schema-events": {
+    get: {
+      req: TablesListTableSchemaEventsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableSchemaEventsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history": {
+    get: {
+      req: TablesListRowHistoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowHistoryRead
         /**
          * Validation Error
          */

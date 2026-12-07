@@ -9999,13 +9999,16 @@ async def list_case_events(
     Each event has an ``actor`` saying who made it (``user``, ``agent``,
     ``service_account`` or ``system``; older events read as ``user`` when they
     recorded a user, otherwise ``unknown``) and how
-    (``via``: ``workflow``, ``mcp`` or null for directly); see the ``actor``
-    field descriptions. Needs ``case:read``.
+    (``via``: ``workflow``, ``mcp`` or null for directly). Its ``actor_id`` is
+    the user, the service account, or for a Tracecat agent its session; it is
+    omitted for ``system`` and for MCP clients, which have no session. See the
+    ``actor`` field descriptions. Needs ``case:read``.
 
     Events carry both sides of a change: ``case_created`` has a ``snapshot``
-    of the new case, ``description_changed`` and ``case_updated`` (summary)
-    have ``old``, ``new`` and the ``version_id`` they wrote (plus
-    ``restored_from_version_id`` for a restore), ``payload_changed`` has a
+    of the new case, ``case_updated`` (summary) has ``old`` and ``new``,
+    ``description_changed`` and ``case_updated`` have the ``version_id`` they
+    wrote (plus ``restored_from_version_id`` for a restore; read the version
+    for the description text), ``payload_changed`` has a
     JSON Patch (RFC 6902) ``patch``, ``task_updated`` lists task title,
     description and action input ``changes``, and ``duration_changed`` has
     the ``old`` and ``new`` duration record. Comment text is not in events.
@@ -11754,9 +11757,10 @@ async def list_table_schema_events(
     Each event has a ``type``: ``table_created``, ``table_updated``,
     ``table_deleted``, ``column_created``, ``column_updated`` or
     ``column_deleted``. ``data`` holds the table or column definition, or the
-    ``old`` and ``new`` values of the settings that changed: a rename is a
-    ``name`` change, a type change a ``type`` change, and a unique index
-    change an ``is_index`` change. Row values are never recorded here:
+    ``old`` and ``new`` values of the settings that changed: a table's
+    ``name`` and ``audit_enabled``, and a column's ``name``, ``type``,
+    ``nullable``, ``default``, ``options`` and ``is_index`` (a unique index
+    created or dropped). Row values are never recorded here:
     dropping a column deletes its current values, and values already in row
     history (see ``list_table_row_history``) stay there until retention
     removes them. A deleted table's history stays readable by its ID.

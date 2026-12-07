@@ -19154,6 +19154,19 @@ Attributes:
     schema_version: Manifest schema version for forward compatibility.`,
 } as const
 
+export const $ColumnSnapshot = {
+  properties: {
+    column: {
+      $ref: "#/components/schemas/TableColumnRead",
+    },
+  },
+  type: "object",
+  required: ["column"],
+  title: "ColumnSnapshot",
+  description:
+    "A column's definition, as column created and deleted events record it.",
+} as const
+
 export const $CommentCreatedEventRead = {
   properties: {
     wf_exec_id: {
@@ -22877,28 +22890,6 @@ export const $DescriptionChangedEventRead = {
       title: "Type",
       default: "description_changed",
     },
-    old: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Old",
-    },
-    new: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "New",
-    },
     version_id: {
       anyOf: [
         {
@@ -22951,7 +22942,7 @@ export const $DescriptionChangedEventRead = {
     },
   },
   type: "object",
-  required: ["old", "new", "created_at", "actor"],
+  required: ["created_at", "actor"],
   title: "DescriptionChangedEventRead",
   description: "Event for when a case description is edited or restored.",
 } as const
@@ -47641,6 +47632,69 @@ export const $TableRowUpdate = {
   description: "Update model for a table row.",
 } as const
 
+export const $TableSchemaChange = {
+  properties: {
+    column_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Column Id",
+      description: "The column changed; absent for a table update.",
+    },
+    column_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Column Name",
+      description:
+        "The column's name after the change; absent for a table update.",
+    },
+    old: {
+      additionalProperties: true,
+      type: "object",
+      title: "Old",
+    },
+    new: {
+      additionalProperties: true,
+      type: "object",
+      title: "New",
+    },
+  },
+  type: "object",
+  required: ["old", "new"],
+  title: "TableSchemaChange",
+  description: `The settings a table or column update changed, before and after.
+
+Only settings whose value changed are kept. A rename is a \`\`name\`\`
+change, a retype a \`\`type\`\` change, and a unique index change an
+\`\`is_index\`\` change.`,
+} as const
+
+export const $TableSchemaEventData = {
+  anyOf: [
+    {
+      $ref: "#/components/schemas/TableSnapshot",
+    },
+    {
+      $ref: "#/components/schemas/ColumnSnapshot",
+    },
+    {
+      $ref: "#/components/schemas/TableSchemaChange",
+    },
+  ],
+} as const
+
 export const $TableSchemaEventRead = {
   properties: {
     id: {
@@ -47652,11 +47706,9 @@ export const $TableSchemaEventRead = {
       $ref: "#/components/schemas/TableSchemaEventType",
     },
     data: {
-      additionalProperties: true,
-      type: "object",
-      title: "Data",
+      $ref: "#/components/schemas/TableSchemaEventData",
       description:
-        "What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. `table_updated` and `column_updated` have `old` and `new`, holding only the settings that changed (a rename is a `name` change, a retype a `type` change, and a unique index change an `is_index` change); `column_updated` also has `column_id` and `column_name`. Column definitions match `TableColumnRead`. Row values are never recorded.",
+        "What changed; the shape depends on `type`: a `TableSnapshot` for `table_created` and `table_deleted`, a `ColumnSnapshot` for `column_created` and `column_deleted`, and a `TableSchemaChange` for `table_updated` and `column_updated`. Row values are never recorded.",
     },
     created_at: {
       type: "string",
@@ -48095,6 +48147,27 @@ export const $TableSearchSelectionErrorResponse = {
   required: ["detail"],
   title: "TableSearchSelectionErrorResponse",
   description: "Invalid column selection or malformed request parameters.",
+} as const
+
+export const $TableSnapshot = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    columns: {
+      items: {
+        $ref: "#/components/schemas/TableColumnRead",
+      },
+      type: "array",
+      title: "Columns",
+    },
+  },
+  type: "object",
+  required: ["name", "columns"],
+  title: "TableSnapshot",
+  description:
+    "A table's definition, as table created and deleted events record it.",
 } as const
 
 export const $TableTriggerConfig = {

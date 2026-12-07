@@ -59,9 +59,10 @@ class TableRowHistoryService(BaseWorkspaceService):
             order_by=(TableRowChange.created_at.desc(), TableRowChange.id.desc()),
             row_factory=with_change_set(TableRowChange),
         )
-        actors, users = await self.change_sets.read_actors(
+        actors = await self.change_sets.named_actors(
             [change_set for _, change_set in result.items if change_set is not None]
         )
+        users = await self.change_sets.users_named(actors.values())
         return TableRowHistoryRead(
             items=[
                 TableRowChangeRead(

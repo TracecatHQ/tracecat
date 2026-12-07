@@ -114,10 +114,20 @@ def wrap_row_write(
         write = write.returning(sa.literal_column("xmax = 0").label(_INSERTED))
     written = write.cte(_WRITTEN)
     source: sa.FromClause = written
+    delete = isinstance(write, sa.Delete)
     inserted: ColumnElement[bool] = (
         written.c[_INSERTED]
         if upsert
-        else (sa.true() if old_rows is None else sa.false())
+        else (sa.true() if old_rows is None and not delete else sa.false())
+    )
+    # Trigger payloads take the same values (``TableTriggerOperation``).
+    operation: ColumnElement[str] = (
+        sa.literal(RowChangeOperation.DELETE.value, sa.Text)
+        if delete
+        else sa.case(
+            (inserted, sa.literal(RowChangeOperation.INSERT.value, sa.Text)),
+            else_=sa.literal(RowChangeOperation.UPDATE.value, sa.Text),
+        )
     )
     row: ColumnElement[Any] = sa.func.to_jsonb(written.table_valued())
     if upsert:
@@ -152,10 +162,6 @@ def wrap_row_write(
     stmt = sa.select(*(written.c[name] for name in output))
     if plan is not None:
         previous = sa.func.to_jsonb(old.c[_OLD_ROW]) if old is not None else sa.null()
-        operation = sa.case(
-            (inserted, sa.literal(RowChangeOperation.INSERT.value, sa.Text)),
-            else_=sa.literal(RowChangeOperation.UPDATE.value, sa.Text),
-        )
         payload = sa.func.jsonb_build_object(
             "operation", operation, "row", row, "previous", previous
         )
@@ -170,10 +176,10 @@ def wrap_row_write(
             source,
             old,
             row=row,
+            operation=operation,
             inserted=inserted,
             changed=changed,
             compared=compared,
-            delete=isinstance(write, sa.Delete),
         )
         stmt = stmt.add_cte(_audited(audit, lines))
     return stmt
@@ -185,37 +191,30 @@ def _lines(
     old: sa.CTE | None,
     *,
     row: ColumnElement[Any],
+    operation: ColumnElement[str],
     inserted: ColumnElement[bool],
     changed: ColumnElement[bool],
     compared: Sequence[str],
-    delete: bool,
 ) -> sa.Subquery:
     """One line per changed row, before values are capped."""
     old_json: ColumnElement[Any]
     new_json: ColumnElement[Any]
-    if delete:
-        operation: ColumnElement[str] = sa.literal(
-            RowChangeOperation.DELETE.value, sa.Text
-        )
-        old_json, new_json = row, _NULL_JSON
+    if old is None:
+        # Every row is an insert (the whole new row) or, for a delete, a
+        # removed row (the whole old row).
+        old_json = sa.case((inserted, _NULL_JSON), else_=row)
+        new_json = sa.case((inserted, row), else_=_NULL_JSON)
     else:
-        operation = sa.case(
-            (inserted, sa.literal(RowChangeOperation.INSERT.value, sa.Text)),
-            else_=sa.literal(RowChangeOperation.UPDATE.value, sa.Text),
+        old_values = [old.c[f"{_OLD}{i}"] for i in range(len(compared))]
+        new_values = [written.c[name] for name in compared]
+        old_json = sa.case(
+            (sa.or_(inserted, old.c[_OLD_ID].is_(None)), _NULL_JSON),
+            else_=_changed_values(compared, old_values, new_values),
         )
-        if old is None:
-            old_json, new_json = _NULL_JSON, row
-        else:
-            old_values = [old.c[f"{_OLD}{i}"] for i in range(len(compared))]
-            new_values = [written.c[name] for name in compared]
-            old_json = sa.case(
-                (sa.or_(inserted, old.c[_OLD_ID].is_(None)), _NULL_JSON),
-                else_=_changed_values(compared, old_values, new_values),
-            )
-            new_json = sa.case(
-                (inserted, row),
-                else_=_changed_values(compared, new_values, old_values),
-            )
+        new_json = sa.case(
+            (inserted, row),
+            else_=_changed_values(compared, new_values, old_values),
+        )
     # OFFSET 0 keeps Postgres from inlining this select, so each line's JSON
     # is built once, not once per use in the cap.
     return (

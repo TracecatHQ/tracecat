@@ -669,6 +669,36 @@ async def test_a_batch_upsert_fires_per_row_as_insert_or_changed_update(
     assert by_key["new"].payload["previous"] is None
 
 
+async def test_wide_batch_upserts_with_large_filters_stay_within_the_bind_limit(
+    tables: TablesService,
+    triggers: TriggersService,
+    session: AsyncSession,
+    workflow: Workflow,
+) -> None:
+    # 1,000 rows of 32 values, plus each row's key to find its old row, bind
+    # 33,000 parameters, and five filters of 1,000 values bind 5,000 more:
+    # the statements must split around both, not just the rows.
+    names = [f"c{i}" for i in range(31)]
+    table = await tables.create_table(
+        TableCreate(
+            name=f"wide_{uuid.uuid4().hex[:6]}",
+            columns=[
+                TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
+                *(TableColumnCreate(name=name, type=SqlType.TEXT) for name in names),
+            ],
+        )
+    )
+    values = [f"v{i}" for i in range(1000)]
+    for _ in range(5):
+        await _trigger(
+            triggers, table, workflow, {"field": "c0", "op": "in", "value": values}
+        )
+    rows = [{"key": str(i), **dict.fromkeys(names, "v1")} for i in range(1000)]
+
+    assert await tables.batch_insert_rows(table, rows, upsert=True) == 1000
+    assert len(await _queued(session)) == 5000
+
+
 # Chains
 
 

@@ -111,11 +111,15 @@ from tracecat.tables.schema_events import (
 )
 from tracecat.tables.schemas import (
     AggregateResponse,
+    ColumnSnapshot,
     TableAggregateRequest,
     TableColumnCreate,
+    TableColumnRead,
     TableColumnUpdate,
     TableCreate,
+    TableRead,
     TableRowInsert,
+    TableSnapshot,
     TableUpdate,
 )
 from tracecat.tables.search.service import TableSearchService
@@ -144,14 +148,56 @@ def _updated_at_now() -> sa.FunctionElement[Any]:
 
 _MAX_BIND_PARAMETERS = 32_767
 """The most bind parameters asyncpg sends with one statement."""
-_RESERVED_BIND_PARAMETERS = 2_000
-"""Room for the parameters a write's triggers and history add to its statement."""
 
 
-def _rows_per_statement(parameters_per_row: int) -> int:
-    """How many rows one multi-row write may carry within asyncpg's limit."""
-    budget = _MAX_BIND_PARAMETERS - _RESERVED_BIND_PARAMETERS
-    return max(1, budget // max(1, parameters_per_row))
+def _bind_count(statement: sa.ClauseElement, dialect: sa.Dialect) -> int:
+    """How many bind parameters a statement sends, with ``IN`` lists expanded."""
+    compiled = statement.compile(
+        dialect=dialect, compile_kwargs={"render_postcompile": True}
+    )
+    return len(compiled.construct_params() or {})
+
+
+def _rows_per_statement(per_row: int, fixed: int) -> int:
+    """How many rows one multi-row write may carry within asyncpg's limit.
+
+    Args:
+        per_row: The parameters each row binds.
+        fixed: The parameters the rest of the statement binds, such as its
+            trigger filters, however many rows it carries.
+    """
+    return max(1, (_MAX_BIND_PARAMETERS - fixed) // max(1, per_row))
+
+
+def column_read(column: TableColumn, *, is_index: bool) -> TableColumnRead:
+    """A column's definition as the tables API returns it."""
+    return TableColumnRead(
+        id=column.id,
+        name=column.name,
+        type=SqlType(column.type),
+        nullable=column.nullable,
+        default=column.default,
+        is_index=is_index,
+        options=column.options,
+    )
+
+
+def table_read(table: Table, index_columns: Collection[str]) -> TableRead:
+    """A table with its columns as the tables API returns it.
+
+    Args:
+        table: The table, with its columns loaded.
+        index_columns: The columns in its unique index (``get_index``).
+    """
+    return TableRead(
+        id=table.id,
+        name=table.name,
+        audit_enabled=table.audit_enabled,
+        columns=[
+            column_read(column, is_index=column.name in index_columns)
+            for column in table.columns
+        ],
+    )
 
 
 DYNAMIC_WORKSPACE_TENANT_COLUMN = "__tc_workspace_id"
@@ -479,15 +525,42 @@ class BaseTablesService(BaseWorkspaceService):
             compared: The columns it sets.
             output: The columns the statement returns; all visible ones if None.
         """
+        if plan is not None or audit is not None:
+            # Same error translation as the write: the lock binds the same values.
+            await _execute_row_write(
+                lock_rows(self.session, table_obj, target),
+                [column.name for column in table.columns],
+            )
+        return self._wrap_with_old_rows(
+            write,
+            table,
+            table_obj,
+            target,
+            plan=plan,
+            audit=audit,
+            compared=compared,
+            output=output,
+            upsert=upsert,
+        )
+
+    def _wrap_with_old_rows(
+        self,
+        write: sa.Insert | sa.Update,
+        table: Table,
+        table_obj: sa.TableClause,
+        target: sa.ColumnElement[bool],
+        *,
+        plan: TableTriggerPlan | None,
+        audit: RowAudit | None,
+        compared: Sequence[str],
+        output: Sequence[str] | None = None,
+        upsert: bool = False,
+    ) -> sa.Select[Any]:
+        """``_with_old_rows`` without the lock: the caller has locked the rows."""
         visible = visible_column_names([column.name for column in table.columns])
         output = visible if output is None else output
         if plan is None and audit is None:
             return wrap_row_write(write, output=output, plan=None, audit=None)
-        # Same error translation as the write: the lock binds the same values.
-        await _execute_row_write(
-            lock_rows(self.session, table_obj, target),
-            [column.name for column in table.columns],
-        )
         old_rows = (
             select(*self._visible_columns(table)).select_from(table_obj).where(target)
         )
@@ -919,12 +992,12 @@ class BaseTablesService(BaseWorkspaceService):
         await self.schema_events.record(
             table.id,
             TableSchemaEventType.TABLE_CREATED,
-            {
-                "name": table.name,
-                "columns": [
+            TableSnapshot(
+                name=table.name,
+                columns=[
                     column_definition(column, is_index=False) for column in columns
                 ],
-            },
+            ),
         )
         index_columns = [
             column.name
@@ -1000,14 +1073,14 @@ class BaseTablesService(BaseWorkspaceService):
             set_fields["name"] = sanitized_new_name
         # TableUpdate fields are Table attributes of the same name; read them
         # by name so every setting an update sets is recorded.
-        old, new = changed({key: getattr(table, key) for key in set_fields}, set_fields)
+        change = changed({key: getattr(table, key) for key in set_fields}, set_fields)
         # Update DB Table
         for key, value in set_fields.items():
             setattr(table, key, value)
 
-        if new:
+        if change is not None:
             await self.schema_events.record(
-                table.id, TableSchemaEventType.TABLE_UPDATED, {"old": old, "new": new}
+                table.id, TableSchemaEventType.TABLE_UPDATED, change
             )
         await self.session.flush()
         return table
@@ -1027,13 +1100,13 @@ class BaseTablesService(BaseWorkspaceService):
         await self.schema_events.record(
             table.id,
             TableSchemaEventType.TABLE_DELETED,
-            {
-                "name": table.name,
-                "columns": [
+            TableSnapshot(
+                name=table.name,
+                columns=[
                     column_definition(column, is_index=column.name in index_columns)
                     for column in table.columns
                 ],
-            },
+            ),
         )
         # Delete the metadata first
         await self.session.delete(table)
@@ -1104,7 +1177,7 @@ class BaseTablesService(BaseWorkspaceService):
         await self.schema_events.record(
             table.id,
             TableSchemaEventType.COLUMN_CREATED,
-            {"column": column_definition(column, is_index=False)},
+            ColumnSnapshot(column=column_definition(column, is_index=False)),
         )
         if params.is_index:
             await self.session.refresh(table, ["columns"])
@@ -1311,17 +1384,10 @@ class BaseTablesService(BaseWorkspaceService):
 
         if old_name != column.name or old_type != column.type:
             await self.search.column_changed(collection, column)
-        old, new = changed(before, _column_settings(column))
-        if new:
+        change = changed(before, _column_settings(column), column=column)
+        if change is not None:
             await self.schema_events.record(
-                column.table_id,
-                TableSchemaEventType.COLUMN_UPDATED,
-                {
-                    "column_id": column.id,
-                    "column_name": column.name,
-                    "old": old,
-                    "new": new,
-                },
+                column.table_id, TableSchemaEventType.COLUMN_UPDATED, change
             )
         await self.session.flush()
         return column
@@ -1413,16 +1479,13 @@ class BaseTablesService(BaseWorkspaceService):
         The create or drop just succeeded, so the column had the opposite.
         """
         column = next(column for column in table.columns if column.name == column_name)
-        await self.schema_events.record(
-            table.id,
-            TableSchemaEventType.COLUMN_UPDATED,
-            {
-                "column_id": column.id,
-                "column_name": column.name,
-                "old": {"is_index": not is_index},
-                "new": {"is_index": is_index},
-            },
+        change = changed(
+            {"is_index": not is_index}, {"is_index": is_index}, column=column
         )
+        if change is not None:
+            await self.schema_events.record(
+                table.id, TableSchemaEventType.COLUMN_UPDATED, change
+            )
 
     @_column_ddl_errors
     @audit_log(resource_type="table_column", action="delete")
@@ -1439,11 +1502,9 @@ class BaseTablesService(BaseWorkspaceService):
         await self.schema_events.record(
             table.id,
             TableSchemaEventType.COLUMN_DELETED,
-            {
-                "column": column_definition(
-                    column, is_index=column.name in index_columns
-                )
-            },
+            ColumnSnapshot(
+                column=column_definition(column, is_index=column.name in index_columns)
+            ),
         )
 
         # Delete the column metadata first
@@ -2390,6 +2451,73 @@ class BaseTablesService(BaseWorkspaceService):
                 break
             cursor = page.next_cursor
 
+    def _batch_write_statement(
+        self,
+        table: Table,
+        table_obj: sa.TableClause,
+        col_set: frozenset[str],
+        rows: list[dict[str, Any]],
+        index: list[str] | None,
+        plan: TableTriggerPlan | None,
+        audit: RowAudit | None,
+    ) -> tuple[sa.Select[Any], sa.ColumnElement[bool] | None]:
+        """A batch insert, or with ``index`` an upsert, that records its changes.
+
+        Returns:
+            The statement, which returns the written row IDs, and for an
+            upsert the rows it may change, which the caller locks first.
+        """
+        returning = self._visible_columns(table)
+        if index is None:
+            write = sa.insert(table_obj).values(rows).returning(*returning)
+            return wrap_row_write(write, output=["id"], plan=plan, audit=audit), None
+
+        pg_stmt = insert(table_obj).values(rows)
+
+        # Columns to update on conflict: all non-index columns present in this group.
+        #
+        # We wrap the new value in COALESCE(new, existing) so that if the incoming
+        # value is NULL we keep the existing value. This matches the behaviour
+        # promised in the function docstring.
+        update_dict: dict[sa.ColumnClause[Any], sa.ColumnElement[Any]] = {}
+        for raw_col_name in col_set:
+            sanitized_name = self._sanitize_identifier(raw_col_name)
+            if sanitized_name in index:
+                # Never update columns that are part of the unique index
+                continue
+
+            column_obj = table_obj.c[sanitized_name]
+            update_dict[column_obj] = sa.func.coalesce(
+                pg_stmt.excluded[sanitized_name],
+                column_obj,
+            )
+
+        compared = [column.key for column in update_dict]
+        target = sa.tuple_(*(table_obj.c[key] for key in index)).in_(
+            [tuple(row[key] for key in index) for row in rows]
+        )
+        if update_dict:
+            update_dict[table_obj.c[_UPDATED_AT_COLUMN]] = _updated_at_now()
+            stmt = pg_stmt.on_conflict_do_update(
+                index_elements=index,
+                set_=update_dict,
+            )
+        else:
+            # Nothing to update (e.g., the only columns present are the unique index)
+            stmt = pg_stmt.on_conflict_do_nothing(index_elements=index)
+        write = self._wrap_with_old_rows(
+            stmt.returning(*returning),
+            table,
+            table_obj,
+            target,
+            plan=plan,
+            audit=audit,
+            compared=compared,
+            output=["id"],
+            upsert=True,
+        )
+        return write, target
+
     async def batch_insert_rows(
         self,
         table: Table,
@@ -2456,18 +2584,8 @@ class BaseTablesService(BaseWorkspaceService):
         if upsert:
             index = await self._get_upsert_index(table)
 
-        # Each statement binds every value, plus each upserted row's key to
-        # find its old row; split groups so no statement passes the limit.
-        groups = [
-            (col_set, list(chunk))
-            for col_set, group_rows in rows_by_columns.items()
-            for chunk in itertools.batched(
-                group_rows, _rows_per_statement(len(col_set) + len(index or []))
-            )
-        ]
-
-        # Iterate over groups and execute separate INSERT/UPSERT statements.
-        for col_set, group_rows in groups:
+        column_names = [column.name for column in table.columns]
+        for col_set, group_rows in rows_by_columns.items():
             # Sanitize column identifiers for this group
             cols = [
                 sa.column(
@@ -2478,13 +2596,6 @@ class BaseTablesService(BaseWorkspaceService):
             ]
             if upsert:
                 cols.append(sa.column(_UPDATED_AT_COLUMN))
-            table_obj = sa.table(sanitized_table_name, *cols, schema=schema_name)
-
-            compared: list[str] = []
-            target: sa.ColumnElement[bool] | None = None
-            if not upsert:
-                stmt = sa.insert(table_obj).values(group_rows)
-            else:
                 # Ensure each row contains the unique index column(s)
                 assert index is not None  # mypy / type checker hint
                 for row in group_rows:
@@ -2492,100 +2603,70 @@ class BaseTablesService(BaseWorkspaceService):
                         raise ValueError(
                             "Each row to upsert must contain the unique index column"
                         )
+            table_obj = sa.table(sanitized_table_name, *cols, schema=schema_name)
 
-                pg_stmt = insert(table_obj).values(group_rows)
-
-                # Build a mapping of *sanitized* Column objects so we can use them safely
-                col_objs = {  # key is the sanitized column name
-                    col_obj.key: col_obj for col_obj in cols
-                }
-
-                # Columns to update on conflict: all non-index columns present in this group.
-                #
-                # We wrap the new value in COALESCE(new, existing) so that if the incoming
-                # value is NULL we keep the existing value. This matches the behaviour
-                # promised in the function docstring.
-                update_dict = {}
-                for raw_col_name in col_set:
-                    sanitized_name = self._sanitize_identifier(raw_col_name)
-                    if sanitized_name in index:
-                        # Never update columns that are part of the unique index
-                        continue
-
-                    column_obj = col_objs[sanitized_name]
-                    update_dict[column_obj] = sa.func.coalesce(
-                        pg_stmt.excluded[sanitized_name],
-                        column_obj,
-                    )
-
-                compared = [column.key for column in update_dict]
-                target = sa.tuple_(*(table_obj.c[key] for key in index)).in_(
-                    [tuple(row[key] for key in index) for row in group_rows]
-                )
-                if update_dict:
-                    update_dict[table_obj.c[_UPDATED_AT_COLUMN]] = _updated_at_now()
-                    stmt = pg_stmt.on_conflict_do_update(
-                        index_elements=index,
-                        set_=update_dict,
-                    )
-                else:
-                    # Nothing to update (e.g., the only columns present are the unique index)
-                    stmt = pg_stmt.on_conflict_do_nothing(index_elements=index)
-
-            if upsert and collection is not None and collection.enabled:
-                assert index is not None
-                key = index[0]
-                selected = self.search.selected_names(collection, table) - set(index)
-                # Compare unique values in PostgreSQL: JSON/array keys need not
-                # be hashable Python objects. Project only row IDs and a flag.
-                changed_values = [
-                    row[key]
-                    for row in group_rows
-                    if any(row.get(name) is not None for name in selected)
-                ]
-                existing_rows = (
-                    await conn.execute(
-                        select(sa.column("id"), table_obj.c[key].in_(changed_values))
-                        .select_from(table_obj)
-                        .where(table_obj.c[key].in_([row[key] for row in group_rows]))
-                    )
-                ).all()
-                existing_ids = {row_id for row_id, _ in existing_rows}
-                changed_ids = {row_id for row_id, changed in existing_rows if changed}
-            else:
-                existing_ids = set()
-                changed_ids = set()
-            if target is None:
-                write = wrap_row_write(
-                    stmt.returning(*self._visible_columns(table)),
-                    output=["id"],
-                    plan=plan,
-                    audit=audit,
-                )
-            else:
-                write = await self._with_old_rows(
-                    stmt.returning(*self._visible_columns(table)),
-                    table,
-                    table_obj,
-                    target,
-                    plan=plan,
-                    audit=audit,
-                    compared=compared,
-                    output=["id"],
-                    upsert=True,
-                )
-            result = await _execute_row_write(
-                conn.execute(write),
-                [column.name for column in table.columns],
+            # Each row binds its values, and an upserted row its key too, to
+            # find its old row. The rest of the statement, such as its trigger
+            # filters, binds the same number however many rows it carries.
+            per_row = len(col_set) + len(index or [])
+            one_row, _ = self._batch_write_statement(
+                table, table_obj, col_set, group_rows[:1], index, plan, audit
             )
-            written = result.scalars().all()
-            total_affected += len(written)
-            ids = [
-                row_id
-                for row_id in written
-                if row_id not in existing_ids or row_id in changed_ids
-            ]
-            await self.search.record_rows(collection, ids)
+            fixed = _bind_count(one_row, conn.dialect) - per_row
+            for chunk in itertools.batched(
+                group_rows, _rows_per_statement(per_row, fixed)
+            ):
+                chunk_rows = list(chunk)
+                if upsert and collection is not None and collection.enabled:
+                    assert index is not None
+                    key = index[0]
+                    selected = self.search.selected_names(collection, table) - set(
+                        index
+                    )
+                    # Compare unique values in PostgreSQL: JSON/array keys need
+                    # not be hashable Python objects. Project only row IDs and a
+                    # flag.
+                    changed_values = [
+                        row[key]
+                        for row in chunk_rows
+                        if any(row.get(name) is not None for name in selected)
+                    ]
+                    existing_rows = (
+                        await conn.execute(
+                            select(
+                                sa.column("id"), table_obj.c[key].in_(changed_values)
+                            )
+                            .select_from(table_obj)
+                            .where(
+                                table_obj.c[key].in_([row[key] for row in chunk_rows])
+                            )
+                        )
+                    ).all()
+                    existing_ids = {row_id for row_id, _ in existing_rows}
+                    changed_ids = {
+                        row_id for row_id, changed in existing_rows if changed
+                    }
+                else:
+                    existing_ids = set()
+                    changed_ids = set()
+                write, target = self._batch_write_statement(
+                    table, table_obj, col_set, chunk_rows, index, plan, audit
+                )
+                if target is not None and (plan is not None or audit is not None):
+                    # Same error translation as the write: the lock binds the
+                    # same values.
+                    await _execute_row_write(
+                        lock_rows(self.session, table_obj, target), column_names
+                    )
+                result = await _execute_row_write(conn.execute(write), column_names)
+                written = result.scalars().all()
+                total_affected += len(written)
+                ids = [
+                    row_id
+                    for row_id in written
+                    if row_id not in existing_ids or row_id in changed_ids
+                ]
+                await self.search.record_rows(collection, ids)
 
         # Flush once at the end to ensure changes are persisted within the transaction.
         await self.session.flush()

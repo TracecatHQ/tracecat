@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -19,7 +19,6 @@ from tracecat.cases.change_lines import change_lines
 from tracecat.cases.durations.materialization import sync_case_duration
 from tracecat.cases.durations.sync_queue import (
     enqueue_case_duration_sync_after_commit,
-    enqueue_workspace_case_duration_backfill_after_commit,
 )
 from tracecat.cases.enums import (
     CaseAgentSessionInteractionOperation,
@@ -39,10 +38,16 @@ from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_tr
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
-from tracecat.change_sets.service import ChangeSetService, actor_user_ids
+from tracecat.change_sets.service import ChangeSetService
 from tracecat.change_sets.types import AgentActor
 from tracecat.contexts import ctx_run
-from tracecat.db.models import Case, CaseEvent, CaseEventChange, ChangeSet
+from tracecat.db.models import (
+    Case,
+    CaseDurationDefinition,
+    CaseEvent,
+    CaseEventChange,
+    ChangeSet,
+)
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.service import BaseWorkspaceService
 
@@ -127,6 +132,7 @@ class CaseEventsService(BaseWorkspaceService):
             [change_set for _, change_set in rows if change_set is not None]
         )
         user_ids: set[uuid.UUID] = set()
+        event_actors: list[ChangeSetRead] = []
         events: list[CaseEventRead] = []
         for db_evt, change_set in rows:
             actor = (
@@ -143,10 +149,12 @@ class CaseEventsService(BaseWorkspaceService):
                     **db_evt.data,
                 }
             )
-            user_ids |= _referenced_user_ids(evt) | actor_user_ids(actor)
+            user_ids |= _referenced_user_ids(evt)
+            event_actors.append(actor)
             events.append(evt)
         return CaseEventsWithUsers(
-            events=events, users=await self.change_sets.users(user_ids)
+            events=events,
+            users=await self.change_sets.users_named(event_actors, extra_ids=user_ids),
         )
 
     async def _case_exists(self, case_id: uuid.UUID) -> bool:
@@ -257,19 +265,7 @@ class CaseEventsService(BaseWorkspaceService):
             if (case.id, event_type) in synced:
                 continue
             synced.add((case.id, event_type))
-            enqueue_case_duration_sync_after_commit(
-                self.session,
-                workspace_id=case.workspace_id,
-                case_id=case.id,
-                event_type=event_type,
-                reason="case_event",
-                inline_fallback=partial(
-                    sync_case_duration,
-                    case.workspace_id,
-                    case.id,
-                    event_types={event_type},
-                ),
-            )
+            self._enqueue_duration_sync(case.id, event_type)
         return db_events
 
     async def record_removed_values(
@@ -281,10 +277,10 @@ class CaseEventsService(BaseWorkspaceService):
         change set, without committing. Rows are written in chunks so a
         definition used by many cases stays cheap. A definition delete is a
         configuration change, not a change someone made to a case, so these
-        events start no case triggers, record no agent session interaction,
-        and sync no case's durations one by one. Instead, one workspace-wide
-        duration backfill runs after commit, since a duration may start or end
-        on such an event.
+        events start no case triggers and record no agent session
+        interaction. A duration may start or end on such an event, so each
+        affected case's durations sync after commit, unless the workspace has
+        no duration definitions.
 
         Args:
             items: Each affected case's ID and its event.
@@ -292,6 +288,7 @@ class CaseEventsService(BaseWorkspaceService):
         if not items:
             return
         change_set_id = await self.change_sets.current_id()
+        sync_durations = await self._has_duration_definitions()
         for chunk in itertools.batched(items, _BULK_CHUNK_SIZE):
             written: list[CaseEvent | CaseEventChange] = []
             for case_id, event in chunk:
@@ -303,15 +300,39 @@ class CaseEventsService(BaseWorkspaceService):
                 )
                 written.append(db_event)
                 written.extend(self._new_lines(db_event, event))
+                if sync_durations:
+                    self._enqueue_duration_sync(case_id, event.type.value)
             self.session.add_all(written)
             await self.session.flush()
             # Not read again here: keep the session's identity map small.
             for row in written:
                 self.session.expunge(row)
-        enqueue_workspace_case_duration_backfill_after_commit(
+
+    async def _has_duration_definitions(self) -> bool:
+        return bool(
+            await self.session.scalar(
+                select(
+                    exists().where(
+                        CaseDurationDefinition.workspace_id == self.workspace_id
+                    )
+                )
+            )
+        )
+
+    def _enqueue_duration_sync(self, case_id: uuid.UUID, event_type: str) -> None:
+        """Sync a case's durations for an event type after commit."""
+        enqueue_case_duration_sync_after_commit(
             self.session,
             workspace_id=self.workspace_id,
-            reason="duration_definition_updated",
+            case_id=case_id,
+            event_type=event_type,
+            reason="case_event",
+            inline_fallback=partial(
+                sync_case_duration,
+                self.workspace_id,
+                case_id,
+                event_types={event_type},
+            ),
         )
 
     def _new_event(
