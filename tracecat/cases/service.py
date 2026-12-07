@@ -299,6 +299,10 @@ def _payload_changed_event(old: Any, new: Any) -> PayloadChangedEvent:
         return PayloadChangedEvent(patch=truncation_stub(patch), old=old, new=new)
 
 
+_CASE_COLUMNS = [attr.key for attr in sa.inspect(Case).column_attrs]
+"""Every column of a case, to reread one after locking it."""
+
+
 class CasesService(BaseWorkspaceService):
     service_name = "cases"
 
@@ -1088,17 +1092,16 @@ class CasesService(BaseWorkspaceService):
         """
 
         try:
-            locked_fields = {"summary", "description"} & params.model_fields_set
-            if locked_fields or "fields" in params.model_fields_set:
-                # Custom fields live in their own row, so writing them doesn't
-                # touch the case. The lock makes a field edit and a case delete
-                # take turns, so the delete's snapshot has the committed values.
+            if {"summary", "description", "fields"} & params.model_fields_set:
+                # Versioned text edits take turns here. Custom fields live in
+                # their own row, so writing them doesn't touch the case; the
+                # lock makes a field edit and a case delete take turns, so the
+                # delete's snapshot has the committed values.
                 await self.versions.lock_case(case.id)
-            if locked_fields:
-                await self.session.refresh(
-                    case,
-                    attribute_names=["summary", "description"],
-                )
+                # Another update may have committed while this waited: reread
+                # the case, so each event's old values are the committed ones.
+                # Columns only, so no relationship has to load again.
+                await self.session.refresh(case, attribute_names=_CASE_COLUMNS)
             await self._apply_case_update(
                 case,
                 params,

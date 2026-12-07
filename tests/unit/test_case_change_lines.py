@@ -1017,6 +1017,35 @@ async def test_field_edits_lock_the_case_first(
     assert locks[:2] == ["case", "fields"]
 
 
+async def test_locked_case_edit_records_old_values_as_committed(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """An edit that locks the case rereads it, so its old values are committed."""
+    fields = CaseFieldsService(session=session, role=svc_role)
+    await fields.create_field(CaseFieldCreate(name="hostname", type=SqlType.TEXT))
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(_case_create())
+    await session.commit()
+    # Another request moves the case on; this session's object keeps NEW.
+    await session.execute(
+        sa.update(Case)
+        .where(Case.id == case.id)
+        .values(status=CaseStatus.IN_PROGRESS)
+        .execution_options(synchronize_session=False)
+    )
+    assert case.status == CaseStatus.NEW
+
+    await cases.update_case(
+        case, CaseUpdate(fields={"hostname": "web-1"}, status=CaseStatus.CLOSED)
+    )
+    status_lines = [
+        (old, new)
+        for _, field_key, old, new in await _lines(session, case.id)
+        if field_key == "status"
+    ]
+    assert status_lines[-1] == ("in_progress", "closed")
+
+
 async def test_table_delete_follows_a_rename_its_object_missed(
     session: AsyncSession, svc_role: Role
 ) -> None:
