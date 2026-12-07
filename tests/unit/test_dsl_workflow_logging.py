@@ -127,3 +127,36 @@ def test_safe_repr_handles_broken_repr() -> None:
     output = workflow_logging._format_fields({"bad": BrokenRepr()})
     assert output.startswith(" | ")
     assert "bad=<unrepresentable BrokenRepr>" in output
+
+
+def test_is_enabled_in_workflow_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    temporal_logger = MagicMock()
+    temporal_logger.isEnabledFor.side_effect = lambda level: level >= 20  # INFO
+    monkeypatch.setattr(workflow_logging, "_in_workflow_context", lambda: True)
+    monkeypatch.setattr(workflow_logging.workflow, "logger", temporal_logger)
+
+    logger = workflow_logging.get_workflow_logger()
+    assert logger.is_enabled("trace") is False
+    assert logger.is_enabled("debug") is False
+    assert logger.is_enabled("info") is True
+    assert logger.is_enabled("warning") is True
+
+
+def test_is_enabled_outside_workflow_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_process_logger = SimpleNamespace(
+        _core=SimpleNamespace(min_level=20),
+        level=lambda name: SimpleNamespace(
+            no={"TRACE": 5, "DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}[name]
+        ),
+    )
+    monkeypatch.setattr(workflow_logging, "_in_workflow_context", lambda: False)
+    monkeypatch.setattr(workflow_logging, "process_logger", fake_process_logger)
+
+    logger = workflow_logging.get_workflow_logger()
+    assert logger.is_enabled("trace") is False
+    assert logger.is_enabled("debug") is False
+    assert logger.is_enabled("info") is True
+
+    # Mocked process_logger without integer min_level fails open conservatively.
+    monkeypatch.setattr(workflow_logging, "process_logger", MagicMock())
+    assert logger.is_enabled("debug") is True
