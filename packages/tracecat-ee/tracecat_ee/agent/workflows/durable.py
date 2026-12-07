@@ -265,6 +265,7 @@ def _build_approved_tool_run_input(
         logical_time=logical_time,
         environment=environment,
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call.tool_call_id,
         tunnel=(tool_tunnels or {}).get(action_name),
     )
 

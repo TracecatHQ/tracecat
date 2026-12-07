@@ -1,16 +1,13 @@
 "use client"
 
-import {
-  AlertCircle,
-  Clock,
-  ExternalLinkIcon,
-  Link2,
-  PlusIcon,
-  Unlink2,
-} from "lucide-react"
-import Link from "next/link"
+import { AlertCircle, Clock, Link2, PlusIcon, Unlink2 } from "lucide-react"
 import { useMemo } from "react"
 import type { CaseEventRead, CaseFieldRead } from "@/client"
+import {
+  ActorVia,
+  getFeedActor,
+  getOnBehalfOf,
+} from "@/components/cases/case-event-actor"
 import {
   AssigneeChangedEvent,
   AttachmentCreatedEvent,
@@ -55,17 +52,9 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
-import { SYSTEM_USER, User } from "@/lib/auth"
+import { User } from "@/lib/auth"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
-import { executionId, getWorkflowExecutionUrl } from "@/lib/event-history"
-import { useAppInfo, useCaseEvents } from "@/lib/hooks"
-import { useWorkspaceId } from "@/providers/workspace-id"
+import { useCaseEvents } from "@/lib/hooks"
 
 import { InlineDotSeparator } from "../separator"
 
@@ -115,7 +104,8 @@ function CaseFeedEvent({
   users: Record<string, User>
   caseFieldDisplayNameById: ReadonlyMap<string, string>
 }) {
-  const actor = event.user_id ? users[event.user_id] : SYSTEM_USER
+  const actor = getFeedActor(event, users)
+  const onBehalfOf = getOnBehalfOf(event, users)
 
   return (
     <div className="relative">
@@ -301,45 +291,14 @@ function CaseFeedEvent({
         <InlineDotSeparator />
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
           <CreatedAtTimestamp createdAt={event.created_at} />
-          {event.wf_exec_id && (
-            <WorkflowExecutionInfo wfExecId={event.wf_exec_id} />
+          {onBehalfOf && (
+            <span>
+              for <EventActor user={onBehalfOf} />
+            </span>
           )}
+          <ActorVia actor={event.actor} />
         </div>
       </div>
-    </div>
-  )
-}
-
-function WorkflowExecutionInfo({ wfExecId }: { wfExecId: string }) {
-  const workspaceId = useWorkspaceId()
-  const { appInfo } = useAppInfo()
-  const baseUrl = appInfo?.public_app_url
-  const { wf, exec } = executionId(wfExecId)
-  const url = baseUrl
-    ? getWorkflowExecutionUrl(baseUrl, workspaceId, wf, exec)
-    : null
-  return (
-    <div className="text-xs text-muted-foreground">
-      {url ? (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Link
-                href={url}
-                className="hover:text-foreground hover:underline"
-                target="_blank"
-              >
-                via workflow
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent className="flex items-center gap-2">
-              Open workflow execution <ExternalLinkIcon className="size-3" />
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      ) : (
-        <span>via workflow</span>
-      )}
     </div>
   )
 }

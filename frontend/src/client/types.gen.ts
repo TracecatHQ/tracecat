@@ -2219,13 +2219,17 @@ export type AssigneeChangedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type AssistantMessage = {
@@ -2281,13 +2285,17 @@ export type AttachmentCreatedEventRead = {
   content_type: string
   size: number
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -2302,13 +2310,17 @@ export type AttachmentDeletedEventRead = {
   attachment_id: string
   file_name: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -4896,13 +4908,17 @@ export type CaseViewedEventRead = {
   wf_exec_id?: string | null
   type?: "case_viewed"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type CatalogMappingAffectedPreset = {
@@ -4956,6 +4972,74 @@ export type CategoryRead = {
   id: string
   name: string
 }
+
+/**
+ * Who made a change. Every change has one of these actors.
+ *
+ * Workflows and MCP clients are not actors: they are how an actor made the
+ * change (see ``ChangeVia``).
+ */
+export type ChangeActorType =
+  | "user"
+  | "agent"
+  | "service_account"
+  | "system"
+  | "unknown"
+
+/**
+ * Who made a change, and how.
+ */
+export type ChangeSetRead = {
+  /**
+   * Who made the change: user, agent, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown; via is workflow when they recorded a run.
+   */
+  actor_type: ChangeActorType
+  /**
+   * User, agent session or service account ID. Null for system and for agents with no Tracecat session (MCP clients).
+   */
+  actor_id?: string | null
+  /**
+   * Current name of an agent (preset name, or session title for the session's owner) or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read or service account read access.
+   */
+  actor_name?: string | null
+  /**
+   * For an agent, the person whose authority it acted under.
+   */
+  on_behalf_of_user_id?: string | null
+  /**
+   * How the actor made the change: workflow (a workflow action running as the actor), mcp (an external MCP client), or null for directly.
+   */
+  via?: ChangeVia | null
+  /**
+   * Workflow the change was made via.
+   */
+  wf_id?: string | null
+  /**
+   * Current title of that workflow, looked up when read. Null without workflow:read.
+   */
+  wf_title?: string | null
+  /**
+   * Execution of the run the change was made via, or for an agent the run that started its session.
+   */
+  wf_exec_id?: string | null
+  /**
+   * Agent preset the session used at the time.
+   */
+  agent_preset_id?: string | null
+  /**
+   * Agent preset version the session used at the time.
+   */
+  agent_preset_version_id?: string | null
+  /**
+   * The agent tool call that made the change.
+   */
+  tool_call_id?: string | null
+}
+
+/**
+ * How the actor made a change, when not directly.
+ */
+export type ChangeVia = "workflow" | "mcp"
 
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.
@@ -5410,13 +5494,17 @@ export type ClosedEventRead = {
   old: CaseStatus
   new: CaseStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type Code = {
@@ -5468,13 +5556,17 @@ export type CommentCreatedEventRead = {
   thread_root_id: string
   type?: "comment_created"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5495,13 +5587,17 @@ export type CommentDeletedEventRead = {
    */
   author_id?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5517,13 +5613,17 @@ export type CommentReplyCreatedEventRead = {
   thread_root_id: string
   type?: "comment_reply_created"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5544,13 +5644,17 @@ export type CommentReplyDeletedEventRead = {
    */
   author_id?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5566,13 +5670,17 @@ export type CommentReplyUpdatedEventRead = {
   thread_root_id: string
   type?: "comment_reply_updated"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5588,13 +5696,17 @@ export type CommentUpdatedEventRead = {
   thread_root_id: string
   type?: "comment_updated"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type CommitInfo = {
@@ -5792,13 +5904,17 @@ export type CreatedEventRead = {
   wf_exec_id?: string | null
   type?: "case_created"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type CursorPaginatedResponse_AdminOrgInvitationRead_ = {
@@ -6987,13 +7103,17 @@ export type DropdownValueChangedEventRead = {
   new_option_id?: string | null
   new_option_label?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type DynamicToolUIPartInputAvailable = {
@@ -7627,13 +7747,17 @@ export type FieldChangedEventRead = {
   type?: "fields_changed"
   changes: Array<FieldDiff>
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type FieldDiff = {
@@ -10782,13 +10906,17 @@ export type ParentChangedEventRead = {
   old?: CaseRef | null
   new?: CaseRef | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type PasswordChange = {
@@ -10806,13 +10934,17 @@ export type PayloadChangedEventRead = {
   wf_exec_id?: string | null
   type?: "payload_changed"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -11022,13 +11154,17 @@ export type PriorityChangedEventRead = {
   old: CasePriority
   new: CasePriority
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -11690,13 +11826,17 @@ export type ReopenedEventRead = {
   old: CaseStatus
   new: CaseStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -12324,6 +12464,7 @@ export type RunActionInput = {
   stream_id?: string
   session_id?: string | null
   agent_session_id?: string | null
+  tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
   registry_lock: RegistryLock
@@ -13581,13 +13722,17 @@ export type SeverityChangedEventRead = {
   old: CaseSeverity
   new: CaseSeverity
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14155,13 +14300,17 @@ export type StatusChangedEventRead = {
   old: CaseStatus
   new: CaseStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14202,13 +14351,17 @@ export type SubCasesAddedEventRead = {
   type?: "sub_cases_added"
   sub_cases: Array<CaseRef>
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14222,13 +14375,17 @@ export type SubCasesRemovedEventRead = {
   type?: "sub_cases_removed"
   sub_cases: Array<CaseRef>
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14619,13 +14776,17 @@ export type TableRowLinkedEventRead = {
   table_name?: string | null
   row_id: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14651,13 +14812,17 @@ export type TableRowUnlinkedEventRead = {
   table_name?: string | null
   row_id: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14840,13 +15005,17 @@ export type TagAddedEventRead = {
   tag_ref: string
   tag_name: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14893,13 +15062,17 @@ export type TagRemovedEventRead = {
   tag_ref: string
   tag_name: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14927,13 +15100,17 @@ export type TaskAssigneeChangedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14948,13 +15125,17 @@ export type TaskCreatedEventRead = {
   task_id: string
   title: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14969,13 +15150,17 @@ export type TaskDeletedEventRead = {
   task_id: string
   title?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14992,13 +15177,17 @@ export type TaskPriorityChangedEventRead = {
   old: CasePriority
   new: CasePriority
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -15030,13 +15219,17 @@ export type TaskStatusChangedEventRead = {
   old: CaseTaskStatus
   new: CaseTaskStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -15053,13 +15246,17 @@ export type TaskWorkflowChangedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type TemplateAction = {
@@ -15858,13 +16055,17 @@ export type UpdatedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type UserCreate = {
@@ -16188,13 +16389,17 @@ export type VerdictChangedEventRead = {
   old: CaseVerdict | null
   new: CaseVerdict | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
