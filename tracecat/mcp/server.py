@@ -9992,6 +9992,16 @@ async def list_case_events(
     (``via``: ``workflow``, ``mcp`` or null for directly); see the ``actor``
     field descriptions. Needs ``case:read``.
 
+    Events carry both sides of a change: ``case_created`` has a ``snapshot``
+    of the new case, ``description_changed`` and ``case_updated`` (summary)
+    have ``old``, ``new`` and the ``version_id`` they wrote (plus
+    ``restored_from_version_id`` for a restore), ``payload_changed`` has a
+    JSON Patch (RFC 6902) ``patch``, comment edits have ``old_content`` and
+    ``new_content``, ``task_updated`` lists task title, description and
+    action input ``changes``, and ``duration_changed`` has the ``old`` and
+    ``new`` duration record. Deleting a tag, dropdown or custom field
+    definition records the removed value on each case that had it.
+
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including user actors and
     the people agents acted for).
