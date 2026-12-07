@@ -1743,6 +1743,11 @@ class CasesService(BaseWorkspaceService):
             .join(CaseTag, CaseTag.id == CaseTagLink.tag_id)
             .where(CaseTagLink.case_id.in_(case_ids))
             .order_by(CaseTag.ref)
+            # Shared locks make a tag or dropdown definition delete, which
+            # locks these rows to record their removal, take turns with the
+            # case delete: either it commits first and this read skips its
+            # rows, or it waits and finds them gone with the case.
+            .with_for_update(of=CaseTagLink, read=True)
         )
         for case_id, tag_id, ref in tag_rows.tuples():
             tags.setdefault(case_id, []).append(CaseSnapshotTag(id=tag_id, ref=ref))
@@ -1763,6 +1768,7 @@ class CasesService(BaseWorkspaceService):
                 CaseDropdownValue.case_id.in_(case_ids),
                 CaseDropdownValue.option_id.is_not(None),
             )
+            .with_for_update(of=CaseDropdownValue, read=True)
         )
         for case_id, definition_id, ref, option_id in dropdown_rows.tuples():
             dropdowns.setdefault(case_id, {})[str(definition_id)] = (
