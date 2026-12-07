@@ -20,7 +20,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="caseeventtype",
         new_values=[
@@ -80,7 +80,7 @@ def downgrade() -> None:
         "DELETE FROM case_event WHERE type IN ('TABLE_ROW_LINKED', 'TABLE_ROW_UNLINKED')"
     )
 
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="caseeventtype",
         new_values=[

@@ -80,7 +80,7 @@ _CASE_EVENT_TYPE_COLUMNS = [
 
 
 def upgrade() -> None:
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="caseeventtype",
         new_values=_CASE_EVENT_TYPE_VALUES,
@@ -111,7 +111,7 @@ def downgrade() -> None:
         {"comment_event_types": tuple(_COMMENT_EVENT_TYPES)},
     )
 
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="caseeventtype",
         new_values=_PREVIOUS_CASE_EVENT_TYPE_VALUES,

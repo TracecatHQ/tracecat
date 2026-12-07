@@ -22,7 +22,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     # Add DROPDOWN_VALUE_CHANGED to caseeventtype enum
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="caseeventtype",
         new_values=[
@@ -212,7 +212,7 @@ def downgrade() -> None:
     )
 
     # Revert caseeventtype enum to 21 values (without DROPDOWN_VALUE_CHANGED)
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="caseeventtype",
         new_values=[

@@ -26,7 +26,7 @@ def upgrade() -> None:
 
     # Sync orgrole enum to uppercase BEFORE creating tables that use it
     # existing_server_default is what the default is BEFORE this migration runs
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="orgrole",
         new_values=["MEMBER", "ADMIN", "OWNER"],
@@ -205,7 +205,7 @@ def downgrade() -> None:
 
     # Sync orgrole enum back to lowercase AFTER dropping tables that use it
     # existing_server_default is 'MEMBER' (uppercase) after the upgrade ran
-    op.sync_enum_values(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    op.sync_enum_values(  # type: ignore[attr-defined]
         enum_schema="public",
         enum_name="orgrole",
         new_values=["member", "admin", "owner"],

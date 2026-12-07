@@ -245,3 +245,26 @@ error-on-warning = true
 deprecated = "ignore"
 redundant-cast = "ignore"
 redundant-condition = "ignore"
+
+# Historical Alembic migrations are immutable (enforced by check-migrations.yml),
+# so existing `# type: ignore[...]` suppressions cannot be edited to `ty: ignore`.
+[[tool.ty.overrides]]
+include = [
+    "alembic/versions/328d927c631b_add_case_dropdown_tables_and_event_.py",
+    "alembic/versions/3b58a1430e95_add_comment_activity_and_audit_events.py",
+    "alembic/versions/55c5d2499eee_add_rbac_tables.py",
+    "alembic/versions/776663cf67e3_add_case_viewed_event_type.py",
+    "alembic/versions/8f4f1bd13e9c_add_case_table_row_event_types.py",
+    "alembic/versions/b6c80a9bb5ce_tasks_added_to_cases.py",
+    "alembic/versions/dab623699009_add_tag_case_event_types.py",
+    "alembic/versions/f4f5b93cbb16_add_invitation_tables.py",
+]
+[tool.ty.overrides.rules]
+missing-attribute = "ignore"
+
+[[tool.ty.overrides]]
+include = [
+    "alembic/versions/74a426bea776_add_registry_lock_to_workflow_definition.py",
+]
+[tool.ty.overrides.rules]
+no-matching-overload = "ignore"
