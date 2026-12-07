@@ -9,11 +9,13 @@ from temporalio import activity
 from temporalio.client import Client, WorkflowUpdateFailedError, WorkflowUpdateStage
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 from tracecat.auth.types import Role
 from tracecat.background.sandbox import new_sandbox_runner
 from tracecat.dsl._converter import get_data_converter
+from tracecat.temporal.patches import WorkspaceSyncLifecycleWorkflowPatch
+from tracecat.workspace_sync.operations import lifecycle as lifecycle_module
 from tracecat.workspace_sync.operations.lifecycle import WorkspaceSyncLifecycleWorkflow
 from tracecat.workspace_sync.operations.lifecycle_types import (
     SyncApplyInput,
@@ -374,3 +376,78 @@ async def test_apply_waits_for_pending_prepare_transition_at_next_revision():
                 assert accepted.status == "applying"
                 await asyncio.wait_for(handle.result(), timeout=15)
                 assert tasks.applies == tasks.finishes == 1
+
+                # Post-patch history with the activation-transition wait replays cleanly.
+                result = await Replayer(
+                    workflows=[WorkspaceSyncLifecycleWorkflow],
+                    workflow_runner=new_sandbox_runner(),
+                    data_converter=env.client.data_converter,
+                ).replay_workflow(
+                    await handle.fetch_history(), raise_on_replay_failure=False
+                )
+                assert result.replay_failure is None
+
+
+async def test_pre_patch_rejected_update_during_prepare_replays_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with await WorkflowEnvironment.start_time_skipping(
+        data_converter=get_data_converter(),
+        test_server_download_version=TEST_SERVER_VERSION,
+    ) as env:
+        prepare_started = asyncio.Event()
+        prepare_release = asyncio.Event()
+        tasks = LifecycleActivities(
+            prepare_started=prepare_started,
+            prepare_release=prepare_release,
+        )
+        queue = f"sync-test-{uuid.uuid4()}"
+        real_patched = lifecycle_module.workflow.patched
+
+        def pre_patch(patch_id: str) -> bool:
+            if (
+                patch_id
+                == WorkspaceSyncLifecycleWorkflowPatch.WAIT_FOR_ACTIVATION_TRANSITION
+            ):
+                return False
+            return real_patched(patch_id)
+
+        with monkeypatch.context() as old_worker:
+            old_worker.setattr(lifecycle_module.workflow, "patched", pre_patch)
+            with env.auto_time_skipping_disabled():
+                async with tasks.worker(env.client, queue):
+                    handle = await env.client.start_workflow(
+                        WorkspaceSyncLifecycleWorkflow.run,
+                        start_input(),
+                        id=str(uuid.uuid4()),
+                        task_queue=queue,
+                    )
+                    await asyncio.wait_for(prepare_started.wait(), timeout=15)
+                    running = (
+                        await handle.query(WorkspaceSyncLifecycleWorkflow.snapshot)
+                    ).state
+                    assert running.status == "running"
+                    # Pre-patch worker rejects a future-revision apply immediately.
+                    with pytest.raises(WorkflowUpdateFailedError):
+                        await handle.execute_update(
+                            WorkspaceSyncLifecycleWorkflow.apply,
+                            SyncCommand(uuid.uuid4(), 1, running.revision + 1),
+                        )
+                    prepare_release.set()
+                    state = (await ready(handle)).state
+                    await handle.execute_update(
+                        WorkspaceSyncLifecycleWorkflow.apply,
+                        SyncCommand(
+                            uuid.uuid4(), state.preview_revision, state.revision
+                        ),
+                    )
+                    await asyncio.wait_for(handle.result(), timeout=15)
+                    history = await handle.fetch_history()
+
+        # Replay on the unpatched (new) workflow code must remain deterministic.
+        result = await Replayer(
+            workflows=[WorkspaceSyncLifecycleWorkflow],
+            workflow_runner=new_sandbox_runner(),
+            data_converter=env.client.data_converter,
+        ).replay_workflow(history, raise_on_replay_failure=False)
+        assert result.replay_failure is None

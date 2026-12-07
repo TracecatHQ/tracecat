@@ -9,6 +9,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
+    from tracecat.temporal.patches import WorkspaceSyncLifecycleWorkflowPatch
     from tracecat.workspace_sync.operations.lifecycle_types import (
         SyncApplyInput,
         SyncCommand,
@@ -83,6 +84,10 @@ class WorkspaceSyncLifecycleWorkflow:
             or command.state_revision <= self.state.revision
         ):
             return
+        if not workflow.patched(
+            WorkspaceSyncLifecycleWorkflowPatch.WAIT_FOR_ACTIVATION_TRANSITION
+        ):
+            return
         if len(self.commands) + self._waiting_updates >= _MAX_COMMANDS:
             raise ApplicationError(
                 "Too many commands; start a new preview", type="SyncCommandConflict"
@@ -90,7 +95,10 @@ class WorkspaceSyncLifecycleWorkflow:
         self._waiting_updates += 1
         try:
             await workflow.wait_condition(
-                lambda: self.state.status not in blocked_statuses
+                lambda: (
+                    self.state.status not in blocked_statuses
+                    or self.state.revision >= command.state_revision
+                )
             )
         finally:
             self._waiting_updates -= 1
