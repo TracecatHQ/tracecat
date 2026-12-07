@@ -434,6 +434,11 @@ def test_read_json_object_beneath_matches_stdlib_for_non_rfc_and_fallback_inputs
             "not valid JSON",
             id="excessive-recursion",
         ),
+        pytest.param(
+            b'{"d": ' + b"9" * 100000 + b"}",
+            "not valid JSON",
+            id="excessive-int-digits",
+        ),
         pytest.param(b"[1, 2, 3]", "not a JSON object", id="array-root"),
     ],
 )
