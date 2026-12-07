@@ -96,7 +96,7 @@ function RowHistoryList({
     <div className="min-h-0 flex-1 overflow-y-auto pr-2">
       <HistoryPagesView
         history={history}
-        empty="No recorded changes. Rows written while history was off have none."
+        empty="No recorded changes. Rows written while history was off, for this table or for the whole deployment, have none."
       >
         <div className="space-y-4">
           {history.items.map((change) => (
@@ -134,9 +134,15 @@ function RowChange({
               <dd className="flex min-w-0 flex-wrap items-baseline gap-1 font-mono text-muted-foreground">
                 {change.operation === "update" && (
                   <>
-                    <span className="break-all line-through">
-                      {formatChangeValue(before)}
-                    </span>
+                    {/* A concurrent write can leave the previous value
+                        unknown; don't show it as empty. */}
+                    {change.old === null ? (
+                      <span className="italic">previous value unknown</span>
+                    ) : (
+                      <span className="break-all line-through">
+                        {formatChangeValue(before)}
+                      </span>
+                    )}
                     <span>→</span>
                   </>
                 )}

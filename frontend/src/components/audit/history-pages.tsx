@@ -1,8 +1,8 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { Spinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import type { HistoryPages } from "@/hooks/use-history-pages"
 import { formatRelative } from "@/lib/time"
 
@@ -23,7 +23,7 @@ export function HistoryPagesView<TItem>({
   if (history.isLoading) {
     return (
       <div className="flex justify-center py-6">
-        <Spinner />
+        <Spinner aria-label="Loading history" />
       </div>
     )
   }

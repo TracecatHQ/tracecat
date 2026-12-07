@@ -121,15 +121,19 @@ export function TableActionsButton() {
               Export table
             </DropdownMenuItem>
           </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="gap-2"
-            disabled={!tableId}
-            onSelect={() => setActiveDialog("history")}
-          >
-            <HistoryIcon className={ITEM_ICON_CLASS} />
-            Schema history
-          </DropdownMenuItem>
+          {canReadTable && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="gap-2"
+                disabled={!tableId}
+                onSelect={() => setActiveDialog("history")}
+              >
+                <HistoryIcon className={ITEM_ICON_CLASS} />
+                Schema history
+              </DropdownMenuItem>
+            </>
+          )}
           {canToggleAudit && tableId && (
             <>
               <DropdownMenuSeparator />
@@ -152,7 +156,14 @@ export function TableActionsButton() {
                   }
                 >
                   <HistoryIcon className={ITEM_ICON_CLASS} />
-                  Audit history
+                  <span className="flex flex-col">
+                    <span>Record row history</span>
+                    {/* The table's own setting: an operator can still turn
+                        history off for every table. */}
+                    <span className="text-xs text-muted-foreground">
+                      For this table, if on for the deployment
+                    </span>
+                  </span>
                 </DropdownMenuCheckboxItem>
               </DropdownMenuGroup>
             </>

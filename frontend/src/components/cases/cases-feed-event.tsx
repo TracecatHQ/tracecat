@@ -333,7 +333,9 @@ export function CaseUpdatedEvent({
 
 function summaryChangeText(event: UpdatedEventRead): string {
   if (event.restored_from_version_id) {
-    return `restored summary to ${event.new}`
+    return event.new
+      ? `restored summary to ${event.new}`
+      : "restored an empty summary"
   }
   if (event.new) {
     return `changed summary to ${event.new}`

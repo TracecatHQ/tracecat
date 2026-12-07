@@ -57,7 +57,8 @@ export function TableSchemaHistoryDialog({
 function SchemaEventList({ tableId }: { tableId: string }) {
   const workspaceId = useWorkspaceId()
   const history = useHistoryPages<TableSchemaEventRead>({
-    // Under ["tables", workspaceId], so table and column changes refresh it.
+    // Table changes invalidate ["tables", workspaceId], and column changes
+    // invalidate this key directly (invalidateTableDetailQuery).
     queryKey: ["tables", workspaceId, tableId, "schema-events"],
     fetchPage: (cursor) =>
       tablesListTableSchemaEvents({
@@ -109,7 +110,7 @@ function describeEvent({ type, data }: TableSchemaEventRead): string {
 /** Settings shown under another name; the rest show their key. */
 const SETTING_LABELS: Record<string, string> = {
   is_index: "unique index",
-  audit_enabled: "audit history",
+  audit_enabled: "row history setting",
 }
 
 /** Each changed setting as "label old → new". */
