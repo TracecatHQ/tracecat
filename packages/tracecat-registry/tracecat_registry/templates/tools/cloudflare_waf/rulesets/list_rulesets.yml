@@ -36,10 +36,28 @@ definition:
   steps:
     # Not tools.cloudflare_sdk: since cloudflare 5.10.0, rulesets.list() unwraps `result` and
     # drops `result_info`, which holds the cursor for the next page.
+    - ref: build_path
+      action: core.script.run_python
+      args:
+        inputs:
+          account_id: ${{ inputs.account_id }}
+          zone_id: ${{ inputs.zone_id }}
+        script: |
+          from urllib.parse import quote
+
+          def main(account_id, zone_id):
+              # Same scope checks as the Cloudflare SDK's rulesets.list().
+              if account_id and zone_id:
+                  raise ValueError("You cannot provide both account_id and zone_id")
+              if account_id:
+                  return f"accounts/{quote(account_id, safe='')}"
+              if zone_id:
+                  return f"zones/{quote(zone_id, safe='')}"
+              raise ValueError("You must provide either account_id or zone_id")
     - ref: request
       action: core.http_request
       args:
-        url: https://api.cloudflare.com/client/v4/${{ "accounts" if inputs.account_id else "zones" }}/${{ inputs.account_id || inputs.zone_id }}/rulesets
+        url: https://api.cloudflare.com/client/v4/${{ steps.build_path.result }}/rulesets
         method: GET
         headers:
           Accept: application/json
