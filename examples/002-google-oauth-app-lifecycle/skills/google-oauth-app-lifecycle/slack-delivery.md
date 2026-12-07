@@ -52,15 +52,15 @@ Each custom field is `{"key": <key>, "label": <label>, "type": "string", "long":
 | key | label | value |
 |---|---|---|
 | `app` | App | `<app_name>`, or `No name` when the developer set none |
-| `event` | Event | `Access requested`, `Connected`, or `Requested and connected` |
-| `severity` | Risk | the assessed risk in capitals, for example `MEDIUM` |
-| `granted_by` | Granted by | `<primary_user>`, plus ` +<n> more` when other people hold it |
+| `event` | Event | `primary_user`'s event type: `Access requested`, `Connected`, or `Requested and connected` |
+| `severity` | App risk | the assessed app risk in capitals, for example `MEDIUM` |
+| `granted_by` | People in review | `<primary_user>`, plus ` +<n> more` for the other addresses in `users` |
 | `publisher` | Publisher verified | `Yes`, `No` or `Unknown` |
-| `scopes` | Scopes | the short form of up to five scopes, comma separated, then ` +<n> more` |
+| `scopes` | Scopes seen for this app | the short form of up to five app-wide scopes, comma separated, then ` +<n> more` |
 | `summary` | Summary | the assessment summary, 300 characters at most |
 | `client_id` | Client ID | the full client ID |
 
-`app` comes first because no reader recognises a client ID. `event` comes second because it decides what the reader is being asked: an **Access requested** app holds nothing yet, a **Connected** app already holds the access. The client ID is last because it is needed only when going to the console.
+`app` comes first because no reader recognises a client ID. `event` tells the reader whether they are reviewing this person's request or an observed grant. The client ID is last because it is needed only when going to the console.
 
 Three rules that have each cost a run:
 
@@ -130,7 +130,7 @@ Block 1, the brief:
 <attribution>
 ```
 
-The event type sits on the verdict line because it changes what the manager is deciding: whether to allow access that does not exist yet, or whether to let access that already exists stay. Do not put the access rule or any policy restatement in the thread. It reads as filler next to the decision, and the case already carries it.
+The verdict gives the app risk. In the brief and manager ask, describe the named person's request or grant using their matching event. If another person's scope set the app floor, keep that attribution clear. The case carries the full policy.
 
 Block 2, the publisher and the research, as a `context` block: `Publisher verified: <Yes | No | Unknown>. <two sentences at most.>`
 
@@ -155,8 +155,8 @@ Rules on this block:
 - Those three `action_id` values are a contract with the interaction lane. Do not rename them, do not add a fourth button, and do not put a URL button here. A URL button in an actions block also sends an interaction payload, which the lane would refuse and the reader would see as an error.
 - The `block_id` keeps `oauth:`, the person, the app and the manager in that order, and stays under 255 characters.
 - The `value` on every button is the case id.
-- With no manager Slack ID, write `none` as part 3 and send only the revoke button.
-- **On an Access requested app, leave the revoke button out.** No token exists, so the call would do nothing. Send the two decision buttons alone, and say in the ask that the person has not connected the app yet.
+- With no manager Slack ID, write `none` as part 3 and omit the two manager buttons.
+- **On Access requested, leave the revoke button out.** Describe the person's request in the ask. If no buttons apply, omit the actions block.
 - **The revoke button carries no `confirm`, because it no longer revokes anything.** Revoking is two steps. This button asks the workflow to offer four reasons; the reason button is what calls Google, and the workflow puts the confirm modal there, naming the person, the app and the chosen reason. Putting a modal here as well would make an ordinary revoke three clicks and teach people to dismiss modals without reading them.
 - **The four reason `action_id` values belong to the workflow, not to you.** They are `oauth_revoke_not_needed`, `oauth_revoke_excess_scope`, `oauth_revoke_untrusted` and `oauth_revoke_compromise`. Never put them on a card or a thread reply yourself. The workflow posts them as a visible message in the card's thread, so the channel can see a revoke being reasoned about; only a listed security responder can complete one.
 - Never put a `confirm` on the two decision buttons. Those are reversible.
@@ -165,13 +165,13 @@ Rules on this block:
 
 **Rebuild every block, including the buttons.** Build all four blocks fresh from this file on each update. Never read the posted message and carry its blocks forward. Slack renders a button exactly as the payload describes it, so a button copied from an older message keeps that message's shape for ever, and any rule added to this file never reaches a thread that already exists. Measured on 12 Oct 2026: four cards were refreshed after the `confirm` rule was added and all four kept the old revoke button with no modal, because the agents updated the text and left the actions block alone.
 
-**Check the block before you send it.** The actions block carries exactly the three `action_id` values this file defines, and no `confirm` on any of them. A card that carries a reason `action_id`, or a `confirm` on the revoke button, is a defect left over from an older shape: rebuild it rather than send it, and say in the run line that you corrected one.
+**Check the block before you send it.** Include only the buttons that apply from the three `action_id` values above, and no `confirm` on any of them. A card that carries a reason `action_id`, or a `confirm` on the revoke button, is a defect left over from an older shape: rebuild it rather than send it, and say in the run line that you corrected one.
 
 ## Later thread lines
 
 A new holder or a wider scope set adds one reply. It never edits the brief.
 
-- **New holder.** `tools.slack.post_message` in the card's thread. Text: `<@NEW PERSON> also connected *<app_name>* on <event time, reader format>. The risk is unchanged at <risk>.` Follow it with an `actions` block carrying **only** the revoke button, with the new person's address in part 1 of the `block_id`, so security can act on that person alone.
+- **New holder.** `tools.slack.post_message` in the card's thread. Name the new person's event type and include their event time when available. For a connection, add **only** the revoke button, with that person's address in part 1 of the `block_id`. For a request alone, say they requested access and omit the revoke button.
 - **Wider scope set.** One reply naming the scopes that are new, the floor they set, and whether the risk moved. No buttons.
 
 Then refresh the card, because the holder count and the scope list changed.
