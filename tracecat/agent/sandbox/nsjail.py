@@ -147,6 +147,7 @@ async def spawn_jailed_runtime(
     session_work_dir: Path | None = None,
     enable_internet_access: bool = False,
     skills_dir: Path | None = None,
+    platform_plugin_dir: Path | None = None,
     inherited_fds: tuple[int, ...] = (),
     otel_socket_path: Path | None = None,
 ) -> SpawnedRuntime:
@@ -263,6 +264,7 @@ async def spawn_jailed_runtime(
                 session_work_dir=session_work_dir,
                 enable_internet_access=enable_internet_access,
                 skills_dir=skills_dir,
+                platform_plugin_dir=platform_plugin_dir,
                 otel_socket_path=otel_socket_path,
             )
     except BaseException:
@@ -408,6 +410,7 @@ async def _spawn_nsjail_runtime(
     session_work_dir: Path | None,
     enable_internet_access: bool = False,
     skills_dir: Path | None = None,
+    platform_plugin_dir: Path | None = None,
     otel_socket_path: Path | None = None,
 ) -> asyncio.subprocess.Process:
     """Spawn the Claude shim inside an NSJail sandbox (production mode).
@@ -479,6 +482,7 @@ async def _spawn_nsjail_runtime(
                 else None
             ),
             skills_dir=skills_dir,
+            platform_plugin_dir=platform_plugin_dir,
             otel_socket_path=otel_socket_path,
         )
 
