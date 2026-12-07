@@ -74,6 +74,7 @@ function baseBundle(
     skills: [
       {
         slug: "tc-edr-crowdstrike",
+        title: "CrowdStrike hosts",
         description: "Query CrowdStrike devices and detections.",
         category: "edr",
         connection: "crowdstrike",
@@ -182,6 +183,23 @@ describe("BuiltinResourcesPage", () => {
       screen.getByRole("button", { name: "Install built-in resources" })
     )
     expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows skill titles and names the missing category on agent Connect buttons", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle(),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(screen.getByText("CrowdStrike hosts")).toBeInTheDocument()
+    expect(
+      screen.getAllByRole("button", { name: "Connect CrowdStrike Falcon" })
+    ).toHaveLength(2)
+    expect(screen.getByText("Connect EDR")).toBeInTheDocument()
+    expect(screen.queryByText(/^Connect an EDR$/)).not.toBeInTheDocument()
   })
 
   it("hides install CTA on managed rollout workspaces", () => {
