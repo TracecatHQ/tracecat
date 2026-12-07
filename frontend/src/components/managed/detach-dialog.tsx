@@ -44,10 +44,12 @@ export function suggestCopyName(
 ): string {
   const isUnderscore = UNDERSCORE_NAME_TYPES.has(resourceType)
   const separator = isUnderscore ? "_" : "-"
-  const reservedPrefix = isUnderscore ? "tc_" : "tc-"
-  const stripped = currentName.startsWith(reservedPrefix)
-    ? currentName.slice(reservedPrefix.length)
-    : currentName
+  let stripped = currentName
+  if (currentName.startsWith("tc_")) {
+    stripped = currentName.slice("tc_".length)
+  } else if (currentName.startsWith("tc-")) {
+    stripped = currentName.slice("tc-".length)
+  }
   const stem = stripped.length > 0 ? stripped : currentName
   const suffix = `${separator}copy`
   const base = stem.slice(0, MAX_COPY_NAME_LENGTH - suffix.length)

@@ -46,7 +46,10 @@ from tracecat.content_pack.manifest import (
     ContentPackManifestError,
     validate_manifest,
 )
-from tracecat.content_pack.snapshot import build_content_pack_snapshot
+from tracecat.content_pack.snapshot import (
+    build_content_pack_snapshot,
+    compute_content_pack_sha,
+)
 from tracecat.content_pack.types import (
     ContentPackManifest,
     OAuthAuth,
@@ -411,9 +414,26 @@ def derive_action_connections(
     )
 
 
+def read_baseline_content_sha(path: Path) -> str | None:
+    """Extract optional ``# content_sha: <hex>`` baseline digest from a manifest file."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for line in text.splitlines()[:20]:
+        stripped = line.strip()
+        if stripped.startswith("# content_sha:"):
+            digest = stripped.removeprefix("# content_sha:").strip()
+            return digest or None
+    return None
+
+
 def check_version_bump(
     current: ContentPackManifest,
     baseline: ContentPackManifest,
+    *,
+    current_content_sha: str | None = None,
+    baseline_content_sha: str | None = None,
 ) -> list[ReleaseCheckViolation]:
     """Fail on SemVer regression or content changes without a version bump."""
     violations: list[ReleaseCheckViolation] = []
@@ -468,6 +488,23 @@ def check_version_bump(
                 subject="manifest",
                 message=(
                     f"Released content changed ({sections_text}) while pack version "
+                    f"stayed at {current.version!r}; bump version above "
+                    f"baseline {baseline.version!r}"
+                ),
+            )
+        )
+    elif (
+        current_ver == baseline_ver
+        and current_content_sha is not None
+        and baseline_content_sha is not None
+        and current_content_sha != baseline_content_sha
+    ):
+        violations.append(
+            ReleaseCheckViolation(
+                code=ReleaseCheckCode.VERSION_NOT_BUMPED,
+                subject="manifest",
+                message=(
+                    f"Packaged skill/workflow content digest changed while pack version "
                     f"stayed at {current.version!r}; bump version above "
                     f"baseline {baseline.version!r}"
                 ),
@@ -1028,6 +1065,8 @@ def check_content_pack_release(
     preset_specs: Sequence[AgentPresetResourceSpec] | None = None,
     action_index: Mapping[str, ActionMetadata] | None = None,
     validate_current_manifest: bool = True,
+    current_content_sha: str | None = None,
+    baseline_content_sha: str | None = None,
 ) -> list[ReleaseCheckViolation]:
     """Run all built-in content pack release checks and return every violation."""
     violations: list[ReleaseCheckViolation] = []
@@ -1044,7 +1083,14 @@ def check_content_pack_release(
                 )
             )
 
-    violations.extend(check_version_bump(current, baseline))
+    violations.extend(
+        check_version_bump(
+            current,
+            baseline,
+            current_content_sha=current_content_sha,
+            baseline_content_sha=baseline_content_sha,
+        )
+    )
     violations.extend(check_identities_append_only(current, baseline))
     violations.extend(check_tables_additive_only(current, baseline))
     violations.extend(
@@ -1113,11 +1159,18 @@ def check_shipped_content_pack(
         return current, baseline, violations
 
     preset_specs: list[AgentPresetResourceSpec] | None = None
-    if skills_dir.resolve() == SKILLS_DIR.resolve():
+    current_content_sha: str | None = None
+    baseline_content_sha: str | None = None
+    if (
+        skills_dir.resolve() == SKILLS_DIR.resolve()
+        and workflows_dir.resolve() == WORKFLOWS_DIR.resolve()
+    ):
         try:
-            validate_manifest(current, check_skills=True)
+            validate_manifest(current, check_skills=True, check_workflows=True)
             snapshot, _ = build_content_pack_snapshot(current)
             preset_specs = list(snapshot.spec.agent_presets.values())
+            current_content_sha = compute_content_pack_sha(current)
+            baseline_content_sha = read_baseline_content_sha(baseline_path)
         except ContentPackManifestError:
             # Structural or skill errors are reported below by `check_content_pack_release`.
             preset_specs = None
@@ -1134,6 +1187,8 @@ def check_shipped_content_pack(
             workflows_dir=workflows_dir,
             preset_specs=preset_specs,
             action_index=action_index,
+            current_content_sha=current_content_sha,
+            baseline_content_sha=baseline_content_sha,
         )
     )
     return current, baseline, violations

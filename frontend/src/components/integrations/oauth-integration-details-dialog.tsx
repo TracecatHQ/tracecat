@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { OAuthGrantType } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import { CopyButton } from "@/components/copy-button"
 import { ProviderIcon } from "@/components/icons"
@@ -39,7 +40,7 @@ import {
   useDisconnectProvider,
   useTestProvider,
 } from "@/hooks/use-integration-actions"
-import { useIntegrationProvider } from "@/lib/hooks"
+import { useAppInfo, useIntegrationProvider } from "@/lib/hooks"
 import { isCustomOAuthProvider } from "@/lib/integrations"
 import { getProviderCredentialInputs } from "@/lib/providers"
 import { formatRelative } from "@/lib/time"
@@ -91,8 +92,15 @@ export function OAuthIntegrationDetailsDialog({
   const testMutation = useTestProvider(workspaceId)
   const disconnectMutation = useDisconnectProvider(workspaceId)
   const deleteMutation = useDeleteProvider(workspaceId)
+  const { appInfo, appInfoIsLoading } = useAppInfo()
+  const canViewAgents = useScopeCheck("agent:read")
   const { contentPack } = useContentPack(workspaceId, {
-    enabled: open && confirmDisconnectOpen,
+    enabled:
+      !appInfoIsLoading &&
+      appInfo?.ee_multi_tenant === false &&
+      canViewAgents === true &&
+      open &&
+      confirmDisconnectOpen,
   })
   const affectedWorkflows = affectedOnlineWorkflowsForOAuthProvider(
     contentPack,

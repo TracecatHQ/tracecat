@@ -18,13 +18,16 @@ import base64
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat import config
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
+from tracecat.authz.controls import has_scope
 from tracecat.content_pack.schemas import (
     ConnectionTestOutcome,
     ConnectionTestRead,
@@ -55,11 +58,48 @@ class VendorProbe:
     data: Mapping[str, str] | None = None
 
 
-def _clean_base_url(raw: str | None) -> str | None:
-    if not raw:
+def _parse_base_url(raw: str | None) -> tuple[str | None, str | None]:
+    """Validate and normalize a vendor base URL.
+
+    Returns ``(normalized_url, error_reason)``. When ``raw`` is empty/None,
+    returns ``(None, None)``. Rejects userinfo, query strings, fragments,
+    dot-dot path traversal, and cleartext ``http://`` unless private outbound
+    CIDRs are explicitly configured (e.g. local QA mock vendors).
+    """
+    if not raw or not raw.strip():
+        return None, None
+    candidate = raw.strip().rstrip("/")
+    try:
+        parsed = httpx.URL(candidate)
+    except httpx.InvalidURL:
+        return None, "Invalid base URL."
+
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http"):
+        return None, "Base URL must use https://."
+    if scheme == "http" and not config.TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS:
+        return None, "Base URL must use https://."
+    if not parsed.host:
+        return None, "Base URL must include a hostname."
+    if parsed.userinfo:
+        return None, "Base URL must not contain embedded credentials."
+    if parsed.query or parsed.fragment or "?" in candidate or "#" in candidate:
+        return None, "Base URL must not contain query parameters or fragments."
+    raw_path = urlsplit(candidate).path
+    if any(unquote(segment) in ("..", ".") for segment in raw_path.split("/")):
+        return None, "Base URL must not contain relative path segments."
+    return str(parsed).rstrip("/"), None
+
+
+def _url_origin(raw: str | None) -> tuple[str, str, int] | None:
+    """Return canonical ``(scheme, host, port)`` for ``raw``, or ``None``."""
+    cleaned, err = _parse_base_url(raw)
+    if err is not None or cleaned is None:
         return None
-    cleaned = raw.strip().rstrip("/")
-    return cleaned or None
+    parsed = httpx.URL(cleaned)
+    scheme = parsed.scheme.lower()
+    default_port = 443 if scheme == "https" else 80
+    return (scheme, parsed.host.lower(), parsed.port or default_port)
 
 
 def build_vendor_probe(
@@ -73,9 +113,11 @@ def build_vendor_probe(
     """Build the cheap read HTTP probe for ``connection``.
 
     Returns ``(probe, None)`` when ready to execute, or ``(None, reason)`` when
-    required credentials or settings are missing.
+    required credentials or settings are missing or invalid.
     """
-    base_url = _clean_base_url(setting_values.get("base_url"))
+    base_url, base_url_err = _parse_base_url(setting_values.get("base_url"))
+    if base_url_err is not None:
+        return None, base_url_err
 
     if connection.id == "crowdstrike":
         resolved_base = base_url or _CROWDSTRIKE_DEFAULT_BASE_URL
@@ -231,13 +273,14 @@ async def _load_saved_credentials(
     role: Role,
     connection: Connection,
     environment: str,
-) -> tuple[dict[str, str], dict[str, str], str | None]:
-    """Read saved default-env secret values, variable values, and OAuth token."""
+) -> tuple[dict[str, str], dict[str, str], str | None, bool]:
+    """Read saved default-env secret values, variable values, OAuth token, and external flag."""
     workspace_id = role.workspace_id
     if workspace_id is None:
-        return {}, {}, None
+        return {}, {}, None, False
 
     saved_secrets: dict[str, str] = {}
+    has_external_secret = False
     secret_names = {
         auth.secret for auth in connection.auth if isinstance(auth, SecretAuth)
     }
@@ -254,6 +297,7 @@ async def _load_saved_credentials(
         decryptor = SecretsService(session, role=role)
         for secret in secrets:
             if is_external_reference(secret):
+                has_external_secret = True
                 continue
             for kv in decryptor.decrypt_keys(secret.encrypted_keys):
                 val = kv.value.get_secret_value()
@@ -278,7 +322,12 @@ async def _load_saved_credentials(
     oauth_providers = {
         auth.provider_id for auth in connection.auth if isinstance(auth, OAuthAuth)
     }
-    if oauth_providers:
+    role_scopes = role.scopes
+    can_read_oauth = role_scopes is not None and (
+        has_scope(role_scopes, "integration:read")
+        or has_scope(role_scopes, "integration:update")
+    )
+    if oauth_providers and can_read_oauth:
         integrations = (
             await session.scalars(
                 select(OAuthIntegration).where(
@@ -298,7 +347,7 @@ async def _load_saved_credentials(
                 if oauth_token:
                     break
 
-    return saved_secrets, saved_settings, oauth_token
+    return saved_secrets, saved_settings, oauth_token, has_external_secret
 
 
 def _default_http_client_factory(origin_url: str) -> httpx.AsyncClient:
@@ -322,13 +371,47 @@ async def run_connection_test(
     now = datetime.now(UTC)
     req = request or ConnectionTestRequest()
 
-    saved_secrets, saved_settings, oauth_token = await _load_saved_credentials(
+    (
+        saved_secrets,
+        saved_settings,
+        oauth_token,
+        has_external_secret,
+    ) = await _load_saved_credentials(
         session,
         role=role,
         connection=connection,
         environment=environment,
     )
-    merged_secrets = dict(saved_secrets)
+    requested_base_raw = req.setting_values.get("base_url", "").strip()
+    if requested_base_raw:
+        _, base_url_err = _parse_base_url(requested_base_raw)
+        if base_url_err is not None:
+            return ConnectionTestRead(
+                connection_id=connection.id,
+                outcome=ConnectionTestOutcome.ERROR,
+                definitive_auth_failure=False,
+                http_status=None,
+                message=base_url_err,
+                tested_at=now,
+            )
+
+    saved_base_effective = saved_settings.get("base_url") or (
+        _CROWDSTRIKE_DEFAULT_BASE_URL if connection.id == "crowdstrike" else None
+    )
+    base_url_overridden = bool(
+        requested_base_raw
+        and _url_origin(requested_base_raw) != _url_origin(saved_base_effective)
+    )
+
+    # Security invariant: never transmit saved secrets or saved OAuth tokens to
+    # a caller-supplied base_url whose origin differs from the saved URL.
+    if base_url_overridden:
+        merged_secrets: dict[str, str] = {}
+        effective_oauth_token: str | None = None
+    else:
+        merged_secrets = dict(saved_secrets)
+        effective_oauth_token = oauth_token
+
     for key, value in req.secret_values.items():
         if value.strip():
             merged_secrets[key] = value.strip()
@@ -342,9 +425,34 @@ async def run_connection_test(
         auth_id=req.auth_id,
         secret_values=merged_secrets,
         setting_values=merged_settings,
-        oauth_access_token=oauth_token,
+        oauth_access_token=effective_oauth_token,
     )
     if probe is None:
+        if has_external_secret and not any(
+            v.strip() for v in req.secret_values.values()
+        ):
+            return ConnectionTestRead(
+                connection_id=connection.id,
+                outcome=ConnectionTestOutcome.ERROR,
+                definitive_auth_failure=False,
+                http_status=None,
+                message=(
+                    f"Connection test is not supported for externally stored "
+                    f"{connection.name} secrets."
+                ),
+                tested_at=now,
+            )
+        if base_url_overridden:
+            return ConnectionTestRead(
+                connection_id=connection.id,
+                outcome=ConnectionTestOutcome.NOT_CONFIGURED,
+                definitive_auth_failure=False,
+                http_status=None,
+                message=(
+                    f"Re-enter {connection.name} credentials to test against a new base URL."
+                ),
+                tested_at=now,
+            )
         return ConnectionTestRead(
             connection_id=connection.id,
             outcome=ConnectionTestOutcome.NOT_CONFIGURED,
@@ -356,14 +464,17 @@ async def run_connection_test(
 
     factory = client_factory or _default_http_client_factory
     try:
-        async with factory(probe.origin_url) as client:
-            response = await client.request(
+        async with (
+            factory(probe.origin_url) as client,
+            client.stream(
                 probe.method,
                 probe.url,
                 headers=probe.headers,
                 params=probe.params or None,
                 data=probe.data,
-            )
+            ) as response,
+        ):
+            status_code = response.status_code
     except (OutboundRequestDenied, DisallowedUrlError):
         return ConnectionTestRead(
             connection_id=connection.id,
@@ -391,8 +502,6 @@ async def run_connection_test(
             message=f"Could not reach {connection.name}. Check the base URL and network connectivity.",
             tested_at=now,
         )
-
-    status_code = response.status_code
     if 200 <= status_code < 300:
         return ConnectionTestRead(
             connection_id=connection.id,

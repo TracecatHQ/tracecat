@@ -111,6 +111,11 @@ async def test_content_pack_connection(
         return await ContentPackService(session, role=role).test_connection(
             connection_id, request
         )
+    except ContentPackDisabledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_error_detail(exc),
+        ) from exc
     except TracecatNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

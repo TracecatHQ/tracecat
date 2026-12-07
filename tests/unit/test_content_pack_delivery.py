@@ -993,6 +993,7 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
     from pydantic import SecretStr
     from temporalio.exceptions import ApplicationError
 
+    from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
     from tracecat.content_pack.workflow_gate import (
         check_content_pack_workflow_availability,
         list_content_pack_workflow_aliases,
@@ -1006,6 +1007,7 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
     from tracecat.temporal.errors import extract_error_classification
     from tracecat.workflow.management.management import WorkflowsManagementService
     from tracecat.workflow.management.schemas import WorkflowUpdate
+    from tracecat.workflow.schedules import service as schedules_service_module
     from tracecat.workflow.schedules.schemas import ScheduleUpdate
     from tracecat.workflow.schedules.service import WorkflowSchedulesService
 
@@ -1014,10 +1016,29 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
     )
     role = _oss_role(workspace)
 
+    # Capture roles used to create Temporal schedules so we prove seeded
+    # schedules carry tracecat-schedule-runner operational scopes (not writer_role).
+    seeded_schedule_roles: list[Role] = []
+    orig_create_schedule = WorkflowSchedulesService.create_schedule
+
+    async def _spy_create_schedule(self_svc: WorkflowSchedulesService, *args, **kwargs):
+        seeded_schedule_roles.append(self_svc.role)
+        return await orig_create_schedule(self_svc, *args, **kwargs)
+
+    monkeypatch.setattr(
+        schedules_service_module.WorkflowSchedulesService,
+        "create_schedule",
+        _spy_create_schedule,
+    )
+
     # 1. Install pack: both inventory workflows land as content_pack managed rows
     #    with default offline schedules.
     svc = ContentPackService(session, role=role)
     pack = await svc.install()
+    assert len(seeded_schedule_roles) == 2
+    for sch_role in seeded_schedule_roles:
+        assert sch_role.service_id == "tracecat-schedule-runner"
+        assert sch_role.scopes == SERVICE_PRINCIPAL_SCOPES["tracecat-schedule-runner"]
     assert pack.install.installed is True
     assert set(pack.install.workflow_ids) == {
         "tc_inventory_crowdstrike",

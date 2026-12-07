@@ -191,6 +191,30 @@ def test_version_bump_passes_when_unchanged_at_same_version() -> None:
     assert check_version_bump(current, baseline) == []
 
 
+def test_version_bump_fails_when_packaged_content_sha_changes_without_bump() -> None:
+    baseline = _fixture_manifest(version="0.1.0")
+    current = _fixture_manifest(version="0.1.0")
+    violations = check_version_bump(
+        current,
+        baseline,
+        current_content_sha="aaaa",
+        baseline_content_sha="bbbb",
+    )
+    assert [v.code for v in violations] == [ReleaseCheckCode.VERSION_NOT_BUMPED]
+    assert "content digest" in violations[0].message.lower()
+
+    bumped = _fixture_manifest(version="0.1.1")
+    assert (
+        check_version_bump(
+            bumped,
+            baseline,
+            current_content_sha="aaaa",
+            baseline_content_sha="bbbb",
+        )
+        == []
+    )
+
+
 def test_version_bump_passes_when_content_changes_and_version_increases() -> None:
     baseline = _fixture_manifest(version="0.1.0")
     current = _fixture_manifest(

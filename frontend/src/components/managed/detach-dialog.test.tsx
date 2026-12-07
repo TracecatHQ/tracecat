@@ -20,6 +20,9 @@ describe("suggestCopyName", () => {
       "identity-agent-copy"
     )
     expect(suggestCopyName("table", "tc_devices")).toBe("devices_copy")
+    expect(suggestCopyName("workflow", "tc_inventory_crowdstrike")).toBe(
+      "inventory_crowdstrike-copy"
+    )
   })
 
   it("truncates long names to fit the 100 character limit", () => {

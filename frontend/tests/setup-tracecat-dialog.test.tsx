@@ -989,4 +989,50 @@ describe("SetupTracecatDialog", () => {
     })
     expect(screen.getByText(/Last test: Error/)).toBeInTheDocument()
   })
+
+  it("allows rotating a single key on a configured multi-key vendor secret", () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=crowdstrike")
+    mockBundle = {
+      ...baseBundle(true),
+      connections: [
+        {
+          id: "crowdstrike",
+          name: "CrowdStrike Falcon",
+          category: "edr",
+          namespace: "tools.crowdstrike",
+          status: "connected",
+          auth: [
+            {
+              id: "api_client",
+              name: "API client",
+              kind: "secret",
+              secret: "crowdstrike",
+              keys: ["CROWDSTRIKE_CLIENT_ID", "CROWDSTRIKE_CLIENT_SECRET"],
+              missing_keys: [],
+              satisfied: true,
+            },
+          ],
+        },
+      ],
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    const secretInputs = screen.getAllByPlaceholderText(
+      "Leave blank to keep the current value"
+    )
+    expect(secretInputs).toHaveLength(2)
+
+    // Enter only 1 of 2 keys (rotating client secret while keeping client ID).
+    fireEvent.change(secretInputs[1], {
+      target: { value: "rotated-client-secret" },
+    })
+
+    expect(
+      screen.getByRole("button", { name: "Test connection" })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole("button", { name: "Update credential" })
+    ).toBeEnabled()
+  })
 })

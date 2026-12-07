@@ -161,7 +161,9 @@ packages = ["tracecat"]
 artifacts = [
     "tracecat/agent/skill/builtin/**/*.md",
     "tracecat/content_pack/manifest.yml",
+    "tracecat/content_pack/released_manifest.yml",
     "tracecat/content_pack/skills/**/*.md",
+    "tracecat/content_pack/workflows/**/*.yml",
 ]
 
 [tool.ruff]

@@ -151,7 +151,9 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const { appInfo, appInfoIsLoading } = useAppInfo()
   const ossSetupEnabled =
     !appInfoIsLoading && appInfo?.ee_multi_tenant === false
-  const { contentPack: bundle } = useContentPack(workspaceId)
+  const { contentPack: bundle } = useContentPack(workspaceId, {
+    enabled: ossSetupEnabled,
+  })
   const { installContentPack, installPending, installError } =
     useInstallContentPack(workspaceId)
   const { userScopes: workspaceUserScopes, isLoading: workspaceScopesLoading } =
@@ -1131,10 +1133,14 @@ function ConnectView({
     connection.auth.find((a) => a.id === authId) ?? connection.auth[0]
   const settings = connection.settings ?? []
   const keys = auth.keys ?? []
-  const entered = keys.filter((k) => (secretValues[k] ?? "").trim() !== "")
+  const missingKeys = new Set(auth.missing_keys ?? [])
   const secretExists = auth.kind === "secret" && auth.satisfied
-  const secretComplete =
-    entered.length === keys.length || (secretExists && entered.length === 0)
+  const secretComplete = secretExists
+    ? true
+    : keys.every((k) => {
+        const isMissing = missingKeys.size > 0 ? missingKeys.has(k) : true
+        return !isMissing || (secretValues[k] ?? "").trim() !== ""
+      })
   const settingsComplete = settings
     .filter((s) => s.required && !s.is_set)
     .every((s) => (settingValues[s.key] ?? "").trim() !== "")
@@ -1612,16 +1618,26 @@ function ConnectView({
             className={BTN}
             disabled={connectProvider.isPending || !settingsComplete}
             onClick={async () => {
-              // Save settings first, so the base URL is in place after sign-in.
-              if (Object.values(settingValues).some((v) => v.trim())) {
-                await saveConnection({
-                  connection,
-                  auth,
-                  secretValues: {},
-                  settingValues,
+              try {
+                // Save settings first, so the base URL is in place after sign-in.
+                if (Object.values(settingValues).some((v) => v.trim())) {
+                  await saveConnection({
+                    connection,
+                    auth,
+                    secretValues: {},
+                    settingValues,
+                  })
+                }
+                connectProvider.mutate({ providerId: auth.provider_id ?? "" })
+              } catch (error) {
+                toast({
+                  title: `Could not save ${connection.name} settings`,
+                  description:
+                    getApiErrorDetail(error) ??
+                    (error instanceof Error ? error.message : String(error)),
+                  variant: "destructive",
                 })
               }
-              connectProvider.mutate({ providerId: auth.provider_id ?? "" })
             }}
           >
             Sign in with {connection.name}
@@ -1962,9 +1978,25 @@ function DoneStep({
       ? [pluralize(workflowsReady.length, "workflow")]
       : []),
   ]
+  const handleToggleSchedule = async (
+    scheduleId: string,
+    nextStatus: "online" | "offline"
+  ) => {
+    try {
+      await setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
+    } catch (error) {
+      toast({
+        title: "Could not update schedule",
+        description:
+          getApiErrorDetail(error) ??
+          (error instanceof Error ? error.message : String(error)),
+        variant: "destructive",
+      })
+    }
+  }
   const onToggleSchedule = canUpdateSchedules
     ? (scheduleId: string, nextStatus: "online" | "offline") =>
-        void setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
+        void handleToggleSchedule(scheduleId, nextStatus)
     : undefined
 
   return (
@@ -2013,10 +2045,7 @@ function DoneStep({
                   className={BTN}
                   disabled={schedulePending}
                   onClick={() =>
-                    void setWorkflowScheduleStatus({
-                      scheduleId: schedule.id,
-                      status: "online",
-                    })
+                    void handleToggleSchedule(schedule.id, "online")
                   }
                 >
                   Enable {workflow.title} ({formatScheduleCadence(schedule)})

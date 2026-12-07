@@ -12350,7 +12350,11 @@ async def test_content_pack_connection(
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatNotFoundError, TracecatValidationError) as e:
+    except (
+        ContentPackDisabledError,
+        TracecatNotFoundError,
+        TracecatValidationError,
+    ) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error(

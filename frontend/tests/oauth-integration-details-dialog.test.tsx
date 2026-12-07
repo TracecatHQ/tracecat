@@ -70,6 +70,10 @@ jest.mock("@/components/ui/dropdown-menu", () => ({
   ),
 }))
 
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: () => true,
+}))
+
 jest.mock("@/components/ui/scroll-area", () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
@@ -91,6 +95,10 @@ jest.mock("@/hooks/use-integration-actions", () => ({
 }))
 
 jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({
+    appInfo: { ee_multi_tenant: false },
+    appInfoIsLoading: false,
+  }),
   useIntegrationProvider: jest.fn(),
 }))
 

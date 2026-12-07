@@ -2053,7 +2053,7 @@ async def test_run_connection_test_classifies_ok_auth_failed_errors_and_ssrf(
     okta_conn = _connection(manifest, "okta")
 
     async def _empty_saved(*_args: Any, **_kwargs: Any):
-        return {}, {}, None
+        return {}, {}, None, False
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _empty_saved)
 
@@ -2153,6 +2153,137 @@ async def test_run_connection_test_classifies_ok_auth_failed_errors_and_ssrf(
             session=cast(Any, None),
         )
     assert http_exc.value.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and_multitenant(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    import httpx
+    from fastapi import HTTPException
+
+    from tracecat.content_pack import connection_test as ct_module
+    from tracecat.content_pack import router as pack_router
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRequest,
+    )
+
+    manifest = load_manifest()
+    okta_conn = _connection(manifest, "okta")
+    jira_conn = _connection(manifest, "jira")
+
+    monkeypatch.setattr(config, "TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS", "")
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+
+    dispatched: list[str] = []
+
+    def _recording_client(_origin: str) -> httpx.AsyncClient:
+        def _handler(req: httpx.Request) -> httpx.Response:
+            dispatched.append(str(req.url))
+            return httpx.Response(200)
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+
+    # 1. Saved secret MUST NOT be sent to a caller-overridden base_url origin.
+    async def _saved_okta(*_args: Any, **_kwargs: Any):
+        return (
+            {"OKTA_API_TOKEN": "saved-secret-token"},
+            {"base_url": "https://saved.okta.com"},
+            None,
+            False,
+        )
+
+    monkeypatch.setattr(ct_module, "_load_saved_credentials", _saved_okta)
+    exfil_res = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=okta_conn,
+        request=ConnectionTestRequest(
+            setting_values={"base_url": "https://attacker.example"},
+            persist=False,
+        ),
+        client_factory=_recording_client,
+    )
+    assert exfil_res.outcome == ConnectionTestOutcome.NOT_CONFIGURED
+    assert dispatched == []
+
+    # 2. Saved OAuth token MUST NOT be sent to a caller-overridden base_url origin.
+    async def _saved_jira_oauth(*_args: Any, **_kwargs: Any):
+        return (
+            {},
+            {"base_url": "https://acme.atlassian.net"},
+            "saved-oauth-bearer-token",
+            False,
+        )
+
+    monkeypatch.setattr(ct_module, "_load_saved_credentials", _saved_jira_oauth)
+    oauth_exfil = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=jira_conn,
+        request=ConnectionTestRequest(
+            auth_id="oauth",
+            setting_values={"base_url": "https://attacker.example"},
+            persist=False,
+        ),
+        client_factory=_recording_client,
+    )
+    assert oauth_exfil.outcome == ConnectionTestOutcome.NOT_CONFIGURED
+    assert dispatched == []
+
+    # 3. Cleartext http:// and URL query/fragment/userinfo/path-traversal are rejected.
+    monkeypatch.setattr(ct_module, "_load_saved_credentials", _saved_okta)
+    for bad_url in (
+        "http://saved.okta.com",
+        "https://user:pass@saved.okta.com",
+        "https://saved.okta.com?foo=bar",
+        "https://saved.okta.com/path#frag",
+        "https://saved.okta.com/../admin",
+    ):
+        bad_res = await ct_module.run_connection_test(
+            cast(Any, None),
+            role=workspace_role,
+            connection=okta_conn,
+            request=ConnectionTestRequest(
+                secret_values={"OKTA_API_TOKEN": "tok"},
+                setting_values={"base_url": bad_url},
+                persist=False,
+            ),
+            client_factory=_recording_client,
+        )
+        assert bad_res.outcome == ConnectionTestOutcome.ERROR, bad_url
+    assert dispatched == []
+
+    # 4. External secret store reports explicit ERROR instead of NOT_CONFIGURED.
+    async def _external_secret(*_args: Any, **_kwargs: Any):
+        return {}, {"base_url": "https://saved.okta.com"}, None, True
+
+    monkeypatch.setattr(ct_module, "_load_saved_credentials", _external_secret)
+    ext_res = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=okta_conn,
+        request=ConnectionTestRequest(persist=False),
+        client_factory=_recording_client,
+    )
+    assert ext_res.outcome == ConnectionTestOutcome.ERROR
+    assert "externally stored" in ext_res.message.lower()
+
+    # 5. Multi-tenant deployments disable test_content_pack_connection with 403.
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    test_role = workspace_role.model_copy(
+        update={"scopes": frozenset({"secret:update", "variable:update"})}
+    )
+    with pytest.raises(HTTPException) as mt_exc:
+        await pack_router.test_content_pack_connection(
+            "okta",
+            None,
+            role=test_role,
+            session=cast(Any, None),
+        )
+    assert mt_exc.value.status_code == 403
 
 
 def test_evaluate_content_pack_workflow_status_and_schedules() -> None:

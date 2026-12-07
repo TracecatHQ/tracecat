@@ -21,6 +21,7 @@ import {
   variablesUpdateVariableById,
 } from "@/client"
 import { managedResourceKeys } from "@/hooks/use-managed-resources"
+import { triggersQueryKey } from "@/hooks/use-triggers"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 
 /** The wizard writes connections to the default environment. */
@@ -108,7 +109,10 @@ export function useSetWorkflowScheduleStatus(workspaceId: string) {
         queryKey: contentPackQueryKey(workspaceId),
       })
       queryClient.invalidateQueries({ queryKey: ["workflows"] })
-      queryClient.invalidateQueries({ queryKey: ["schedules"] })
+      queryClient.invalidateQueries({ queryKey: triggersQueryKey(workspaceId) })
+      queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[1] === "schedules",
+      })
     },
   })
   return { setWorkflowScheduleStatus, schedulePending, scheduleError }

@@ -1,4 +1,5 @@
 # Committed baseline of the last released built-in content pack manifest (0.1.0).
+# content_sha: 5f62eb7f199ce876e4d70e637934a633a140357be14dc78650640ce56460ada5
 #
 # Release CI compares tracecat/content_pack/manifest.yml against this file to
 # enforce:

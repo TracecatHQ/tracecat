@@ -15,10 +15,12 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import selectinload
 from temporalio import activity
 
+from tracecat import config
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.case_types.references import ensure_workflows_not_referenced
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.contexts import ctx_logical_time
 from tracecat.db.models import (
     Action,
@@ -64,7 +66,11 @@ from tracecat.identifiers.workflow import (
     WorkflowUUID,
     exec_id_to_parts,
 )
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    bypass_active,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     BaseCursorPaginator,
     CursorPaginatedResponse,
@@ -825,6 +831,22 @@ class WorkflowsManagementService(BaseWorkspaceService):
         )
         result = await self.session.execute(statement)
         workflow = result.scalar_one()
+        new_alias = set_fields.get("alias")
+        if (
+            isinstance(new_alias, str)
+            and new_alias != workflow.alias
+            and not config.TRACECAT__EE_MULTI_TENANT
+            and not bypass_active()
+            and new_alias.startswith(BUILTIN_NAME_PREFIX)
+        ):
+            raise TracecatValidationError(
+                f"Workflow alias '{new_alias}' uses the reserved "
+                f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
+                detail={
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_NAME_PREFIX,
+                },
+            )
         if "object" in set_fields:
             graph = RFGraph.model_validate(set_fields["object"])
             normalized_graph = graph.normalize_action_ids()

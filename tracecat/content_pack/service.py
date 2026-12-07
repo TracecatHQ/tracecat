@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
+from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
@@ -73,6 +74,7 @@ from tracecat.db.models import (
     WorkspaceSyncResourceMapping,
 )
 from tracecat.db.soft_delete import with_deleted
+from tracecat.db.tenant_rls import RLS_BYPASS_ON, RLS_BYPASS_VAR
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
     TracecatAuthorizationError,
@@ -164,6 +166,11 @@ class ContentPackService(BaseWorkspaceService):
         client_factory: Callable[[str], httpx.AsyncClient] | None = None,
     ) -> ConnectionTestRead:
         """Run one advisory read probe for ``connection_id`` and optionally record it."""
+        if config.TRACECAT__EE_MULTI_TENANT:
+            raise ContentPackDisabledError(
+                "Built-in content pack connection testing is only available on "
+                "single-tenant (OSS) deployments."
+            )
         connection = next(
             (c for c in self.manifest.connections if c.id == connection_id),
             None,
@@ -210,7 +217,9 @@ class ContentPackService(BaseWorkspaceService):
     async def _save_last_test(
         self, connection_id: str, result: ConnectionTestRead
     ) -> None:
-        workspace = await self._load_workspace()
+        workspace = await self.session.scalar(
+            select(Workspace).where(Workspace.id == self.workspace_id).with_for_update()
+        )
         if workspace is None:
             return
         settings: dict[str, Any] = dict(workspace.settings or {})
@@ -537,7 +546,10 @@ class ContentPackService(BaseWorkspaceService):
             return False
         deployed_tags = await self._content_pack_deployed_tags()
         if deployed_tags:
-            if not _needs_upgrade(deployed_tags, manifest.version):
+            if not (
+                self._can_auto_install()
+                and _needs_upgrade(deployed_tags, manifest.version)
+            ):
                 return False
         elif not (
             workspace.content_pack_auto_install_eligible and self._can_auto_install()
@@ -561,8 +573,11 @@ class ContentPackService(BaseWorkspaceService):
             managed_rows = await self._content_pack_managed_rows()
             trigger: _ApplyTrigger
             if managed_rows:
-                if not _needs_upgrade(
-                    [row.deployed_tag for row in managed_rows], manifest.version
+                if not (
+                    self._can_auto_install()
+                    and _needs_upgrade(
+                        [row.deployed_tag for row in managed_rows], manifest.version
+                    )
                 ):
                     return False
                 trigger = "upgrade_get"
@@ -870,20 +885,21 @@ class ContentPackService(BaseWorkspaceService):
                     raise BuiltinRegistryHasNoSelectionError(message)
                 raise TracecatValidationError(message)
 
-            await self._record_managed(
-                workspace.id,
-                manifest.version,
-                content_sha,
-                incoming_keys,
-            )
+            async with self._managed_table_rls_bypass():
+                await self._record_managed(
+                    workspace.id,
+                    manifest.version,
+                    content_sha,
+                    incoming_keys,
+                )
             await self._seed_initial_workflow_schedules(
                 workspace.id,
                 prepared.snapshot,
-                writer_role,
                 existing_workflow_source_ids=existing_workflow_source_ids,
             )
             await self._sync_preset_descriptions(workspace.id, manifest)
-            await self._record_package_skills(workspace.id, prepared.snapshot)
+            async with self._managed_table_rls_bypass():
+                await self._record_package_skills(workspace.id, prepared.snapshot)
             workspace.content_pack_auto_install_eligible = False
             workspace.content_pack_blocked_version = None
             await self.session.commit()
@@ -1085,11 +1101,38 @@ class ContentPackService(BaseWorkspaceService):
                 )
         await self.session.flush()
 
+    @contextlib.asynccontextmanager
+    async def _managed_table_rls_bypass(self) -> AsyncIterator[None]:
+        """Temporarily enable transaction-local RLS bypass for managed_resource writes.
+
+        ``managed_resource`` and ``managed_preset_skill_binding`` use read-only
+        tenant RLS policies so ordinary workspace requests cannot mutate them.
+        This helper toggles ``app.rls_bypass`` locally for the single write
+        step inside ``_apply_under_lock`` and restores the previous value on exit.
+        """
+        prev = (
+            await self.session.scalar(
+                text("SELECT current_setting(:name, true)"),
+                {"name": RLS_BYPASS_VAR},
+            )
+            or "off"
+        )
+        await self.session.execute(
+            text("SELECT set_config(:name, :value, true)"),
+            {"name": RLS_BYPASS_VAR, "value": RLS_BYPASS_ON},
+        )
+        try:
+            yield
+        finally:
+            await self.session.execute(
+                text("SELECT set_config(:name, :value, true)"),
+                {"name": RLS_BYPASS_VAR, "value": prev},
+            )
+
     async def _seed_initial_workflow_schedules(
         self,
         workspace_id: uuid.UUID,
         snapshot: WorkspaceRemoteSnapshot,
-        writer_role: Role,
         *,
         existing_workflow_source_ids: set[str],
     ) -> None:
@@ -1097,7 +1140,9 @@ class ContentPackService(BaseWorkspaceService):
 
         Existing workflows are never touched on upgrade so a customer's
         enabled (``online``) schedule or schedule customizations survive pack
-        upgrades untouched.
+        upgrades untouched. Uses ``tracecat-schedule-runner`` operational
+        scopes so Temporal scheduled runs can execute workflow actions and read
+        workspace secrets/variables once enabled.
         """
         new_workflows = {
             source_id: spec
@@ -1122,7 +1167,16 @@ class ContentPackService(BaseWorkspaceService):
             .tuples()
             .all()
         )
-        schedule_service = WorkflowSchedulesService(self.session, role=writer_role)
+        schedule_runner_role = Role(
+            type="service",
+            service_id="tracecat-schedule-runner",
+            workspace_id=workspace_id,
+            organization_id=self.organization_id,
+            scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-schedule-runner"],
+        )
+        schedule_service = WorkflowSchedulesService(
+            self.session, role=schedule_runner_role
+        )
         for source_id, workflow_id in rows:
             existing = await self.session.scalar(
                 select(Schedule.id)

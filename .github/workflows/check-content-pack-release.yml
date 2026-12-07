@@ -45,3 +45,6 @@ jobs:
 
       - name: Check built-in content pack release rules
         run: uv run --no-sync python scripts/check_content_pack_release.py
+
+      - name: Check built-in content pack workflow dependencies
+        run: uv run --no-sync python scripts/extract_content_pack_dependencies.py --check

@@ -1,6 +1,7 @@
 "use client"
 
 import type React from "react"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { affectedOnlineWorkflowsForSecret } from "@/components/onboarding/setup-tracecat-model"
 import {
   AlertDialog,
@@ -14,7 +15,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { useContentPack } from "@/hooks/use-content-pack"
-import { useWorkspaceSecrets, type WorkspaceSecretListItem } from "@/lib/hooks"
+import {
+  useAppInfo,
+  useWorkspaceSecrets,
+  type WorkspaceSecretListItem,
+} from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 export function DeleteSecretAlertDialog({
@@ -29,9 +34,15 @@ export function DeleteSecretAlertDialog({
   const { deleteSecretById } = useWorkspaceSecrets(workspaceId, {
     listEnabled: false,
   })
+  const { appInfo, appInfoIsLoading } = useAppInfo()
+  const canViewAgents = useScopeCheck("agent:read")
   const { contentPack } = useContentPack(workspaceId, {
     enabled:
-      selectedSecret !== null && selectedSecret.environment === "default",
+      !appInfoIsLoading &&
+      appInfo?.ee_multi_tenant === false &&
+      canViewAgents === true &&
+      selectedSecret !== null &&
+      selectedSecret.environment === "default",
   })
   const affectedWorkflows = selectedSecret
     ? affectedOnlineWorkflowsForSecret(
