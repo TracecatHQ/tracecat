@@ -371,6 +371,7 @@ import {
   workspacesUpdateWorkspace,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
+import { contentPackQueryKey } from "@/hooks/use-content-pack"
 import {
   markStdioMcpVerificationStarted,
   useStdioMcpVerificationStatus,
@@ -1577,6 +1578,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1624,6 +1629,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1649,6 +1658,10 @@ export function useWorkspaceSecrets(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted secret",
@@ -1762,6 +1775,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1808,6 +1825,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1836,6 +1857,10 @@ export function useWorkspaceVariables(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted variable",

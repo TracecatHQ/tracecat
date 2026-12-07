@@ -27,7 +27,8 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 /** The wizard writes connections to the default environment. */
 const ENVIRONMENT = "default"
 
-function contentPackQueryKey(workspaceId: string) {
+/** Query key for the workspace's content pack status. */
+export function contentPackQueryKey(workspaceId: string) {
   return ["workspace", workspaceId, "content-pack"] as const
 }
 
