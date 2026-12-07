@@ -5,9 +5,11 @@
 import { render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 import type {
+  AssigneeChangedEventRead,
   CommentCreatedEventRead,
   CommentReplyDeletedEventRead,
   CommentReplyUpdatedEventRead,
+  TaskAssigneeChangedEventRead,
 } from "@/client"
 import { CASE_EVENT_SUGGESTIONS } from "@/components/builder/panel/case-event-suggestions"
 import {
@@ -15,9 +17,11 @@ import {
   getCaseEventOption,
 } from "@/components/cases/case-duration-options"
 import {
+  AssigneeChangedEvent,
   CommentCreatedEvent,
   CommentReplyDeletedEvent,
   CommentReplyUpdatedEvent,
+  TaskAssigneeChangedEvent,
 } from "@/components/cases/cases-feed-event"
 import { User } from "@/lib/auth"
 
@@ -152,6 +156,55 @@ describe("case feed comment events", () => {
     expect(durationValues).toContain("comment_reply_deleted")
     expect(getCaseEventOption("comment_reply_updated").label).toBe(
       "Comment Reply Updated"
+    )
+  })
+})
+
+describe("case feed assignee events", () => {
+  const deletedUserId = "user-deleted"
+  const base = {
+    created_at: "2026-03-08T00:00:00Z",
+    user_id: "user-1",
+    wf_exec_id: null,
+    actor: { actor_type: "user" as const, actor_id: "user-1" },
+  }
+
+  it("names an assignee who was deleted since as a deleted user", () => {
+    const event: AssigneeChangedEventRead = {
+      ...base,
+      type: "assignee_changed",
+      old: null,
+      new: deletedUserId,
+    }
+    render(
+      <AssigneeChangedEvent
+        event={event}
+        actor={actor}
+        userMap={{ [actor.id]: actor }}
+      />
+    )
+    expect(screen.getByText(/assigned the case to/)).toBeInTheDocument()
+    expect(screen.getByText("Deleted user")).toBeInTheDocument()
+  })
+
+  it("still says a task was assigned when its assignee was deleted since", () => {
+    const event: TaskAssigneeChangedEventRead = {
+      ...base,
+      type: "task_assignee_changed",
+      task_id: "task-1",
+      title: "Isolate host",
+      old: null,
+      new: deletedUserId,
+    }
+    const { container } = render(
+      <TaskAssigneeChangedEvent
+        event={event}
+        actor={actor}
+        userMap={{ [actor.id]: actor }}
+      />
+    )
+    expect(container.textContent?.replace(/\s+/g, " ")).toContain(
+      "assigned Isolate host to Deleted user"
     )
   })
 })

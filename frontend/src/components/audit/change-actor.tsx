@@ -77,8 +77,15 @@ export function getOnBehalfOf(
   return (personId && users[personId]) || null
 }
 
-/** A person's name with their hover card, or an automation's name and icon. */
-export function EventActor({ user }: { user: FeedActor }) {
+/**
+ * A person's name with their hover card, or an automation's name and icon.
+ * A person no longer in the workspace, such as a deleted user an event still
+ * names as assignee, reads "Deleted user".
+ */
+export function EventActor({ user }: { user: FeedActor | undefined }) {
+  if (user === undefined) {
+    return <span className="font-medium">Deleted user</span>
+  }
   if (!(user instanceof User)) {
     return <AutomationActorName actor={user} />
   }

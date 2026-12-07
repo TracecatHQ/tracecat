@@ -660,26 +660,32 @@ export function TaskAssigneeChangedEvent({
   actor: FeedActor
   userMap: Record<string, User>
 }) {
-  const oldAssignee = event.old ? userMap[event.old] : null
-  const newAssignee = event.new ? userMap[event.new] : null
+  // Decided by the event's IDs, not by finding the user: an assignee who was
+  // deleted since is no longer in the user map, and reads "Deleted user".
+  let assignee: ReactNode = null
+  if (event.new) {
+    assignee = (
+      <>
+        to <EventActor user={userMap[event.new]} />
+      </>
+    )
+  } else if (event.old) {
+    assignee = (
+      <>
+        from <EventActor user={userMap[event.old]} />
+      </>
+    )
+  }
 
   return (
     <div className="flex items-center space-x-2 text-xs">
       <EventIcon icon={PencilIcon} />
       <span>
-        <EventActor user={actor} /> {newAssignee ? "assigned" : "unassigned"}{" "}
+        <EventActor user={actor} /> {event.new ? "assigned" : "unassigned"}{" "}
         <span className="font-medium max-w-32 inline-block truncate align-bottom">
           {event.title}
         </span>{" "}
-        {newAssignee ? (
-          <>
-            to <EventActor user={newAssignee} />
-          </>
-        ) : oldAssignee ? (
-          <>
-            from <EventActor user={oldAssignee} />
-          </>
-        ) : null}
+        {assignee}
       </span>
     </div>
   )
