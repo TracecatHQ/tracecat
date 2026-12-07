@@ -9,10 +9,14 @@ This test suite validates:
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Iterator
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -30,6 +34,7 @@ from tracecat.exceptions import (
     RegistryLockInvalidDataError,
 )
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
+from tracecat.registry.lock import service as lock_service_module
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.versions.schemas import (
     RegistryVersionManifest,
@@ -190,6 +195,29 @@ async def _add_platform_version(
     repo.current_version_id = platform_version.id
     session.add(repo)
     return platform_version
+
+
+@pytest.fixture(autouse=True)
+def clear_lock_index_caches() -> Iterator[None]:
+    """Keep process-wide lock index caches from leaking between tests."""
+    lock_service_module._platform_lock_indexes.clear()
+    lock_service_module._org_lock_indexes.clear()
+    yield
+    lock_service_module._platform_lock_indexes.clear()
+    lock_service_module._org_lock_indexes.clear()
+
+
+def _count_lock_index_builds(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every manifest parsed into a lock index."""
+    builds: list[str] = []
+    build = lock_service_module._build_lock_index
+
+    def counting_build(manifest_json: str) -> Any:
+        builds.append(manifest_json)
+        return build(manifest_json)
+
+    monkeypatch.setattr(lock_service_module, "_build_lock_index", counting_build)
+    return builds
 
 
 @pytest.fixture(autouse=True)
@@ -580,3 +608,94 @@ async def test_resolve_lock_rejects_template_step_with_other_platform_action(
         match="Platform actions cannot be used inside templates",
     ):
         await service.resolve_lock_with_bindings({template_action})
+
+
+@pytest.mark.anyio
+async def test_resolve_lock_cache_hit_skips_manifest_query(
+    svc_role: Role,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A warm cache resolves without reading or parsing any manifest."""
+    await _add_org_version(
+        session, svc_role, "org_origin", "1.0.0", _make_manifest(["org.action"])
+    )
+    await session.commit()
+    builds = _count_lock_index_builds(monkeypatch)
+    service = RegistryLockService(session, role=svc_role)
+    first = await service.resolve_lock_with_bindings({"org.action"})
+    assert len(builds) == 2  # builtin platform + org
+
+    statements: list[str] = []
+    execute = session.execute
+
+    async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        statements.append(str(statement))
+        return await execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", recording_execute)
+    second = await service.resolve_lock_with_bindings({"org.action"})
+
+    assert second == first
+    assert len(builds) == 2
+    assert statements
+    assert not any("manifest" in statement for statement in statements)
+
+
+@pytest.mark.anyio
+async def test_resolve_lock_new_version_id_misses_cache(
+    svc_role: Role,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Promoting a new version row loads its manifest instead of reusing the old one."""
+    await _add_platform_version(
+        session, "platform_registry", "1.0.0", _make_manifest(["platform.old"])
+    )
+    await session.commit()
+    builds = _count_lock_index_builds(monkeypatch)
+    service = RegistryLockService(session, role=svc_role)
+    await service.resolve_lock_with_bindings({"platform.old"})
+    builds_before = len(builds)
+
+    new_version = await _add_platform_version(
+        session, "platform_registry", "2.0.0", _make_manifest(["platform.new"])
+    )
+    await session.commit()
+    lock = await service.resolve_lock_with_bindings({"platform.new"})
+
+    assert len(builds) == builds_before + 1
+    assert lock.origins["platform_registry"] == "2.0.0"
+    assert lock.origin_fingerprints["platform_registry"] == (
+        registry_manifest_fingerprint(
+            RegistryVersionManifest.model_validate(new_version.manifest)
+        )
+    )
+    with pytest.raises(RegistryLockInvalidDataError, match="not found"):
+        await service.resolve_lock_with_bindings({"platform.old"})
+
+
+@pytest.mark.anyio
+async def test_org_lock_index_is_never_served_to_another_org(
+    svc_role: Role,
+    session: AsyncSession,
+) -> None:
+    """Org A's cached index stays keyed to org A, even for the same version ID."""
+    org_a_version = await _add_org_version(
+        session, svc_role, "org_origin", "1.0.0", _make_manifest(["org.action"])
+    )
+    await session.commit()
+    org_a_service = RegistryLockService(session, role=svc_role)
+    await org_a_service.resolve_lock_with_bindings({"org.action"})
+    assert (
+        lock_service_module._org_lock_indexes.get(
+            (org_a_service.organization_id, org_a_version.id)
+        )
+        is not None
+    )
+
+    org_b_role = svc_role.model_copy(update={"organization_id": uuid.uuid4()})
+    org_b_service = RegistryLockService(session, role=org_b_role)
+    # A miss for org B goes to the database, scoped to org B, and finds nothing.
+    with pytest.raises(NoResultFound):
+        await org_b_service._get_org_lock_index(org_a_version.id)

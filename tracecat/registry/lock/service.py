@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from collections import deque
+import asyncio
+import uuid
+from collections import OrderedDict, deque
+from collections.abc import Hashable, Mapping
+from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 
 from tracecat.db.models import (
     PlatformRegistryRepository,
@@ -20,15 +24,96 @@ from tracecat.exceptions import (
     RegistryLockAmbiguousActionError,
     RegistryLockInvalidDataError,
 )
+from tracecat.identifiers import OrganizationID
 from tracecat.registry.actions.schemas import RegistryActionImplValidator
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.versions.schemas import (
-    RegistryVersionManifest,
+    parse_registry_manifest_json,
     registry_manifest_fingerprint,
 )
 from tracecat.service import BaseOrgService
 from tracecat.tiers.enums import Entitlement
+
+PLATFORM_LOCK_INDEX_CACHE_SIZE = 4
+ORG_LOCK_INDEX_CACHE_SIZE = 32
+
+
+@dataclass(frozen=True, slots=True)
+class _TemplateStep:
+    ref: str
+    action: str
+
+
+@dataclass(frozen=True, slots=True)
+class _LockIndex:
+    """What lock resolution needs from one immutable registry version.
+
+    A parsed platform manifest takes ~60 MB, so the cache keeps this compact
+    index instead of the manifest.
+    """
+
+    fingerprint: str
+    action_names: frozenset[str]
+    template_steps: Mapping[str, tuple[_TemplateStep, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class _LockRow:
+    origin: str
+    version: str
+    index: _LockIndex
+
+
+class _LockIndexCache[K: Hashable]:
+    """Bounded LRU of lock indexes keyed by immutable registry version row ID."""
+
+    def __init__(self, *, maxsize: int) -> None:
+        self._maxsize = maxsize
+        self._entries: OrderedDict[K, _LockIndex] = OrderedDict()
+
+    def get(self, key: K) -> _LockIndex | None:
+        if (entry := self._entries.get(key)) is not None:
+            self._entries.move_to_end(key)
+        return entry
+
+    def put(self, key: K, entry: _LockIndex) -> None:
+        self._entries[key] = entry
+        self._entries.move_to_end(key)
+        while len(self._entries) > self._maxsize:
+            self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+
+_platform_lock_indexes: _LockIndexCache[uuid.UUID] = _LockIndexCache(
+    maxsize=PLATFORM_LOCK_INDEX_CACHE_SIZE
+)
+# Org entries are keyed by organization too, so one org's entry never serves another.
+_org_lock_indexes: _LockIndexCache[tuple[OrganizationID, uuid.UUID]] = _LockIndexCache(
+    maxsize=ORG_LOCK_INDEX_CACHE_SIZE
+)
+
+
+def _build_lock_index(manifest_json: str) -> _LockIndex:
+    """Parse a manifest and keep only what lock resolution reads (CPU-bound)."""
+    manifest = parse_registry_manifest_json(manifest_json)
+    template_steps: dict[str, tuple[_TemplateStep, ...]] = {}
+    for action_name, manifest_action in manifest.actions.items():
+        impl = RegistryActionImplValidator.validate_python(
+            manifest_action.implementation
+        )
+        if impl.type == "template":
+            template_steps[action_name] = tuple(
+                _TemplateStep(ref=step.ref, action=step.action)
+                for step in impl.template_action.definition.steps
+            )
+    return _LockIndex(
+        fingerprint=registry_manifest_fingerprint(manifest),
+        action_names=frozenset(manifest.actions),
+        template_steps=template_steps,
+    )
 
 
 class RegistryLockService(BaseOrgService):
@@ -73,7 +158,7 @@ class RegistryLockService(BaseOrgService):
             select(
                 PlatformRegistryRepository.origin,
                 PlatformRegistryVersion.version,
-                PlatformRegistryVersion.manifest,
+                PlatformRegistryVersion.id,
             )
             .join(
                 PlatformRegistryVersion,
@@ -85,12 +170,12 @@ class RegistryLockService(BaseOrgService):
             )
         )
         platform_result = await self.session.execute(platform_statement)
-        platform_rows = platform_result.tuples().all()
+        platform_version_rows = platform_result.tuples().all()
 
         builtin_version = next(
             (
                 str(version)
-                for origin, version, _ in platform_rows
+                for origin, version, _ in platform_version_rows
                 if origin == DEFAULT_REGISTRY_ORIGIN
             ),
             None,
@@ -110,7 +195,7 @@ class RegistryLockService(BaseOrgService):
             select(
                 RegistryRepository.origin,
                 RegistryVersion.version,
-                RegistryVersion.manifest,
+                RegistryVersion.id,
             )
             .join(
                 RegistryVersion,
@@ -122,17 +207,34 @@ class RegistryLockService(BaseOrgService):
             )
         )
         org_result = await self.session.execute(org_statement)
-        org_rows = org_result.tuples().all()
+        org_version_rows = org_result.tuples().all()
 
         custom_registry_enabled = await self.has_entitlement(
             Entitlement.CUSTOM_REGISTRY
         )
-        if not custom_registry_enabled and org_rows:
+        if not custom_registry_enabled and org_version_rows:
             self.logger.info(
                 "Custom registry entitlement disabled; excluding org registry manifests from lock resolution",
                 organization_id=str(self.organization_id),
-                org_registry_count=len(org_rows),
+                org_registry_count=len(org_version_rows),
             )
+
+        platform_rows = [
+            _LockRow(
+                origin=str(origin),
+                version=str(version),
+                index=await self._get_platform_lock_index(version_id),
+            )
+            for origin, version, version_id in platform_version_rows
+        ]
+        org_rows = [
+            _LockRow(
+                origin=str(origin),
+                version=str(version),
+                index=await self._get_org_lock_index(version_id),
+            )
+            for origin, version, version_id in org_version_rows
+        ]
 
         # Combine: platform first, then org (org overrides for same origin).
         # When custom registry entitlement is disabled, only platform registries
@@ -141,28 +243,21 @@ class RegistryLockService(BaseOrgService):
         if custom_registry_enabled:
             rows.extend(org_rows)
 
-        # Build origins dict and parse manifests.
         origins: dict[str, str] = {}
         origin_fingerprints: dict[str, str] = {}
         builtin_fingerprint: str | None = None
-        origin_manifests: dict[str, RegistryVersionManifest] = {}
-        excluded_custom_origin_manifests: dict[str, RegistryVersionManifest] = {}
+        origin_indexes: dict[str, _LockIndex] = {}
+        excluded_custom_origin_indexes: dict[str, _LockIndex] = {}
 
-        for origin, version, manifest_dict in rows:
-            origin_str = str(origin)
-            origins[origin_str] = str(version)
-            manifest = RegistryVersionManifest.model_validate(manifest_dict)
-            origin_manifests[origin_str] = manifest
-            fingerprint = registry_manifest_fingerprint(manifest)
-            origin_fingerprints[origin_str] = fingerprint
-            if origin_str == DEFAULT_REGISTRY_ORIGIN and builtin_fingerprint is None:
-                builtin_fingerprint = fingerprint
+        for row in rows:
+            origins[row.origin] = row.version
+            origin_indexes[row.origin] = row.index
+            origin_fingerprints[row.origin] = row.index.fingerprint
+            if row.origin == DEFAULT_REGISTRY_ORIGIN and builtin_fingerprint is None:
+                builtin_fingerprint = row.index.fingerprint
         if not custom_registry_enabled:
-            for origin, _version, manifest_dict in org_rows:
-                origin_str = str(origin)
-                excluded_custom_origin_manifests[origin_str] = (
-                    RegistryVersionManifest.model_validate(manifest_dict)
-                )
+            for row in org_rows:
+                excluded_custom_origin_indexes[row.origin] = row.index
 
         # Build action -> origin mapping using BFS to include template step actions.
         actions: dict[str, str] = {}
@@ -176,15 +271,15 @@ class RegistryLockService(BaseOrgService):
                 continue
 
             matching_origins: list[str] = []
-            for origin_str, manifest in origin_manifests.items():
-                if action_name in manifest.actions:
+            for origin_str, index in origin_indexes.items():
+                if action_name in index.action_names:
                     matching_origins.append(origin_str)
 
             if len(matching_origins) == 0:
                 if not custom_registry_enabled:
                     if any(
-                        action_name in manifest.actions
-                        for manifest in excluded_custom_origin_manifests.values()
+                        action_name in index.action_names
+                        for index in excluded_custom_origin_indexes.values()
                     ):
                         raise EntitlementRequired(
                             Entitlement.CUSTOM_REGISTRY.value,
@@ -198,22 +293,16 @@ class RegistryLockService(BaseOrgService):
             actions[action_name] = resolved_origin
 
             # If this is a template action, add its step actions to the queue
-            manifest = origin_manifests[resolved_origin]
-            manifest_action = manifest.actions.get(action_name)
-            if manifest_action is not None:
-                impl = RegistryActionImplValidator.validate_python(
-                    manifest_action.implementation
-                )
-                if impl.type == "template":
-                    for step in impl.template_action.definition.steps:
-                        if not PlatformAction.is_template_step_supported(step.action):
-                            raise RegistryLockInvalidDataError(
-                                f"Template action '{action_name}' contains step '{step.ref}' using "
-                                f"platform action '{step.action}'. Platform actions cannot be used "
-                                f"inside templates - use them directly in workflows instead."
-                            )
-                        if step.action not in actions:
-                            queue.append(step.action)
+            steps = origin_indexes[resolved_origin].template_steps.get(action_name, ())
+            for step in steps:
+                if not PlatformAction.is_template_step_supported(step.action):
+                    raise RegistryLockInvalidDataError(
+                        f"Template action '{action_name}' contains step '{step.ref}' using "
+                        f"platform action '{step.action}'. Platform actions cannot be used "
+                        f"inside templates - use them directly in workflows instead."
+                    )
+                if step.action not in actions:
+                    queue.append(step.action)
 
         # Only keep origins needed for resolved actions. Always include the
         # builtin platform registry — tracecat_registry is a runtime dependency
@@ -243,3 +332,29 @@ class RegistryLockService(BaseOrgService):
             actions=actions,
             origin_fingerprints=origin_fingerprints,
         )
+
+    async def _get_platform_lock_index(self, version_id: uuid.UUID) -> _LockIndex:
+        """Return the lock index for a platform version, loading it on a miss."""
+        if (index := _platform_lock_indexes.get(version_id)) is not None:
+            return index
+        statement = select(cast(PlatformRegistryVersion.manifest, Text)).where(
+            PlatformRegistryVersion.id == version_id
+        )
+        manifest_json = (await self.session.execute(statement)).scalar_one()
+        index = await asyncio.to_thread(_build_lock_index, manifest_json)
+        _platform_lock_indexes.put(version_id, index)
+        return index
+
+    async def _get_org_lock_index(self, version_id: uuid.UUID) -> _LockIndex:
+        """Return the lock index for this org's version, loading it on a miss."""
+        key = (self.organization_id, version_id)
+        if (index := _org_lock_indexes.get(key)) is not None:
+            return index
+        statement = select(cast(RegistryVersion.manifest, Text)).where(
+            RegistryVersion.id == version_id,
+            RegistryVersion.organization_id == self.organization_id,
+        )
+        manifest_json = (await self.session.execute(statement)).scalar_one()
+        index = await asyncio.to_thread(_build_lock_index, manifest_json)
+        _org_lock_indexes.put(key, index)
+        return index
