@@ -41,6 +41,7 @@ from tracecat_ee.tunnels.server_schemas import (
 )
 from tracecat_ee.tunnels.service import TunnelsService
 from tracecat_ee.tunnels.tokens import (
+    TUNNEL_TOKEN_MAX_TTL_SECONDS,
     derive_proxy_token_key,
     tunnel_token_claims,
     verify_tunnel_token,
@@ -207,16 +208,17 @@ def test_proxy_token_matches_contract_vector() -> None:
         workspace_id=uuid.UUID("0b8e2f4a-6c1d-4e3f-8a9b-1c2d3e4f5a6b"),
         subject="wf-exec-123",
         issued_at=1796600000,
-        expires_at=4102444800,
+        expires_at=1796600300,
         legacy_claims=False,
     )
+    assert claims["exp"] - claims["iat"] <= TUNNEL_TOKEN_MAX_TTL_SECONDS
     assert jwt.encode(claims, key, algorithm="HS256") == (
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
         "eyJpc3MiOiJ0cmFjZWNhdC1leGVjdXRvciIsImF1ZCI6InRyYWNlY2F0LXR1bm5lbC1nYXRld2F5"
         "Iiwic3ViIjoiN2YzYzlhMmUtMWI0ZC00YzhlLTlmMjEtNWE2YjdjOGQ5ZTBmIiwiaWF0IjoxNzk2"
-        "NjAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsIndvcmtzcGFjZV9pZCI6IjBiOGUyZjRhLTZjMWQtNGUz"
+        "NjAwMDAwLCJleHAiOjE3OTY2MDAzMDAsIndvcmtzcGFjZV9pZCI6IjBiOGUyZjRhLTZjMWQtNGUz"
         "Zi04YTliLTFjMmQzZTRmNWE2YiIsInN1YmplY3QiOiJ3Zi1leGVjLTEyMyJ9."
-        "JXmOMBNshlXdbdjqRLyBULOJDjV9wew6fJlUvbr2kRU"
+        "ezfbX4jvRnu3sDV_UiTKIbyCeRQnFgaSgwu7HdeQ_EE"
     )
 
 
@@ -580,6 +582,11 @@ async def test_policy_lists_native_tunnels_only(
             "cert_serials": [serial],
         }
     ]
+
+    # The tunnel server compares IDs and serials as lowercase strings.
+    [entry] = policy.model_dump(mode="json")["tunnels"]
+    for value in (entry["tunnel_id"], entry["workspace_id"], *entry["cert_serials"]):
+        assert value == value.lower()
 
     entitled.return_value = False
     assert (await native.get_policy(session)).tunnels[0].enabled is False
