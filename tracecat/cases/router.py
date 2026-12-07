@@ -1140,9 +1140,10 @@ async def get_case_state(
 ) -> CaseStateRead:
     """Rebuild a case as it was at a moment from its change lines.
 
-    Starts from the snapshot taken when the case was created and applies the
-    latest recorded change of each field (fixed fields, custom fields, tags,
-    dropdowns, payload) up to ``at``. A case deleted by then reads as
+    Starts from the snapshot taken when the case was created and applies each
+    later recorded change of a field in it (fixed fields, custom fields, tags,
+    dropdowns, payload) up to ``at``, in order. Tags and dropdowns are
+    matched by ID, so a rename doesn't split one in two. A case deleted by then reads as
     ``deleted`` with its last state. Works for deleted cases, by ID.
 
     Returns 404 when the case has no history or was created after ``at``, and

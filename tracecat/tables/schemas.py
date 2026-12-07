@@ -487,8 +487,8 @@ class TableRowStateRead(Schema):
     row: dict[str, Any] = Field(
         ...,
         description=(
-            "The row's visible columns. Update lines hold only the columns a "
-            "write set, so updated_at keeps its value from the insert. A value "
+            "The row's visible columns. updated_at is the time of the last "
+            "history line applied (the insert, if no update followed). A value "
             'over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.'
         ),
     )

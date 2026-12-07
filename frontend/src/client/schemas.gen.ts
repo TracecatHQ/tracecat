@@ -14982,6 +14982,85 @@ export const $CaseSnapshot = {
       title: "Case Number",
       description: "Null when the case is created: it is numbered later.",
     },
+    status: {
+      $ref: "#/components/schemas/CaseStatus",
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+    },
+    severity: {
+      $ref: "#/components/schemas/CaseSeverity",
+    },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    assignee_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee Id",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+    },
+    case_type_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Type Version Id",
+    },
+    payload: {
+      title: "Payload",
+      description: "The payload, or a truncation stub if too large.",
+    },
+    fields: {
+      additionalProperties: true,
+      type: "object",
+      title: "Fields",
+    },
+    tags: {
+      items: {
+        $ref: "#/components/schemas/CaseSnapshotTag",
+      },
+      type: "array",
+      title: "Tags",
+    },
+    dropdowns: {
+      additionalProperties: {
+        $ref: "#/components/schemas/CaseSnapshotDropdown",
+      },
+      type: "object",
+      title: "Dropdowns",
+      description: "Each dropdown's value, by definition ID.",
+    },
     summary: {
       type: "string",
       title: "Summary",
@@ -14989,6 +15068,81 @@ export const $CaseSnapshot = {
     description: {
       type: "string",
       title: "Description",
+    },
+  },
+  type: "object",
+  required: ["id", "status", "priority", "severity", "summary", "description"],
+  title: "CaseSnapshot",
+  description: `A case's state at one moment, as a case created or deleted event records it.
+
+Tags and dropdowns are identified by ID, the same IDs the \`\`tag:<tag_id>\`\`
+and \`\`dropdown:<definition_id>\`\` change lines use, so a snapshot still
+matches its lines after a tag or definition is renamed. Each also keeps
+its ref at the time, for display.`,
+} as const
+
+export const $CaseSnapshotDropdown = {
+  properties: {
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    option_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Option Id",
+    },
+  },
+  type: "object",
+  required: ["ref"],
+  title: "CaseSnapshotDropdown",
+  description:
+    "A dropdown's value on a case, with the definition's ref at the time.",
+} as const
+
+export const $CaseSnapshotTag = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+  },
+  type: "object",
+  required: ["id", "ref"],
+  title: "CaseSnapshotTag",
+  description:
+    "A tag on a case: its ID, which never changes, and its ref at the time.",
+} as const
+
+export const $CaseState = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    case_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Number",
+      description: "Null when the case is created: it is numbered later.",
     },
     status: {
       $ref: "#/components/schemas/CaseStatus",
@@ -15069,80 +15223,6 @@ export const $CaseSnapshot = {
       title: "Dropdowns",
       description: "Each dropdown's value, by definition ID.",
     },
-  },
-  type: "object",
-  required: ["id", "summary", "description", "status", "priority", "severity"],
-  title: "CaseSnapshot",
-  description: `A case's state at one moment, as a case created or deleted event records it.
-
-Tags and dropdowns are identified by ID, the same IDs the \`\`tag:<tag_id>\`\`
-and \`\`dropdown:<definition_id>\`\` change lines use, so a snapshot still
-matches its lines after a tag or definition is renamed. Each also keeps
-its ref at the time, for display.`,
-} as const
-
-export const $CaseSnapshotDropdown = {
-  properties: {
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-    option_id: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Option Id",
-    },
-  },
-  type: "object",
-  required: ["ref"],
-  title: "CaseSnapshotDropdown",
-  description:
-    "A dropdown's value on a case, with the definition's ref at the time.",
-} as const
-
-export const $CaseSnapshotTag = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-  },
-  type: "object",
-  required: ["id", "ref"],
-  title: "CaseSnapshotTag",
-  description:
-    "A tag on a case: its ID, which never changes, and its ref at the time.",
-} as const
-
-export const $CaseState = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    case_number: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Number",
-    },
     summary: {
       anyOf: [
         {
@@ -15165,103 +15245,16 @@ export const $CaseState = {
       ],
       title: "Description",
     },
-    status: {
-      $ref: "#/components/schemas/CaseStatus",
-    },
-    priority: {
-      $ref: "#/components/schemas/CasePriority",
-    },
-    severity: {
-      $ref: "#/components/schemas/CaseSeverity",
-    },
-    verdict: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/CaseVerdict",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    assignee_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Assignee Id",
-    },
-    parent_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Parent Id",
-    },
-    case_type_version_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Type Version Id",
-    },
-    payload: {
-      title: "Payload",
-      description: "The payload, or a truncation stub if too large.",
-    },
-    fields: {
-      additionalProperties: true,
-      type: "object",
-      title: "Fields",
-      description:
-        "Custom field values by ref. Fields with no value are left out.",
-    },
-    tags: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Tags",
-      description: "Tag refs, sorted.",
-    },
-    dropdowns: {
-      additionalProperties: {
-        anyOf: [
-          {
-            type: "string",
-          },
-          {
-            type: "null",
-          },
-        ],
-      },
-      type: "object",
-      title: "Dropdowns",
-      description: "Option ID by dropdown definition ref.",
-    },
   },
   type: "object",
-  required: ["id", "summary", "description", "status", "priority", "severity"],
+  required: ["id", "status", "priority", "severity", "summary", "description"],
   title: "CaseState",
   description: `A case rebuilt from its change lines: a \`\`CaseSnapshot\`\` at a past moment.
 
-The keys match \`\`CaseSnapshot\`\`. A summary or description over 64 KB was
-stored as a truncation stub, so it reads as one here.`,
+The same values, except that a summary or description over 64 KB was
+stored as a truncation stub, so it reads as one here. Each tag and
+dropdown has the ref recorded when it was last set (by the creation
+snapshot or its last change line).`,
 } as const
 
 export const $CaseStateRead = {
@@ -15321,7 +15314,7 @@ export const $CaseStateRead = {
       type: "array",
       title: "Applied Change Ids",
       description:
-        "The change lines the state was built from, oldest first: the creation snapshot (or the deletion's last state), then the latest line of each field up to as_of.",
+        "The change lines the state was built from, oldest first: the creation snapshot then each later line of a field in it up to as_of, or for a deleted case the deletion's last state.",
     },
   },
   type: "object",
@@ -48781,7 +48774,7 @@ export const $TableRowStateRead = {
       additionalProperties: true,
       type: "object",
       title: "Row",
-      description: `The row's visible columns. Update lines hold only the columns a write set, so updated_at keeps its value from the insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.`,
+      description: `The row's visible columns. updated_at is the time of the last history line applied (the insert, if no update followed). A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.`,
     },
     inserted_at: {
       type: "string",

@@ -112,8 +112,11 @@ async def get_row_state(
     retention keeps their history.
 
     Returns 404 when the row has no history or was inserted after ``at``, and
-    409 when its insert isn't in its history (the row predates history,
-    history was off for the table, or retention removed it).
+    409 when it can't be rebuilt: its insert isn't in its history (the row
+    predates history, history was off for the table, or retention removed
+    it), or a column was added, dropped, renamed or retyped (or the table
+    deleted) between its insert and ``at``, which row history doesn't
+    record.
     """
     service = TableRowHistoryService(session, role=role)
     try:

@@ -4300,8 +4300,6 @@ export type CaseSnapshot = {
    * Null when the case is created: it is numbered later.
    */
   case_number?: number | null
-  summary: string
-  description: string
   status: CaseStatus
   priority: CasePriority
   severity: CaseSeverity
@@ -4323,6 +4321,8 @@ export type CaseSnapshot = {
   dropdowns?: {
     [key: string]: CaseSnapshotDropdown
   }
+  summary: string
+  description: string
 }
 
 /**
@@ -4344,14 +4344,17 @@ export type CaseSnapshotTag = {
 /**
  * A case rebuilt from its change lines: a ``CaseSnapshot`` at a past moment.
  *
- * The keys match ``CaseSnapshot``. A summary or description over 64 KB was
- * stored as a truncation stub, so it reads as one here.
+ * The same values, except that a summary or description over 64 KB was
+ * stored as a truncation stub, so it reads as one here. Each tag and
+ * dropdown has the ref recorded when it was last set (by the creation
+ * snapshot or its last change line).
  */
 export type CaseState = {
   id: string
+  /**
+   * Null when the case is created: it is numbered later.
+   */
   case_number?: number | null
-  summary: string | TruncatedValue
-  description: string | TruncatedValue
   status: CaseStatus
   priority: CasePriority
   severity: CaseSeverity
@@ -4363,22 +4366,18 @@ export type CaseState = {
    * The payload, or a truncation stub if too large.
    */
   payload?: unknown
-  /**
-   * Custom field values by ref. Fields with no value are left out.
-   */
   fields?: {
     [key: string]: unknown
   }
+  tags?: Array<CaseSnapshotTag>
   /**
-   * Tag refs, sorted.
-   */
-  tags?: Array<string>
-  /**
-   * Option ID by dropdown definition ref.
+   * Each dropdown's value, by definition ID.
    */
   dropdowns?: {
-    [key: string]: string | null
+    [key: string]: CaseSnapshotDropdown
   }
+  summary: string | TruncatedValue
+  description: string | TruncatedValue
 }
 
 /**
@@ -4404,7 +4403,7 @@ export type CaseStateRead = {
    */
   deleted_at?: string | null
   /**
-   * The change lines the state was built from, oldest first: the creation snapshot (or the deletion's last state), then the latest line of each field up to as_of.
+   * The change lines the state was built from, oldest first: the creation snapshot then each later line of a field in it up to as_of, or for a deleted case the deletion's last state.
    */
   applied_change_ids: Array<string>
 }
@@ -15437,7 +15436,7 @@ export type TableRowStateRead = {
    */
   deleted: boolean
   /**
-   * The row's visible columns. Update lines hold only the columns a write set, so updated_at keeps its value from the insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
+   * The row's visible columns. updated_at is the time of the last history line applied (the insert, if no update followed). A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
    */
   row: {
     [key: string]: unknown
@@ -22959,11 +22958,15 @@ export type OverridesExportOverridesData = {
    */
   caseId?: string | null
   /**
+   * Resume an export cut short: the next_cursor of its last line. Pass the same filters.
+   */
+  cursor?: string | null
+  /**
    * Only this row's overrides. Needs table_id.
    */
   rowId?: string | null
   /**
-   * Only overrides made at or after this time.
+   * Only overrides made at or after this time. UTC if it has no zone.
    */
   since?: string | null
   /**
@@ -22971,7 +22974,7 @@ export type OverridesExportOverridesData = {
    */
   tableId?: string | null
   /**
-   * Only overrides made before this time.
+   * Only overrides made before this time. UTC if it has no zone.
    */
   until?: string | null
   workspaceId: string
@@ -31962,7 +31965,7 @@ export type $OpenApiTs = {
       req: OverridesExportOverridesData
       res: {
         /**
-         * One OverrideRecord JSON object per line, newest first.
+         * One OverrideRecord JSON object per line, newest first. An export cut short ends with {"_export": {"complete": false, "next_cursor": "..."}}; a complete one has no such line.
          */
         200: unknown
         /**

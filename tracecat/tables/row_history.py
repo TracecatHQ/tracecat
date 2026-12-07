@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -17,12 +17,12 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.change_sets.overrides import select_overrides
 from tracecat.change_sets.service import ChangeSetService, as_of, with_change_set
+from tracecat.db.models import ChangeSet, TableRowChange, TableSchemaEvent
 from tracecat.change_sets.values import stub_unserializable_cells
-from tracecat.db.models import ChangeSet, TableRowChange
 from tracecat.exceptions import TracecatConflictError, TracecatNotFoundError
 from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
-from tracecat.tables.enums import RowChangeOperation
+from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
 from tracecat.tables.schemas import (
     TableRowChangeRead,
     TableRowHistoryRead,
@@ -118,10 +118,11 @@ class TableRowHistoryService(BaseWorkspaceService):
         """The row as it was at ``at``, from its history.
 
         Starts from the row's latest insert line up to ``at``, then applies
-        each later update line's new values in order. A delete line by then
-        means the row was gone; its state is the row's last values. Reads by
-        ID, so it works for deleted rows and rows of deleted tables while
-        retention keeps their history.
+        each later line in order: an update's new values, or a delete, which
+        means the row was gone and holds its last values. ``updated_at`` is
+        the time of the last line applied. Reads by ID, so it works for
+        deleted rows and rows of deleted tables while retention keeps their
+        history.
 
         Args:
             table_id: The table the row is (or was) in.
@@ -132,9 +133,11 @@ class TableRowHistoryService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: The row has no history, or was inserted
                 after ``at``.
-            TracecatConflictError: The row's insert before ``at`` isn't in
-                its history: the row predates history, history was off for
-                the table, or retention dropped it.
+            TracecatConflictError: The row can't be rebuilt at ``at``: its
+                insert isn't in its history (the row predates history,
+                history was off for the table, or retention dropped it), or
+                its table's columns changed (or the table was deleted)
+                between the insert and ``at``.
         """
         at = await as_of(self.session, at)
         row_lines = select(TableRowChange).where(
@@ -151,36 +154,24 @@ class TableRowHistoryService(BaseWorkspaceService):
             .limit(1)
         )
         if inserted is None:
-            first = await self.session.scalar(
-                row_lines.order_by(TableRowChange.created_at, TableRowChange.id).limit(
-                    1
-                )
-            )
-            if first is None:
-                raise TracecatNotFoundError(f"Row {row_id} has no recorded history")
-            if first.operation == RowChangeOperation.INSERT and first.created_at > at:
-                raise TracecatNotFoundError(
-                    f"Row {row_id} did not exist at {at.isoformat()}: it was "
-                    f"inserted at {first.created_at.isoformat()}."
-                )
-            raise TracecatConflictError(
-                f"Row {row_id} can't be rebuilt at {at.isoformat()}: its "
-                f"history starts at {first.created_at.isoformat()} without "
-                "its insert. The row predates history, history was off for "
-                "the table, or retention removed it."
-            )
+            raise await self._missing_insert(row_lines, row_id, at)
 
         later = await self.session.scalars(
             row_lines.where(
+                # Each line is stamped with its statement's start, and a statement
+                # writes a row once, so no later line ties with the insert.
                 TableRowChange.created_at > inserted.created_at,
                 TableRowChange.created_at <= at,
             ).order_by(TableRowChange.created_at, TableRowChange.id)
         )
         row = dict(inserted.new or {})
+        last = inserted
         applied = [inserted.id]
         for line in later:
             applied.append(line.id)
             if line.operation == RowChangeOperation.DELETE:
+                # The delete holds the whole row as it was, in its columns
+                # at the time, so schema changes before it don't matter.
                 return TableRowStateRead(
                     table_id=table_id,
                     row_id=row_id,
@@ -192,6 +183,18 @@ class TableRowHistoryService(BaseWorkspaceService):
                     applied_change_ids=applied,
                 )
             row.update(line.new or {})
+            last = line
+        if (
+            changed_at := await self._schema_changed(table_id, inserted, at)
+        ) is not None:
+            raise TracecatConflictError(
+                f"Row {row_id} can't be rebuilt at {at.isoformat()}: its "
+                f"table's columns changed at {changed_at.isoformat()}, after "
+                "the row was inserted, and row history doesn't record how "
+                "that changed the row."
+            )
+        # Update lines hold only the columns a write changed, never updated_at.
+        row["updated_at"] = last.created_at.isoformat()
         return TableRowStateRead(
             table_id=table_id,
             row_id=row_id,
@@ -200,6 +203,57 @@ class TableRowHistoryService(BaseWorkspaceService):
             row=row,
             inserted_at=inserted.created_at,
             applied_change_ids=applied,
+        )
+
+    async def _missing_insert(
+        self, row_lines: Select[tuple[TableRowChange]], row_id: uuid.UUID, at: datetime
+    ) -> TracecatNotFoundError | TracecatConflictError:
+        """Why a row has no insert line up to ``at``: inserted later, or not recorded."""
+        first = await self.session.scalar(
+            row_lines.order_by(TableRowChange.created_at, TableRowChange.id).limit(1)
+        )
+        if first is None:
+            return TracecatNotFoundError(f"Row {row_id} has no recorded history")
+        if first.operation == RowChangeOperation.INSERT and first.created_at > at:
+            return TracecatNotFoundError(
+                f"Row {row_id} did not exist at {at.isoformat()}: it was "
+                f"inserted at {first.created_at.isoformat()}."
+            )
+        return TracecatConflictError(
+            f"Row {row_id} can't be rebuilt at {at.isoformat()}: its history "
+            f"starts at {first.created_at.isoformat()} without its insert. "
+            "The row predates history, history was off for the table, or "
+            "retention removed it."
+        )
+
+    async def _schema_changed(
+        self, table_id: uuid.UUID, inserted: TableRowChange, at: datetime
+    ) -> datetime | None:
+        """When the table's columns first changed after the row's insert, up to ``at``.
+
+        A column added, dropped, renamed or retyped, or the table deleted:
+        each changes what the row holds without a row history line. Null if
+        none did.
+        """
+        new_settings = TableSchemaEvent.data["new"]
+        return await self.session.scalar(
+            select(func.min(TableSchemaEvent.created_at)).where(
+                TableSchemaEvent.workspace_id == self.workspace_id,
+                TableSchemaEvent.table_id == table_id,
+                TableSchemaEvent.created_at > inserted.created_at,
+                TableSchemaEvent.created_at <= at,
+                or_(
+                    TableSchemaEvent.type.in_(
+                        [
+                            TableSchemaEventType.COLUMN_CREATED,
+                            TableSchemaEventType.COLUMN_DELETED,
+                            TableSchemaEventType.TABLE_DELETED,
+                        ]
+                    ),
+                    (TableSchemaEvent.type == TableSchemaEventType.COLUMN_UPDATED)
+                    & (new_settings.has_key("name") | new_settings.has_key("type")),
+                ),
+            )
         )
 
     async def _overriders(

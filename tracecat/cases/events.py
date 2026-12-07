@@ -16,7 +16,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.agent_sessions.service import (
     CaseAgentSessionInteractionService,
 )
-from tracecat.cases.change_lines import ChangeLine, change_lines
+from tracecat.cases.change_lines import CASE_KEY, ChangeLine, change_lines
 from tracecat.cases.durations.materialization import sync_case_duration
 from tracecat.cases.durations.sync_queue import (
     enqueue_case_duration_sync_after_commit,
@@ -438,7 +438,9 @@ class CaseEventsService(BaseWorkspaceService):
         link can be missed; the line then points at the one before.
         """
         keys = {
-            (line.case_id, line.field_key) for line in lines if line.field_key != "case"
+            (line.case_id, line.field_key)
+            for line in lines
+            if line.field_key != CASE_KEY
         }
         if not keys:
             return

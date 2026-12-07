@@ -1,4 +1,4 @@
-"""List overrides: a person's direct changes that replaced an agent's or a workflow's.
+"""List and export overrides: a person's direct changes that replaced an agent's or a workflow's.
 
 A person's direct change line records the line it superseded
 (``supersedes_change_id``) and, when that line's change set is an agent's
@@ -27,7 +27,6 @@ from tracecat.change_sets.enums import ChangeActorType, OverrideKind
 from tracecat.change_sets.schemas import (
     ChangeSetRead,
     OverriddenChangeRead,
-    OverrideExportPage,
     OverrideListRead,
     OverrideRead,
     OverrideRecord,
@@ -37,17 +36,25 @@ from tracecat.change_sets.types import OverrideFilters
 from tracecat.change_sets.values import stub_unserializable_cells
 from tracecat.db.models import CaseEventChange, ChangeSet, TableRowChange
 from tracecat.exceptions import TracecatValidationError
-from tracecat.pagination import PageParams, paginate
+from tracecat.logger import logger
+from tracecat.pagination import Page, PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 
 _SCOPES = {OverrideKind.CASE: "case:read", OverrideKind.TABLE_ROW: "table:read"}
 
 EXPORT_MAX_RECORDS = 50_000
-"""Most records one export stream returns. To export more, split the time
-range with ``since`` and ``until``."""
+"""Most records one export returns. The rest are read by resuming from the
+cursor the export ends with."""
 
-EXPORT_PAGE_SIZE = config.TRACECAT__LIMIT_CURSOR_MAX
-"""Overrides an export stream reads per query."""
+_EXPORT_PAGE_SIZE = config.TRACECAT__LIMIT_CURSOR_MAX
+"""Overrides an export reads per query."""
+
+
+@dataclass(frozen=True, slots=True)
+class OverrideExportCutOff:
+    """An export stopped before its last record: resume it from ``next_cursor``."""
+
+    next_cursor: str
 
 
 def select_overrides(
@@ -103,24 +110,9 @@ class OverridesService(BaseWorkspaceService):
                 a row without its table.
             ScopeDeniedError: Filters by a case or table without its read scope.
         """
-        kinds = self._kinds(filters)
-        branches: list[sa.Select[Any]] = []
-        if OverrideKind.CASE in kinds:
-            branches.append(self._case_overrides(filters))
-        if OverrideKind.TABLE_ROW in kinds:
-            branches.append(self._table_overrides(filters))
-        overrides = sa.union_all(*branches).subquery("overrides")
-        result = await paginate(
-            self.session,
-            sa.select(*overrides.c),
-            page=page,
-            order_by=(overrides.c.created_at.desc(), overrides.c.id.desc()),
-            row_factory=_Row.from_values,
-        )
+        result = await self._rows(filters, page)
         actors = await self.change_sets.named_actors_by_id(
-            change_set_id
-            for row in result.items
-            for change_set_id in (row.change_set_id, row.overridden_change_set_id)
+            _change_set_ids(result.items)
         )
         users = await self.change_sets.users_named(actors.values())
         return OverrideListRead(
@@ -132,53 +124,92 @@ class OverridesService(BaseWorkspaceService):
             users=users,
         )
 
-    @require_scope("case:read", "table:read", require_all=False)
-    async def export_overrides(
-        self, filters: OverrideFilters, page: PageParams
-    ) -> OverrideExportPage:
-        """A page of overrides as dataset records, newest first.
+    async def export_records(
+        self,
+        filters: OverrideFilters,
+        cursor: str | None = None,
+        max_records: int = EXPORT_MAX_RECORDS,
+    ) -> AsyncIterator[OverrideRecord | OverrideExportCutOff]:
+        """Overrides as dataset records, newest first, read a page at a time.
 
-        Same filters, scopes and errors as ``list_overrides``.
-        """
-        listed = await self.list_overrides(filters, page)
-        return OverrideExportPage(
-            items=[override_record(item, self.workspace_id) for item in listed.items],
-            next_cursor=listed.next_cursor,
-            prev_cursor=listed.prev_cursor,
-            has_more=listed.has_more,
-            has_previous=listed.has_previous,
-        )
+        Each page is read in its own short database session, so a slow reader
+        holds no connection between pages. Same filters, scopes and errors as
+        ``list_overrides``.
 
-    async def iter_export(
-        self, filters: OverrideFilters, first: OverrideExportPage
-    ) -> AsyncIterator[OverrideRecord]:
-        """Every record from the first page on, reading one page at a time.
-
-        Stops after ``EXPORT_MAX_RECORDS`` records, so a stream's memory and
-        run time stay bounded however many overrides match.
+        Stops after ``max_records`` records, so a stream's memory and run time
+        stay bounded however many overrides match. When records are left, or
+        a page fails after the first, the last item is an
+        ``OverrideExportCutOff`` with the cursor to resume from. An error
+        reading the first page is raised.
 
         Args:
-            filters: The filters ``first`` was read with.
-            first: The first page, read by the caller so that bad filters
-                and missing scopes fail before a response starts.
+            filters: Which overrides.
+            cursor: Resume from this cursor, from an earlier cut-off.
+            max_records: Most records to return.
         """
-        page = first
         count = 0
         while True:
-            for record in page.items:
-                if count >= EXPORT_MAX_RECORDS:
-                    return
-                yield record
-                count += 1
-            if (
-                count >= EXPORT_MAX_RECORDS
-                or not page.has_more
-                or page.next_cursor is None
-            ):
-                return
-            page = await self.export_overrides(
-                filters, PageParams(limit=EXPORT_PAGE_SIZE, cursor=page.next_cursor)
+            page = PageParams(
+                limit=min(_EXPORT_PAGE_SIZE, max_records - count), cursor=cursor
             )
+            try:
+                async with OverridesService.with_session(role=self.role) as service:
+                    records, next_cursor = await service._records(filters, page)
+            except Exception:
+                if count == 0:
+                    raise
+                assert cursor is not None
+                logger.exception("Override export stopped early", next_cursor=cursor)
+                yield OverrideExportCutOff(next_cursor=cursor)
+                return
+            for record in records:
+                yield record
+            count += len(records)
+            if next_cursor is None:
+                return
+            cursor = next_cursor
+            if count >= max_records:
+                yield OverrideExportCutOff(next_cursor=cursor)
+                return
+
+    @require_scope("case:read", "table:read", require_all=False)
+    async def _records(
+        self, filters: OverrideFilters, page: PageParams
+    ) -> tuple[list[OverrideRecord], str | None]:
+        """A page of records and the next page's cursor.
+
+        Reads the change sets behind them, but not the actors' names or the
+        people they name, which records leave out.
+        """
+        result = await self._rows(filters, page)
+        actors = {
+            change_set.id: ChangeSetRead.model_validate(change_set)
+            for change_set in await self.change_sets.by_id(
+                _change_set_ids(result.items)
+            )
+        }
+        records = [
+            _override_record(row.read(actors), self.workspace_id)
+            for row in result.items
+        ]
+        return records, result.next_cursor
+
+    async def _rows(self, filters: OverrideFilters, page: PageParams) -> Page[_Row]:
+        """A page of overrides, both kinds in one union, before actors are read."""
+        kinds = self._kinds(filters)
+        branches: list[sa.Select[Any]] = []
+        if OverrideKind.CASE in kinds:
+            branches.append(self._case_overrides(filters))
+        if OverrideKind.TABLE_ROW in kinds:
+            branches.append(self._table_overrides(filters))
+        overrides = sa.union_all(*branches).subquery("overrides")
+        return await paginate(
+            self.session,
+            sa.select(*overrides.c),
+            page=page,
+            order_by=(overrides.c.created_at.desc(), overrides.c.id.desc()),
+            row_factory=_Row.from_values,
+        )
 
     def _kinds(self, filters: OverrideFilters) -> set[OverrideKind]:
         """The kinds to list: the one a filter names, else those the caller may read."""
@@ -335,7 +366,16 @@ def _overridden_columns(
     )
 
 
-def override_record(item: OverrideRead, workspace_id: uuid.UUID) -> OverrideRecord:
+def _change_set_ids(rows: Sequence[_Row]) -> set[uuid.UUID]:
+    """The change sets of both changes of each override."""
+    return {
+        change_set_id
+        for row in rows
+        for change_set_id in (row.change_set_id, row.overridden_change_set_id)
+    }
+
+
+def _override_record(item: OverrideRead, workspace_id: uuid.UUID) -> OverrideRecord:
     """An override as a dataset record: the value before, the agent's, and the person's."""
     agent = item.overridden.actor
     session_id = agent.actor_id if agent.actor_type == ChangeActorType.AGENT else None
@@ -352,7 +392,7 @@ def override_record(item: OverrideRead, workspace_id: uuid.UUID) -> OverrideReco
         before_value=item.overridden.old,
         agent_value=item.overridden.value,
         human_value=(
-            pick_columns(item.new, item.columns)
+            _pick_columns(item.new, item.columns)
             if item.columns is not None
             else item.new
         ),
@@ -366,7 +406,7 @@ def override_record(item: OverrideRead, workspace_id: uuid.UUID) -> OverrideReco
         tool_call_id=agent.tool_call_id,
         wf_exec_id=agent.wf_exec_id,
         transcript_url=(
-            agent_session_url(workspace_id, session_id, agent.agent_preset_id)
+            _agent_session_url(workspace_id, session_id, agent.agent_preset_id)
             if session_id is not None
             else None
         ),
@@ -376,15 +416,18 @@ def override_record(item: OverrideRead, workspace_id: uuid.UUID) -> OverrideReco
     )
 
 
-def agent_session_url(
+def _agent_session_url(
     workspace_id: uuid.UUID, session_id: uuid.UUID, agent_preset_id: uuid.UUID | None
 ) -> str:
     """App-relative link to an agent session's transcript, as the app routes to it.
 
-    A preset agent's session opens in the preset's live chat tab, as the
-    trigger runs list links it. A session without a preset opens as a
-    workspace chat.
+    A preset agent's session opens in the preset's live chat tab. A session
+    without a preset opens as a workspace chat.
     """
+    # Mirrors the frontend routes: the trigger runs list's link in
+    # frontend/src/components/triggers/trigger-runs.tsx, and
+    # frontend/src/app/workspaces/[workspaceId]/chat/[chatId]. Change both
+    # together.
     if agent_preset_id is not None:
         return (
             f"/workspaces/{workspace_id}/agents/{agent_preset_id}"
@@ -393,7 +436,7 @@ def agent_session_url(
     return f"/workspaces/{workspace_id}/chat/{session_id}"
 
 
-def pick_columns(
+def _pick_columns(
     values: dict[str, Any] | None, columns: Sequence[str]
 ) -> dict[str, Any] | None:
     """The given columns of a row line's values; null when the line has none."""
@@ -460,8 +503,8 @@ class _Row:
             columns = [str(name) for name in columns]
             assert overridden_old is None or isinstance(overridden_old, dict)
             assert overridden_value is None or isinstance(overridden_value, dict)
-            overridden_old = pick_columns(overridden_old, columns)
-            overridden_value = pick_columns(overridden_value, columns)
+            overridden_old = _pick_columns(overridden_old, columns)
+            overridden_value = _pick_columns(overridden_value, columns)
             # Table lines are capped in SQL by size only, so a cell nested too
             # deeply to serialize is stubbed here, as row history does.
             if isinstance(old, dict):

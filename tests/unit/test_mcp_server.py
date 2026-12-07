@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Callable, Coroutine, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -99,6 +99,7 @@ from tracecat.cases.enums import (
 from tracecat.cases.event_schemas import (
     CaseEventRead,
     CaseEventsWithUsers,
+    CaseSnapshotTag,
     CaseState,
     CaseStateRead,
 )
@@ -106,11 +107,13 @@ from tracecat.cases.replay import CaseStateService
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
-from tracecat.change_sets.overrides import OverridesService
+from tracecat.change_sets.overrides import (
+    OverrideExportCutOff,
+    OverridesService,
+)
 from tracecat.change_sets.schemas import (
     ChangeSetRead,
     OverriddenChangeRead,
-    OverrideExportPage,
     OverrideListRead,
     OverrideRead,
     OverrideRecord,
@@ -14072,31 +14075,26 @@ async def test_export_overrides_returns_a_page_of_records(
         return ws_id, SimpleNamespace(workspace_id=ws_id)
 
     class _OverridesService:
-        async def export_overrides(
-            self, filters: OverrideFilters, page: PageParams
-        ) -> OverrideExportPage:
-            captured.update(filters=filters, page=page)
-            return OverrideExportPage(
-                items=[
-                    OverrideRecord(
-                        kind=OverrideKind.CASE,
-                        override_id=uuid.uuid4(),
-                        overridden_id=uuid.uuid4(),
-                        case_id=case_id,
-                        field_key="severity",
-                        before_value="low",
-                        agent_value="high",
-                        human_value="medium",
-                        agent_changed_at=datetime.now(UTC),
-                        human_changed_at=datetime.now(UTC),
-                        agent_actor_type=ChangeActorType.AGENT,
-                        agent_session_id=session_id,
-                        transcript_url=f"/workspaces/{workspace_id}/chat/{session_id}",
-                    )
-                ],
-                next_cursor="cursor-2",
-                has_more=True,
+        async def export_records(
+            self, filters: OverrideFilters, cursor: str | None, max_records: int
+        ) -> AsyncIterator[OverrideRecord | OverrideExportCutOff]:
+            captured.update(filters=filters, cursor=cursor, max_records=max_records)
+            yield OverrideRecord(
+                kind=OverrideKind.CASE,
+                override_id=uuid.uuid4(),
+                overridden_id=uuid.uuid4(),
+                case_id=case_id,
+                field_key="severity",
+                before_value="low",
+                agent_value="high",
+                human_value="medium",
+                agent_changed_at=datetime.now(UTC),
+                human_changed_at=datetime.now(UTC),
+                agent_actor_type=ChangeActorType.AGENT,
+                agent_session_id=session_id,
+                transcript_url=f"/workspaces/{workspace_id}/chat/{session_id}",
             )
+            yield OverrideExportCutOff(next_cursor="cursor-2")
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
@@ -14109,16 +14107,19 @@ async def test_export_overrides_returns_a_page_of_records(
         await _tool(mcp_server.export_overrides)(
             workspace_id=str(workspace_id),
             case_id=str(case_id),
+            since=datetime(2026, 12, 1),
             limit=1000,
             cursor="cursor-1",
         )
     )
 
+    # The page size is capped, and a time without a zone is UTC.
     assert captured == {
-        "filters": OverrideFilters(case_id=case_id),
-        "page": PageParams(
-            limit=mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX, cursor="cursor-1"
+        "filters": OverrideFilters(
+            case_id=case_id, since=datetime(2026, 12, 1, tzinfo=UTC)
         ),
+        "cursor": "cursor-1",
+        "max_records": mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX,
     }
     [record] = result["items"]
     assert (
@@ -14128,7 +14129,8 @@ async def test_export_overrides_returns_a_page_of_records(
     ) == ("low", "high", "medium")
     assert record["agent_session_id"] == str(session_id)
     assert record["transcript_url"] == f"/workspaces/{workspace_id}/chat/{session_id}"
-    assert result["next_cursor"] == "cursor-2"
+    # The cut-off is the next page's cursor.
+    assert (result["next_cursor"], result["has_more"]) == ("cursor-2", True)
 
 
 @pytest.mark.anyio
@@ -14137,6 +14139,7 @@ async def test_get_case_state_at_returns_the_rebuilt_case(
 ) -> None:
     workspace_id = uuid.uuid4()
     case_id = uuid.uuid4()
+    tag_id = uuid.uuid4()
     at = datetime(2026, 12, 1, tzinfo=UTC)
     captured: dict[str, Any] = {}
 
@@ -14161,7 +14164,7 @@ async def test_get_case_state_at_returns_the_rebuilt_case(
                     status=CaseStatus.NEW,
                     priority=CasePriority.LOW,
                     severity=CaseSeverity.HIGH,
-                    tags=["triage"],
+                    tags=[CaseSnapshotTag(id=tag_id, ref="triage")],
                 ),
                 applied_change_ids=[uuid.uuid4()],
             )
@@ -14182,7 +14185,7 @@ async def test_get_case_state_at_returns_the_rebuilt_case(
     assert captured == {"case_id": case_id, "at": at}
     assert (result["case"]["severity"], result["case"]["tags"]) == (
         "high",
-        ["triage"],
+        [{"id": str(tag_id), "ref": "triage"}],
     )
     with pytest.raises(ToolError, match="can't be rebuilt"):
         await _tool(mcp_server.get_case_state_at)(
@@ -14228,11 +14231,14 @@ async def test_get_table_row_state_at_returns_the_rebuilt_row(
 
     result = _payload(
         await _tool(mcp_server.get_table_row_state_at)(
-            workspace_id=str(workspace_id), table_id=str(table_id), row_id=str(row_id)
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            row_id=str(row_id),
+            at=at,
         )
     )
 
-    assert captured == {"table_id": table_id, "row_id": row_id, "at": None}
+    assert captured == {"table_id": table_id, "row_id": row_id, "at": at}
     assert (result["deleted"], result["row"]) == (True, {"severity": "high"})
 
 

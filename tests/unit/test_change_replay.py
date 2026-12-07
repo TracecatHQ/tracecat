@@ -8,10 +8,11 @@ workflow, an MCP client and a person, then reads back through the routes:
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -21,9 +22,15 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.auth.schemas import UserRole
+from tests.unit.change_actors import (
+    as_agent,
+    create_agent_session,
+    create_user,
+    user_role,
+    via_workflow,
+)
+from tracecat import service as service_module
 from tracecat.auth.types import Role
-from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases import router as cases_router
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
@@ -43,14 +50,8 @@ from tracecat.change_sets import overrides as overrides_module
 from tracecat.change_sets import router as overrides_router
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.schemas import OverrideRecord
-from tracecat.contexts import (
-    ExecutorProvenance,
-    ctx_agent_session_id,
-    ctx_executor_provenance,
-)
+from tracecat.change_sets.types import OverrideFilters
 from tracecat.db.models import (
-    AgentPreset,
-    AgentPresetVersion,
     AgentSession,
     CaseEventChange,
     Table,
@@ -58,16 +59,17 @@ from tracecat.db.models import (
     User,
     Workspace,
 )
-from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.tables import history_router
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import (
     TableColumnCreate,
+    TableColumnUpdate,
     TableCreate,
     TableRowInsert,
     TableRowStateRead,
 )
 from tracecat.tables.service import TablesService
+from tracecat.tags.schemas import TagUpdate
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -87,131 +89,62 @@ def no_after_commit_work() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def page_sessions(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read each export page through the test's transaction."""
+
+    @asynccontextmanager
+    async def use_test_session() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(
+        service_module, "get_async_session_context_manager", use_test_session
+    )
+
+
 @pytest.fixture
 async def alice(session: AsyncSession) -> User:
-    user = User(
-        id=uuid.uuid4(),
-        email=f"alice-{uuid.uuid4().hex[:8]}@example.com",
-        hashed_password="hashed",
-        role=UserRole.BASIC,
-        is_active=True,
-        is_superuser=False,
-        is_verified=True,
-    )
-    session.add(user)
-    await session.commit()
-    return user
+    return await create_user(session, "alice")
 
 
 @pytest.fixture
 def role(svc_workspace: Workspace, alice: User) -> Role:
-    return Role(
-        type="user",
-        workspace_id=svc_workspace.id,
-        organization_id=svc_workspace.organization_id,
-        user_id=alice.id,
-        service_id="tracecat-api",
-        scopes=ADMIN_SCOPES,
-    )
+    return user_role(svc_workspace, alice)
 
 
 @pytest.fixture
 async def agent_session(
     session: AsyncSession, svc_workspace: Workspace
-) -> AsyncIterator[AgentSession]:
+) -> AgentSession:
     """An agent session on version 1 of a "Triage" preset, from a workflow run."""
-    preset = AgentPreset(
-        workspace_id=svc_workspace.id,
-        name="Triage",
-        slug=f"triage-{uuid.uuid4().hex[:8]}",
-        model_name="claude-sonnet-4-5",
-        model_provider="anthropic",
+    return await create_agent_session(
+        session, svc_workspace, source_wf_exec_id=f"wf_{'a' * 22}/exec_{'a' * 22}"
     )
-    session.add(preset)
-    await session.flush()
-    version = AgentPresetVersion(
-        workspace_id=svc_workspace.id,
-        preset_id=preset.id,
-        version=1,
-        model_name="claude-sonnet-4-5",
-        model_provider="anthropic",
-    )
-    session.add(version)
-    await session.flush()
-    agent = AgentSession(
-        id=uuid.uuid4(),
-        workspace_id=svc_workspace.id,
-        title="Triage session",
-        entity_type="workflow",
-        entity_id=uuid.uuid4(),
-        agent_preset_id=preset.id,
-        agent_preset_version_id=version.id,
-        source_wf_exec_id=f"wf_{'a' * 22}/exec_{'a' * 22}",
-    )
-    session.add(agent)
-    await session.commit()
-    yield agent
 
 
-@contextmanager
-def as_agent(agent: AgentSession, tool_call_id: str = "toolu_1") -> Iterator[None]:
-    """Run as one of the agent's tool calls."""
-    workflow = WorkflowUUID.new(uuid.uuid4())
-    session_token = ctx_agent_session_id.set(agent.id)
-    provenance_token = ctx_executor_provenance.set(
-        ExecutorProvenance(
-            wf_id=str(workflow),
-            wf_exec_id=f"{workflow.short()}/exec_{'t' * 22}",
-            service_account_id=None,
-            tool_call_id=tool_call_id,
-        )
-    )
-    try:
-        yield
-    finally:
-        ctx_executor_provenance.reset(provenance_token)
-        ctx_agent_session_id.reset(session_token)
-
-
-@contextmanager
-def via_workflow() -> Iterator[None]:
-    """Run as a workflow action (acting as the role's user)."""
-    workflow = WorkflowUUID.new(uuid.uuid4())
-    token = ctx_executor_provenance.set(
-        ExecutorProvenance(
-            wf_id=str(workflow),
-            wf_exec_id=f"{workflow.short()}/exec_{'w' * 22}",
-            service_account_id=None,
-            tool_call_id=None,
-        )
-    )
-    try:
-        yield
-    finally:
-        ctx_executor_provenance.reset(token)
-
-
-async def _now(session: AsyncSession) -> datetime:
-    """The database's clock, which line timestamps come from."""
-    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
-    assert isinstance(now, datetime)
-    return now
+_EARLIER = timedelta(microseconds=1)
+"""Just before a line's time: the moment before it was written."""
 
 
 async def _export(
-    session: AsyncSession, role: Role, **filters: Any
-) -> list[OverrideRecord]:
-    params: dict[str, Any] = {
-        "case_id": None,
-        "table_id": None,
-        "row_id": None,
-        "agent_preset_version_id": None,
-        "since": None,
-        "until": None,
-        **filters,
-    }
+    session: AsyncSession, role: Role, cursor: str | None = None, **filters: Any
+) -> tuple[list[OverrideRecord], dict[str, Any] | None]:
+    """Export through the route: the records, and the closing ``_export`` line if any."""
     response = await overrides_router.export_overrides(
-        role=role, session=session, **params
+        role=role,
+        session=session,
+        filters=overrides_router.override_filters(
+            **{
+                "case_id": None,
+                "table_id": None,
+                "row_id": None,
+                "agent_preset_version_id": None,
+                "since": None,
+                "until": None,
+                **filters,
+            }
+        ),
+        cursor=cursor,
     )
     assert isinstance(response, StreamingResponse)
     assert response.media_type == "application/x-ndjson"
@@ -219,9 +152,12 @@ async def _export(
     async for chunk in response.body_iterator:
         assert isinstance(chunk, bytes)
         body += chunk
-    lines = body.decode().splitlines()
     assert body.endswith(b"\n") or not body
-    return [OverrideRecord.model_validate_json(line) for line in lines]
+    lines = body.decode().splitlines()
+    trailer = None
+    if lines and lines[-1].startswith('{"_export"'):
+        trailer = json.loads(lines.pop())["_export"]
+    return [OverrideRecord.model_validate_json(line) for line in lines], trailer
 
 
 async def _update_case(
@@ -297,7 +233,8 @@ async def test_export_overrides_as_ndjson_records(
     await tables.update_row(table, row_id, {"score": 2, "severity": "medium"})
     await session.commit()
 
-    records = await _export(session, role)
+    records, trailer = await _export(session, role)
+    assert trailer is None
     mine = [
         record
         for record in records
@@ -362,12 +299,18 @@ async def test_export_overrides_as_ndjson_records(
         ChangeVia.WORKFLOW,
     )
     assert priority.wf_exec_id is not None
-    assert (priority.agent_session_id, priority.transcript_url) == (None, None)
+    assert (
+        priority.agent_preset_id,
+        priority.agent_preset_version_id,
+        priority.agent_session_id,
+        priority.tool_call_id,
+        priority.transcript_url,
+    ) == (None, None, None, None, None)
 
     # Filters are the list's.
-    by_table = await _export(session, role, table_id=table.id)
+    by_table, _ = await _export(session, role, table_id=table.id)
     assert [record.override_id for record in by_table] == [row_record.override_id]
-    by_version = await _export(
+    by_version, _ = await _export(
         session,
         role,
         agent_preset_version_id=agent_session.agent_preset_version_id,
@@ -380,18 +323,63 @@ async def test_export_overrides_as_ndjson_records(
         await _export(session, role, case_id=case_id, table_id=table.id)
     assert both.value.status_code == 400
 
-    # The stream reads one page at a time, and stops at the cap.
-    monkeypatch.setattr(overrides_router, "EXPORT_PAGE_SIZE", 1)
-    monkeypatch.setattr(overrides_module, "EXPORT_PAGE_SIZE", 1)
-    paged = await _export(session, role, case_id=case_id)
+    # The export reads one page at a time.
+    monkeypatch.setattr(overrides_module, "_EXPORT_PAGE_SIZE", 1)
+    paged, trailer = await _export(session, role, case_id=case_id)
     assert [record.field_key for record in paged] == [
         "status",
         "priority",
         "severity",
     ]
-    monkeypatch.setattr(overrides_module, "EXPORT_MAX_RECORDS", 2)
-    capped = await _export(session, role, case_id=case_id)
-    assert [record.field_key for record in capped] == ["status", "priority"]
+    assert trailer is None
+
+    # Cut off at its cap, it ends with the cursor to resume from.
+    service = overrides_module.OverridesService(session, role=role)
+    capped = [
+        item
+        async for item in service.export_records(
+            OverrideFilters(case_id=case_id), max_records=2
+        )
+    ]
+    assert [item.field_key for item in capped if isinstance(item, OverrideRecord)] == [
+        "status",
+        "priority",
+    ]
+    cut_off = capped[-1]
+    assert isinstance(cut_off, overrides_module.OverrideExportCutOff)
+    rest, trailer = await _export(
+        session, role, cursor=cut_off.next_cursor, case_id=case_id
+    )
+    assert [record.field_key for record in rest] == ["severity"]
+    assert trailer is None
+    # A cursor from other filters is a bad request, not a stream.
+    with pytest.raises(HTTPException) as mismatch:
+        await _export(session, role, cursor=cut_off.next_cursor, table_id=table.id)
+    assert mismatch.value.status_code == 400
+
+    # A page that fails after the first ends the stream with the cursor to
+    # resume from.
+    read_page = overrides_module.OverridesService._records
+    calls = 0
+
+    async def fail_second_page(
+        self: overrides_module.OverridesService, *args: Any, **kwargs: Any
+    ) -> tuple[list[OverrideRecord], str | None]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("connection lost")
+        return await read_page(self, *args, **kwargs)
+
+    monkeypatch.setattr(overrides_module.OverridesService, "_records", fail_second_page)
+    first, trailer = await _export(session, role, case_id=case_id)
+    assert [record.field_key for record in first] == ["status"]
+    assert trailer is not None and trailer["complete"] is False
+    resumed, trailer = await _export(
+        session, role, cursor=trailer["next_cursor"], case_id=case_id
+    )
+    assert [record.field_key for record in resumed] == ["priority", "severity"]
+    assert trailer is None
 
 
 async def _case_state(
@@ -408,6 +396,17 @@ async def _live_case(cases: CasesService, case_id: uuid.UUID) -> dict[str, Any]:
     assert case is not None
     snapshot = (await cases._snapshots([case]))[case_id]
     return snapshot.model_dump(mode="json")
+
+
+async def _case_line_at(session: AsyncSession, case_id: uuid.UUID) -> datetime:
+    """When the case's latest change line was written."""
+    at = await session.scalar(
+        sa.select(sa.func.max(CaseEventChange.created_at)).where(
+            CaseEventChange.case_id == case_id
+        )
+    )
+    assert isinstance(at, datetime)
+    return at
 
 
 async def test_case_state_at_a_moment(
@@ -432,7 +431,6 @@ async def test_case_state_at_a_moment(
     tags = CaseTagsService(session=session, role=role)
     dropdowns = CaseDropdownValuesService(session=session, role=role)
 
-    before_creation = await _now(session)
     with as_agent(agent_session):
         case = await cases.create_case(
             CaseCreate(
@@ -451,6 +449,12 @@ async def test_case_state_at_a_moment(
             create_missing_tags=True,
         )
     case_id = case.id
+    created_at = await session.scalar(
+        sa.select(CaseEventChange.created_at).where(
+            CaseEventChange.case_id == case_id, CaseEventChange.field_key == "case"
+        )
+    )
+    assert isinstance(created_at, datetime)
     await _update_case(
         cases,
         case_id,
@@ -463,7 +467,7 @@ async def test_case_state_at_a_moment(
     )
     await tags.add_case_tag(case_id, "phish", create_if_missing=True)
     middle_case = await _live_case(cases, case_id)
-    middle = await _now(session)
+    middle = await _case_line_at(session, case_id)
 
     await _update_case(
         cases,
@@ -475,7 +479,10 @@ async def test_case_state_at_a_moment(
             fields={"hostname": "web-2", "hits": None},
         ),
     )
-    await tags.remove_case_tag(case_id, "triage")
+    # Renaming a tag records no case change; removing it is still matched by ID.
+    triage = await tags.get_tag_by_ref("triage")
+    await tags.update_tag(triage, TagUpdate(name="Triaged"))
+    await tags.remove_case_tag(case_id, "triaged")
     await dropdowns.set_value_from_input(
         case_id, CaseDropdownValueInput(definition_ref="source", option_ref="edr")
     )
@@ -490,18 +497,25 @@ async def test_case_state_at_a_moment(
     now = await _case_state(session, role, case_id, None)
     assert not now.deleted
     assert now.case.model_dump(mode="json") == live_case
-    assert now.created_at is not None and now.deleted_at is None
+    assert now.created_at == created_at and now.deleted_at is None
     assert len(now.applied_change_ids) == len(set(now.applied_change_ids)) > 1
-    # Earlier, it is the case as it was then.
+    # Earlier, it is the case as it was then, with the refs of the time.
     then = await _case_state(session, role, case_id, middle)
     assert then.as_of == middle
     assert then.case.model_dump(mode="json") == middle_case
-    assert then.case.tags == ["phish", "triage"]
+    assert [tag.ref for tag in then.case.tags] == ["phish", "triage"]
+    assert triage.id in {tag.id for tag in then.case.tags}
     assert then.case.fields == {"hostname": "web-1", "hits": 3}
+    assert then.case.dropdowns[str(source.id)].ref == "source"
+    # Lines apply in order, so an earlier state uses a prefix of them.
+    assert (
+        then.applied_change_ids
+        == now.applied_change_ids[: len(then.applied_change_ids)]
+    )
 
     # Before it was created, it did not exist.
     with pytest.raises(HTTPException) as early:
-        await _case_state(session, role, case_id, before_creation)
+        await _case_state(session, role, case_id, created_at - _EARLIER)
     assert early.value.status_code == 404
 
     # A deleted case reads as deleted from then on, and as it was before.
@@ -549,6 +563,17 @@ async def _row_state(
     )
 
 
+async def _row_line_at(session: AsyncSession, row_id: uuid.UUID) -> datetime:
+    """When the row's latest history line was written."""
+    at = await session.scalar(
+        sa.select(sa.func.max(TableRowChange.created_at)).where(
+            TableRowChange.row_id == row_id
+        )
+    )
+    assert isinstance(at, datetime)
+    return at
+
+
 async def test_table_row_state_at_a_moment(
     session: AsyncSession, role: Role, agent_session: AgentSession, table: Table
 ) -> None:
@@ -563,31 +588,37 @@ async def test_table_row_state_at_a_moment(
         await tables.update_row(table, row_id, values)
         await session.commit()
 
-    before_insert = await _now(session)
     with as_agent(agent_session):
         row = await tables.insert_row(
             table, TableRowInsert(data={"key": "a", "severity": "low", "score": 1})
         )
         await session.commit()
     row_id = row["id"]
+    inserted_at = await _row_line_at(session, row_id)
     await update(row_id, {"score": 2})
     await update(row_id, {"severity": "high", "score": 3})
     middle_row = await live(row_id)
-    middle = await _now(session)
+    middle = await _row_line_at(session, row_id)
     await update(row_id, {"severity": None})
     await update(row_id, {"key": "b"})
     live_row = await live(row_id)
+    last_at = await _row_line_at(session, row_id)
 
     now = await _row_state(session, role, table, row_id, None)
     assert not now.deleted
     assert {name: now.row[name] for name in user_columns} == live_row
     assert now.row["id"] == str(row_id)
     assert len(now.applied_change_ids) == 5
+    # updated_at is the time of the last line applied.
+    assert datetime.fromisoformat(now.row["updated_at"]) == last_at
     then = await _row_state(session, role, table, row_id, middle)
     assert {name: then.row[name] for name in user_columns} == middle_row
     assert then.applied_change_ids == now.applied_change_ids[:3]
+    assert datetime.fromisoformat(then.row["updated_at"]) == middle
+    at_insert = await _row_state(session, role, table, row_id, inserted_at)
+    assert datetime.fromisoformat(at_insert.row["updated_at"]) == inserted_at
     with pytest.raises(HTTPException) as early:
-        await _row_state(session, role, table, row_id, before_insert)
+        await _row_state(session, role, table, row_id, inserted_at - _EARLIER)
     assert early.value.status_code == 404
 
     # After a delete, the row reads as deleted with its last values.
@@ -617,3 +648,20 @@ async def test_table_row_state_at_a_moment(
     with pytest.raises(HTTPException) as dropped:
         await _row_state(session, role, table, other["id"], None)
     assert dropped.value.status_code == 409
+
+    # Nor across a column rename after its insert, which row history doesn't
+    # record. Before the rename it still can, and so can a row deleted before.
+    kept = await tables.insert_row(table, TableRowInsert(data={"key": "d"}))
+    await session.commit()
+    kept_at = await _row_line_at(session, kept["id"])
+    loaded = await tables.get_table(table.id)
+    score = next(column for column in loaded.columns if column.name == "score")
+    await tables.update_column(score, TableColumnUpdate(name="points"))
+    await session.commit()
+    with pytest.raises(HTTPException) as renamed:
+        await _row_state(session, role, table, kept["id"], None)
+    assert renamed.value.status_code == 409
+    assert (await _row_state(session, role, table, kept["id"], kept_at)).row[
+        "key"
+    ] == "d"
+    assert (await _row_state(session, role, table, row_id, None)).deleted

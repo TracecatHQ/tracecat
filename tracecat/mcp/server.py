@@ -224,8 +224,11 @@ from tracecat.cases.service import (
 )
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
-from tracecat.change_sets.overrides import OverridesService
-from tracecat.change_sets.schemas import OverrideExportPage, OverrideListRead
+from tracecat.change_sets.overrides import (
+    OverrideExportCutOff,
+    OverridesService,
+)
+from tracecat.change_sets.schemas import OverrideListRead, OverrideRecord
 from tracecat.change_sets.types import OverrideFilters
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.db.engine import get_async_session_context_manager
@@ -10086,10 +10089,12 @@ async def get_case_state_at(
 ) -> CaseStateRead:
     """Rebuild a case as it was at a moment from its recorded changes.
 
-    Starts from the snapshot taken when the case was created and applies the
-    latest recorded change of each field up to ``at``: status, priority,
-    severity, verdict, assignee, summary, description, payload, parent,
-    custom ``fields``, ``tags`` and ``dropdowns`` (option IDs). Comments,
+    Starts from the snapshot taken when the case was created and applies each
+    later recorded change up to ``at``, in order: status, priority, severity,
+    verdict, assignee, summary, description, payload, parent, custom
+    ``fields``, ``tags`` (each ``id`` and ``ref``) and ``dropdowns`` (by
+    definition ID, each ``ref`` and ``option_id``). Tags and dropdowns are
+    matched by ID, so renames don't split them. Comments,
     tasks and attachments are not part of the state. Works for deleted cases
     by ID; a case deleted by ``at`` has ``deleted`` true and its last state.
     ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
@@ -11906,14 +11911,15 @@ async def get_table_row_state_at(
 
     Starts from the row's latest insert up to `at` and applies each later
     update's new values in order. A row deleted by `at` has `deleted` true and
-    its last values. `row` holds the visible columns; `updated_at` keeps its
-    value from the insert. `applied_change_ids` lists the history lines used.
-    Works for deleted rows and rows of deleted tables while retention keeps
-    their history.
+    its last values. `row` holds the visible columns; `updated_at` is the time
+    of the last history line applied. `applied_change_ids` lists the history
+    lines used. Works for deleted rows and rows of deleted tables while
+    retention keeps their history.
 
-    Fails when the row was inserted after `at`, or when its insert isn't in
-    its history (the row predates history, history was off for the table, or
-    retention removed it).
+    Fails when the row was inserted after `at`, when its insert isn't in its
+    history (the row predates history, history was off for the table, or
+    retention removed it), or when a column was added, dropped, renamed or
+    retyped (or the table deleted) between its insert and `at`.
 
     Args:
         workspace_id: The workspace ID.
@@ -11938,6 +11944,38 @@ async def get_table_row_state_at(
     except Exception as e:
         logger.error("Failed to rebuild table row state", error=str(e))
         raise ToolError(f"Failed to rebuild table row state: {e}") from None
+
+
+async def _overrides_request(
+    workspace_id: uuid.UUID,
+    case_id: uuid.UUID | None,
+    table_id: uuid.UUID | None,
+    row_id: uuid.UUID | None,
+    agent_preset_version_id: uuid.UUID | None,
+    since: datetime | None,
+    until: datetime | None,
+    limit: int,
+) -> tuple[Role, OverrideFilters, int]:
+    """The role, filters and page size of a ``list_overrides`` or ``export_overrides`` call."""
+    filters = OverrideFilters(
+        case_id=_coerce_uuid_arg(case_id, "case_id") if case_id else None,
+        table_id=_coerce_uuid_arg(table_id, "table_id") if table_id else None,
+        row_id=_coerce_uuid_arg(row_id, "row_id") if row_id else None,
+        agent_preset_version_id=(
+            _coerce_uuid_arg(agent_preset_version_id, "agent_preset_version_id")
+            if agent_preset_version_id
+            else None
+        ),
+        since=coerce_optional_to_utc_datetime(since),
+        until=coerce_optional_to_utc_datetime(until),
+    )
+    _, role = await _resolve_workspace_role(workspace_id)
+    page_size = _normalize_limit(
+        limit,
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+    )
+    return role, filters, page_size
 
 
 @mcp.tool()
@@ -11982,29 +12020,20 @@ async def list_overrides(
     """
 
     try:
-        filters = OverrideFilters(
-            case_id=_coerce_uuid_arg(case_id, "case_id") if case_id else None,
-            table_id=_coerce_uuid_arg(table_id, "table_id") if table_id else None,
-            row_id=_coerce_uuid_arg(row_id, "row_id") if row_id else None,
-            agent_preset_version_id=(
-                _coerce_uuid_arg(agent_preset_version_id, "agent_preset_version_id")
-                if agent_preset_version_id
-                else None
-            ),
-            since=coerce_optional_to_utc_datetime(since),
-            until=coerce_optional_to_utc_datetime(until),
-        )
-        _, role = await _resolve_workspace_role(workspace_id)
-        page = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
+        role, filters, page_size = await _overrides_request(
+            workspace_id,
+            case_id,
+            table_id,
+            row_id,
+            agent_preset_version_id,
+            since,
+            until,
+            limit,
         )
         async with OverridesService.with_session(role=role) as svc:
-            return await svc.list_overrides(filters, page)
+            return await svc.list_overrides(
+                filters, PageParams(limit=page_size, cursor=cursor)
+            )
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -12028,7 +12057,7 @@ async def export_overrides(
     until: datetime | None = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> OverrideExportPage:
+) -> CursorPaginatedResponse[OverrideRecord]:
     """Export overrides as flat dataset records, newest first, one page at a time.
 
     The same overrides, filters and scopes as `list_overrides`, as records for
@@ -12042,7 +12071,8 @@ async def export_overrides(
     `agent_preset_version_id`, `agent_session_id`, `tool_call_id` and
     `wf_exec_id`; `transcript_url`, an app-relative link to the agent
     session (null without one, as for MCP clients and workflows); and
-    `human_user_id`.
+    `human_user_id`. For a change made via a workflow, `agent_actor_type` is
+    whoever the workflow ran as and `agent_via` is `workflow`.
 
     Args:
         workspace_id: The workspace ID.
@@ -12051,37 +12081,40 @@ async def export_overrides(
         row_id: Only this row's overrides; needs table_id.
         agent_preset_version_id: Only overrides of changes an agent made with
             this preset version.
-        since: Only overrides made at or after this time (ISO 8601).
-        until: Only overrides made before this time (ISO 8601).
+        since: Only overrides made at or after this time (ISO 8601; UTC
+            if it has no zone).
+        until: Only overrides made before this time (ISO 8601; UTC if it
+            has no zone).
         limit: Maximum records per page.
         cursor: Pass ``next_cursor`` from the previous page while ``has_more``
             is true.
     """
 
     try:
-        filters = OverrideFilters(
-            case_id=_coerce_uuid_arg(case_id, "case_id") if case_id else None,
-            table_id=_coerce_uuid_arg(table_id, "table_id") if table_id else None,
-            row_id=_coerce_uuid_arg(row_id, "row_id") if row_id else None,
-            agent_preset_version_id=(
-                _coerce_uuid_arg(agent_preset_version_id, "agent_preset_version_id")
-                if agent_preset_version_id
-                else None
-            ),
-            since=coerce_optional_to_utc_datetime(since),
-            until=coerce_optional_to_utc_datetime(until),
+        role, filters, page_size = await _overrides_request(
+            workspace_id,
+            case_id,
+            table_id,
+            row_id,
+            agent_preset_version_id,
+            since,
+            until,
+            limit,
         )
-        _, role = await _resolve_workspace_role(workspace_id)
-        page = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
+        records: list[OverrideRecord] = []
+        next_cursor: str | None = None
         async with OverridesService.with_session(role=role) as svc:
-            return await svc.export_overrides(filters, page)
+            async for item in svc.export_records(
+                filters, cursor, max_records=page_size
+            ):
+                match item:
+                    case OverrideRecord():
+                        records.append(item)
+                    case OverrideExportCutOff():
+                        next_cursor = item.next_cursor
+        return CursorPaginatedResponse[OverrideRecord](
+            items=records, next_cursor=next_cursor, has_more=next_cursor is not None
+        )
     except ToolError:
         raise
     except ScopeDeniedError as e:

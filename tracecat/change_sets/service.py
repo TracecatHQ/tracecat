@@ -380,16 +380,23 @@ class ChangeSetService(BaseWorkspaceService):
 
         IDs of change sets outside the workspace are left out.
         """
+        return await self.named_actors(await self.by_id(ids))
+
+    async def by_id(self, ids: Iterable[uuid.UUID]) -> Sequence[ChangeSet]:
+        """The workspace's change sets with these IDs, in one query.
+
+        IDs of change sets outside the workspace are left out.
+        """
         unique_ids = set(ids)
         if not unique_ids:
-            return {}
+            return []
         change_sets = await self.session.scalars(
             select(ChangeSet).where(
                 ChangeSet.workspace_id == self.workspace_id,
                 ChangeSet.id.in_(unique_ids),
             )
         )
-        return await self.named_actors(change_sets.all())
+        return change_sets.all()
 
     async def users_named(
         self, actors: Iterable[ChangeSetRead], extra_ids: Iterable[uuid.UUID] = ()

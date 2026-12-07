@@ -159,8 +159,14 @@ class OverrideRecord(Schema):
 
     ``GET /overrides/export`` streams these as NDJSON and the
     ``export_overrides`` MCP tool returns them in pages. The overridden
-    change is usually an agent's; for a change made via a workflow, the
-    ``agent_*`` and ``transcript_url`` fields are null.
+    change is usually an agent's, and the ``agent_*`` fields describe whoever
+    made it. For a change made via a workflow, ``agent_actor_type`` is whoever
+    the workflow ran as (user, service_account or system), ``agent_via`` is
+    ``workflow`` and ``wf_exec_id`` is the run; ``agent_preset_id``,
+    ``agent_preset_version_id``, ``agent_session_id``, ``tool_call_id`` and
+    ``transcript_url`` are null. For an external MCP client,
+    ``agent_actor_type`` is ``agent`` and ``agent_via`` is ``mcp``, and the
+    same five fields are null.
     """
 
     kind: OverrideKind
@@ -192,8 +198,8 @@ class OverrideRecord(Schema):
     )
     agent_changed_at: datetime
     human_changed_at: datetime
-    agent_actor_type: ChangeActorType | None = Field(
-        default=None,
+    agent_actor_type: ChangeActorType = Field(
+        ...,
         description=(
             "Who made the overridden change: agent, or for a change made via "
             "a workflow, whoever the workflow ran as."
@@ -229,7 +235,3 @@ class OverrideRecord(Schema):
     human_user_id: uuid.UUID | None = Field(
         default=None, description="The person who overrode the change."
     )
-
-
-class OverrideExportPage(CursorPaginatedResponse[OverrideRecord]):
-    """A page of override records, newest first."""

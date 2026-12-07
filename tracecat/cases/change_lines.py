@@ -57,6 +57,26 @@ from tracecat.cases.event_schemas import (
 )
 from tracecat.change_sets.values import cap_jsonable
 
+CASE_KEY = "case"
+"""The key of the whole-case snapshot line: ``new`` on create, ``old`` on delete."""
+
+FIXED_FIELDS: dict[str, str] = {
+    "status": "status",
+    "priority": "priority",
+    "severity": "severity",
+    "verdict": "verdict",
+    "assignee": "assignee_id",
+    "summary": "summary",
+    "description": "description",
+    "payload": "payload",
+    "parent": "parent_id",
+}
+"""Each fixed field's line key, and the ``CaseSnapshot`` key it holds."""
+
+SNAPSHOT_PREFIXES = ("field:", "tag:", "dropdown:")
+"""Prefixes of the line keys that hold a ``CaseSnapshot`` value per custom
+field, tag or dropdown. With ``FIXED_FIELDS``, the lines ``apply_line`` sets."""
+
 
 @dataclass(frozen=True, slots=True)
 class ChangeLine:
@@ -122,6 +142,57 @@ def created_lines(
     return lines
 
 
+def apply_line(
+    snapshot: dict[str, Any], field_key: str, value: Any, ref: str | None
+) -> None:
+    """Set a line's new value on a ``CaseSnapshot`` (as JSON), in place.
+
+    The inverse of how ``change_lines`` writes each key:
+
+    - a fixed field sets its snapshot key (see ``FIXED_FIELDS``);
+    - ``field:<ref>`` sets ``fields[ref]``, or leaves it out when null, as
+      snapshots leave out empty fields;
+    - ``dropdown:<definition_id>`` sets ``dropdowns[definition_id]`` to the
+      option ID and the definition's ref;
+    - ``tag:<tag_id>`` adds the tag to ``tags`` when true and removes it when
+      false, keeping them sorted by ref.
+
+    Tags and dropdowns are matched by ID, so a rename never splits one in two.
+    Their ref is ``ref``, the one the line's event recorded; without it, the
+    ref the snapshot already had, else the ID. Other keys are ignored.
+
+    Args:
+        snapshot: The snapshot to change.
+        field_key: The line's key.
+        value: The line's new value.
+        ref: For a tag or dropdown line, the ref its event recorded.
+    """
+    if (name := FIXED_FIELDS.get(field_key)) is not None:
+        snapshot[name] = value
+        return
+    prefix, _, key = field_key.partition(":")
+    match prefix:
+        case "field":
+            fields = snapshot.setdefault("fields", {})
+            if value is None:
+                fields.pop(key, None)
+            else:
+                fields[key] = value
+        case "dropdown":
+            dropdowns = snapshot.setdefault("dropdowns", {})
+            known = dropdowns.get(key, {}).get("ref")
+            dropdowns[key] = {"ref": ref or known or key, "option_id": value}
+        case "tag":
+            tags = snapshot.get("tags", [])
+            known = next((tag["ref"] for tag in tags if tag["id"] == key), None)
+            tags = [tag for tag in tags if tag["id"] != key]
+            if value is True:
+                tags.append({"id": key, "ref": ref or known or key})
+            snapshot["tags"] = sorted(tags, key=lambda tag: tag["ref"])
+        case _:
+            pass
+
+
 def _json(value: Any) -> Any:
     return cap_jsonable(value)
 
@@ -129,9 +200,9 @@ def _json(value: Any) -> Any:
 def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
     match event:
         case CreatedEvent(snapshot=snapshot):
-            return [("case", None, snapshot)] if snapshot is not None else []
+            return [(CASE_KEY, None, snapshot)] if snapshot is not None else []
         case CaseDeletedEvent(snapshot=snapshot):
-            return [("case", snapshot, None)]
+            return [(CASE_KEY, snapshot, None)]
         case (
             StatusChangedEvent(old=old, new=new)
             | ClosedEvent(old=old, new=new)
