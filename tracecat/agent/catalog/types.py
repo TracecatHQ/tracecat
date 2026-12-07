@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tracecat.agent.catalog.enums import PricingSource
+from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
 
 
 class ModelKey(NamedTuple):
@@ -162,6 +162,17 @@ class AgentCatalogTokenRates(BaseModel):
     cache_creation_input_token_cost: float | None = Field(
         default=None, ge=0, le=1, allow_inf_nan=False
     )
+
+
+class ModelProfile(AgentCatalogTokenRates):
+    """Facts a first-party platform row's metadata carries for metering and runtimes."""
+
+    # Metadata also carries long-context tier rates and run capability flags.
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    max_input_tokens: int = Field(gt=0)
+    max_output_tokens: int = Field(gt=0)
+    reasoning_levels: tuple[ReasoningLevel, ...] = Field(min_length=1)
 
 
 @dataclass(frozen=True, slots=True)
