@@ -1052,11 +1052,10 @@ class DSLScheduler:
             "All tasks completed",
             n_tasks=len(self.tasks),
         )
-        if self.logger.is_enabled("debug"):
-            self.logger.debug(
-                "All tasks completed (details)",
-                completed_tasks=list(self.completed_tasks),
-            )
+        self.logger.debug(
+            "All tasks completed (details)",
+            completed_tasks=self.completed_tasks,
+        )
         return None
 
     def _is_reachable(self, task: Task, stmt: ActionStatement) -> bool:

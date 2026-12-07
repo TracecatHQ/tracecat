@@ -147,12 +147,6 @@ async def test_queue_tasks_logs_scalar_counts_instead_of_task_lists(
     debug_calls: list[tuple[str, dict[str, object]]] = []
 
     class _SpyLogger:
-        def __init__(self, *, debug_enabled: bool) -> None:
-            self._debug_enabled = debug_enabled
-
-        def is_enabled(self, level: str) -> bool:
-            return self._debug_enabled if level in ("trace", "debug") else True
-
         def trace(self, message: str, **fields: object) -> None:
             trace_calls.append((message, fields))
 
@@ -168,7 +162,7 @@ async def test_queue_tasks_logs_scalar_counts_instead_of_task_lists(
         def error(self, _message: str, **_fields: object) -> None:
             return None
 
-    monkeypatch.setattr(scheduler, "logger", _SpyLogger(debug_enabled=False))
+    monkeypatch.setattr(scheduler, "logger", _SpyLogger())
     result = await scheduler.start()
     assert result is None
 
@@ -181,24 +175,9 @@ async def test_queue_tasks_logs_scalar_counts_instead_of_task_lists(
         assert fields["task_count"] == 2
         assert isinstance(fields["queue_size"], int)
 
-    # Completion details log is skipped when debug is disabled.
-    assert not any(msg == "All tasks completed (details)" for msg, _ in debug_calls)
-
-    # Re-run with debug enabled to verify completion details still emit when needed.
-    scheduler_debug = DSLScheduler(
-        executor=executor,
-        dsl=dsl,
-        max_pending_tasks=16,
-        context=ExecutionContext(ACTIONS={}, TRIGGER=None),
-        role=test_role,
-        run_context=test_run_context,
-    )
-    debug_calls.clear()
-    monkeypatch.setattr(scheduler_debug, "logger", _SpyLogger(debug_enabled=True))
-    assert await scheduler_debug.start() is None
     detail_logs = [
         fields for msg, fields in debug_calls if msg == "All tasks completed (details)"
     ]
     assert len(detail_logs) == 1
-    assert isinstance(detail_logs[0]["completed_tasks"], list)
-    assert len(detail_logs[0]["completed_tasks"]) == 2
+    assert detail_logs[0]["completed_tasks"] is scheduler.completed_tasks
+    assert len(scheduler.completed_tasks) == 2

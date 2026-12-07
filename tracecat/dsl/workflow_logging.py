@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 from temporalio import workflow
 
@@ -58,28 +58,10 @@ _LOGURU_LEVEL_BY_NAME = {
 }
 
 
-LogLevel = Literal["trace", "debug", "info", "warning", "error"]
-
-
 def _workflow_level_enabled(level: str) -> bool:
     """Return whether a workflow log level is currently enabled."""
     try:
         return workflow.logger.isEnabledFor(_STD_LEVEL_BY_NAME[level])
-    except Exception:
-        # Be conservative and emit logs if level checks are unavailable.
-        return True
-
-
-def _process_level_enabled(level: str) -> bool:
-    """Return whether a process log level is currently enabled."""
-    try:
-        # Loguru tracks the lowest active sink threshold on its internal `_core`;
-        # getattr lets mocked process loggers in unit tests fall back safely.
-        core = getattr(process_logger, "_core", None)
-        min_level = getattr(core, "min_level", None)
-        if not isinstance(min_level, int):
-            return True
-        return process_logger.level(_LOGURU_LEVEL_BY_NAME[level]).no >= min_level
     except Exception:
         # Be conservative and emit logs if level checks are unavailable.
         return True
@@ -98,13 +80,6 @@ class WorkflowRuntimeLogger:
 
     def bind(self, **fields: Any) -> WorkflowRuntimeLogger:
         return WorkflowRuntimeLogger({**self._bound_fields, **fields})
-
-    def is_enabled(self, level: LogLevel) -> bool:
-        """Return whether logs at ``level`` would currently be emitted."""
-        if _in_workflow_context():
-            temporal_level = "debug" if level == "trace" else level
-            return _workflow_level_enabled(temporal_level)
-        return _process_level_enabled(level)
 
     def trace(self, message: str, **fields: Any) -> None:
         self._log("trace", message, **fields)
