@@ -6,28 +6,17 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
-from tracecat.agent.catalog.types import ModelLifecycle, ModelLifecycleStatus
+from tracecat.agent.catalog.types import (
+    AgentCatalogTokenRates,
+    ModelLifecycle,
+    ModelLifecycleStatus,
+)
 
 
 class ModelLifecycleRead(ModelLifecycle):
     """Provider deprecation of a platform model, as of the request."""
 
     status: ModelLifecycleStatus
-
-
-class AgentCatalogTokenRates(BaseModel):
-    """USD per-token rates."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    input_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
-    output_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
-    cache_read_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    cache_creation_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
 
 
 class AgentCatalogRead(BaseModel):

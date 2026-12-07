@@ -44,7 +44,7 @@ from tracecat_ee.agent.activities import (
     EmitSessionErrorInputs,
 )
 
-import tracecat.agent.executor.activity as executor_activity_module
+import tracecat.agent.executor.activity as executor_activity
 from tracecat import config
 from tracecat.agent import channel_notifier
 from tracecat.agent.channel_notifier import (
@@ -4168,11 +4168,19 @@ async def test_resource_tools_backfill_scopes_of_legacy_roles(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("has_organization", [True, False])
 async def test_llm_socket_proxy_gets_session_usage_attribution(
     executor_input: AgentExecutorInput,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    has_organization: bool,
 ) -> None:
+    if not has_organization:
+        executor_input = executor_input.model_copy(
+            update={
+                "role": executor_input.role.model_copy(update={"organization_id": None})
+            }
+        )
     captured: dict[str, Any] = {}
 
     async def _materialize(_role: Role) -> object:
@@ -4183,18 +4191,22 @@ async def test_llm_socket_proxy_gets_session_usage_attribution(
         return SimpleNamespace()
 
     monkeypatch.setattr(
-        executor_activity_module,
+        executor_activity,
         "build_llm_routing_plan",
         lambda *_args: SimpleNamespace(direct_routes=(), materialize=_materialize),
     )
-    monkeypatch.setattr(executor_activity_module, "LLMSocketProxy", _capture_proxy)
+    monkeypatch.setattr(executor_activity, "LLMSocketProxy", _capture_proxy)
 
     executor = SandboxedAgentExecutor(input=executor_input)
     await executor._create_llm_socket_proxy(tmp_path / "llm.sock")
 
-    assert executor_input.role.organization_id is not None
-    assert captured["usage_attribution"] == LLMUsageAttribution(
-        session_id=executor_input.session_id,
-        workspace_id=executor_input.workspace_id,
-        organization_id=executor_input.role.organization_id,
+    organization_id = executor_input.role.organization_id
+    assert captured["usage_attribution"] == (
+        None
+        if organization_id is None
+        else LLMUsageAttribution(
+            session_id=executor_input.session_id,
+            workspace_id=executor_input.workspace_id,
+            organization_id=organization_id,
+        )
     )

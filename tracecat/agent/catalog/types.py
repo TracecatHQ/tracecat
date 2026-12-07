@@ -1,20 +1,15 @@
 """Domain types for the agent model catalog."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NotRequired, TypedDict
+from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.catalog.enums import PricingSource
-
-if TYPE_CHECKING:
-    from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
 
 
 class ModelKey(NamedTuple):
@@ -162,6 +157,21 @@ class PricingRowValues(TypedDict):
     output_cost_per_token: Decimal
     cache_read_input_token_cost: Decimal | None
     cache_creation_input_token_cost: Decimal | None
+
+
+class AgentCatalogTokenRates(BaseModel):
+    """USD per-token rates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
+    output_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
+    cache_read_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    cache_creation_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
 
 
 @dataclass(frozen=True, slots=True)

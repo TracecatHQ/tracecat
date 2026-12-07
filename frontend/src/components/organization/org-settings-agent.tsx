@@ -1897,7 +1897,7 @@ function CloudCatalogModelDialog({
         canManageRates &&
         (!entry ||
           JSON.stringify(values.customer_rates) !==
-            JSON.stringify(customerRatesFormDefaults(entry.customer_rates)))
+            JSON.stringify(form.formState.defaultValues?.customer_rates))
       const rates = sendRates
         ? { customer_rates: customerRatesPayload(values.customer_rates) }
         : {}

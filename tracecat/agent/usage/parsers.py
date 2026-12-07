@@ -12,12 +12,15 @@ from typing import Any
 from tracecat.agent.usage.types import LLMUsage
 
 
-def _count(value: object) -> int:
+def _finite_number(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
-        return 0
-    if isinstance(value, float) and not math.isfinite(value):
-        return 0
-    return max(int(value), 0)
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _count(value: object) -> int:
+    number = _finite_number(value)
+    return 0 if number is None else max(int(number), 0)
 
 
 def _details(usage: Mapping[str, Any], key: str) -> Mapping[str, Any]:
@@ -26,11 +29,8 @@ def _details(usage: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 
 def _usd(value: object) -> Decimal | None:
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
-        return None
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return Decimal(str(value))
+    number = _finite_number(value)
+    return None if number is None or number < 0 else Decimal(str(number))
 
 
 def _reported_cost(usage: Mapping[str, Any]) -> Decimal | None:

@@ -27,12 +27,16 @@ from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminListResponse,
     AgentCatalogAdminRead,
     AgentCatalogRead,
-    AgentCatalogTokenRates,
     AgentCatalogUpdate,
     BedrockCatalogUpdate,
 )
 from tracecat.agent.catalog.service import AgentCatalogService, PlatformCatalogEntry
-from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
+from tracecat.agent.catalog.types import (
+    AgentCatalogTokenRates,
+    ModelKey,
+    ModelLifecycle,
+    ModelReplacement,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import EDITOR_SCOPES, ORG_ADMIN_SCOPES, VIEWER_SCOPES
 from tracecat.contexts import ctx_role
