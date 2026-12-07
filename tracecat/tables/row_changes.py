@@ -274,9 +274,10 @@ def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
                 _capped(lines.c.old),
                 _capped(lines.c.new),
                 sa.literal(audit.change_set_id, UUID(as_uuid=True)),
-                # Each statement of a transaction gets its own time, so a
-                # row's lines order correctly within one transaction.
-                sa.func.statement_timestamp(),
+                # Read as each line is written, after the write took its row
+                # locks: a write that waited for another on the same row is
+                # later than it, and lines of one transaction keep their order.
+                sa.func.clock_timestamp(),
             ).select_from(lines),
             include_defaults=False,
         )
