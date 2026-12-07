@@ -15,7 +15,6 @@ from collections.abc import Callable, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
 
-import orjson
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -223,6 +222,21 @@ def _count_lock_index_builds(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(lock_service_module, "_build_lock_index", counting_build)
     return builds
+
+
+def _record_statements(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """Record the SQL of every statement the session executes from now on."""
+    statements: list[str] = []
+    execute = session.execute
+
+    async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        statements.append(str(statement))
+        return await execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", recording_execute)
+    return statements
 
 
 @pytest.fixture(autouse=True)
@@ -628,23 +642,38 @@ async def test_resolve_lock_cache_hit_skips_manifest_query(
     await session.commit()
     builds = _count_lock_index_builds(monkeypatch)
     service = RegistryLockService(session, role=svc_role)
+    service.has_entitlement = AsyncMock(return_value=True)  # pyright: ignore[reportAttributeAccessIssue]
     first = await service.resolve_lock_with_bindings({"org.action"})
     assert len(builds) == 2  # builtin platform + org
 
-    statements: list[str] = []
-    execute = session.execute
-
-    async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
-        statements.append(str(statement))
-        return await execute(statement, *args, **kwargs)
-
-    monkeypatch.setattr(session, "execute", recording_execute)
+    statements = _record_statements(session, monkeypatch)
     second = await service.resolve_lock_with_bindings({"org.action"})
 
     assert second == first
     assert len(builds) == 2
-    assert statements
-    assert not any("manifest" in statement for statement in statements)
+    # One round trip for the current platform and org version rows.
+    assert len(statements) == 1
+    assert "manifest" not in statements[0]
+
+
+@pytest.mark.anyio
+async def test_org_without_registries_skips_entitlement_check(
+    svc_role: Role,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no org registry rows there is nothing to gate, so no entitlement call."""
+    service = RegistryLockService(session, role=svc_role)
+    has_entitlement = AsyncMock(return_value=False)
+    service.has_entitlement = has_entitlement  # pyright: ignore[reportAttributeAccessIssue]
+    await service.resolve_lock_with_bindings({"core.transform.reshape"})
+
+    statements = _record_statements(session, monkeypatch)
+    lock = await service.resolve_lock_with_bindings({"core.transform.reshape"})
+
+    assert lock.actions["core.transform.reshape"] == DEFAULT_REGISTRY_ORIGIN
+    has_entitlement.assert_not_awaited()
+    assert len(statements) == 1
 
 
 @pytest.mark.anyio
@@ -716,6 +745,13 @@ async def test_org_lock_index_is_never_served_to_another_org(
             id="schema-invalid",
         ),
         pytest.param(
+            lambda action: action.update(
+                implementation={"type": "udf", "url": 1, "module": "m", "name": "n"}
+            ),
+            ValidationError,
+            id="malformed-udf",
+        ),
+        pytest.param(
             lambda action: action["implementation"]["template_action"][
                 "definition"
             ].update(steps=[]),
@@ -748,6 +784,36 @@ async def test_invalid_implementation_only_fails_locks_that_use_it(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("custom_registry_enabled", [True, False])
+async def test_unfingerprintable_org_manifest_only_fails_locks_that_include_it(
+    svc_role: Role,
+    session: AsyncSession,
+    custom_registry_enabled: bool,
+) -> None:
+    """A manifest with a 128-bit default only fails locks it takes part in.
+
+    JSONB keeps the integer, but the fingerprint can't encode it. An org
+    registry excluded by the entitlement is never fingerprinted.
+    """
+    manifest = _make_manifest(["org.bigint"])
+    manifest["actions"]["org.bigint"]["interface"]["expects"] = {
+        "type": "object",
+        "properties": {"limit": {"type": "integer", "default": 2**128 - 1}},
+    }
+    await _add_org_version(session, svc_role, "org_origin", "1.0.0", manifest)
+    await session.commit()
+    service = RegistryLockService(session, role=svc_role)
+    service.has_entitlement = AsyncMock(return_value=custom_registry_enabled)  # pyright: ignore[reportAttributeAccessIssue]
+
+    if custom_registry_enabled:
+        with pytest.raises(TypeError, match="64-bit"):
+            await service.resolve_lock_with_bindings({"core.transform.reshape"})
+    else:
+        lock = await service.resolve_lock_with_bindings({"core.transform.reshape"})
+        assert lock.actions["core.transform.reshape"] == DEFAULT_REGISTRY_ORIGIN
+
+
+@pytest.mark.anyio
 async def test_resolve_lock_retries_when_a_version_is_replaced(
     svc_role: Role,
     session: AsyncSession,
@@ -774,25 +840,25 @@ async def test_resolve_lock_retries_when_a_version_is_replaced(
 
 
 @pytest.mark.anyio
-async def test_concurrent_misses_build_each_version_once(
+async def test_concurrent_cold_callers_fetch_and_build_once(
+    svc_role: Role,
+    session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Callers that miss on the same version together parse its manifest once."""
+    """Callers that miss on the same version together read its manifest once."""
+    version = await _add_platform_version(
+        session, "platform_registry", "1.0.0", _make_manifest(["platform.action"])
+    )
+    await session.commit()
     builds = _count_lock_index_builds(monkeypatch)
-    manifest_json = orjson.dumps(_make_manifest(["platform.action"])).decode()
-    version_id = uuid.uuid4()
+    statements = _record_statements(session, monkeypatch)
+    services = [RegistryLockService(session, role=svc_role) for _ in range(8)]
 
     indexes = await asyncio.gather(
-        *(
-            asyncio.to_thread(
-                lock_service_module._load_lock_index,
-                lock_service_module._platform_lock_indexes,
-                version_id,
-                manifest_json,
-            )
-            for _ in range(8)
-        )
+        *(service._get_platform_lock_index(version.id) for service in services)
     )
 
     assert len(builds) == 1
+    assert len([sql for sql in statements if "manifest" in sql]) == 1
     assert all(index is indexes[0] for index in indexes)
+    assert not lock_service_module._index_key_locks
