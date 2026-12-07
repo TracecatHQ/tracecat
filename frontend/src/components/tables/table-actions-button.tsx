@@ -6,12 +6,14 @@ import {
   ChevronDownIcon,
   FileDownIcon,
   FileUpIcon,
+  HistoryIcon,
   Loader2,
   PencilIcon,
   Trash2Icon,
 } from "lucide-react"
 import { useParams } from "next/navigation"
 import { useState } from "react"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   type BulkRowDialog,
   TableBulkRowDialogs,
@@ -20,9 +22,11 @@ import {
 import { TableImportCsvDialog } from "@/components/tables/table-import-csv-dialog"
 import { TableInsertColumnDialog } from "@/components/tables/table-insert-column-dialog"
 import { TableInsertRowDialog } from "@/components/tables/table-insert-row-dialog"
+import { TableSchemaHistoryDialog } from "@/components/tables/table-schema-history-dialog"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -32,8 +36,10 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useTableCsvExport } from "@/hooks/use-table-csv-export"
+import { useGetTable, useUpdateTable } from "@/lib/hooks"
+import { useWorkspaceId } from "@/providers/workspace-id"
 
-type DialogType = "row" | "column" | "csv" | null
+type DialogType = "row" | "column" | "csv" | "history" | null
 
 const ITEM_ICON_CLASS = "size-4 text-foreground/80"
 
@@ -48,6 +54,17 @@ export function TableActionsButton() {
   const { exportCsv, isExporting } = useTableCsvExport(tableId)
   const { canEdit, canDelete } = useSelectedRowActions()
   const [rowDialog, setRowDialog] = useState<BulkRowDialog>(null)
+  const workspaceId = useWorkspaceId()
+  // The toggle shows the table's current setting, so it needs to read it too.
+  const canReadTable = useScopeCheck("table:read") === true
+  const canUpdateTable = useScopeCheck("table:update") === true
+  const canToggleAudit = canReadTable && canUpdateTable
+  const { table } = useGetTable(
+    { tableId: tableId ?? "", workspaceId },
+    { enabled: Boolean(tableId) && canReadTable }
+  )
+  const { updateTable, updateTableIsPending } = useUpdateTable()
+  const auditEnabled = table?.audit_enabled ?? true
 
   return (
     <>
@@ -104,6 +121,53 @@ export function TableActionsButton() {
               Export table
             </DropdownMenuItem>
           </DropdownMenuGroup>
+          {canReadTable && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="gap-2"
+                disabled={!tableId}
+                onSelect={() => setActiveDialog("history")}
+              >
+                <HistoryIcon className={ITEM_ICON_CLASS} />
+                Schema history
+              </DropdownMenuItem>
+            </>
+          )}
+          {canToggleAudit && tableId && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                  Settings
+                </DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  className="gap-2"
+                  checked={auditEnabled}
+                  disabled={!table || schemaLocked || updateTableIsPending}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={(checked) =>
+                    // A failure is toasted by the mutation.
+                    updateTable({
+                      tableId,
+                      workspaceId,
+                      requestBody: { audit_enabled: checked },
+                    }).catch(console.error)
+                  }
+                >
+                  <HistoryIcon className={ITEM_ICON_CLASS} />
+                  <span className="flex flex-col">
+                    <span>Record row history</span>
+                    {/* The table's own setting: an operator can still turn
+                        history off for every table. */}
+                    <span className="text-xs text-muted-foreground">
+                      For this table, if on for the deployment
+                    </span>
+                  </span>
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuGroup>
+            </>
+          )}
           {(canEdit || canDelete) && (
             <>
               <DropdownMenuSeparator />
@@ -149,6 +213,12 @@ export function TableActionsButton() {
 
       <TableImportCsvDialog
         open={activeDialog === "csv"}
+        onOpenChange={() => setActiveDialog(null)}
+      />
+
+      <TableSchemaHistoryDialog
+        tableId={tableId}
+        open={activeDialog === "history"}
         onOpenChange={() => setActiveDialog(null)}
       />
     </>

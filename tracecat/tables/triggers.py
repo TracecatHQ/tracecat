@@ -8,10 +8,12 @@ other statement and no other round trip.
 When the table has such triggers, ``plan_table_triggers`` keeps the ones that
 may fire: the organization has the ``table_triggers`` entitlement, the
 trigger is not already in the writer's trigger chain, the chain is below its
-limit, and the trigger's filter still compiles. ``queue_trigger_events`` then
-turns the write into one statement that also inserts one ``event_outbox`` row
-per (written row, matching trigger), so the events commit or roll back with
-the rows. Filters are evaluated by Postgres in that statement.
+limit, and the trigger's filter still compiles. ``queue_trigger_events``
+builds the part of the write's statement (see
+``tracecat.tables.row_changes.wrap_row_write``) that inserts one
+``event_outbox`` row per (written row, matching trigger), so the events
+commit or roll back with the rows. Filters are evaluated by Postgres in that
+statement.
 
 A written row is an insert when it did not exist before the statement, and an
 update otherwise. An update fires only when one of the columns it sets now
@@ -48,16 +50,6 @@ from tracecat.triggers.table_filter import compile_stored_filter
 
 SKIPPED_EVENT = "table_trigger.skipped"
 """Log event for a trigger a write did not evaluate, with ``reason``."""
-
-# Names the statement adds. User columns cannot start with the internal
-# prefix, so these never collide with the written row's columns.
-_OLD_ID = "__tc_old_id"
-_OLD = "__tc_old_"
-_OLD_ROW = "__tc_old_row"
-_OLD_SRC = "__tc_old_src"
-_INSERTED = "__tc_inserted"
-_WRITTEN = "__tc_written"
-_OLD_ROWS = "__tc_old_rows"
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,93 +274,32 @@ async def lock_rows(
 
 
 def queue_trigger_events(
-    write: sa.Insert | sa.Update,
     plan: TableTriggerPlan,
+    source: sa.FromClause,
     *,
-    output: Sequence[str],
-    old_rows: sa.Select[Any] | None = None,
-    compared: Sequence[str] = (),
-    upsert: bool = False,
-) -> sa.Select[Any]:
-    """Wrap a row write so the same statement queues its trigger events.
+    inserted: ColumnElement[bool],
+    changed: ColumnElement[bool],
+    payload: ColumnElement[Any],
+) -> sa.CTE:
+    """The CTE that queues a write's trigger events in its own statement.
+
+    ``tracecat.tables.row_changes.wrap_row_write`` builds the statement around
+    it. Filters see the written row's columns unqualified: the statement's own
+    names start with the internal prefix, which user columns cannot.
 
     Args:
-        write: The insert, update or upsert, returning the visible columns.
         plan: The triggers to evaluate.
-        output: Which columns the statement returns, as ``write`` did.
-        old_rows: For updates and upserts, a select of the visible columns
-            over the rows the write may change, read after they are locked.
-            None means every written row is an insert.
-        compared: The columns the write sets; an update fires only when one
-            of them changed.
-        upsert: ``write`` is an ``INSERT ... ON CONFLICT``. Each row is an
-            insert or an update by its ``xmax``, which is exact even when
-            another writer inserted the key after this statement's snapshot.
-            Such an update has no old row to compare, so it counts as changed
-            with ``previous`` set to ``null``: a real change is never missed,
-            at the cost of at most one extra event when both writers wrote the
-            same values.
+        source: The written rows, joined to their old rows for updates.
+        inserted: Whether a written row is an insert.
+        changed: Whether an updated row now holds a different value in a
+            column the write sets; true for inserts.
+        payload: ``{"operation": ..., "row": {...}, "previous": {...}|null}``.
 
     Returns:
-        ``WITH written AS (write), old_rows AS (...), queued AS (INSERT INTO
-        event_outbox SELECT ... FROM written WHERE <filter> UNION ALL ...)
-        SELECT <output> FROM written``. Each queued payload is
-        ``{"operation": "insert"|"update", "row": {...}, "previous": {...}|null}``.
-        Postgres runs the outbox insert whether or not the result is read.
+        ``queued AS (INSERT INTO event_outbox SELECT ... FROM source WHERE
+        <filter> UNION ALL ...)``. Postgres runs it whether or not the
+        statement's result is read.
     """
-    if upsert:
-        # A row the statement inserted has xmax 0; one it updated, its own xid.
-        write = write.returning(sa.literal_column("xmax = 0").label(_INSERTED))
-    # Reserved names: user columns cannot start with the internal prefix, so
-    # neither these nor the filters' unqualified columns can be shadowed.
-    written = write.cte(_WRITTEN)
-    source: sa.FromClause = written
-    inserted: ColumnElement[bool] = (
-        written.c[_INSERTED]
-        if upsert
-        else (sa.true() if old_rows is None else sa.false())
-    )
-    changed: ColumnElement[bool] = sa.true()
-    row_payload: ColumnElement[Any] = sa.func.to_jsonb(written.table_valued())
-    if upsert:
-        row_payload = row_payload.op("-")(sa.literal(_INSERTED, sa.Text))
-    operation = sa.case(
-        (inserted, sa.literal(TableTriggerOperation.INSERT.value, sa.Text)),
-        else_=sa.literal(TableTriggerOperation.UPDATE.value, sa.Text),
-    )
-    previous_payload: ColumnElement[Any] = sa.null()
-    if old_rows is not None:
-        # Prefixed names, so the filters' unqualified columns can only mean
-        # the written row. The whole old row rides along as one record and
-        # becomes JSON only for rows that pass a filter; a row with no old
-        # row (inserted, or written concurrently) gets null.
-        old_src = old_rows.subquery(_OLD_SRC)
-        old = sa.select(
-            old_src.c.id.label(_OLD_ID),
-            *(old_src.c[name].label(f"{_OLD}{i}") for i, name in enumerate(compared)),
-            old_src.table_valued().label(_OLD_ROW),
-        ).cte(_OLD_ROWS)
-        changed = sa.or_(
-            inserted,
-            # Updated, but not in the snapshot: written concurrently.
-            old.c[_OLD_ID].is_(None),
-            *(
-                old.c[f"{_OLD}{i}"].is_distinct_from(written.c[name])
-                for i, name in enumerate(compared)
-            ),
-        )
-        previous_payload = sa.func.to_jsonb(old.c[_OLD_ROW])
-        source = written.outerjoin(old, old.c[_OLD_ID] == written.c.id)
-
-    payload: ColumnElement[Any] = sa.func.jsonb_build_object(
-        "operation",
-        operation,
-        "row",
-        row_payload,
-        "previous",
-        previous_payload,
-    )
-
     # The payload is built only for rows that pass the filter. Each event gets
     # its own key: run IDs are per binding, and a binding has one trigger.
     events = [
@@ -388,7 +319,7 @@ def queue_trigger_events(
         )
         for trigger in plan.triggers
     ]
-    queued = (
+    return (
         sa.insert(EventOutbox)
         .from_select(
             [
@@ -404,7 +335,6 @@ def queue_trigger_events(
         )
         .cte("queued")
     )
-    return sa.select(*(written.c[name] for name in output)).add_cte(queued)
 
 
 def _still_exists(

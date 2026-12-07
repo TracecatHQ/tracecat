@@ -49,17 +49,13 @@ import type {
   UpdatedEventRead,
   VerdictChangedEventRead,
 } from "@/client"
+import { EventActor, type FeedActor } from "@/components/audit/change-actor"
 import {
   PRIORITIES,
   SEVERITIES,
   STATUSES,
   VERDICTS,
 } from "@/components/cases/case-categories"
-import {
-  AutomationActorName,
-  type FeedActor,
-} from "@/components/cases/case-event-actor"
-import { UserHoverCard } from "@/components/cases/case-panel-common"
 import { InlineDotSeparator } from "@/components/separator"
 import {
   Tooltip,
@@ -67,7 +63,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { User } from "@/lib/auth"
+import type { User } from "@/lib/auth"
 import { caseHref } from "@/lib/cases/urls"
 import { cn, formatFileSize } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -90,19 +86,6 @@ export function EventIcon({
         <Icon className="stroke-inherit/5 size-3 scale-75" strokeWidth={3} />
       </div>
     </div>
-  )
-}
-
-export function EventActor({ user }: { user: FeedActor }) {
-  if (!(user instanceof User)) {
-    return <AutomationActorName actor={user} />
-  }
-  return (
-    <UserHoverCard user={user}>
-      <span className="inline-block cursor-pointer font-medium hover:underline">
-        {user.getDisplayName()}
-      </span>
-    </UserHoverCard>
   )
 }
 
@@ -330,9 +313,7 @@ export function CaseUpdatedEvent({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="cursor-default">
-                    {event.new
-                      ? `changed summary to ${event.new}`
-                      : "removed summary"}
+                    {summaryChangeText(event)}
                   </span>
                 </TooltipTrigger>
                 {event.old && (
@@ -348,6 +329,18 @@ export function CaseUpdatedEvent({
     default:
       return null
   }
+}
+
+function summaryChangeText(event: UpdatedEventRead): string {
+  if (event.restored_from_version_id) {
+    return event.new
+      ? `restored summary to ${event.new}`
+      : "restored an empty summary"
+  }
+  if (event.new) {
+    return `changed summary to ${event.new}`
+  }
+  return "removed summary"
 }
 
 export function FieldsChangedEvent({
@@ -669,26 +662,32 @@ export function TaskAssigneeChangedEvent({
   actor: FeedActor
   userMap: Record<string, User>
 }) {
-  const oldAssignee = event.old ? userMap[event.old] : null
-  const newAssignee = event.new ? userMap[event.new] : null
+  // Decided by the event's IDs, not by finding the user: an assignee who was
+  // deleted since is no longer in the user map, and reads "Deleted user".
+  let assignee: ReactNode = null
+  if (event.new) {
+    assignee = (
+      <>
+        to <EventActor user={userMap[event.new]} />
+      </>
+    )
+  } else if (event.old) {
+    assignee = (
+      <>
+        from <EventActor user={userMap[event.old]} />
+      </>
+    )
+  }
 
   return (
     <div className="flex items-center space-x-2 text-xs">
       <EventIcon icon={PencilIcon} />
       <span>
-        <EventActor user={actor} /> {newAssignee ? "assigned" : "unassigned"}{" "}
+        <EventActor user={actor} /> {event.new ? "assigned" : "unassigned"}{" "}
         <span className="font-medium max-w-32 inline-block truncate align-bottom">
           {event.title}
         </span>{" "}
-        {newAssignee ? (
-          <>
-            to <EventActor user={newAssignee} />
-          </>
-        ) : oldAssignee ? (
-          <>
-            from <EventActor user={oldAssignee} />
-          </>
-        ) : null}
+        {assignee}
       </span>
     </div>
   )

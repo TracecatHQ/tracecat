@@ -419,6 +419,18 @@ class CreatedEvent(TypedDict, total=False):
     wf_exec_id: str | None
     actor: ChangeSetActor
     type: str  # "case_created"
+    snapshot: dict[str, Any] | None  # The case as created
+
+
+class CaseDeletedEvent(TypedDict, total=False):
+    """Event for when a case is deleted."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "case_deleted"
+    snapshot: dict[str, Any]  # The case just before deletion
 
 
 class StatusChangedEvent(TypedDict, total=False):
@@ -514,6 +526,20 @@ class UpdatedEvent(TypedDict, total=False):
     field: str
     old: str | None
     new: str | None
+    version_id: str | None
+    restored_from_version_id: str | None
+
+
+class DescriptionChangedEvent(TypedDict, total=False):
+    """Event for when a case description is edited or restored."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "description_changed"
+    version_id: str | None
+    restored_from_version_id: str | None
 
 
 class FieldsChangedEvent(TypedDict, total=False):
@@ -547,6 +573,7 @@ class PayloadChangedEvent(TypedDict, total=False):
     wf_exec_id: str | None
     actor: ChangeSetActor
     type: str  # "payload_changed"
+    patch: list[dict[str, Any]] | dict[str, Any] | None  # JSON Patch (RFC 6902)
 
 
 class AttachmentCreatedEvent(TypedDict, total=False):
@@ -573,6 +600,8 @@ class AttachmentDeletedEvent(TypedDict, total=False):
     type: str  # "attachment_deleted"
     attachment_id: str
     file_name: str
+    content_type: str | None
+    size: int | None
 
 
 class TagAddedEvent(TypedDict, total=False):
@@ -681,6 +710,33 @@ class TaskWorkflowChangedEvent(TypedDict, total=False):
     new: str | None
 
 
+class TaskUpdatedEvent(TypedDict, total=False):
+    """Event for when a task's title, description or action inputs change."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "task_updated"
+    task_id: str
+    title: str
+    changes: list[FieldDiff]
+
+
+class DurationChangedEvent(TypedDict, total=False):
+    """Event for when a case duration record is added, edited or removed."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "duration_changed"
+    duration_id: str
+    definition_name: str | None
+    old: dict[str, Any] | None
+    new: dict[str, Any] | None
+
+
 class DropdownValueChangedEvent(TypedDict, total=False):
     """Event for when a case dropdown value is changed."""
 
@@ -723,6 +779,7 @@ class TableRowUnlinkedEvent(TypedDict, total=False):
 # Union type for all case events
 type CaseEvent = (
     CreatedEvent
+    | CaseDeletedEvent
     | StatusChangedEvent
     | PriorityChangedEvent
     | SeverityChangedEvent
@@ -731,6 +788,7 @@ type CaseEvent = (
     | ReopenedEvent
     | CaseViewedEvent
     | UpdatedEvent
+    | DescriptionChangedEvent
     | FieldsChangedEvent
     | AssigneeChangedEvent
     | PayloadChangedEvent
@@ -744,6 +802,8 @@ type CaseEvent = (
     | TaskStatusChangedEvent
     | TaskPriorityChangedEvent
     | TaskWorkflowChangedEvent
+    | TaskUpdatedEvent
+    | DurationChangedEvent
     | DropdownValueChangedEvent
     | TableRowLinkedEvent
     | TableRowUnlinkedEvent
