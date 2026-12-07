@@ -17963,9 +17963,9 @@ export const tablesListRowHistory = (
  * Returns 404 when the row has no history or was inserted after ``at``, and
  * 409 when it can't be rebuilt: its insert isn't in its history (the row
  * predates history, history was off for the table, or retention removed
- * it), or a column was added, dropped, renamed or retyped (or the table
- * deleted) between its insert and ``at``, which row history doesn't
- * record.
+ * it), or a column was added, dropped, renamed or retyped, the table's
+ * history setting changed, or the table was deleted between its insert and
+ * ``at``, which row history doesn't record.
  * @param data The data for the request.
  * @param data.tableId
  * @param data.rowId

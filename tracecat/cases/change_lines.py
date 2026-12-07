@@ -181,7 +181,11 @@ def apply_line(
         case "dropdown":
             dropdowns = snapshot.setdefault("dropdowns", {})
             known = dropdowns.get(key, {}).get("ref")
-            dropdowns[key] = {"ref": ref or known or key, "option_id": value}
+            if value is None:
+                # Cleared or its definition deleted: snapshots leave it out.
+                dropdowns.pop(key, None)
+            else:
+                dropdowns[key] = {"ref": ref or known or key, "option_id": value}
         case "tag":
             tags = snapshot.get("tags", [])
             known = next((tag["ref"] for tag in tags if tag["id"] == key), None)

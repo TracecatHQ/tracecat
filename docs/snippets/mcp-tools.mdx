@@ -733,7 +733,7 @@
 
   Starts from the row's latest insert up to `at` and applies each later update's new values in order. A row deleted by `at` has `deleted` true and its last values. `row` holds the visible columns; `updated_at` is the time of the last history line applied. `applied_change_ids` lists the history lines used. Works for deleted rows and rows of deleted tables while retention keeps their history.
 
-  Fails when the row was inserted after `at`, when its insert isn't in its history (the row predates history, history was off for the table, or retention removed it), or when a column was added, dropped, renamed or retyped (or the table deleted) between its insert and `at`.
+  Fails when the row was inserted after `at`, when its insert isn't in its history (the row predates history, history was off for the table, or retention removed it), or when a column was added, dropped, renamed or retyped, the table's history setting changed, or the table was deleted between its insert and `at`.
 </ResponseField>
 
 <ResponseField name="list_overrides" type="tool">

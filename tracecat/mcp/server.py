@@ -11921,7 +11921,8 @@ async def get_table_row_state_at(
     Fails when the row was inserted after `at`, when its insert isn't in its
     history (the row predates history, history was off for the table, or
     retention removed it), or when a column was added, dropped, renamed or
-    retyped (or the table deleted) between its insert and `at`.
+    retyped, the table's history setting changed, or the table was deleted
+    between its insert and `at`.
 
     Args:
         workspace_id: The workspace ID.

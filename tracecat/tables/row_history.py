@@ -136,8 +136,8 @@ class TableRowHistoryService(BaseWorkspaceService):
             TracecatConflictError: The row can't be rebuilt at ``at``: its
                 insert isn't in its history (the row predates history,
                 history was off for the table, or retention dropped it), or
-                its table's columns changed (or the table was deleted)
-                between the insert and ``at``.
+                its table's columns or history setting changed (or the table
+                was deleted) between the insert and ``at``.
         """
         at = await as_of(self.session, at)
         row_lines = select(TableRowChange).where(
@@ -189,9 +189,9 @@ class TableRowHistoryService(BaseWorkspaceService):
         ) is not None:
             raise TracecatConflictError(
                 f"Row {row_id} can't be rebuilt at {at.isoformat()}: its "
-                f"table's columns changed at {changed_at.isoformat()}, after "
-                "the row was inserted, and row history doesn't record how "
-                "that changed the row."
+                f"table's columns or history setting changed at "
+                f"{changed_at.isoformat()}, after the row was inserted, so "
+                "row history may be missing changes to it."
             )
         # Update lines hold only the columns a write changed, never updated_at.
         row["updated_at"] = last.created_at.isoformat()
@@ -232,8 +232,9 @@ class TableRowHistoryService(BaseWorkspaceService):
         """When the table's columns first changed after the row's insert, up to ``at``.
 
         A column added, dropped, renamed or retyped, or the table deleted:
-        each changes what the row holds without a row history line. Null if
-        none did.
+        each changes what the row holds without a row history line. Turning
+        the table's history setting on or off counts too: writes while it was
+        off left no lines. Null if none did.
         """
         new_settings = TableSchemaEvent.data["new"]
         return await self.session.scalar(
@@ -252,6 +253,8 @@ class TableRowHistoryService(BaseWorkspaceService):
                     ),
                     (TableSchemaEvent.type == TableSchemaEventType.COLUMN_UPDATED)
                     & (new_settings.has_key("name") | new_settings.has_key("type")),
+                    (TableSchemaEvent.type == TableSchemaEventType.TABLE_UPDATED)
+                    & new_settings.has_key("audit_enabled"),
                 ),
             )
         )
