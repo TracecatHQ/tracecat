@@ -219,7 +219,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
       <DialogContent
         size="lg"
         className="max-w-[800px] text-[13px]"
-        title="Set up Tracecat"
+        title="Getting started"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         {step && (
@@ -289,7 +289,7 @@ function DialogHeaderBar({
       <DialogHeader>
         <DialogTitle className="flex min-w-0 items-center gap-2">
           <FlagIcon className="size-4 shrink-0" />
-          <span className="shrink-0">Set up Tracecat</span>
+          <span className="shrink-0">Getting started</span>
           {crumb && (
             <span className="truncate font-medium">
               <span className="text-muted-foreground">/</span> {crumb}
@@ -910,7 +910,7 @@ function ToolsStep({
           )
         })}
       </DialogBody>
-      <Footer note="Reopen any time from Set up Tracecat at the bottom of the sidebar.">
+      <Footer note="Reopen any time from Getting started at the bottom of the sidebar.">
         <Button size="sm" className={BTN} onClick={onContinue}>
           Continue
         </Button>

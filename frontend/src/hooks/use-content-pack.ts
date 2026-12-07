@@ -342,13 +342,13 @@ export function useTestConnection(workspaceId: string) {
   return { testConnection, testPending, testError }
 }
 
-/** Search param that opens the Set up Tracecat dialog on any workspace page. */
+/** Search param that opens the Getting started dialog on any workspace page. */
 export const SETUP_PARAM = "setup"
 
 /** Search param that opens one vendor's connect view inside the dialog. */
 export const CONNECT_PARAM = "connect"
 
-/** Valid step identifiers for the Set up Tracecat dialog query parameter. */
+/** Valid step identifiers for the Getting started dialog query parameter. */
 export type SetupStep = "model" | "tools" | "done"
 
 /** Type guard checking whether a query param value is a valid setup step. */

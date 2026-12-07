@@ -655,7 +655,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   )
 }
 
-/** The sidebar's "Set up Tracecat" entry: opens the setup dialog. */
+/** The sidebar's "Getting started" entry: opens the setup dialog. */
 function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
   const { contentPack: bundle } = useContentPack(workspaceId)
   const { open } = useSetupTracecat()
@@ -672,7 +672,7 @@ function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
           className="border border-indigo-800 bg-indigo-950/50 hover:bg-indigo-950"
         >
           <FlagIcon className="text-indigo-300" />
-          <span className="font-medium">Set up Tracecat</span>
+          <span className="font-medium">Getting started</span>
           <span className="ml-auto text-[10px] text-indigo-200">
             {connected}/{bundle.connections.length}
           </span>

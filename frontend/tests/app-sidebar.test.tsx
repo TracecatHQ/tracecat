@@ -448,37 +448,37 @@ describe("AppSidebar", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("shows Set up Tracecat, Resources, and the setup dialog on OSS deployments for users with write scopes", () => {
+  it("shows Getting started, Resources, and the setup dialog on OSS deployments for users with write scopes", () => {
     mockScopes = { "agent:read": true, "secret:create": true }
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
 
     render(<AppSidebar />)
 
-    expect(screen.getByText("Set up Tracecat")).toBeInTheDocument()
+    expect(screen.getByText("Getting started")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
     expect(screen.getByTestId("setup-tracecat-dialog")).toBeInTheDocument()
   })
 
-  it("hides the Set up Tracecat button for read-only viewers while keeping Resources visible", () => {
+  it("hides the Getting started button for read-only viewers while keeping Resources visible", () => {
     mockScopes = { "agent:read": true }
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
 
     render(<AppSidebar />)
 
-    expect(screen.queryByText("Set up Tracecat")).not.toBeInTheDocument()
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
   })
 
-  it("hides Set up Tracecat, Resources, and the setup dialog on multi-tenant deployments", () => {
+  it("hides Getting started, Resources, and the setup dialog on multi-tenant deployments", () => {
     mockScopes = { "agent:read": true }
     mockAppInfo = { ee_multi_tenant: true }
     mockAppInfoIsLoading = false
 
     render(<AppSidebar />)
 
-    expect(screen.queryByText("Set up Tracecat")).not.toBeInTheDocument()
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
     expect(
       screen.queryByRole("link", { name: /Resources/i })
     ).not.toBeInTheDocument()
@@ -494,7 +494,7 @@ describe("AppSidebar", () => {
 
     render(<AppSidebar />)
 
-    expect(screen.queryByText("Set up Tracecat")).not.toBeInTheDocument()
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
     expect(
       screen.queryByTestId("setup-tracecat-dialog")
     ).not.toBeInTheDocument()
