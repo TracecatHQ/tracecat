@@ -328,8 +328,8 @@ async def test_list_sessions_user_defaults_to_workspace_sessions() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("starter", [False, True], ids=["teammate", "shared-starter"])
-async def test_update_session_rejects_teammate_session(starter: bool) -> None:
+@pytest.mark.parametrize("creator", [False, True], ids=["teammate", "shared-creator"])
+async def test_update_session_rejects_teammate_session(creator: bool) -> None:
     workspace_id = uuid.uuid4()
     role = Role(
         type="user",
@@ -339,11 +339,11 @@ async def test_update_session_rejects_teammate_session(starter: bool) -> None:
         organization_id=uuid.uuid4(),
         scopes=frozenset({"agent:execute"}),
     )
-    # A shared session's starter is named on it but does not own it.
+    # A shared session's creator is named on it but does not own it.
     session_stub = _agent_session_stub(
         workspace_id=workspace_id,
-        created_by=role.user_id if starter else uuid.uuid4(),
-        is_shared=starter,
+        created_by=role.user_id if creator else uuid.uuid4(),
+        is_shared=creator,
     )
     fake_svc = SimpleNamespace(
         session_access=AsyncMock(return_value=OWNER_ACCESS),
@@ -2264,9 +2264,9 @@ async def test_only_a_service_creates_a_session_for_someone_else() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("starter", [uuid.uuid4(), None])
-async def test_a_service_creates_a_shared_session_for_its_starter(
-    starter: uuid.UUID | None,
+@pytest.mark.parametrize("creator", [uuid.uuid4(), None])
+async def test_a_service_creates_a_shared_session_for_its_creator(
+    creator: uuid.UUID | None,
 ) -> None:
     role = _read_role(uuid.uuid4())
     service = AgentSessionService(cast(Any, AsyncMock(add=Mock())), role)
@@ -2277,9 +2277,9 @@ async def test_a_service_creates_a_shared_session_for_its_starter(
             entity_id=uuid.uuid4(),
             backend_id="oss",
         ),
-        created_by=starter,
+        created_by=creator,
     )
-    assert (created.created_by, created.is_shared) == (starter, True)
+    assert (created.created_by, created.is_shared) == (creator, True)
 
 
 @pytest.mark.anyio

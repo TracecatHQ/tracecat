@@ -36,7 +36,7 @@ pytestmark = pytest.mark.anyio
 TRUTH_TABLE: list[tuple[str, bool, bool, bool, bool, bool]] = [
     # Owner of a private session: always acts; decides only with agent:execute.
     *[("me", False, p, x, True, x) for p in (False, True) for x in (False, True)],
-    # A shared session is everyone's who may run agents, its starter included.
+    # A shared session is everyone's who may run agents, its creator included.
     *[
         (c, True, p, x, x, x)
         for c in ("none", "me", "other")
