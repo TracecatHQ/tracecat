@@ -57,8 +57,9 @@ async def list_overrides(
 
     An override is a person's direct change (not through a workflow or an MCP
     client) to a case field or table row value that an agent or a workflow
-    set. Case overrides need case:read and table row overrides table:read;
-    without one, that kind is left out.
+    set. Case overrides need case:read and table row overrides table:read.
+    Without one, that kind is left out of an unfiltered list, and filtering
+    by case_id or table_id without its scope returns 403.
     """
     service = OverridesService(session, role=role)
     try:

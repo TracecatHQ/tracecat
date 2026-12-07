@@ -311,7 +311,11 @@ def _superseded(audit: RowAudit, lines: sa.Subquery) -> ColumnElement[Any]:
     before it.
 
     Update paths lock their rows before this statement starts, so its snapshot
-    already holds every line a concurrent writer committed for them.
+    already holds every line a concurrent writer committed for them. One case
+    is not covered: an upsert whose key another writer inserts after this
+    statement's snapshot updates that row without seeing its insert line, so
+    the person's line supersedes nothing. That needs two writers to race on a
+    new key, and the history lines themselves stay correct.
     """
     prior = TableRowChange.__table__.alias(_PRIOR)
     key = sa.func.jsonb_object_keys(lines.c.new).column_valued(_KEY)

@@ -11867,8 +11867,9 @@ async def list_overrides(
     `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and
     `overridden`: the replaced change (`value`, `created_at`, `actor`). `users`
     holds the people the actors name. Case overrides need `case:read` and
-    table row overrides `table:read`; without one, that kind is left out
-    unless a filter asks for it.
+    table row overrides `table:read`. Without one, that kind is left out of an
+    unfiltered list, and filtering by `case_id` or `table_id` without its
+    scope fails.
 
     Args:
         workspace_id: The workspace ID.

@@ -75,6 +75,9 @@ def change_lines(event: CaseEventVariant) -> list[ChangeLine]:
     ]
 
 
+_UNKNOWN_DEFAULTS = frozenset({"status", "priority", "severity"})
+
+
 def created_lines(
     snapshot: CaseSnapshot, field_names: Iterable[str]
 ) -> list[ChangeLine]:
@@ -103,7 +106,10 @@ def created_lines(
     lines = [
         ChangeLine(key, None, _json(value))
         for key, value in fixed.items()
-        if value not in (None, "", "unknown")
+        if value not in (None, "")
+        # The create-case action defaults an omitted status, priority or
+        # severity to "unknown"; that is not a value the creator chose.
+        and not (key in _UNKNOWN_DEFAULTS and value == "unknown")
     ]
     lines.extend(
         ChangeLine(f"field:{name}", None, _json(snapshot.fields[name]))

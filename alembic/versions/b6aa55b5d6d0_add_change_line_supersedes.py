@@ -38,6 +38,9 @@ _TABLES = ("case_event_change", "table_row_change")
 
 
 def upgrade() -> None:
+    # Adding a column briefly locks each table; give up rather than queue
+    # writes behind a long-running transaction.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     for table in _TABLES:
         op.add_column(
             table, sa.Column("supersedes_change_id", sa.UUID(), nullable=True)

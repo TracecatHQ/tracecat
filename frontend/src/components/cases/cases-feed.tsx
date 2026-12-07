@@ -339,7 +339,7 @@ function CaseFeedEvent({
  * An agent's or a workflow's event a person later overrode, or the person's
  * event that overrode it.
  */
-function isOverrideEvent(event: CaseEventRead): boolean {
+export function isOverrideEvent(event: CaseEventRead): boolean {
   return Boolean(event.overridden_by) || Boolean(event.is_override)
 }
 

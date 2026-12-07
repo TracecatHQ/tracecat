@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Sequence
 
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import SessionTransaction, load_only
+from sqlalchemy.orm.util import AliasedClass
 
 from tracecat.agent.session.types import is_session_owner
 from tracecat.auth.schemas import UserRead
@@ -125,7 +126,7 @@ def _uuid_or_none(value: str) -> uuid.UUID | None:
 
 
 def is_automated(
-    change_set: type[ChangeSet],
+    change_set: type[ChangeSet] | AliasedClass[ChangeSet],
 ) -> ColumnElement[bool]:
     """Whether a change set is one a person can override: an agent's, or via a workflow.
 
