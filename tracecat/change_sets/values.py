@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any, Literal, TypedDict
 
 import orjson
@@ -29,7 +30,11 @@ def cap_value(value: Any) -> Any:
     Args:
         value: A JSON-serializable value.
     """
-    encoded = orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    try:
+        encoded = orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    except TypeError:
+        # orjson rejects integers outside 64 bits, which JSONB accepts.
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     if len(encoded) <= MAX_VALUE_BYTES:
         return value
     return {
