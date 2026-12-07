@@ -144,6 +144,32 @@ async def _publish_run_finished(context: SessionTurnContext, run_id: UUID) -> No
     )
 
 
+def workflow_context(context: SessionTurnContext) -> SessionWorkflowContext:
+    """A data-only snapshot of a turn's context, for building its workflow arguments."""
+    session = context.session
+    return SessionWorkflowContext(
+        session_id=session.id,
+        backend_id=session.backend_id,
+        harness_type=session.harness_type,
+        title=session.title,
+        entity_type=AgentSessionEntity(session.entity_type),
+        entity_id=session.entity_id,
+        tools=tuple(session.tools) if session.tools is not None else None,
+        agent_preset_id=session.agent_preset_id,
+        agent_preset_version_id=session.agent_preset_version_id,
+        role=context.role.model_copy(deep=True),
+        config=copy.deepcopy(context.config),
+        prompt=context.prompt,
+        run_id=context.run_id,
+        stream_id=context.stream_id,
+        origin=context.origin,
+        author_id=context.author_id,
+        prompt_run_id=context.prompt_run_id,
+        from_session_id=context.from_session_id,
+        hop_count=context.hop_count,
+    )
+
+
 class AgentBackend[InputT, OutputT](ABC):
     """Stateless backend with a typed workflow and a shared dispatch lifecycle.
 
@@ -476,29 +502,7 @@ class AgentBackend[InputT, OutputT](ABC):
         commit_reconciled = False
         failure: Exception | None = None
         try:
-            args = await self.build_workflow_args(
-                SessionWorkflowContext(
-                    session_id=session.id,
-                    backend_id=session.backend_id,
-                    harness_type=session.harness_type,
-                    title=session.title,
-                    entity_type=AgentSessionEntity(session.entity_type),
-                    entity_id=session.entity_id,
-                    tools=tuple(session.tools) if session.tools is not None else None,
-                    agent_preset_id=session.agent_preset_id,
-                    agent_preset_version_id=session.agent_preset_version_id,
-                    role=context.role.model_copy(deep=True),
-                    config=copy.deepcopy(context.config),
-                    prompt=context.prompt,
-                    run_id=context.run_id,
-                    stream_id=context.stream_id,
-                    origin=context.origin,
-                    author_id=context.author_id,
-                    prompt_run_id=context.prompt_run_id,
-                    from_session_id=context.from_session_id,
-                    hop_count=context.hop_count,
-                )
-            )
+            args = await self.build_workflow_args(workflow_context(context))
             search_attributes = self._search_attributes(context, trigger_link)
             session.curr_run_id = context.run_id
             session.active_stream_id = context.stream_id
@@ -770,6 +774,7 @@ class AgentBackend[InputT, OutputT](ABC):
         *,
         author_id: UUID | None,
         origin: UserMessageOrigin,
+        run_as_user_id: UUID | None,
         from_session_id: UUID | None = None,
         hop_count: int | None = None,
     ) -> bool:
@@ -777,7 +782,12 @@ class AgentBackend[InputT, OutputT](ABC):
 
         Unlike ``steer``, the running turn never reads the message: it starts the
         next turn, with ``author_id``, ``origin``, ``from_session_id`` and
-        ``hop_count`` as that turn's own and ``message_id`` as its run ID. False
+        ``hop_count`` as that turn's own and ``message_id`` as its run ID.
+        ``run_as_user_id`` names the person that turn acts as: its role, scopes
+        and agent config are resolved for them when it starts, through
+        ``AgentSessionService.queued_turn_context``, and it is dropped if they
+        may no longer act on the session. None, which every caller must state,
+        runs it as the running turn's role and config. False
         means the message was definitely not queued, for example because the
         turn is already settling or its queue is full; the caller then starts a
         new turn instead. A retry with the same

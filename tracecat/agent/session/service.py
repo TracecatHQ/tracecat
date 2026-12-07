@@ -54,7 +54,7 @@ from tracecat.agent.backends.access import (
     require_session_backend_entitlement,
     session_backend_not_entitled,
 )
-from tracecat.agent.backends.base import AgentBackend
+from tracecat.agent.backends.base import AgentBackend, workflow_context
 from tracecat.agent.backends.registry import (
     find_agent_backend,
     get_agent_backend,
@@ -70,6 +70,7 @@ from tracecat.agent.backends.types import (
     SessionHistoryAdapter,
     SessionTurnActiveError,
     SessionTurnContext,
+    SessionWorkflowContext,
     TurnAlreadyStarted,
 )
 from tracecat.agent.channels.messages import ChannelMessage
@@ -210,6 +211,7 @@ from tracecat.db.models import (
     Workflow,
 )
 from tracecat.exceptions import (
+    TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatServiceError,
@@ -3069,6 +3071,85 @@ class AgentSessionService(BaseWorkspaceService):
             "it kept racing a concurrent start"
         )
 
+    @contextlib.asynccontextmanager
+    async def queued_turn_context(
+        self,
+        session_id: uuid.UUID,
+        *,
+        run_as_user_id: UserID,
+        run_id: uuid.UUID,
+        prompt: str,
+        origin: UserMessageOrigin,
+        author_id: uuid.UUID | None,
+        from_session_id: uuid.UUID | None,
+        hop_count: int | None,
+    ) -> AsyncIterator[SessionWorkflowContext]:
+        """The workflow context of a queued message's turn, resolved as it starts.
+
+        The turn acts as ``run_as_user_id``, with their scopes and access as
+        they are now rather than when the message was queued, and with the
+        session's agent config built for them. ``run_id`` is also its stream ID.
+
+        Raises:
+            TracecatNotFoundError: If no session exists with this ID.
+            TracecatAuthorizationError: If the person no longer holds
+                ``agent:execute`` here or may no longer act on the session.
+        """
+        agent_session = await self.get_session(session_id)
+        if agent_session is None:
+            raise TracecatNotFoundError(f"Agent session {session_id} not found")
+        if self.role.organization_id is None:
+            raise TracecatAuthorizationError("A queued turn needs an organization")
+        # Live, not cached: a role changed since the message was queued applies.
+        scopes = await query_effective_scopes(
+            self.session,
+            run_as_user_id,
+            self.role.organization_id,
+            self.workspace_id,
+        )
+        acting = AgentSessionService(
+            self.session,
+            role=Role(
+                type="user",
+                user_id=run_as_user_id,
+                workspace_id=self.workspace_id,
+                organization_id=self.role.organization_id,
+                service_id=self.role.service_id,
+                scopes=scopes,
+            ),
+        )
+        if (
+            not has_scope(scopes, "agent:execute")
+            or not (await acting.session_access(agent_session)).act
+        ):
+            raise TracecatAuthorizationError(
+                f"The person this message runs as can no longer act on session {session_id}"
+            )
+        mention_prompt = await artifact_mention_prompt(acting.role, agent_session)
+        async with acting._build_agent_config(agent_session) as config:
+            if mention_prompt:
+                config = replace(
+                    config,
+                    instructions="\n\n".join(
+                        part for part in (config.instructions, mention_prompt) if part
+                    ),
+                )
+            yield workflow_context(
+                SessionTurnContext(
+                    db=self.session,
+                    session=agent_session,
+                    role=acting.execution_role,
+                    config=config,
+                    prompt=prompt,
+                    run_id=run_id,
+                    stream_id=run_id,
+                    origin=origin,
+                    author_id=author_id,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
+                )
+            )
+
     async def steer_message(
         self,
         session_id: uuid.UUID,
@@ -3385,6 +3466,8 @@ class AgentSessionService(BaseWorkspaceService):
                     # participation, and the runtime refuses both set at once.
                     author_id=None,
                     origin=UserMessageOrigin.TRACECAT,
+                    # The queued turn re-resolves the sender's role when it starts.
+                    run_as_user_id=self.role.user_id,
                     from_session_id=from_session_id,
                     hop_count=hop_count,
                 )
