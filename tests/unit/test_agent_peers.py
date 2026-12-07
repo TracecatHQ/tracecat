@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -15,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.agent.backends.types import (
     AgentControlUncertain,
     SessionTurnActiveError,
+    SessionWorkflowContext,
 )
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
@@ -630,6 +633,7 @@ async def test_a_busy_peer_gets_the_message_queued(
     assert args.kwargs == {
         "author_id": None,
         "origin": UserMessageOrigin.TRACECAT,
+        "run_as_user_id": delivery.owner,
         "from_session_id": delivery.sender,
         "hop_count": 3,
     }
@@ -692,29 +696,117 @@ async def test_a_refused_delivery_gives_its_budget_back(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("interrupt", [False, True])
-async def test_a_busy_peer_whose_turn_may_not_be_the_owners_gets_a_new_turn(
+async def test_any_busy_peer_queues_the_message_to_run_as_its_sender(
     monkeypatch: pytest.MonkeyPatch, interrupt: bool
 ) -> None:
-    """A join would run on the running turn's identity, which may not be the owner's."""
+    """A workflow or channel peer's running turn may be someone else's: the
+    queued turn runs as the sender, and an interrupt is queued, never steered."""
     backend = _Backend()
     delivery = _Delivery(monkeypatch, backend, busy=True)
     delivery.owner_only.return_value = False
 
+    result = await delivery.deliver(interrupt=interrupt)
+
+    assert (result.delivery, result.run_id) == (
+        PeerDelivery.QUEUED,
+        delivery.message_run,
+    )
+    backend.steer.assert_not_awaited()
+    args = backend.enqueue.await_args
+    assert args is not None
+    assert args.kwargs["run_as_user_id"] == delivery.owner
+
+
+@pytest.mark.anyio
+async def test_a_steer_only_runtime_waits_out_a_turn_it_may_not_join(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = _Backend(enqueuing=False)
+    delivery = _Delivery(monkeypatch, backend, busy=True)
+    delivery.owner_only.return_value = False
+
     with pytest.raises(PeerBusyError):
-        await delivery.deliver(interrupt=interrupt)
-    backend.enqueue.assert_not_awaited()
+        await delivery.deliver(interrupt=True)
     backend.steer.assert_not_awaited()
     delivery.roster.withdraw.assert_awaited_once_with(delivery.ticket.message_id)
 
-    # Once that turn ends, the message starts one as the owner.
+    # Once that turn ends, the message starts one as the sender.
     delivery.start.side_effect = [
         SessionTurnActiveError(delivery.running_run),
         RunStarted(run_id=delivery.message_run),
     ]
-    result = await delivery.deliver(interrupt=interrupt)
+    result = await delivery.deliver(interrupt=True)
     assert result.delivery is PeerDelivery.STARTED
-    backend.enqueue.assert_not_awaited()
     backend.steer.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_a_demoted_senders_queued_message_runs_with_their_new_role(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, role: Role
+) -> None:
+    """The queued turn re-resolves the sender when it starts, not when queued."""
+    assert role.workspace_id is not None
+    peer = await _add_session(session, role.workspace_id)
+    backend = _Backend()
+    delivery = _Delivery(monkeypatch, backend, busy=True)
+    await delivery.deliver()
+    args = backend.enqueue.await_args
+    assert args is not None
+    sender = args.kwargs["run_as_user_id"]
+    assert sender == delivery.owner
+
+    # Between queueing and the turn's start, the sender loses workflow:create.
+    scopes = {sender: frozenset({"agent:read", "agent:execute"})}
+
+    async def live_scopes(
+        _db: Any, user_id: uuid.UUID, _org: Any, _ws: Any
+    ) -> frozenset[str]:
+        return scopes.get(user_id, frozenset())
+
+    @asynccontextmanager
+    async def build_agent_config(
+        self: AgentSessionService, agent_session: AgentSession
+    ) -> AsyncIterator[AgentConfig]:
+        yield AgentConfig(
+            instructions=f"built for {self.role.user_id} with {sorted(self.role.scopes or ())}",
+            model_name="m",
+            model_provider="p",
+        )
+
+    async def no_mentions(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(session_service_module, "query_effective_scopes", live_scopes)
+    monkeypatch.setattr(AgentSessionService, "_build_agent_config", build_agent_config)
+    monkeypatch.setattr(session_service_module, "artifact_mention_prompt", no_mentions)
+    runtime = AgentSessionService(session, role)
+
+    async def queued_turn() -> SessionWorkflowContext:
+        async with runtime.queued_turn_context(
+            peer.id,
+            run_as_user_id=sender,
+            run_id=args.args[1],
+            prompt=args.args[2],
+            origin=args.kwargs["origin"],
+            author_id=args.kwargs["author_id"],
+            from_session_id=args.kwargs["from_session_id"],
+            hop_count=args.kwargs["hop_count"],
+        ) as context:
+            return context
+
+    context = await queued_turn()
+    assert context.role.user_id == sender
+    assert context.role.scopes is not None
+    assert "workflow:create" not in context.role.scopes
+    assert context.config.instructions == (
+        f"built for {sender} with ['agent:execute', 'agent:read']"
+    )
+    assert (context.from_session_id, context.author_id) == (delivery.sender, None)
+
+    # Demoted below agent:execute: the queued message is dropped, not run.
+    scopes[sender] = frozenset({"agent:read"})
+    with pytest.raises(TracecatAuthorizationError):
+        await queued_turn()
 
 
 @pytest.mark.anyio
@@ -897,6 +989,8 @@ async def test_one_message_id_only_ever_queues_or_only_ever_steers(
     )
     unused.assert_not_awaited()
     assert used.await_count == 2
+    # The choice was made once for the delivery, not per attempt.
+    assert delivery.owner_only.await_count <= 1
     # Every attempt used the one server-generated ID.
     assert {call.args[1] for call in used.await_args_list} == {delivery.message_run}
     assert {call.kwargs["request_id"] for call in delivery.start.await_args_list} == {

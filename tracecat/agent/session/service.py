@@ -246,6 +246,9 @@ _MESSAGE_ADMISSION_TRIES = 5
 _PEER_SETTLE_BACKOFF_SECONDS = 0.5
 # How much of a sender's title a peer message's header quotes.
 _PEER_TITLE_MAX_LENGTH = 120
+
+# How a peer message joins a busy session; see ``_peer_join``.
+type _PeerJoin = Literal["steer", "queue", "wait"]
 # Session kinds a service may start with no owning user. Without an owner,
 # anyone in the workspace who may run agents may act on them.
 _SHARED_WHEN_OWNERLESS = frozenset(
@@ -3285,9 +3288,10 @@ class AgentSessionService(BaseWorkspaceService):
         An idle peer starts a turn with it. A busy peer gets it queued behind
         its running turn, or steered into that turn when ``interrupt`` is set;
         a queue that refuses it because the turn is settling sends it as a new
-        turn instead. A queued or steered message runs on the running turn's
-        identity, so it only joins a turn that can only be the sender's; any
-        other busy peer gets it as a new turn once its turn ends. An outcome
+        turn instead. A queued message's turn runs as the sender, its role and
+        config resolved when it starts, so any busy peer can queue it. A steered
+        message runs on the running turn's identity, so the message steers only
+        a turn that can only be the sender's, and is queued otherwise. An outcome
         that is lost is reported as ``UNCERTAIN`` rather than raised, so the
         sender does not send it again. Replies come back the same way, as new
         messages to the sender.
@@ -3366,6 +3370,8 @@ class AgentSessionService(BaseWorkspaceService):
         """Start a turn with the message, or queue or steer it into the running one."""
         # The ledger entry's ID keys every attempt, so a retry never delivers twice.
         request_id = str(ticket.message_id)
+        # How to join a busy peer, picked once, so one ID never both steers and queues.
+        join: _PeerJoin | None = None
         for attempt in range(_MESSAGE_ADMISSION_TRIES):
             if attempt:
                 # A refused queue means the running turn is settling; let it finish.
@@ -3386,14 +3392,16 @@ class AgentSessionService(BaseWorkspaceService):
                 return PeerDelivery.STARTED, started.run_id
             except SessionTurnActiveError:
                 pass
-            if delivered := await self._peer_into_running_turn(
+            delivered, join = await self._peer_into_running_turn(
                 session_id,
                 request_id=request_id,
                 from_session_id=from_session_id,
                 hop_count=ticket.hop_count,
                 body=body,
                 interrupt=interrupt,
-            ):
+                join=join,
+            )
+            if delivered is not None:
                 return delivered
         raise PeerBusyError(
             f"Session {session_id} stayed busy; send the message again later"
@@ -3408,39 +3416,37 @@ class AgentSessionService(BaseWorkspaceService):
         hop_count: int,
         body: str,
         interrupt: bool,
-    ) -> tuple[PeerDelivery, uuid.UUID] | None:
-        """Queue or steer the message into the running turn; None to start one instead."""
+        join: _PeerJoin | None,
+    ) -> tuple[tuple[PeerDelivery, uuid.UUID] | None, _PeerJoin | None]:
+        """Queue or steer the message into the running turn.
+
+        Returns the delivery, or None to start a turn instead, and how this
+        delivery joins a busy peer, once picked.
+        """
         agent_session, backend, admission = await self._load_message_session(
             session_id, request_id
         )
         # This message's own turn may have started since the refused start.
         message_run = await self._message_run(backend, session_id, request_id)
         if isinstance(message_run, RunStarted):
-            return PeerDelivery.STARTED, message_run.run_id
+            return (PeerDelivery.STARTED, message_run.run_id), join
         admission.raise_if_refused()
         await self._reload_current_run(agent_session)
         if agent_session.curr_run_id == message_run:
             if await backend.turn_start_state(message_run) == "started":
-                return PeerDelivery.STARTED, message_run
+                return (PeerDelivery.STARTED, message_run), join
             raise SessionDispatchUncertain(
                 "This message's run is reserved but its start is unconfirmed"
             )
         lifecycle, curr_run_id = await self.get_turn_lifecycle(agent_session)
         if lifecycle is not TurnLifecycle.RUNNING or curr_run_id is None:
-            return None
-        # A queued or steered message runs on the running turn's identity and
-        # tools, not its own. Join only a turn that can only be the owner's;
-        # otherwise wait for the turn to end and start one as the owner.
-        if not await self._only_owner_runs_turns(agent_session):
-            return None
+            return None, join
+        if join is None:
+            join = await self._peer_join(agent_session, backend, interrupt=interrupt)
+        if join == "wait":
+            return None, join
 
-        # Capabilities alone pick the call, so one message ID only ever steers or
-        # only ever queues, on every attempt.
-        steer = (interrupt or not backend.enqueuing) and backend.steering
-        if not steer and not backend.enqueuing:
-            raise PeerBusyError(
-                "The peer is busy and its agent runtime cannot queue messages"
-            )
+        steer = join == "steer"
         await self._require_peers(from_session_id, session_id)
         try:
             if steer:
@@ -3474,10 +3480,36 @@ class AgentSessionService(BaseWorkspaceService):
         except AgentControlRejected:
             accepted = False
         if not accepted:
-            return None
+            return None, join
         if steer:
-            return PeerDelivery.STEERED, curr_run_id
-        return PeerDelivery.QUEUED, message_run
+            return (PeerDelivery.STEERED, curr_run_id), join
+        return (PeerDelivery.QUEUED, message_run), join
+
+    async def _peer_join(
+        self,
+        agent_session: AgentSession,
+        backend: AgentBackend[Any, Any],
+        *,
+        interrupt: bool,
+    ) -> _PeerJoin:
+        """How a peer message joins a busy session: steer, queue, or wait for the turn.
+
+        A queued message's turn re-resolves the sender's role when it starts, so
+        queueing is safe for any peer. A steered message runs on the running
+        turn's identity, so it steers only a turn that can only be the sender's;
+        an interrupt into any other turn is queued instead.
+
+        Raises:
+            PeerBusyError: If the peer's agent runtime can neither queue nor steer.
+        """
+        if not backend.enqueuing and not backend.steering:
+            raise PeerBusyError(
+                "The peer is busy and its agent runtime cannot queue messages"
+            )
+        if (interrupt or not backend.enqueuing) and backend.steering:
+            if await self._only_owner_runs_turns(agent_session):
+                return "steer"
+        return "queue" if backend.enqueuing else "wait"
 
     async def _peer_sender_service(
         self, sender_user_id: UserID | None
