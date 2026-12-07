@@ -325,9 +325,15 @@ async def test_a_peer_the_owner_cannot_act_on_gets_nothing_and_costs_nothing(
 
     with pytest.raises(PeerAccessError):
         await service.deliver_peer_message(
-            from_session_id=sender, to_session_id=private.id, text="hi"
+            from_session_id=sender,
+            to_session_id=private.id,
+            text="hi",
+            sender_user_id=role.user_id,
         )
-    assert await service.list_peer_sessions(sender) == []
+    assert await service.list_peer_sessions(sender, sender_user_id=role.user_id) == []
+    # A turn no person runs, such as a workflow's own, can't message peers.
+    with pytest.raises(PeerAccessError):
+        await service.list_peer_sessions(sender, sender_user_id=None)
     assert (await session.scalars(select(AgentPeerMessage))).all() == []
 
 
@@ -516,10 +522,13 @@ class _Delivery:
         monkeypatch.setattr(session_service_module, "_PEER_SETTLE_BACKOFF_SECONDS", 0)
 
         service = cast(Any, self.service)
+        # The sending session belongs to someone else (a shared workflow session,
+        # say); the message acts as the person running its turn, not its owner.
         service.get_session = AsyncMock(
-            return_value=SimpleNamespace(title="Sender", created_by=self.owner)
+            return_value=SimpleNamespace(title="Sender", created_by=uuid.uuid4())
         )
-        service._peer_sender_service = AsyncMock(return_value=self.service)
+        self.sender_service = AsyncMock(return_value=self.service)
+        service._peer_sender_service = self.sender_service
         self.require_actable = AsyncMock()
         service._require_actable_peer = self.require_actable
         self.owner_only = AsyncMock(return_value=True)
@@ -551,6 +560,7 @@ class _Delivery:
             to_session_id=self.recipient,
             text=text,
             interrupt=interrupt,
+            sender_user_id=self.owner,
         )
 
 
@@ -572,7 +582,8 @@ async def test_an_idle_peer_starts_a_turn_with_the_attributed_message(
     assert call.args == (delivery.recipient,)
     assert call.kwargs["request_id"] == str(delivery.ticket.message_id)
     assert call.kwargs["origin"] is UserMessageOrigin.TRACECAT
-    # The turn runs as the sender's owner, but no person authored the message.
+    # The turn runs as the sending turn's person, but no person authored it.
+    delivery.sender_service.assert_awaited_once_with(delivery.owner)
     assert call.kwargs["author_id"] is None
     delivery.require_actable.assert_awaited_once_with(delivery.recipient)
     assert call.kwargs["from_session_id"] == delivery.sender
@@ -835,7 +846,7 @@ async def test_one_message_id_only_ever_queues_or_only_ever_steers(
 
 
 @pytest.mark.anyio
-async def test_a_peer_message_acts_as_the_sending_sessions_owner(
+async def test_a_peer_message_acts_as_the_person_running_the_sending_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner = uuid.uuid4()
@@ -851,22 +862,16 @@ async def test_a_peer_message_acts_as_the_sending_sessions_owner(
     )
     service = AgentSessionService(cast(Any, SimpleNamespace()), gateway)
 
-    role = await service._peer_owner_role(
-        cast(AgentSession, SimpleNamespace(created_by=owner))
-    )
+    role = await service._peer_sender_role(owner)
     assert (role.type, role.user_id, role.scopes) == ("user", owner, scopes)
     assert role.workspace_id == gateway.workspace_id
 
     # No owner, or an owner who can no longer run agents here: refused.
     with pytest.raises(PeerAccessError):
-        await service._peer_owner_role(
-            cast(AgentSession, SimpleNamespace(created_by=None))
-        )
+        await service._peer_sender_role(None)
     compute.return_value = frozenset({"agent:read"})
     with pytest.raises(PeerAccessError):
-        await service._peer_owner_role(
-            cast(AgentSession, SimpleNamespace(created_by=owner))
-        )
+        await service._peer_sender_role(owner)
 
 
 # --- Gateway tools -----------------------------------------------------------------
@@ -885,6 +890,7 @@ def _claims() -> MCPTokenClaims:
     return MCPTokenClaims(
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
         session_id=uuid.uuid4(),
         allowed_actions=[],
         allowed_internal_tools=list(PEER_INTERNAL_TOOL_NAMES),
@@ -983,6 +989,7 @@ async def test_send_message_tool_takes_the_sender_from_the_token_only(
         "to_session_id": to_session,
         "text": "status?",
         "interrupt": True,
+        "sender_user_id": claims.user_id,
     }
     with pytest.raises(InternalToolError, match="Invalid arguments"):
         await handler({"session_id": str(to_session), "message": ""}, claims)

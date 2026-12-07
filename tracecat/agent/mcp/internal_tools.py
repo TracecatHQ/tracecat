@@ -548,7 +548,9 @@ async def list_peers(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str, 
     ctx_role.set(role)
     try:
         async with AgentSessionService.with_session(role=role) as service:
-            peers = await service.list_peer_sessions(claims.session_id)
+            peers = await service.list_peer_sessions(
+                claims.session_id, sender_user_id=claims.user_id
+            )
     except PeerAccessError as e:
         raise InternalToolError(str(e)) from e
     return {
@@ -580,6 +582,7 @@ async def send_peer_message(
                 to_session_id=params.session_id,
                 text=params.message,
                 interrupt=params.interrupt,
+                sender_user_id=claims.user_id,
             )
     except SessionAwaitingApprovalsError as e:
         raise InternalToolError(
