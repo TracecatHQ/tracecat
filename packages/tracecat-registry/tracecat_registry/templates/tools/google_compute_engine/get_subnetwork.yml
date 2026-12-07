@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Get subnetwork
+  description: Get the specified subnetwork resource.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/subnetworks/get
+  namespace: tools.google_compute_engine
+  name: get_subnetwork
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    region:
+      type: str
+      description: Name of the region scoping this request.
+    subnetwork:
+      type: str
+      description: Name of the Subnetwork resource to return.
+  steps:
+    - ref: get_subnetwork
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: subnetworks
+        method_name: get
+        params:
+          project: ${{ inputs.project }}
+          region: ${{ inputs.region }}
+          subnetwork: ${{ inputs.subnetwork }}
+  returns: ${{ steps.get_subnetwork.result }}

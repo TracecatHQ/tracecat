@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: List event source mappings
+  description: >-
+    List event source mappings, optionally for a single event source or function.
+  display_group: AWS Lambda
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/list_event_source_mappings.html
+  namespace: tools.aws_lambda
+  name: list_event_source_mappings
+  expects:
+    EventSourceArn:
+      type: str | None
+      description: >-
+        The Amazon Resource Name (ARN) of the event source. Amazon Kinesis – The ARN of the
+        data stream or a stream consumer.
+      default: null
+    FunctionName:
+      type: str | None
+      description: >-
+        The name or ARN of the Lambda function. Name formats Function name – MyFunction.
+      default: null
+    Marker:
+      type: str | None
+      description: A pagination token returned by a previous call.
+      default: null
+    MaxItems:
+      type: int | None
+      description: >-
+        The maximum number of event source mappings to return. Note that ListEventSourceMappings
+        returns a maximum of 100 items in each response, even if you set the number higher.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_event_source_mappings
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: lambda
+        method_name: list_event_source_mappings
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          EventSourceArn: ${{ inputs.EventSourceArn }}
+          FunctionName: ${{ inputs.FunctionName }}
+          Marker: ${{ inputs.Marker }}
+          MaxItems: ${{ inputs.MaxItems }}
+  returns: ${{ steps.list_event_source_mappings.result }}

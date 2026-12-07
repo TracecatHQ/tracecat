@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: Describe IAM instance profile associations
+  description: >-
+    Describe IAM instance profile associations for EC2 instances.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/describe_iam_instance_profile_associations.html
+  namespace: tools.amazon_ec2
+  name: describe_iam_instance_profile_associations
+  expects:
+    AssociationIds:
+      type: list[str] | None
+      description: The IAM instance profile associations.
+      default: null
+    Filters:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The filters. instance-id - The ID of the instance. state - The state of the association
+        (associating | associated | disassociating). Fields: `Name`, `Values`.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        The maximum number of items to return for this request. To get the next page of items,
+        make another request with the token returned in the output.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The token returned from a previous paginated request. Pagination continues from the
+        end of the items returned by the previous request.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_iam_instance_profile_associations
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: describe_iam_instance_profile_associations
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          AssociationIds: ${{ inputs.AssociationIds }}
+          Filters: ${{ inputs.Filters }}
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.describe_iam_instance_profile_associations.result }}

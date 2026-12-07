@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Describe cluster
+  description: >-
+    Describe an Amazon EKS cluster, including its endpoint access and logging configuration.
+  display_group: Amazon EKS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/eks/client/describe_cluster.html
+  namespace: tools.amazon_eks
+  name: describe_cluster
+  expects:
+    name:
+      type: str
+      description: The name of your cluster.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_cluster
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: eks
+        method_name: describe_cluster
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.describe_cluster.result }}

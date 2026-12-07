@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Delete instance access config
+  description: >-
+    Delete an access config (external IP) from a network interface of a Compute Engine instance.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/instances/deleteAccessConfig
+  namespace: tools.google_compute_engine
+  name: delete_instance_access_config
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    zone:
+      type: str
+      description: The name of the zone for this request.
+    instance:
+      type: str
+      description: The instance name for this request.
+    accessConfig:
+      type: str
+      description: The name of the access config to delete.
+    networkInterface:
+      type: str
+      description: The name of the network interface.
+  steps:
+    - ref: delete_instance_access_config
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: instances
+        method_name: deleteAccessConfig
+        params:
+          project: ${{ inputs.project }}
+          zone: ${{ inputs.zone }}
+          instance: ${{ inputs.instance }}
+          accessConfig: ${{ inputs.accessConfig }}
+          networkInterface: ${{ inputs.networkInterface }}
+  returns: ${{ steps.delete_instance_access_config.result }}

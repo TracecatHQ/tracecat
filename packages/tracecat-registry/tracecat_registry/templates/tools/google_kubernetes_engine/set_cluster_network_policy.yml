@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Set cluster network policy
+  description: Enable or disable network policy for a GKE cluster.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/setNetworkPolicy
+  namespace: tools.google_kubernetes_engine
+  name: set_cluster_network_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The name (project, location, cluster name) of the cluster to set networking policy.
+        Specified in the format `projects/*/locations/*/clusters/*`.
+    networkPolicy:
+      type: dict[str, Any]
+      description: >-
+        Required. Configuration options for the NetworkPolicy feature.
+  steps:
+    - ref: set_cluster_network_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters
+        method_name: setNetworkPolicy
+        params:
+          name: ${{ inputs.name }}
+          body:
+            networkPolicy: ${{ inputs.networkPolicy }}
+  returns: ${{ steps.set_cluster_network_policy.result }}

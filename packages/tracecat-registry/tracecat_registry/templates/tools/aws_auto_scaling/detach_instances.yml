@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Detach instances
+  description: Remove one or more instances from an Auto Scaling group.
+  display_group: Amazon EC2 Auto Scaling
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/autoscaling/client/detach_instances.html
+  namespace: tools.aws_auto_scaling
+  name: detach_instances
+  expects:
+    AutoScalingGroupName:
+      type: str
+      description: The name of the Auto Scaling group.
+    ShouldDecrementDesiredCapacity:
+      type: bool
+      description: >-
+        Indicates whether the Auto Scaling group decrements the desired capacity value by
+        the number of instances detached.
+    InstanceIds:
+      type: list[str] | None
+      description: >-
+        The IDs of the instances. You can specify up to 20 instances.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: detach_instances
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: autoscaling
+        method_name: detach_instances
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          AutoScalingGroupName: ${{ inputs.AutoScalingGroupName }}
+          ShouldDecrementDesiredCapacity: ${{ inputs.ShouldDecrementDesiredCapacity }}
+          InstanceIds: ${{ inputs.InstanceIds }}
+  returns: ${{ steps.detach_instances.result }}

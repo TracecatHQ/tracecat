@@ -1,0 +1,82 @@
+type: action
+definition:
+  title: List tasks
+  description: >-
+    List the tasks in an ECS cluster, optionally filtered by service, family, or desired status.
+  display_group: Amazon ECS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ecs/client/list_tasks.html
+  namespace: tools.amazon_ecs
+  name: list_tasks
+  expects:
+    cluster:
+      type: str | None
+      description: >-
+        The short name or full Amazon Resource Name (ARN) of the cluster to use when filtering
+        the ListTasks results. If you do not specify a cluster, the default cluster is assumed.
+      default: null
+    serviceName:
+      type: str | None
+      description: >-
+        The name of the service to use when filtering the ListTasks results. Specifying a
+        serviceName limits the results to tasks that belong to that service.
+      default: null
+    family:
+      type: str | None
+      description: >-
+        The name of the task definition family to use when filtering the ListTasks results.
+        Specifying a family limits the results to tasks that belong to that family.
+      default: null
+    desiredStatus:
+      type: str | None
+      description: >-
+        The task desired status to use when filtering the ListTasks results. Specifying a
+        desiredStatus of STOPPED limits the results to tasks that Amazon ECS has set the desired
+        status to STOPPED.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        The maximum number of task results that ListTasks returned in paginated output. When
+        this parameter is used, ListTasks only returns maxResults results in a single page
+        along with a nextToken response element.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The nextToken value returned from a ListTasks request indicating that more results
+        are available to fulfill the request and further calls will be needed. If maxResults
+        was provided, it's possible the number of results to be fewer than maxResults.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_tasks
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ecs
+        method_name: list_tasks
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          cluster: ${{ inputs.cluster }}
+          serviceName: ${{ inputs.serviceName }}
+          family: ${{ inputs.family }}
+          desiredStatus: ${{ inputs.desiredStatus }}
+          maxResults: ${{ inputs.maxResults }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_tasks.result }}

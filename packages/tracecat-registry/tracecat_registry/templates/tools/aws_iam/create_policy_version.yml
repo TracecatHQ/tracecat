@@ -1,0 +1,55 @@
+type: action
+definition:
+  title: Create policy version
+  description: >-
+    Create a new version of a managed IAM policy, for example to replace an overly permissive
+    document.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/create_policy_version.html
+  namespace: tools.aws_iam
+  name: create_policy_version
+  expects:
+    PolicyArn:
+      type: str
+      description: >-
+        The Amazon Resource Name (ARN) of the IAM policy to which you want to add a new version.
+    PolicyDocument:
+      type: str
+      description: >-
+        The JSON policy document that you want to use as the content for this new version
+        of the policy.
+    SetAsDefault:
+      type: bool | None
+      description: >-
+        Specifies whether to set this version as the policy's default version.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: create_policy_version
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: create_policy_version
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          PolicyArn: ${{ inputs.PolicyArn }}
+          PolicyDocument: ${{ inputs.PolicyDocument }}
+          SetAsDefault: ${{ inputs.SetAsDefault }}
+  returns: ${{ steps.create_policy_version.result }}

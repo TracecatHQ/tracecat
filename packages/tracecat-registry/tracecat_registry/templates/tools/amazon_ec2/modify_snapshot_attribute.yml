@@ -1,0 +1,69 @@
+type: action
+definition:
+  title: Modify snapshot attribute
+  description: >-
+    Add or remove permission settings for an EBS snapshot, for example to stop sharing it
+    publicly.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/modify_snapshot_attribute.html
+  namespace: tools.amazon_ec2
+  name: modify_snapshot_attribute
+  expects:
+    SnapshotId:
+      type: str
+      description: The ID of the snapshot.
+    Attribute:
+      type: str | None
+      description: >-
+        The snapshot attribute to modify. Only volume creation permissions can be modified.
+      default: null
+    OperationType:
+      type: str | None
+      description: The type of operation to perform to the attribute.
+      default: null
+    GroupNames:
+      type: list[str] | None
+      description: The group to modify for the snapshot.
+      default: null
+    UserIds:
+      type: list[str] | None
+      description: The account ID to modify for the snapshot.
+      default: null
+    CreateVolumePermission:
+      type: dict[str, Any] | None
+      description: >-
+        A JSON representation of the snapshot attribute modification. Fields: `Add`, `Remove`.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: modify_snapshot_attribute
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: modify_snapshot_attribute
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          SnapshotId: ${{ inputs.SnapshotId }}
+          Attribute: ${{ inputs.Attribute }}
+          OperationType: ${{ inputs.OperationType }}
+          GroupNames: ${{ inputs.GroupNames }}
+          UserIds: ${{ inputs.UserIds }}
+          CreateVolumePermission: ${{ inputs.CreateVolumePermission }}
+  returns: ${{ steps.modify_snapshot_attribute.result }}

@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: Update access key
+  description: Change the status of an access key to Active or Inactive.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/update_access_key.html
+  namespace: tools.aws_iam
+  name: update_access_key
+  expects:
+    AccessKeyId:
+      type: str
+      description: >-
+        The access key ID of the secret access key you want to update.
+    Status:
+      type: str
+      description: >-
+        The status you want to assign to the secret access key. Active means that the key
+        can be used for programmatic calls to Amazon Web Services, while Inactive means that
+        the key cannot be used.
+    UserName:
+      type: str | None
+      description: The name of the user whose key you want to update.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_access_key
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: update_access_key
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          AccessKeyId: ${{ inputs.AccessKeyId }}
+          Status: ${{ inputs.Status }}
+          UserName: ${{ inputs.UserName }}
+  returns: ${{ steps.update_access_key.result }}
