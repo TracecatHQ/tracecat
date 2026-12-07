@@ -13,7 +13,13 @@ import {
   ShieldIcon,
   SquarePenIcon,
 } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react"
 import type {
   ScopeRead,
   ServiceAccountApiKeyCreate,
@@ -27,10 +33,7 @@ import type {
 import { CopyButton } from "@/components/copy-button"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { AlertNotification } from "@/components/notifications"
-import {
-  getScopesForLevel,
-  ScopeCategoryRow,
-} from "@/components/rbac/scope-category-row"
+import { PermissionsEditor } from "@/components/rbac/permissions-editor"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -77,12 +80,6 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import type { TracecatApiError } from "@/lib/errors"
 import { useQuery } from "@/lib/query"
-import {
-  getCategoryScopes,
-  type PermissionLevel,
-  RESOURCE_CATEGORIES,
-  withoutDeprecatedScopes,
-} from "@/lib/rbac"
 import { cn } from "@/lib/utils"
 
 interface ServiceAccountApiKeysPage {
@@ -685,19 +682,18 @@ export function ServiceAccountsManager({
     [draft.scopeIds]
   )
 
-  const scopeCounts = useMemo(() => {
-    let total = 0
-    for (const category of Object.values(RESOURCE_CATEGORIES)) {
-      const categoryScopes = getCategoryScopes(
-        category.resources,
-        permissionScopes
-      )
-      total += categoryScopes.filter((scope) =>
-        selectedScopeIds.has(scope.id)
-      ).length
-    }
-    return total
-  }, [permissionScopes, selectedScopeIds])
+  const setSelectedScopeIds = useCallback(
+    (update: SetStateAction<Set<string>>) => {
+      setDraft((current) => {
+        const next =
+          typeof update === "function"
+            ? update(new Set(current.scopeIds))
+            : update
+        return { ...current, scopeIds: Array.from(next) }
+      })
+    },
+    []
+  )
 
   const isSaving = createPending || updatePending
   const isActionPending =
@@ -732,57 +728,6 @@ export function ServiceAccountsManager({
     })
     setDialogOpen(true)
   }
-
-  const toggleScope = useCallback(
-    (scopeId: string, checked: boolean) => {
-      setDraft((current) => {
-        const next = withoutDeprecatedScopes(current.scopeIds, permissionScopes)
-        if (checked) {
-          next.add(scopeId)
-        } else {
-          next.delete(scopeId)
-        }
-        return { ...current, scopeIds: Array.from(next) }
-      })
-    },
-    [permissionScopes]
-  )
-
-  const handleLevelChange = useCallback(
-    (categoryResources: string[], level: PermissionLevel) => {
-      setDraft((current) => {
-        const nextScopeIds = withoutDeprecatedScopes(
-          current.scopeIds,
-          permissionScopes
-        )
-        const categoryScopes = getCategoryScopes(
-          categoryResources,
-          permissionScopes
-        )
-
-        for (const scope of categoryScopes) {
-          nextScopeIds.delete(scope.id)
-        }
-
-        if (level !== "none" && level !== "mixed") {
-          const scopesToAdd = getScopesForLevel(
-            categoryResources,
-            permissionScopes,
-            level
-          )
-          for (const scopeId of scopesToAdd) {
-            nextScopeIds.add(scopeId)
-          }
-        }
-
-        return {
-          ...current,
-          scopeIds: Array.from(nextScopeIds),
-        }
-      })
-    },
-    [permissionScopes]
-  )
 
   async function handleSave() {
     const trimmedName = draft.name.trim()
@@ -1175,7 +1120,7 @@ export function ServiceAccountsManager({
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent size="lg" className="max-w-3xl">
+        <DialogContent size="xl" className="max-w-4xl">
           <form
             onSubmit={async (event) => {
               event.preventDefault()
@@ -1195,10 +1140,15 @@ export function ServiceAccountsManager({
                   : `Create a ${kindLabel.toLowerCase()} service account with specific permissions.`}
               </DialogDescription>
             </DialogHeader>
-            <DialogBody>
-              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
+            <DialogBody className="gap-5">
+              <div className="flex flex-col gap-5">
+                <div
+                  className={cn(
+                    "grid gap-3",
+                    editingServiceAccount ? "sm:grid-cols-2" : "sm:grid-cols-3"
+                  )}
+                >
+                  <div className="space-y-1.5">
                     <Label htmlFor="service-account-name">
                       Service account name
                     </Label>
@@ -1216,7 +1166,7 @@ export function ServiceAccountsManager({
                       required
                     />
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <Label htmlFor="service-account-description">
                       Description
                     </Label>
@@ -1233,54 +1183,32 @@ export function ServiceAccountsManager({
                       placeholder="Optional description"
                     />
                   </div>
-                </div>
-
-                {!editingServiceAccount ? (
-                  <div className="space-y-2">
-                    <Label htmlFor="service-account-initial-key-name">
-                      Initial key label
-                    </Label>
-                    <Input
-                      id="service-account-initial-key-name"
-                      name="service-account-initial-key-name"
-                      value={draft.initialKeyName}
-                      onChange={(event) =>
-                        setDraft((current) => ({
-                          ...current,
-                          initialKeyName: event.target.value,
-                        }))
-                      }
-                      placeholder="Primary"
-                    />
-                  </div>
-                ) : null}
-
-                <div className="flex min-h-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Permissions ({scopeCounts} scopes selected)</Label>
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    Set permission levels by category, or expand to select
-                    individual scopes.
-                  </div>
-                  <div className="h-[400px] overflow-y-auto rounded-md border">
-                    <div className="divide-y divide-border/50">
-                      {Object.entries(RESOURCE_CATEGORIES).map(
-                        ([key, category]) => (
-                          <ScopeCategoryRow
-                            key={key}
-                            categoryKey={key}
-                            category={category}
-                            scopes={permissionScopes}
-                            selectedScopeIds={selectedScopeIds}
-                            onScopeToggle={toggleScope}
-                            onLevelChange={handleLevelChange}
-                          />
-                        )
-                      )}
+                  {!editingServiceAccount ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="service-account-initial-key-name">
+                        First API key label
+                      </Label>
+                      <Input
+                        id="service-account-initial-key-name"
+                        name="service-account-initial-key-name"
+                        value={draft.initialKeyName}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            initialKeyName: event.target.value,
+                          }))
+                        }
+                        placeholder="Primary"
+                      />
                     </div>
-                  </div>
+                  ) : null}
                 </div>
+
+                <PermissionsEditor
+                  scopes={permissionScopes}
+                  selectedScopeIds={selectedScopeIds}
+                  onSelectedScopeIdsChange={setSelectedScopeIds}
+                />
               </div>
             </DialogBody>
             <DialogFooter>

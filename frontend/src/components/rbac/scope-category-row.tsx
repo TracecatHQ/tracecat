@@ -1,337 +1,294 @@
 "use client"
 
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react"
+import {
+  BanIcon,
+  BlocksIcon,
+  BoxIcon,
+  Building2Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClipboardListIcon,
+  EyeIcon,
+  GitBranchIcon,
+  KeyRoundIcon,
+  LayersIcon,
+  type LucideIcon,
+  MousePointerClickIcon,
+  PencilIcon,
+  PlayIcon,
+  Settings2Icon,
+  ShieldIcon,
+  SlidersHorizontalIcon,
+  Table2Icon,
+  WorkflowIcon,
+} from "lucide-react"
 import { memo, useCallback, useMemo, useState } from "react"
 import type { ScopeRead } from "@/client"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
+  describePermissionLevel,
+  getAvailableLevels,
   getCategoryPermissionLevel,
   getCategoryScopes,
-  getScopeActionLabel,
-  getScopeActionNamespace,
-  getScopesForLevel,
-  groupScopesByResource,
   LEVEL_LABELS,
   type PermissionLevel,
 } from "@/lib/rbac"
-import { cn } from "@/lib/utils"
 
-const ACTION_SCOPE_CONTROL_PREFIX = "__control__:"
-const ACTION_SCOPE_NAMESPACE_PREFIX = "__namespace__:"
-
-function toControlValue(value: "none" | "all" | "custom"): string {
-  return `${ACTION_SCOPE_CONTROL_PREFIX}${value}`
+/** Icons for permission categories, matching the sidebar entries. */
+export const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  workflows: WorkflowIcon,
+  forms: ClipboardListIcon,
+  cases: LayersIcon,
+  data: Table2Icon,
+  agents: MousePointerClickIcon,
+  secrets: KeyRoundIcon,
+  integrations: BlocksIcon,
+  gitSync: GitBranchIcon,
+  workspace: Settings2Icon,
+  organization: Building2Icon,
+  actions: BoxIcon,
 }
 
-function toNamespaceValue(namespace: string): string {
-  return `${ACTION_SCOPE_NAMESPACE_PREFIX}${namespace}`
+/** Icons for permission levels. */
+export const LEVEL_ICONS: Record<PermissionLevel, LucideIcon> = {
+  none: BanIcon,
+  read: EyeIcon,
+  write: PencilIcon,
+  execute: PlayIcon,
+  admin: ShieldIcon,
+  mixed: SlidersHorizontalIcon,
 }
 
-function parseNamespaceValue(value: string): string | null {
-  if (!value.startsWith(ACTION_SCOPE_NAMESPACE_PREFIX)) return null
-  return value.slice(ACTION_SCOPE_NAMESPACE_PREFIX.length)
-}
+const SUMMARY_SCOPE_COUNT = 3
 
+/** Props for one permission category row. */
 export interface ScopeCategoryRowProps {
   categoryKey: string
   category: { label: string; description: string; resources: string[] }
   scopes: ScopeRead[]
   selectedScopeIds: Set<string>
+  /** Show the scope grid regardless of the row's own toggle, e.g. while filtering. */
+  forceExpanded?: boolean
   onScopeToggle: (scopeId: string, checked: boolean) => void
   onLevelChange: (categoryResources: string[], level: PermissionLevel) => void
 }
 
+/** A permission category: level menu, scope summary, and a scope grid on expand. */
 export const ScopeCategoryRow = memo(function ScopeCategoryRow({
   categoryKey,
   category,
   scopes,
   selectedScopeIds,
+  forceExpanded = false,
   onScopeToggle,
   onLevelChange,
 }: ScopeCategoryRowProps) {
   const [isExpanded, setIsExpanded] = useState(false)
-  const isActionsCategory = categoryKey === "actions"
+  const expanded = isExpanded || forceExpanded
 
-  // Get scopes for this category
   const categoryScopes = useMemo(
     () => getCategoryScopes(category.resources, scopes),
     [scopes, category.resources]
   )
-
-  // Determine current permission level
   const currentLevel = useMemo(
     () =>
       getCategoryPermissionLevel(category.resources, scopes, selectedScopeIds),
     [category.resources, scopes, selectedScopeIds]
   )
-
-  // Group scopes by resource for expanded view (sorted for predictable ordering)
-  const scopesByResource = useMemo(() => {
-    const groupedScopes = groupScopesByResource(categoryScopes)
-    const sortedEntries = Object.entries(groupedScopes).sort(
-      ([resourceA], [resourceB]) => resourceA.localeCompare(resourceB)
-    )
-    const sortedScopesByResource: Record<string, ScopeRead[]> = {}
-    for (const [resource, resourceScopes] of sortedEntries) {
-      sortedScopesByResource[resource] = [...resourceScopes].sort(
-        (scopeA, scopeB) =>
-          getScopeActionLabel(scopeA).localeCompare(getScopeActionLabel(scopeB))
-      )
-    }
-    return sortedScopesByResource
-  }, [categoryScopes])
-
-  const actionNamespaces = useMemo(() => {
-    if (!isActionsCategory) return []
-    const namespaces = new Set<string>()
-    for (const scope of categoryScopes) {
-      const namespace = getScopeActionNamespace(scope)
-      if (namespace) {
-        namespaces.add(namespace)
-      }
-    }
-    return Array.from(namespaces).sort((a, b) => a.localeCompare(b))
-  }, [categoryScopes, isActionsCategory])
-
-  const actionNamespaceValue = useMemo(() => {
-    if (!isActionsCategory) return toControlValue("all")
-    if (categoryScopes.length === 0) return toControlValue("none")
-
-    const selectedActionScopes = categoryScopes.filter((scope) =>
-      selectedScopeIds.has(scope.id)
-    )
-
-    if (selectedActionScopes.length === 0) return toControlValue("none")
-    if (selectedActionScopes.length === categoryScopes.length) {
-      return toControlValue("all")
-    }
-
-    const selectedNamespaces = new Set(
-      selectedActionScopes
-        .map((scope) => getScopeActionNamespace(scope))
-        .filter((namespace): namespace is string => Boolean(namespace))
-    )
-
-    if (selectedNamespaces.size !== 1) return toControlValue("custom")
-    const [namespace] = Array.from(selectedNamespaces)
-
-    const namespaceScopeIds = categoryScopes
-      .filter((scope) => getScopeActionNamespace(scope) === namespace)
-      .map((scope) => scope.id)
-    const selectedIds = new Set(selectedActionScopes.map((scope) => scope.id))
-
-    const isExactNamespaceSelection =
-      namespaceScopeIds.length === selectedIds.size &&
-      namespaceScopeIds.every((scopeId) => selectedIds.has(scopeId))
-
-    return isExactNamespaceSelection
-      ? toNamespaceValue(namespace)
-      : toControlValue("custom")
-  }, [categoryScopes, isActionsCategory, selectedScopeIds])
+  const levelOptions = useMemo(
+    () =>
+      getAvailableLevels(categoryKey, currentLevel).map((level) => ({
+        level,
+        description: describePermissionLevel(category.resources, scopes, level),
+      })),
+    [categoryKey, currentLevel, category.resources, scopes]
+  )
+  const summary = useMemo(() => {
+    const selected = categoryScopes
+      .filter((scope) => selectedScopeIds.has(scope.id))
+      .map((scope) => scope.name)
+    if (selected.length === 0) return ""
+    const shown = selected.slice(0, SUMMARY_SCOPE_COUNT).join(", ")
+    const more = selected.length > SUMMARY_SCOPE_COUNT ? " …" : ""
+    return `${selected.length}/${categoryScopes.length} · ${shown}${more}`
+  }, [categoryScopes, selectedScopeIds])
 
   const handleLevelChange = useCallback(
-    (newLevel: string) => {
-      const level = newLevel as PermissionLevel
-      if (level === "mixed") return // Can't set to mixed directly
-
-      // Pass category resources to parent - it will handle the level change logic
+    (value: string) => {
+      const level = value as PermissionLevel
+      if (level === "mixed") return
       onLevelChange(category.resources, level)
     },
     [category.resources, onLevelChange]
   )
 
-  const handleActionNamespaceChange = useCallback(
-    (value: string) => {
-      if (value === toControlValue("custom")) return
-
-      if (value === toControlValue("none")) {
-        for (const scope of categoryScopes) {
-          onScopeToggle(scope.id, false)
-        }
-        return
-      }
-
-      if (value === toControlValue("all")) {
-        for (const scope of categoryScopes) {
-          onScopeToggle(scope.id, true)
-        }
-        return
-      }
-
-      const namespace = parseNamespaceValue(value)
-      if (!namespace) return
-
-      for (const scope of categoryScopes) {
-        const scopeNamespace = getScopeActionNamespace(scope)
-        onScopeToggle(scope.id, scopeNamespace === namespace)
-      }
-    },
-    [categoryScopes, onScopeToggle]
-  )
-
   if (categoryScopes.length === 0) return null
+
+  const CategoryIcon = CATEGORY_ICONS[categoryKey] ?? BoxIcon
+  const CurrentLevelIcon = LEVEL_ICONS[currentLevel]
 
   return (
     <div className="border-b border-border/50 last:border-b-0">
-      <div className="flex items-center gap-3 px-4 py-2.5">
+      <div className="grid h-10 grid-cols-[20px_150px_minmax(0,1fr)_132px] items-center gap-2 pl-3 pr-2">
         <button
           type="button"
+          aria-expanded={expanded}
+          aria-label={`Show ${category.label} scopes`}
           onClick={() => setIsExpanded(!isExpanded)}
           className="flex items-center text-muted-foreground hover:text-foreground"
         >
-          {isExpanded ? (
+          {expanded ? (
             <ChevronDownIcon className="size-4" />
           ) : (
             <ChevronRightIcon className="size-4" />
           )}
         </button>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-medium text-sm">{category.label}</span>
-            {currentLevel !== "none" && (
-              <span
-                className={cn(
-                  "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                  currentLevel === "admin"
-                    ? "bg-amber-500/10 text-amber-600"
-                    : currentLevel === "mixed"
-                      ? "bg-violet-500/10 text-violet-600"
-                      : "bg-muted text-muted-foreground"
-                )}
-              >
-                {LEVEL_LABELS[currentLevel]}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground truncate">
-            {category.description}
-          </p>
-        </div>
-        {isActionsCategory ? (
-          <Select
-            value={actionNamespaceValue}
-            onValueChange={handleActionNamespaceChange}
+        <span
+          className="flex min-w-0 items-center gap-2 text-sm font-medium"
+          title={category.description}
+        >
+          <CategoryIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">{category.label}</span>
+        </span>
+        <span className="truncate font-mono text-[11px] text-muted-foreground">
+          {summary}
+        </span>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={`${category.label} access: ${LEVEL_LABELS[currentLevel]}`}
+              className="h-7 w-full justify-start gap-1.5 px-2 text-xs"
+            >
+              <CurrentLevelIcon className="size-3.5 text-muted-foreground" />
+              {LEVEL_LABELS[currentLevel]}
+              <ChevronDownIcon className="ml-auto size-3.5 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="min-w-[var(--radix-dropdown-menu-trigger-width)]"
           >
-            <SelectTrigger className="w-[140px] h-8 text-xs">
-              <SelectValue placeholder="Namespace" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={toControlValue("none")}>None</SelectItem>
-              <SelectItem value={toControlValue("all")}>
-                All namespaces
-              </SelectItem>
-              {actionNamespaces.map((namespace) => (
-                <SelectItem key={namespace} value={toNamespaceValue(namespace)}>
-                  {namespace}
-                </SelectItem>
-              ))}
-              <SelectItem value={toControlValue("custom")} disabled>
-                Custom
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        ) : (
-          <Select value={currentLevel} onValueChange={handleLevelChange}>
-            <SelectTrigger className="w-[110px] h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">None</SelectItem>
-              <SelectItem value="read">Read</SelectItem>
-              {(categoryKey !== "organization" || currentLevel === "write") && (
-                <SelectItem value="write">Write</SelectItem>
-              )}
-              {(categoryKey === "workflows" ||
-                categoryKey === "agents" ||
-                categoryKey === "forms") && (
-                <SelectItem value="execute">Execute</SelectItem>
-              )}
-              <SelectItem value="admin">Admin</SelectItem>
-              <SelectItem value="mixed" disabled>
-                Custom
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        )}
+            <DropdownMenuRadioGroup
+              value={currentLevel}
+              onValueChange={handleLevelChange}
+            >
+              {levelOptions.map(({ level, description }) => {
+                const LevelIcon = LEVEL_ICONS[level]
+                return (
+                  <DropdownMenuRadioItem
+                    key={level}
+                    value={level}
+                    className="gap-2"
+                    title={description}
+                  >
+                    <LevelIcon className="size-3.5 text-muted-foreground" />
+                    {LEVEL_LABELS[level]}
+                  </DropdownMenuRadioItem>
+                )
+              })}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
-      {isExpanded && (
-        <div className="px-4 pb-2.5 pl-11 space-y-2">
-          {Object.entries(scopesByResource).map(
-            ([resource, resourceScopes]) => (
-              <div key={resource} className="space-y-1">
-                <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
-                  {resource}
-                </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                  {resourceScopes.map((scope) => (
-                    <ScopeCheckbox
-                      key={scope.id}
-                      scope={scope}
-                      isSelected={selectedScopeIds.has(scope.id)}
-                      onToggle={onScopeToggle}
-                      label={getScopeActionLabel(scope)}
-                    />
-                  ))}
-                </div>
-              </div>
-            )
-          )}
-        </div>
+      {expanded && (
+        <ScopeGrid
+          scopes={categoryScopes}
+          selectedScopeIds={selectedScopeIds}
+          onToggle={onScopeToggle}
+        />
       )}
     </div>
   )
 })
 
-// Memoized checkbox to prevent re-render cascades
-const ScopeCheckbox = memo(function ScopeCheckbox({
-  scope,
-  isSelected,
+/** Resources as rows and actions as columns, one checkbox per seeded scope. */
+const ScopeGrid = memo(function ScopeGrid({
+  scopes,
+  selectedScopeIds,
   onToggle,
-  label,
 }: {
-  scope: ScopeRead
-  isSelected: boolean
+  scopes: ScopeRead[]
+  selectedScopeIds: Set<string>
   onToggle: (scopeId: string, checked: boolean) => void
-  label: string
 }) {
-  const handleClick = useCallback(() => {
-    onToggle(scope.id, !isSelected)
-  }, [isSelected, onToggle, scope.id])
+  const { actions, rows } = useMemo(() => {
+    const actionOrder: string[] = []
+    const byResource = new Map<string, Map<string, ScopeRead>>()
+    for (const scope of scopes) {
+      if (!actionOrder.includes(scope.action)) actionOrder.push(scope.action)
+      const cells = byResource.get(scope.resource) ?? new Map()
+      cells.set(scope.action, scope)
+      byResource.set(scope.resource, cells)
+    }
+    const sortedRows = [...byResource.entries()].sort(([a], [b]) =>
+      a.localeCompare(b)
+    )
+    return { actions: actionOrder, rows: sortedRows }
+  }, [scopes])
 
   return (
-    <button
-      type="button"
-      className="flex items-center gap-1.5 cursor-pointer text-xs"
-      onClick={handleClick}
-    >
-      <span
-        className={cn(
-          "flex size-3.5 shrink-0 items-center justify-center rounded-sm border",
-          isSelected
-            ? "border-primary bg-primary text-primary-foreground"
-            : "border-muted-foreground"
-        )}
-      >
-        {isSelected && <CheckIcon className="size-3" strokeWidth={3} />}
-      </span>
-      <code
-        className={cn(
-          "text-[10px]",
-          isSelected ? "text-foreground" : "text-muted-foreground"
-        )}
-      >
-        {label}
-      </code>
-    </button>
+    <div className="overflow-x-auto pb-3 pl-[62px] pr-3">
+      <table className="border-collapse text-xs">
+        <thead>
+          <tr>
+            <th className="w-44 py-1 pr-6 text-left font-medium text-muted-foreground">
+              Resource
+            </th>
+            {actions.map((action) => (
+              <th
+                key={action}
+                className="min-w-14 px-2 py-1 font-medium text-muted-foreground"
+              >
+                {action}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([resource, cells]) => (
+            <tr key={resource} className="border-t border-border/50">
+              <td className="py-1.5 pr-6 font-mono text-[11px]">{resource}</td>
+              {actions.map((action) => {
+                const scope = cells.get(action)
+                return (
+                  <td key={action} className="px-2 py-1.5 text-center">
+                    {scope ? (
+                      <Checkbox
+                        aria-label={scope.name}
+                        title={scope.description ?? scope.name}
+                        checked={selectedScopeIds.has(scope.id)}
+                        onCheckedChange={(checked) =>
+                          onToggle(scope.id, checked === true)
+                        }
+                        className="align-middle"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="text-muted-foreground/40"
+                      >
+                        ·
+                      </span>
+                    )}
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 })
-
-// Re-export for convenience
-export { getScopesForLevel }

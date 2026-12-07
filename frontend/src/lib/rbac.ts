@@ -32,6 +32,8 @@ export const LEVEL_ACTIONS: Record<
     "push",
     "pull",
     "submit",
+    "terminate",
+    "disable",
   ],
 }
 
@@ -105,6 +107,100 @@ export const LEVEL_LABELS: Record<PermissionLevel, string> = {
   execute: "Execute",
   admin: "Admin",
   mixed: "Custom",
+}
+
+/** Levels offered in a category's menu; Write stays visible on Organization only when set. */
+export function getAvailableLevels(
+  categoryKey: string,
+  currentLevel: PermissionLevel
+): Exclude<PermissionLevel, "mixed">[] {
+  const levels: Exclude<PermissionLevel, "mixed">[] = ["none", "read"]
+  if (categoryKey !== "organization" || currentLevel === "write") {
+    levels.push("write")
+  }
+  if (["workflows", "agents", "forms"].includes(categoryKey)) {
+    levels.push("execute")
+  }
+  levels.push("admin")
+  return levels
+}
+
+const MAX_DESCRIBED_ACTIONS = 4
+
+/** Describe what a level grants in a category, e.g. "Read, create and update". */
+export function describePermissionLevel(
+  categoryResources: string[],
+  scopes: ScopeRead[],
+  level: Exclude<PermissionLevel, "mixed">
+): string {
+  if (level === "none") return "No access"
+  const scopeIds = new Set(getScopesForLevel(categoryResources, scopes, level))
+  const actions: string[] = []
+  for (const scope of scopes) {
+    if (!scopeIds.has(scope.id)) continue
+    const action = scope.action.split(":")[0]
+    if (!actions.includes(action)) actions.push(action)
+  }
+  if (actions.length === 0) return "No scopes available"
+  if (actions.length === 1 && actions[0] === "read") return "View only"
+  // Admin lists every action in a stable order: read, create, update, ...
+  const order = LEVEL_ACTIONS.admin
+  const rank = (action: string) => {
+    const index = order.indexOf(action)
+    return index === -1 ? order.length : index
+  }
+  actions.sort((a, b) => rank(a) - rank(b))
+  const shown = actions.slice(0, MAX_DESCRIBED_ACTIONS)
+  const hidden = actions.length - shown.length
+  const words = shown.map((action, index) =>
+    index === 0 ? action[0].toUpperCase() + action.slice(1) : action
+  )
+  if (hidden > 0) return `${words.join(", ")} and ${hidden} more`
+  if (words.length === 1) return words[0]
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+}
+
+/** Seeded wildcard that grants every registry action, including future ones. */
+export const ALL_ACTIONS_SCOPE_NAME = "action:*:execute"
+
+export type ActionAccessMode = "none" | "all" | "selected"
+
+/** Whether a selection grants no actions, all actions, or a chosen set. */
+export function getActionAccessMode(
+  actionScopes: ScopeRead[],
+  selectedScopeIds: Set<string>
+): ActionAccessMode {
+  const selected = actionScopes.filter((s) => selectedScopeIds.has(s.id))
+  if (selected.length === 0) return "none"
+  if (selected.some((s) => s.name === ALL_ACTIONS_SCOPE_NAME)) return "all"
+  const hasWildcard = actionScopes.some(
+    (s) => s.name === ALL_ACTIONS_SCOPE_NAME
+  )
+  if (!hasWildcard && selected.length === actionScopes.length) return "all"
+  return "selected"
+}
+
+/** Scope ids that grant every action: the wildcard when seeded, else every row. */
+export function getAllActionsScopeIds(actionScopes: ScopeRead[]): string[] {
+  const wildcard = actionScopes.find((s) => s.name === ALL_ACTIONS_SCOPE_NAME)
+  return wildcard ? [wildcard.id] : actionScopes.map((s) => s.id)
+}
+
+/** The registry key an action scope grants, e.g. `tools.okta.list_users`. */
+export function getActionScopeKey(scope: ScopeRead): string | null {
+  if (!isActionScopeResource(scope.resource)) return null
+  return getActionScopeTarget(scope)
+}
+
+/** The integration an action belongs to: `tools.okta`, or `core` and `ai`. */
+export function getActionScopeGroup(scope: ScopeRead): string | null {
+  const key = getActionScopeKey(scope)
+  if (!key) return null
+  const segments = key.split(".")
+  if (segments[0] === "tools" && segments.length > 2) {
+    return `${segments[0]}.${segments[1]}`
+  }
+  return segments[0]
 }
 
 function isActionScopeResource(resource: string): boolean {
@@ -254,7 +350,6 @@ export function getCategoryPermissionLevel(
   // Older app versions still honor a deprecated scope as push and pull.
   if (hasDeprecatedSelected) return "mixed"
   if (selectedInCategory.length === 0) return "none"
-  if (selectedInCategory.length === categoryScopes.length) return "admin"
 
   // Check each level by comparing selected scopes to expected scopes for that level
   const selectedCategoryIds = new Set(selectedInCategory.map((s) => s.id))
@@ -262,7 +357,7 @@ export function getCategoryPermissionLevel(
     getScopesForLevel(categoryResources, scopes, "read")
   )
 
-  for (const level of ["write", "execute", "read"] as const) {
+  for (const level of ["admin", "write", "execute", "read"] as const) {
     const expectedScopeIds = new Set(
       getScopesForLevel(categoryResources, scopes, level)
     )
