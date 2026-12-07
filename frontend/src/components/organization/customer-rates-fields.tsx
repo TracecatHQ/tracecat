@@ -18,11 +18,23 @@ const TOKENS_PER_RATE_UNIT = 1_000_000
 type RateKey = keyof AgentCatalogTokenRates
 
 const CUSTOMER_RATE_FIELDS = [
-  { key: "input_cost_per_token", label: "Input" },
-  { key: "output_cost_per_token", label: "Output" },
-  { key: "cache_read_input_token_cost", label: "Cache read" },
-  { key: "cache_creation_input_token_cost", label: "Cache write" },
-] as const satisfies readonly { key: RateKey; label: string }[]
+  { key: "input_cost_per_token", label: "Input", placeholder: "List price" },
+  { key: "output_cost_per_token", label: "Output", placeholder: "List price" },
+  {
+    key: "cache_read_input_token_cost",
+    label: "Cache read",
+    placeholder: "Default",
+  },
+  {
+    key: "cache_creation_input_token_cost",
+    label: "Cache write",
+    placeholder: "Default",
+  },
+] as const satisfies readonly {
+  key: RateKey
+  label: string
+  placeholder: string
+}[]
 
 function mapRateFields<T>(fn: (key: RateKey) => T): Record<RateKey, T> {
   return Object.fromEntries(
@@ -110,7 +122,7 @@ export function CustomerRatesFields() {
         </p>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        {CUSTOMER_RATE_FIELDS.map(({ key, label }) => (
+        {CUSTOMER_RATE_FIELDS.map(({ key, label, placeholder }) => (
           <FormField
             key={key}
             control={control}
@@ -123,7 +135,7 @@ export function CustomerRatesFields() {
                     {...field}
                     value={field.value ?? ""}
                     inputMode="decimal"
-                    placeholder="List price"
+                    placeholder={placeholder}
                   />
                 </FormControl>
                 <FormMessage />

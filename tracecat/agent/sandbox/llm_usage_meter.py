@@ -24,12 +24,16 @@ from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
 
 RESPONSES_PATH = "/v1/responses"
 CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
+COMPLETIONS_PATH = "/v1/completions"
+# OpenAI-style routes that stream usage only when the request asks for it.
+_STREAM_USAGE_ON_REQUEST = frozenset({CHAT_COMPLETIONS_PATH, COMPLETIONS_PATH})
 
 
 _USAGE_PARSERS: dict[str, Callable[[Mapping[str, Any]], LLMUsage]] = {
     MESSAGES_PATH: usage_from_messages,
     RESPONSES_PATH: usage_from_responses,
     CHAT_COMPLETIONS_PATH: usage_from_chat_completions,
+    COMPLETIONS_PATH: usage_from_chat_completions,
 }
 # Frames worth parsing: those carrying a usage object, or the Messages stop.
 _METERED_FRAME = re.compile(rb'"usage"\s*:\s*\{|"message_stop"')
@@ -38,12 +42,12 @@ _USAGE_RECORD_DRAIN_SECONDS = 5.0
 
 
 def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, Any]:
-    """Return ``data`` with a streaming chat completion asked to report usage.
+    """Return ``data`` with a streaming completion asked to report usage.
 
-    Chat completions stream usage only in a final chunk on request. Other
-    routes, and callers that already chose, get ``data`` back unchanged.
+    Chat and legacy completions stream usage only in a final chunk on request.
+    Other routes, and callers that already chose, get ``data`` back unchanged.
     """
-    if route_path != CHAT_COMPLETIONS_PATH or data.get("stream") is not True:
+    if route_path not in _STREAM_USAGE_ON_REQUEST or data.get("stream") is not True:
         return data
     match data.get("stream_options"):
         case None:
@@ -114,7 +118,8 @@ class LLMUsageMeter:
             return None
         if not self._streaming:
             self._observe_json_body()
-        if not self._completed:
+        # A stream that ended without reporting usage is not counted as zero.
+        if not self._completed or not self._usage:
             return None
         return _USAGE_PARSERS[self._route_path](self._usage)
 

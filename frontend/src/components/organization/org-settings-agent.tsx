@@ -1891,8 +1891,14 @@ function CloudCatalogModelDialog({
 
   const saveMutation = useMutation({
     mutationFn: async (values: CloudCatalogModelFormValues) => {
-      // Blank rates send null, which clears stored rates on update.
-      const rates = canManageRates
+      // Blank rates send null, which clears stored rates on update. An update
+      // sends them only when edited, so it never reverts rates set elsewhere.
+      const sendRates =
+        canManageRates &&
+        (!entry ||
+          JSON.stringify(values.customer_rates) !==
+            JSON.stringify(customerRatesFormDefaults(entry.customer_rates)))
+      const rates = sendRates
         ? { customer_rates: customerRatesPayload(values.customer_rates) }
         : {}
       if (entry) {

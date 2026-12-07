@@ -699,7 +699,8 @@ class _FakeLLMSocketProxy:
         backend: str | None = None,
         usage_attribution: LLMUsageAttribution | None = None,
     ) -> None:
-        del on_error, backend, usage_attribution
+        del on_error, backend
+        self.usage_attribution = usage_attribution
         self.socket_path = socket_path
         self.routing_plan = routing_plan
         self.direct_routes = routing_plan.direct_routes
@@ -1249,13 +1250,11 @@ async def _run_full_claude_harness_runtime_case(
         lambda **_kwargs: _FakeAgentSessionService(),
     )
 
+    run_input = executor_input or _make_passthrough_executor_input(
+        enable_internet_access=enable_internet_access
+    )
     try:
-        result = await run_agent_activity(
-            executor_input
-            or _make_passthrough_executor_input(
-                enable_internet_access=enable_internet_access
-            )
-        )
+        result = await run_agent_activity(run_input)
         assert isinstance(result, AgentExecutorResult)
     finally:
         await broker.stop()
@@ -1263,6 +1262,8 @@ async def _run_full_claude_harness_runtime_case(
 
     assert len(_FakeLLMSocketProxy.instances) == 1
     proxy = _FakeLLMSocketProxy.instances[0]
+    # Without an organization the proxy records nothing.
+    assert proxy.usage_attribution is None
     assert proxy.scripted_bash_readiness_error is None, (
         proxy.scripted_bash_readiness_error
     )
