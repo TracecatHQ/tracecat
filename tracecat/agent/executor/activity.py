@@ -121,7 +121,11 @@ from tracecat.agent.sandbox.otel_relay import (
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
-from tracecat.agent.skill.builtin.staging import cached_platform_skill_plugin
+from tracecat.agent.skill.builtin import PLATFORM_SKILL_PLUGIN_DIR
+from tracecat.agent.skill.builtin.staging import (
+    cached_platform_skill_plugin,
+    stage_platform_skill_plugin,
+)
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
 from tracecat.auth.types import Role
@@ -1186,7 +1190,7 @@ class SandboxedAgentExecutor:
             socket_dir.mkdir(mode=0o700)
             skills_dir = job_dir / "home" / ".claude" / "skills"
             skills_dir.mkdir(parents=True, exist_ok=True)
-            self._platform_plugin_dir = await self._stage_builtin_skills()
+            self._platform_plugin_dir = await self._stage_builtin_skills(job_dir)
             await self._stage_resolved_skills(skills_dir)
 
             # Note: The MCP socket directory is mounted directly into NSJail at /mcp-sockets
@@ -1271,21 +1275,33 @@ class SandboxedAgentExecutor:
                     dirs_exist_ok=True,
                 )
 
-    async def _stage_builtin_skills(self) -> Path | None:
-        """Return the worker's read-only platform plugin for this run's skills.
+    async def _stage_builtin_skills(self, job_dir: Path) -> Path | None:
+        """Return the platform plugin for this run's skills, outside workspace skills.
 
-        It lives outside the job and workspace skill directories and is shared
-        by every run on this worker that selects the same platform skills.
+        Under nsjail, runs on this worker that select the same platform skills
+        share one copy, mounted read-only. Without a jail the runtime can write
+        the worker's files, so a shared copy could carry one run's edits into
+        other workspaces' runs: each run gets its own copy in its job directory.
         """
         config = self.input.config
         if not config.builtin_skills:
             return None
-        return await asyncio.to_thread(
-            cached_platform_skill_plugin,
+        vendored_root = Path(app_config.TRACECAT__COPILOT_SKILLS_DIR)
+        if TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
+            return await asyncio.to_thread(
+                cached_platform_skill_plugin,
+                asset_names=config.builtin_skills,
+                vendored_root=vendored_root,
+                cache_root=Path(TRACECAT__AGENT_SKILL_CACHE_DIR),
+            )
+        plugin_dir = job_dir / PLATFORM_SKILL_PLUGIN_DIR
+        await asyncio.to_thread(
+            stage_platform_skill_plugin,
             asset_names=config.builtin_skills,
-            vendored_root=Path(app_config.TRACECAT__COPILOT_SKILLS_DIR),
-            cache_root=Path(TRACECAT__AGENT_SKILL_CACHE_DIR),
+            vendored_root=vendored_root,
+            plugin_root=plugin_dir,
         )
+        return plugin_dir if plugin_dir.is_dir() else None
 
     async def _ensure_cached_skill_dir(
         self,

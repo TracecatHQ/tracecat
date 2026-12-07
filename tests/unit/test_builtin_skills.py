@@ -21,6 +21,7 @@ from tracecat.agent.skill.builtin import PLATFORM_SKILLS
 from tracecat.agent.skill.frontmatter import parse_skill_markdown
 from tracecat.agent.skill.schemas import SkillCreate
 from tracecat.agent.skill.types import SkillOrigin
+from tracecat.executor.enums import ExecutorBackendType
 
 VENDORED_SKILLS_ROOT = Path(config.TRACECAT__COPILOT_SKILLS_DIR)
 VENDORED_SKILLS_SKIP_REASON = (
@@ -226,11 +227,14 @@ class TestStageBuiltinSkills:
             activity_mod, "TRACECAT__AGENT_SKILL_CACHE_DIR", str(cache_root)
         )
         monkeypatch.setattr(staging, "_staged_plugins", {})
+        monkeypatch.setattr(
+            activity_mod, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.NSJAIL
+        )
         return cache_root
 
     @pytest.mark.anyio
-    async def test_noop_when_no_builtin_skills(self):
-        assert await _executor_with_builtin_skills(None).stage() is None
+    async def test_noop_when_no_builtin_skills(self, tmp_path: Path):
+        assert await _executor_with_builtin_skills(None).stage(tmp_path) is None
 
     @pytest.mark.anyio
     async def test_stages_from_vendored_directory(
@@ -256,7 +260,7 @@ class TestStageBuiltinSkills:
 
         plugin = await _executor_with_builtin_skills(
             ["tracecat-automation-best-practices"]
-        ).stage()
+        ).stage(tmp_path / "job")
 
         assert plugin is not None
         assert plugin.parent == isolated_plugin_cache
@@ -267,6 +271,43 @@ class TestStageBuiltinSkills:
         frontmatter = parse_skill_markdown(staged_markdown)
         assert frontmatter is not None
         assert frontmatter.name == "automation-best-practices"
+
+    @pytest.mark.anyio
+    async def test_direct_backend_stages_a_per_run_copy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        isolated_plugin_cache: Path,
+    ):
+        """Without a jail, a run never gets the worker's shared copy."""
+        from tracecat.agent.executor import activity as activity_mod
+
+        vendored_skill = tmp_path / "vendored" / "tracecat-automation-best-practices"
+        vendored_skill.mkdir(parents=True)
+        (vendored_skill / "SKILL.md").write_text(
+            "---\nname: tracecat-automation-best-practices\n---\nvendored content"
+        )
+        monkeypatch.setattr(
+            activity_mod.app_config,
+            "TRACECAT__COPILOT_SKILLS_DIR",
+            str(tmp_path / "vendored"),
+        )
+        monkeypatch.setattr(
+            activity_mod, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.DIRECT
+        )
+        executor = _executor_with_builtin_skills(["tracecat-automation-best-practices"])
+
+        first = await executor.stage(tmp_path / "job-1")
+        second = await executor.stage(tmp_path / "job-2")
+
+        assert first == tmp_path / "job-1" / "platform-skills"
+        assert second == tmp_path / "job-2" / "platform-skills"
+        assert (
+            (first / "skills" / "automation-best-practices" / "SKILL.md")
+            .read_text()
+            .endswith("vendored content")
+        )
+        assert not isolated_plugin_cache.exists()
 
     @pytest.mark.anyio
     async def test_errors_when_vendored_dir_absent(
@@ -284,14 +325,14 @@ class TestStageBuiltinSkills:
         with pytest.raises(FileNotFoundError, match="Vendored copilot skills"):
             await _executor_with_builtin_skills(
                 ["tracecat-automation-best-practices"]
-            ).stage()
+            ).stage(tmp_path / "job")
 
     @pytest.mark.anyio
-    async def test_skips_unknown_or_unprefixed_names(self):
+    async def test_skips_unknown_or_unprefixed_names(self, tmp_path: Path):
         assert (
             await _executor_with_builtin_skills(
                 ["not-prefixed", "tracecat-does-not-exist"]
-            ).stage()
+            ).stage(tmp_path / "job")
             is None
         )
 

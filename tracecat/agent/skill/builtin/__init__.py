@@ -11,6 +11,7 @@ from typing import Literal
 from tracecat.agent.skill.types import SkillOrigin
 
 PLATFORM_SKILL_PLUGIN_NAME = "tracecat"
+PLATFORM_SKILL_PLUGIN_DIR = "platform-skills"
 
 
 @dataclass(frozen=True, slots=True)
