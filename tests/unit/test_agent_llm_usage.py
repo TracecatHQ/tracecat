@@ -27,8 +27,15 @@ from tracecat.agent.catalog.pricing import (
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
 from tracecat.agent.gateway import TracecatCallbackHandler
-from tracecat.agent.sandbox.llm_usage_meter import prepare_metered_request
+from tracecat.agent.sandbox.llm_usage_meter import (
+    LLMUsageMeter,
+    prepare_metered_request,
+)
 from tracecat.agent.usage import service as usage_service
+from tracecat.agent.usage.parsers import (
+    usage_from_chat_completions,
+    usage_from_messages,
+)
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
 from tracecat.db.models import (
@@ -588,6 +595,12 @@ _CHAT = "/v1/chat/completions?beta=true"
             id="caller-choice-kept",
         ),
         pytest.param("/v1/chat/completions", {"stream": False}, None, id="no-stream"),
+        pytest.param(
+            "/v1/completions",
+            {"stream": True},
+            {"include_usage": True},
+            id="legacy-completions",
+        ),
         pytest.param("/v1/responses", {"stream": True}, None, id="other-route"),
     ],
 )
@@ -667,3 +680,34 @@ async def test_record_llm_usage_swallows_failures(
         catalog_id=None,
         usage=LLMUsage(input_tokens=1),
     )
+
+
+def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
+    usage = usage_from_chat_completions(
+        {
+            "prompt_tokens": 194,
+            "completion_tokens": 2,
+            "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 100},
+        }
+    )
+    assert (usage.input_tokens, usage.cache_write_tokens) == (94, 100)
+
+
+def test_parsers_ignore_non_finite_values() -> None:
+    usage = usage_from_messages(
+        {"input_tokens": float("nan"), "output_tokens": 5, "cost": float("inf")}
+    )
+    assert (usage.input_tokens, usage.output_tokens) == (0, 5)
+    assert usage.reported_cost_usd is None
+
+
+def test_messages_stream_without_usage_is_not_counted() -> None:
+    meter = LLMUsageMeter.for_response(
+        method="POST",
+        route_path="/v1/messages",
+        status_code=200,
+        content_type="text/event-stream",
+    )
+    assert meter is not None
+    meter.observe(b'event: message_stop\ndata: {"type": "message_stop"}\n\n')
+    assert meter.finish() is None

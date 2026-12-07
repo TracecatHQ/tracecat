@@ -866,9 +866,11 @@ async def test_set_bedrock_subscription_updates_rows_for_foundation_model(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("old_reference", ["model_id", "inference_profile_id"])
 async def test_update_bedrock_catalog_entry_clears_stale_subscription_on_retarget(
     session: AsyncSession,
     svc_organization: Organization,
+    old_reference: str,
 ) -> None:
     org_id = svc_organization.id
     row = AgentCatalog(
@@ -876,7 +878,7 @@ async def test_update_bedrock_catalog_entry_clears_stale_subscription_on_retarge
         model_provider="bedrock",
         model_name="manual",
         model_metadata={
-            "model_id": "vendor.a-v1",
+            old_reference: "vendor.a-v1",
             "foundation_model_id": "vendor.a-v1",
             "bedrock_subscription": _bedrock_subscription("subscribed"),
         },

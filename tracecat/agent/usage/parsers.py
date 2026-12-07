@@ -4,6 +4,7 @@ Each inference API reports usage in its own shape. These parsers make the
 counts disjoint: input tokens never include cache reads or writes.
 """
 
+import math
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
@@ -13,6 +14,8 @@ from tracecat.agent.usage.types import LLMUsage
 
 def _count(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
         return 0
     return max(int(value), 0)
 
@@ -24,6 +27,8 @@ def _details(usage: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 def _usd(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
         return None
     return Decimal(str(value))
 
@@ -66,8 +71,11 @@ def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
     cache_read = _count(details.get("cached_tokens")) or _count(
         usage.get("cache_read_input_tokens")
     )
-    cache_write = _count(usage.get("cache_creation_input_tokens")) or _count(
-        details.get("cache_creation_tokens")
+    # LiteLLM says cache_creation_tokens; OpenRouter says cache_write_tokens.
+    cache_write = (
+        _count(usage.get("cache_creation_input_tokens"))
+        or _count(details.get("cache_creation_tokens"))
+        or _count(details.get("cache_write_tokens"))
     )
     prompt = _count(usage.get("prompt_tokens"))
     return LLMUsage(

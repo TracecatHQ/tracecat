@@ -775,6 +775,10 @@ class AgentCatalogService(BaseService):
             # A retargeted row must be re-resolved on the next Bedrock refresh.
             current_metadata.pop(BEDROCK_FOUNDATION_MODEL_METADATA_KEY, None)
             current_metadata.pop(BEDROCK_SUBSCRIPTION_METADATA_KEY, None)
+            # The new reference replaces the old one, which could otherwise win.
+            for key in MODEL_REFERENCE_METADATA_KEYS["bedrock"]:
+                if key not in metadata:
+                    current_metadata.pop(key, None)
         retargeted = bool(
             metadata
             and any(

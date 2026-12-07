@@ -50,6 +50,7 @@ from tracecat_ee.agent.activities import (
     EmitSessionErrorInputs,
 )
 
+import tracecat.agent.executor.activity as executor_activity_module
 from tracecat import config
 from tracecat.agent import channel_notifier
 from tracecat.agent.channel_notifier import (
@@ -129,6 +130,7 @@ from tracecat.agent.subagents import (
 )
 from tracecat.agent.tools import BuildToolsResult, create_tool_from_registry
 from tracecat.agent.types import AgentConfig, Tool
+from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES, backfill_legacy_role_scopes
 from tracecat.db.models import MCPIntegration
@@ -5265,3 +5267,39 @@ async def test_stage_resolved_skills_cleans_temp_dirs_when_sibling_download_fail
 
     assert sibling_cancelled.is_set()
     assert list(cache_root.glob(".tmp-*")) == []
+
+
+@pytest.mark.anyio
+async def test_llm_socket_proxy_gets_session_usage_attribution(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def _materialize(_plan: object, _role: Role | None) -> object:
+        return SimpleNamespace()
+
+    def _capture_proxy(**kwargs: Any) -> object:
+        captured.update(kwargs)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(
+        executor_activity_module,
+        "build_llm_routing_plan",
+        lambda *_args: SimpleNamespace(direct_routes=()),
+    )
+    monkeypatch.setattr(
+        executor_activity_module, "materialize_routing_plan", _materialize
+    )
+    monkeypatch.setattr(executor_activity_module, "LLMSocketProxy", _capture_proxy)
+
+    executor = SandboxedAgentExecutor(input=executor_input)
+    await executor._create_llm_socket_proxy(tmp_path / "llm.sock")
+
+    assert executor_input.role.organization_id is not None
+    assert captured["usage_attribution"] == LLMUsageAttribution(
+        session_id=executor_input.session_id,
+        workspace_id=executor_input.workspace_id,
+        organization_id=executor_input.role.organization_id,
+    )
