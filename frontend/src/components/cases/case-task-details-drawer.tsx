@@ -38,6 +38,7 @@ import { getIcon } from "@/components/icons"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/use-toast"
 import UserAvatar from "@/components/user-avatar"
@@ -92,40 +93,42 @@ export function CaseTaskDetailsDrawer({
       description="Case task"
     >
       {open && (
-        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4">
-          <section className="flex flex-col gap-1.5">
-            <SectionLabel>Description</SectionLabel>
-            {task.description ? (
-              <div className="min-w-0 text-sm leading-6">
-                <CaseCommentViewer
-                  content={task.description}
-                  workspaceId={workspaceId}
-                />
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">No description</p>
-            )}
-          </section>
-          <TaskProperties
-            task={task}
-            status={status}
-            priority={priority}
-            assignee={assignee}
-          />
-          <ResponseActionSection
-            responseAction={responseAction}
-            onRun={onRun}
-            runPending={runPending}
-            taskId={task.id}
-            workspaceId={workspaceId}
-          />
-          <InputsSection task={task} responseAction={responseAction} />
-          <CaseTaskWorkflowRunsList
-            taskId={task.id}
-            caseId={task.case_id}
-            workspaceId={workspaceId}
-          />
-        </div>
+        <ScrollArea className="h-full [&>[data-radix-scroll-area-viewport]>div]:!block">
+          <div className="flex flex-col gap-6 p-4">
+            <section className="flex flex-col gap-1.5">
+              <SectionLabel>Description</SectionLabel>
+              {task.description ? (
+                <div className="min-w-0 text-sm leading-6">
+                  <CaseCommentViewer
+                    content={task.description}
+                    workspaceId={workspaceId}
+                  />
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No description</p>
+              )}
+            </section>
+            <TaskProperties
+              task={task}
+              status={status}
+              priority={priority}
+              assignee={assignee}
+            />
+            <ResponseActionSection
+              responseAction={responseAction}
+              onRun={onRun}
+              runPending={runPending}
+              taskId={task.id}
+              workspaceId={workspaceId}
+            />
+            <InputsSection task={task} responseAction={responseAction} />
+            <CaseTaskWorkflowRunsList
+              taskId={task.id}
+              caseId={task.case_id}
+              workspaceId={workspaceId}
+            />
+          </div>
+        </ScrollArea>
       )}
     </CaseValueDrawer>
   )
