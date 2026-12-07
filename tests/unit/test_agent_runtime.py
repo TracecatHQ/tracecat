@@ -1198,13 +1198,25 @@ class TestClaudeAgentRuntimeRun:
                 id="bedrock",
             ),
             pytest.param(
-                {"model_provider": "openai"},
+                {"model_provider": "openai", "model_name": "gpt-6-luna"},
                 {
                     "ENABLE_TOOL_SEARCH": "false",
                     "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
                 },
                 set(),
-                id="openai",
+                id="openai-small",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "vertex_ai",
+                    "model_name": "claude-sonnet-4-5@20250929",
+                },
+                {
+                    "ENABLE_TOOL_SEARCH": "true",
+                    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+                },
+                set(),
+                id="vertex-claude",
             ),
             pytest.param(
                 {"passthrough": True},
@@ -1231,6 +1243,70 @@ class TestClaudeAgentRuntimeRun:
         for key, value in present.items():
             assert env[key] == value
         assert absent.isdisjoint(env)
+
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name", "registry_count", "stdio_count", "expected"),
+        [
+            ("openai", "gpt-6-luna", 0, 0, "false"),
+            ("openai", "gpt-6-luna", 100, 0, "false"),
+            ("openai", "gpt-6-luna", 90, 10, "false"),
+            ("openai", "gpt-6-luna", 101, 0, "true"),
+            ("openai", "gpt-6-luna", 90, 11, "true"),
+            ("openai", "gpt-6-luna", 221, 0, "true"),
+            ("gemini", "gemini-2.5-pro", 100, 0, "false"),
+            ("gemini", "gemini-2.5-pro", 101, 0, "true"),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 221, 0, "false"),
+            ("anthropic", "claude-sonnet-4-5", 0, 0, "true"),
+            ("openrouter", "anthropic/claude-sonnet-4-5", 0, 0, "true"),
+        ],
+    )
+    def test_sdk_env_tool_search_count_gate(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+        model_provider: str,
+        model_name: str,
+        registry_count: int,
+        stdio_count: int,
+        expected: str,
+    ) -> None:
+        allowed_actions = {
+            f"core.action_{i}": MCPToolDefinition(
+                name=f"core.action_{i}",
+                description=f"Action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(registry_count)
+        }
+        mcp_servers = (
+            [
+                {
+                    "type": "stdio",
+                    "name": "local-stdio",
+                    "command": "uvx",
+                    "tools": [
+                        {"name": f"stdio_tool_{i}", "enabled": True}
+                        for i in range(stdio_count)
+                    ],
+                }
+            ]
+            if stdio_count > 0
+            else None
+        )
+        payload = replace(
+            sample_init_payload,
+            allowed_actions=allowed_actions or None,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": model_provider,
+                    "model_name": model_name,
+                    "mcp_servers": mcp_servers,
+                }
+            ),
+        )
+
+        env = ClaudeAgentRuntime._sdk_env(payload)
+
+        assert env["ENABLE_TOOL_SEARCH"] == expected
 
     def test_sdk_env_keeps_otel_export_with_quiet_traffic(
         self,
@@ -1417,16 +1493,39 @@ class TestClaudeAgentRuntimeRun:
         assert "ToolSearch" in (agent_def.disallowedTools or [])
 
     @pytest.mark.parametrize(
-        ("model_provider", "model_name"),
-        [("bedrock", "bedrock-profile"), ("openai", "gpt-5")],
+        ("model_provider", "model_name", "tool_count", "expect_disallowed"),
+        [
+            ("bedrock", "bedrock-profile", 0, True),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 150, True),
+            ("openai", "gpt-5", 0, True),
+            ("openai", "gpt-5", 100, True),
+            ("openai", "gpt-5", 101, False),
+            ("anthropic", "claude-sonnet-4-5", 0, False),
+            ("openrouter", "anthropic/claude-sonnet-4-5", 0, False),
+            ("vertex_ai", "claude-sonnet-4-5@20250929", 0, False),
+        ],
     )
-    def test_non_anthropic_subagent_disallows_tool_search(
+    def test_subagent_tool_search_gate(
         self,
         mock_socket_writer: MagicMock,
         sample_init_payload: RuntimeInitPayload,
         model_provider: str,
         model_name: str,
+        tool_count: int,
+        expect_disallowed: bool,
     ) -> None:
+        child_actions = (
+            {
+                f"core.action_{i}": MCPToolDefinition(
+                    name=f"core.action_{i}",
+                    description=f"Action {i}",
+                    parameters_json_schema={"type": "object"},
+                )
+                for i in range(tool_count)
+            }
+            if tool_count > 0
+            else None
+        )
         child = SandboxSubagentConfig(
             alias="analyst",
             description="Use for analysis.",
@@ -1438,6 +1537,7 @@ class TestClaudeAgentRuntimeRun:
                 }
             ),
             mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
         )
         payload = replace(sample_init_payload, subagents=[child])
         runtime = ClaudeAgentRuntime(
@@ -1448,7 +1548,8 @@ class TestClaudeAgentRuntimeRun:
         definitions = runtime._build_agent_definitions(payload=payload)
 
         assert definitions is not None
-        assert "ToolSearch" in (definitions["analyst"].disallowedTools or [])
+        disallowed = definitions["analyst"].disallowedTools or []
+        assert ("ToolSearch" in disallowed) is expect_disallowed
         assert runtime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "true"
 
     def test_explicit_subagent_without_scoped_tools_stays_toolless(

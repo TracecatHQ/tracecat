@@ -107,6 +107,10 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     is_synthetic_session_line,
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
+from tracecat.agent.tool_search import (
+    count_stdio_mcp_tools,
+    should_enable_tool_search,
+)
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
 from tracecat.logger import logger
 from tracecat.process_env import is_loader_env_var
@@ -297,9 +301,12 @@ CHILD_AGENT_DISALLOWED_TOOLS = [
 TOOL_SEARCH_TOOL_NAME = "ToolSearch"
 
 
-def _supports_tool_search(model_provider: str) -> bool:
-    """Return whether the provider's models reliably load deferred tools."""
-    return model_provider == "anthropic"
+def _scope_mcp_tool_count(
+    allowed_actions: dict[str, MCPToolDefinition] | None,
+    mcp_servers: list[MCPServerConfig] | None,
+) -> int:
+    """Return total MCP tools exposed to an agent scope (registry/proxy + stdio)."""
+    return len(allowed_actions or ()) + count_stdio_mcp_tools(mcp_servers)
 
 
 # Tools that require internet access (these bypass sandbox network isolation
@@ -1516,7 +1523,14 @@ class ClaudeAgentRuntime:
             )
 
             disallowed_tools = list(CHILD_AGENT_DISALLOWED_TOOLS)
-            if not _supports_tool_search(subagent.config.model_provider):
+            if not should_enable_tool_search(
+                model_provider=subagent.config.model_provider,
+                model_name=subagent.config.model_name,
+                mcp_tool_count=_scope_mcp_tool_count(
+                    subagent.allowed_actions,
+                    subagent.config.mcp_servers,
+                ),
+            ):
                 disallowed_tools.append(TOOL_SEARCH_TOOL_NAME)
             if not self._runtime_internet_access_enabled:
                 disallowed_tools.extend(INTERNET_TOOLS)
@@ -1672,14 +1686,20 @@ class ClaudeAgentRuntime:
         # non-Anthropic providers, so turn it off there.
         if payload.config.model_provider != "anthropic":
             env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
-        # Tool search defers every MCP tool until the model calls ToolSearch.
-        # Only Anthropic models do that reliably; other models (and Bedrock
-        # inference profiles) can conclude the tools do not exist and end the
-        # turn without calling any. Elsewhere the CLI sends full tool
-        # definitions. Subagents are handled through their disallowed tools.
-        env["ENABLE_TOOL_SEARCH"] = (
-            "true" if _supports_tool_search(payload.config.model_provider) else "false"
+        # Defer MCP tools via ToolSearch for Claude models (excluding Bedrock
+        # per #3257) and for non-Claude models only when the turn's MCP tool
+        # count exceeds the eager-loading budget (keeping total tools safely
+        # under OpenAI/Azure/Gemini/Mistral's 128-tool cap). Subagents apply
+        # the same gate through their per-agent disallowed tools.
+        enable_tool_search = should_enable_tool_search(
+            model_provider=payload.config.model_provider,
+            model_name=payload.config.model_name,
+            mcp_tool_count=_scope_mcp_tool_count(
+                payload.allowed_actions,
+                payload.config.mcp_servers,
+            ),
         )
+        env["ENABLE_TOOL_SEARCH"] = "true" if enable_tool_search else "false"
         # The CLI backgrounds subagents and Bash by default, ending the turn
         # before results arrive. The sandbox never re-invokes the agent, so
         # force synchronous execution.

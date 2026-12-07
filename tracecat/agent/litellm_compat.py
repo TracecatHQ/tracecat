@@ -1,11 +1,14 @@
-"""Monkeypatches for LiteLLM's Anthropic pass-through adapter.
+"""Monkeypatches for LiteLLM's Anthropic pass-through adapters.
 
-Fixes tool_call_id length incompatibility when routing Anthropic-format
-requests to OpenAI models. Anthropic tool_use IDs can exceed OpenAI's
-40-character limit for tool_call_id fields.
-
-Also emits typed gateway errors raised after an SSE response has started as
-Anthropic ``error`` events instead of aborting the connection.
+Fixes incompatibilities when routing Anthropic-format requests to non-Anthropic
+models:
+- Truncates tool_call_id values to OpenAI's 40-character limit.
+- Strips ``defer_loading`` from tool schemas on the Chat Completions path so
+  LiteLLM does not copy it into ``function.parameters``.
+- Rewrites ``tool_reference`` parts in ``tool_result`` blocks into readable
+  text on the OpenAI Responses API path instead of dropping them to ``""``.
+- Emits typed gateway errors raised after an SSE response has started as
+  Anthropic ``error`` events instead of aborting the connection.
 """
 
 from __future__ import annotations
@@ -15,14 +18,20 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 from litellm.llms.anthropic.experimental_pass_through.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
+from litellm.llms.anthropic.experimental_pass_through.responses_adapters.transformation import (
+    LiteLLMAnthropicToResponsesAPIAdapter,
+)
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
-from litellm.types.llms.anthropic import AnthropicMessagesRequest
+from litellm.types.llms.anthropic import (
+    AllAnthropicPassThroughMessageValues,
+    AnthropicMessagesRequest,
+)
 from litellm.types.llms.openai import ChatCompletionRequest
 
 logger = logging.getLogger(__name__)
@@ -118,8 +127,84 @@ def _patch_sse_stream_errors() -> None:
     _sse_stream_errors_patched = True
 
 
+def _strip_defer_loading_from_tools(
+    request: AnthropicMessagesRequest,
+) -> AnthropicMessagesRequest:
+    """Remove Anthropic-only ``defer_loading`` keys before OpenAI Chat translation.
+
+    LiteLLM's Chat Completions adapter merges unrecognized tool keys into
+    ``function.parameters``, polluting the JSON schema sent to OpenAI, Azure,
+    Gemini, and Mistral.
+    """
+    tools = request.get("tools")
+    if not tools or not any(
+        isinstance(tool, dict) and "defer_loading" in tool for tool in tools
+    ):
+        return request
+    sanitized_tools = [
+        {k: v for k, v in tool.items() if k != "defer_loading"}
+        if isinstance(tool, dict) and "defer_loading" in tool
+        else tool
+        for tool in tools
+    ]
+    return cast(AnthropicMessagesRequest, {**request, "tools": sanitized_tools})
+
+
+def _rewrite_tool_references_as_text(
+    messages: list[AllAnthropicPassThroughMessageValues],
+) -> list[AllAnthropicPassThroughMessageValues]:
+    """Convert ``tool_reference`` parts in ``tool_result`` blocks into text.
+
+    LiteLLM's Anthropic-to-Responses adapter drops non-text/image/document parts
+    inside ``tool_result`` content lists, turning ``ToolSearch`` outputs into an
+    empty string on the OpenAI Responses API path.
+    """
+    rewritten_messages: list[Any] | None = None
+    for msg_idx, msg in enumerate(messages):
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+
+        rewritten_blocks: list[Any] | None = None
+        for block_idx, block in enumerate(content):
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            inner = block.get("content")
+            if not isinstance(inner, list) or not any(
+                isinstance(part, dict) and part.get("type") == "tool_reference"
+                for part in inner
+            ):
+                continue
+
+            new_inner = [
+                {
+                    "type": "text",
+                    "text": (
+                        f"Loaded tool: {tool_name}"
+                        if (tool_name := str(part.get("tool_name") or "").strip())
+                        else "Loaded tool"
+                    ),
+                }
+                if isinstance(part, dict) and part.get("type") == "tool_reference"
+                else part
+                for part in inner
+            ]
+            if rewritten_blocks is None:
+                rewritten_blocks = list(content)
+            rewritten_blocks[block_idx] = {**block, "content": new_inner}
+
+        if rewritten_blocks is not None:
+            if rewritten_messages is None:
+                rewritten_messages = list(messages)
+            rewritten_messages[msg_idx] = {**msg, "content": rewritten_blocks}
+
+    return rewritten_messages if rewritten_messages is not None else messages
+
+
 def apply_patch() -> None:
-    """Apply monkeypatches to LiteLLM's Anthropic adapter."""
+    """Apply monkeypatches to LiteLLM's Anthropic adapters."""
     _patch_sse_stream_errors()
     original_translate = LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai
 
@@ -129,9 +214,10 @@ def apply_patch() -> None:
         *,
         custom_llm_provider: str | None = None,
     ) -> tuple[ChatCompletionRequest, dict[str, str]]:
+        sanitized_request = _strip_defer_loading_from_tools(anthropic_message_request)
         openai_request, tool_name_mapping = original_translate(
             self,
-            anthropic_message_request,
+            sanitized_request,
             custom_llm_provider=custom_llm_provider,
         )
         if messages := openai_request.get("messages"):
@@ -141,4 +227,19 @@ def apply_patch() -> None:
     LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai = (
         patched_translate_anthropic_to_openai
     )
-    logger.info("Applied LiteLLM tool_call_id truncation patch")
+
+    original_translate_responses_messages = (
+        LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input
+    )
+
+    def patched_translate_messages_to_responses_input(
+        self: LiteLLMAnthropicToResponsesAPIAdapter,
+        messages: list[AllAnthropicPassThroughMessageValues],
+    ) -> list[dict[str, object]]:
+        rewritten = _rewrite_tool_references_as_text(messages)
+        return original_translate_responses_messages(self, rewritten)
+
+    LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input = (
+        patched_translate_messages_to_responses_input
+    )
+    logger.info("Applied LiteLLM Anthropic adapter compatibility patches")

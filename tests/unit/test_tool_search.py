@@ -1,0 +1,239 @@
+"""Unit tests for deferred tool loading (ToolSearch) policy helpers."""
+
+from __future__ import annotations
+
+import pytest
+
+from tracecat.agent.common.types import (
+    MCPHttpServerConfig,
+    MCPServerConfig,
+    MCPStdioServerConfig,
+)
+from tracecat.agent.tool_search import (
+    ALWAYS_LOAD_MAX_TOOLS,
+    NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD,
+    count_stdio_mcp_tools,
+    is_claude_model_family,
+    select_always_load_actions,
+    should_enable_tool_search,
+)
+
+NON_CLAUDE_PROVIDERS = [
+    ("openai", "gpt-6-luna"),
+    ("azure_openai", "gpt-5"),
+    ("azure_ai", "DeepSeek-R1"),
+    ("gemini", "gemini-2.5-pro"),
+    ("vertex_ai", "gemini-2.5-pro"),
+    ("mistral", "mistral-large-latest"),
+    ("ollama", "llama3.3"),
+    ("vllm", "qwen2.5-72b"),
+    ("openrouter", "openai/gpt-5"),
+    ("litellm", "openai/gpt-5"),
+    ("custom-model-provider", "customer-alias"),
+]
+
+CLAUDE_ON_OTHER_PROVIDERS = [
+    ("vertex_ai", "claude-sonnet-4-5@20250929"),
+    ("vertex_ai", "publishers/anthropic/models/claude-opus-4-6"),
+    ("openrouter", "anthropic/claude-sonnet-4-5"),
+    ("litellm", "anthropic/claude-opus-4-6"),
+    ("custom-model-provider", "claude-haiku-4-5"),
+    ("custom-model-provider", "anthropic:claude-sonnet-4-5"),
+]
+
+
+class TestToolSearchPolicy:
+    @pytest.mark.parametrize("mcp_tool_count", [0, 100, 101, 221])
+    def test_anthropic_always_enables_tool_search(self, mcp_tool_count: int) -> None:
+        assert (
+            should_enable_tool_search(
+                model_provider="anthropic",
+                model_name="claude-sonnet-4-5",
+                mcp_tool_count=mcp_tool_count,
+            )
+            is True
+        )
+
+    @pytest.mark.parametrize(
+        "model_name",
+        [
+            "bedrock-profile",
+            "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "anthropic.claude-opus-4-6-v1",
+        ],
+    )
+    @pytest.mark.parametrize("mcp_tool_count", [0, 100, 101, 221])
+    def test_bedrock_always_disables_tool_search(
+        self, model_name: str, mcp_tool_count: int
+    ) -> None:
+        assert is_claude_model_family("bedrock", model_name) is False
+        assert (
+            should_enable_tool_search(
+                model_provider="bedrock",
+                model_name=model_name,
+                mcp_tool_count=mcp_tool_count,
+            )
+            is False
+        )
+
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name"), CLAUDE_ON_OTHER_PROVIDERS
+    )
+    @pytest.mark.parametrize("mcp_tool_count", [0, 100, 101, 221])
+    def test_claude_on_other_provider_always_enables_tool_search(
+        self, model_provider: str, model_name: str, mcp_tool_count: int
+    ) -> None:
+        assert is_claude_model_family(model_provider, model_name) is True
+        assert (
+            should_enable_tool_search(
+                model_provider=model_provider,
+                model_name=model_name,
+                mcp_tool_count=mcp_tool_count,
+            )
+            is True
+        )
+
+    @pytest.mark.parametrize(("model_provider", "model_name"), NON_CLAUDE_PROVIDERS)
+    @pytest.mark.parametrize(
+        ("mcp_tool_count", "expected"),
+        [
+            (0, False),
+            (NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD, False),
+            (NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD + 1, True),
+            (221, True),
+        ],
+    )
+    def test_non_claude_providers_gate_on_tool_count(
+        self,
+        model_provider: str,
+        model_name: str,
+        mcp_tool_count: int,
+        expected: bool,
+    ) -> None:
+        assert is_claude_model_family(model_provider, model_name) is False
+        assert (
+            should_enable_tool_search(
+                model_provider=model_provider,
+                model_name=model_name,
+                mcp_tool_count=mcp_tool_count,
+            )
+            is expected
+        )
+
+    def test_count_stdio_mcp_tools_counts_only_active_valid_stdio_tools(self) -> None:
+        http_server: MCPHttpServerConfig = {
+            "type": "http",
+            "name": "remote",
+            "url": "https://mcp.example.com/mcp",
+        }
+        stdio_server: MCPStdioServerConfig = {
+            "type": "stdio",
+            "name": "local-a",
+            "command": "uvx",
+            "tools": [
+                {"name": "valid_one", "enabled": True, "status": "available"},
+                {"name": "valid_two"},
+                {"name": "disabled_one", "enabled": False, "status": "available"},
+                {"name": "missing_one", "enabled": True, "status": "missing"},
+                {"name": "bad name!", "enabled": True, "status": "available"},
+            ],
+        }
+        unprobed_stdio: MCPStdioServerConfig = {
+            "type": "stdio",
+            "name": "local-unprobed",
+            "command": "uvx",
+        }
+        servers: list[MCPServerConfig] = [http_server, stdio_server, unprobed_stdio]
+
+        assert count_stdio_mcp_tools(servers) == 2
+        assert count_stdio_mcp_tools(None) == 0
+
+
+class TestSelectAlwaysLoadActions:
+    def test_empty_at_or_below_threshold(self) -> None:
+        available = [f"core.action_{i}" for i in range(100)]
+        assert (
+            select_always_load_actions(
+                model_provider="openai",
+                model_name="gpt-6-luna",
+                mcp_tool_count=100,
+                explicit_actions=available[:10],
+                available_tools=available,
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name"),
+        [
+            ("anthropic", "claude-sonnet-4-5"),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+            ("vertex_ai", "claude-sonnet-4-5@20250929"),
+            ("openrouter", "anthropic/claude-opus-4-6"),
+        ],
+    )
+    def test_empty_for_claude_and_bedrock_above_threshold(
+        self, model_provider: str, model_name: str
+    ) -> None:
+        available = [f"core.action_{i}" for i in range(150)]
+        assert (
+            select_always_load_actions(
+                model_provider=model_provider,
+                model_name=model_name,
+                mcp_tool_count=150,
+                explicit_actions=available[:10],
+                available_tools=available,
+            )
+            == []
+        )
+
+    def test_selects_only_explicit_preset_actions_above_threshold(self) -> None:
+        namespace_tools = [f"core.ns_tool_{i}" for i in range(120)]
+        explicit_tools = [
+            "core.ns_tool_5",
+            "core.ns_tool_2",
+            "core.ns_tool_5",  # duplicate
+            "core.not_compiled",  # absent from available_tools
+            "mcp__jira__get_issue",
+        ]
+        available = [*namespace_tools, "mcp__jira__get_issue"]
+
+        selected = select_always_load_actions(
+            model_provider="openai",
+            model_name="gpt-6-luna",
+            mcp_tool_count=len(available),
+            explicit_actions=explicit_tools,
+            available_tools=available,
+        )
+
+        assert selected == [
+            "core.ns_tool_5",
+            "core.ns_tool_2",
+            "mcp__jira__get_issue",
+        ]
+
+    def test_empty_when_preset_has_only_namespaces(self) -> None:
+        available = [f"core.ns_tool_{i}" for i in range(150)]
+        assert (
+            select_always_load_actions(
+                model_provider="openai",
+                model_name="gpt-6-luna",
+                mcp_tool_count=150,
+                explicit_actions=None,
+                available_tools=available,
+            )
+            == []
+        )
+
+    def test_caps_at_always_load_max_tools(self) -> None:
+        available = [f"core.tool_{i}" for i in range(150)]
+        selected = select_always_load_actions(
+            model_provider="openai",
+            model_name="gpt-6-luna",
+            mcp_tool_count=150,
+            explicit_actions=available,
+            available_tools=available,
+        )
+
+        assert len(selected) == ALWAYS_LOAD_MAX_TOOLS
+        assert selected == available[:ALWAYS_LOAD_MAX_TOOLS]
