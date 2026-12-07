@@ -24214,6 +24214,7 @@ export const $ExprType = {
     "iterator",
     "ternary",
     "trigger",
+    "run",
     "template_action_step",
     "template_action_input",
     "variable",
@@ -37688,6 +37689,123 @@ export const $ResourceRef = {
     "Reference to a single resource by type and either source or local id.",
 } as const
 
+export const $ResponseActionCall = {
+  properties: {
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+      description: "Workflow to run.",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description: "Registry action to run, for example `core.http_request`.",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+      description: "An action's arguments, or a workflow's trigger inputs.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionCall",
+  description:
+    "A workflow or registry action to call, and the arguments to call it with.",
+} as const
+
+export const $ResponseActionCallRead = {
+  properties: {
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    workflow_alias: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Alias",
+    },
+    workflow_title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Title",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+    },
+  },
+  type: "object",
+  title: "ResponseActionCallRead",
+} as const
+
 export const $ResponseActionClassification = {
   properties: {
     defend: {
@@ -37866,6 +37984,30 @@ export const $ResponseActionCreate = {
       description:
         'Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. D3FEND IDs must be in the bundled catalog.',
     },
+    revert: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionCall",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs.",
+    },
+    check: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionCall",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.",
+    },
   },
   type: "object",
   title: "ResponseActionCreate",
@@ -38028,6 +38170,36 @@ export const $ResponseActionRead = {
       $ref: "#/components/schemas/ResponseActionClassificationRead",
       description: "Security framework mappings, resolved to names.",
     },
+    revert: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionCallRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
+    },
+    check: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionCallRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.",
+    },
+    revertible: {
+      type: "boolean",
+      title: "Revertible",
+      description: "Whether it has a revert workflow or action.",
+      default: false,
+    },
     task_count: {
       type: "integer",
       title: "Task Count",
@@ -38050,6 +38222,20 @@ export const $ResponseActionRead = {
   title: "ResponseActionRead",
   description:
     "A workflow or registry action that case tasks and comment commands may run.",
+} as const
+
+export const $ResponseActionRevertRunCreate = {
+  properties: {
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description:
+        "Completed run to revert. It must be a run of a response action that has a revert workflow or action.",
+    },
+  },
+  type: "object",
+  required: ["wf_exec_id"],
+  title: "ResponseActionRevertRunCreate",
 } as const
 
 export const $ResponseActionRunCreate = {
@@ -38184,6 +38370,30 @@ export const $ResponseActionUpdate = {
       ],
       description:
         'Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. Each framework that is set replaces its current list, and null or an empty list clears it. Frameworks left out keep their value. Null clears every framework.',
+    },
+    revert: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionCall",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
+    },
+    check: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionCall",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.",
     },
   },
   type: "object",
@@ -56038,6 +56248,56 @@ export const $WorkflowRunReadMinimal = {
       title: "Case Task Description",
       description:
         "Description of the case type task as it read when this run started.",
+    },
+    revertible: {
+      type: "boolean",
+      title: "Revertible",
+      description:
+        "Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a check.",
+      default: false,
+    },
+    reverted_by_wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reverted By Wf Exec Id",
+      description: "The run that reverts this run.",
+    },
+    reverts_wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reverts Wf Exec Id",
+      description: "The run this run reverts.",
+    },
+    reverts_run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reverts Run Id",
+      description:
+        "The Temporal run ID of the run this run reverts. A reset run keeps its execution ID and gets a new run ID.",
+    },
+    check: {
+      type: "boolean",
+      title: "Check",
+      description: "Whether the run checks a run of a response action.",
+      default: false,
     },
   },
   type: "object",

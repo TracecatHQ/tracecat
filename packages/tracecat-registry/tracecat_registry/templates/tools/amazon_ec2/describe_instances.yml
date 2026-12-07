@@ -1,0 +1,84 @@
+type: action
+definition:
+  title: Describe instances
+  description: Describe the specified EC2 instances or all instances.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/describe_instances.html
+  namespace: tools.amazon_ec2
+  name: describe_instances
+  expects:
+    InstanceIds:
+      type: list[str] | None
+      description: The instance IDs.
+      default: null
+    Filters:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The filters. affinity - The affinity setting for an instance running on a Dedicated
+        Host (default | host). architecture - The instance architecture (i386 | x86_64 | arm64).
+        availability-zone - The Availability Zone of the instance. availability-zone-id -
+        The ID of the Availability Zone of the instance. block-device-mapping.attach-time
+        - The attach time for an EBS volume mapped to the instance, for example, 2022-09-15T17:15:20.000Z.
+        block-device-mapping.delete-on-termination - A Boolean that indicates whether the
+        EBS volume is deleted on instance termination. block-device-mapping.device-name -
+        The device name specified in the block device mapping (for example, /dev/sdh or xvdh).
+        block-device-mapping.status - The status for the EBS volume (attaching | attached
+        | detaching | detached). block-device-mapping.volume-id - The volume ID of the EBS
+        volume. boot-mode - The boot mode that was specified by the AMI (legacy-bios | uefi
+        | uefi-preferred). capacity-reservation-id - The ID of the Capacity Reservation into
+        which the instance was launched. capacity-reservation-specification.capacity-reservation-preference
+        - The instance's Capacity Reservation preference (open | none). capacity-reservation-specification.capacity-reservation-target.capacity-reservation-id
+        - The ID of the targeted Capacity Reservation. capacity-reservation-specification.capacity-reservation-target.capacity-reservation-resource-group-arn
+        - The ARN of the targeted Capacity Reservation group. client-token - The idempotency
+        token you provided when you launched the instance. current-instance-boot-mode - The
+        boot mode that is used to launch the instance at launch or start (legacy-bios | uefi).
+        dns-name - The public DNS name of the instance. ebs-optimized - A Boolean that indicates
+        whether the instance is optimized for Amazon EBS I/O. ena-support - A Boolean that
+        indicates whether the instance is enabled for enhanced networking with ENA. enclave-options.enabled
+        - A Boolean that indicates whether the instance is enabled for Amazon Web Services
+        Nitro Enclaves. hibernation-options.configured - A Boolean that indicates whether
+        the instance is enabled for hibernation. Fields: `Name`, `Values`.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        The maximum number of items to return for this request. To get the next page of items,
+        make another request with the token returned in the output.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The token returned from a previous paginated request. Pagination continues from the
+        end of the items returned by the previous request.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_instances
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: describe_instances
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          InstanceIds: ${{ inputs.InstanceIds }}
+          Filters: ${{ inputs.Filters }}
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.describe_instances.result }}

@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: List object access controls
+  description: >-
+    Retrieve the ACL entries on the specified Cloud Storage object.
+  display_group: Google Cloud Storage
+  doc_url: https://cloud.google.com/storage/docs/json_api/v1/objectAccessControls/list
+  namespace: tools.google_cloud_storage
+  name: list_object_access_controls
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    bucket:
+      type: str
+      description: Name of a bucket.
+    object:
+      type: str
+      description: >-
+        Name of the object. For information about how to URL encode object names to be path
+        safe, see [Encoding URI Path Parts](https://cloud.google.com/storage/docs/request-endpoints#encoding).
+  steps:
+    - ref: list_object_access_controls
+      action: tools.google_api.call_api
+      args:
+        service_name: storage
+        version: v1
+        resource: objectAccessControls
+        method_name: list
+        params:
+          bucket: ${{ inputs.bucket }}
+          object: ${{ inputs.object }}
+  returns: ${{ steps.list_object_access_controls.result }}

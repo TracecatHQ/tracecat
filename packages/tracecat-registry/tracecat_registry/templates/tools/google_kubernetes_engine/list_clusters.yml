@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: List clusters
+  description: >-
+    List all GKE clusters owned by a project in either the specified zone or all zones.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/list
+  namespace: tools.google_kubernetes_engine
+  name: list_clusters
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        The parent (project and location) where the clusters will be listed. Specified in
+        the format `projects/*/locations/*`. Location "-" matches all zones and all regions.
+  steps:
+    - ref: list_clusters
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters
+        method_name: list
+        params:
+          parent: ${{ inputs.parent }}
+  returns: ${{ steps.list_clusters.result }}

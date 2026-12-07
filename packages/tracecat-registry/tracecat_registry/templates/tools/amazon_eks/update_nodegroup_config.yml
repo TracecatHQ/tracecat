@@ -1,0 +1,67 @@
+type: action
+definition:
+  title: Update node group config
+  description: >-
+    Update a managed node group configuration, for example to scale it down or add taints.
+  display_group: Amazon EKS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/eks/client/update_nodegroup_config.html
+  namespace: tools.amazon_eks
+  name: update_nodegroup_config
+  expects:
+    clusterName:
+      type: str
+      description: The name of your cluster.
+    nodegroupName:
+      type: str
+      description: The name of the managed node group to update.
+    scalingConfig:
+      type: dict[str, Any] | None
+      description: >-
+        The scaling configuration details for the Auto Scaling group after the update. Fields:
+        `minSize`, `maxSize`, `desiredSize`.
+      default: null
+    labels:
+      type: dict[str, Any] | None
+      description: >-
+        The Kubernetes labels to apply to the nodes in the node group after the update. Fields:
+        `addOrUpdateLabels`, `removeLabels`.
+      default: null
+    taints:
+      type: dict[str, Any] | None
+      description: >-
+        The Kubernetes taints to be applied to the nodes in the node group after the update.
+        For more information, see Node taints on managed node groups. Fields: `addOrUpdateTaints`,
+        `removeTaints`.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_nodegroup_config
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: eks
+        method_name: update_nodegroup_config
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          clusterName: ${{ inputs.clusterName }}
+          nodegroupName: ${{ inputs.nodegroupName }}
+          scalingConfig: ${{ inputs.scalingConfig }}
+          labels: ${{ inputs.labels }}
+          taints: ${{ inputs.taints }}
+  returns: ${{ steps.update_nodegroup_config.result }}

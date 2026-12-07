@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Create snapshot
+  description: Create a snapshot of an EBS volume.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/create_snapshot.html
+  namespace: tools.amazon_ec2
+  name: create_snapshot
+  expects:
+    VolumeId:
+      type: str
+      description: The ID of the Amazon EBS volume.
+    Description:
+      type: str | None
+      description: A description for the snapshot.
+      default: null
+    TagSpecifications:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The tags to apply to the snapshot during creation. Fields: `ResourceType`, `Tags`.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: create_snapshot
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: create_snapshot
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          VolumeId: ${{ inputs.VolumeId }}
+          Description: ${{ inputs.Description }}
+          TagSpecifications: ${{ inputs.TagSpecifications }}
+  returns: ${{ steps.create_snapshot.result }}

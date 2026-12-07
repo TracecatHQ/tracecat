@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: Delete object access control
+  description: >-
+    Permanently delete the ACL entry for the specified entity, such as allUsers or allAuthenticatedUsers,
+    on a Cloud Storage object.
+  display_group: Google Cloud Storage
+  doc_url: https://cloud.google.com/storage/docs/json_api/v1/objectAccessControls/delete
+  namespace: tools.google_cloud_storage
+  name: delete_object_access_control
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    bucket:
+      type: str
+      description: Name of a bucket.
+    object:
+      type: str
+      description: >-
+        Name of the object. For information about how to URL encode object names to be path
+        safe, see [Encoding URI Path Parts](https://cloud.google.com/storage/docs/request-endpoints#encoding).
+    entity:
+      type: str
+      description: >-
+        The entity holding the permission. Can be user-userId, user-emailAddress, group-groupId,
+        group-emailAddress, allUsers, or allAuthenticatedUsers.
+  steps:
+    - ref: delete_object_access_control
+      action: tools.google_api.call_api
+      args:
+        service_name: storage
+        version: v1
+        resource: objectAccessControls
+        method_name: delete
+        params:
+          bucket: ${{ inputs.bucket }}
+          object: ${{ inputs.object }}
+          entity: ${{ inputs.entity }}
+  returns: ${{ steps.delete_object_access_control.result }}

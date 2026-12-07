@@ -1,0 +1,43 @@
+type: action
+definition:
+  title: Set service IAM policy
+  description: >-
+    Replace the IAM access control policy for a Cloud Run service, for example with bindings
+    for allUsers removed.
+  display_group: Google Cloud Run
+  doc_url: https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/setIamPolicy
+  namespace: tools.google_cloud_run
+  name: set_service_iam_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    resource:
+      type: str
+      description: >-
+        REQUIRED: The resource for which the policy is being specified. See [Resource names](https://cloud.google.com/apis/design/resource_names)
+        for the appropriate value for this field.
+    policy:
+      type: dict[str, Any]
+      description: >-
+        REQUIRED: The complete policy to be applied to the `resource`. The size of the policy
+        is limited to a few 10s of KB. An empty policy is a valid policy but certain Google
+        Cloud services (such as Projects) might reject them.
+  steps:
+    - ref: set_service_iam_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: run
+        version: v2
+        resource: projects.locations.services
+        method_name: setIamPolicy
+        params:
+          resource: ${{ inputs.resource }}
+          body:
+            policy: ${{ inputs.policy }}
+  returns: ${{ steps.set_service_iam_policy.result }}

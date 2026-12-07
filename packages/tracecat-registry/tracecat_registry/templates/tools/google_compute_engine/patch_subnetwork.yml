@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Patch subnetwork
+  description: >-
+    Patch the specified subnetwork, for example to enable VPC flow logs. The current fingerprint
+    of the subnetwork must be included in the body.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/subnetworks/patch
+  namespace: tools.google_compute_engine
+  name: patch_subnetwork
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    region:
+      type: str
+      description: Name of the region scoping this request.
+    subnetwork:
+      type: str
+      description: Name of the Subnetwork resource to patch.
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `Subnetwork` request body. Only the fields you include are sent. Documented
+        fields include: `fingerprint`, `logConfig`, `enableFlowLogs`, `privateIpGoogleAccess`,
+        `privateIpv6GoogleAccess`, `secondaryIpRanges`, `stackType`, `ipv6AccessType`, `role`.
+  steps:
+    - ref: patch_subnetwork
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: subnetworks
+        method_name: patch
+        params:
+          project: ${{ inputs.project }}
+          region: ${{ inputs.region }}
+          subnetwork: ${{ inputs.subnetwork }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.patch_subnetwork.result }}

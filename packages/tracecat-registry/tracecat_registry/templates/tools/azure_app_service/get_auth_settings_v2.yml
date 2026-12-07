@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Get auth settings V2
+  description: >-
+    Get the Authentication / Authorization settings of an App Service app in the V2 format,
+    without secrets.
+  display_group: Azure App Service
+  doc_url: https://learn.microsoft.com/en-us/rest/api/appservice/web-apps/get-auth-settings-v-2-without-secrets?view=rest-appservice-2026-09-01
+  namespace: tools.azure_app_service
+  name: get_auth_settings_v2
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    name:
+      type: str
+      description: Name of the app.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-09-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: get_auth_settings_v2
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Web/sites/${{ FN.url_encode(inputs.name) }}/config/authsettingsV2
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.get_auth_settings_v2.result }}

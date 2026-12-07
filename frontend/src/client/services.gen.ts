@@ -929,8 +929,12 @@ import type {
   RegistryRepositoriesSyncRegistryRepositoryResponse,
   RegistryRepositoriesUpdateRegistryRepositoryData,
   RegistryRepositoriesUpdateRegistryRepositoryResponse,
+  ResponseActionsCreateResponseActionCheckRunData,
+  ResponseActionsCreateResponseActionCheckRunResponse,
   ResponseActionsCreateResponseActionData,
   ResponseActionsCreateResponseActionResponse,
+  ResponseActionsCreateResponseActionRevertRunData,
+  ResponseActionsCreateResponseActionRevertRunResponse,
   ResponseActionsCreateResponseActionRunData,
   ResponseActionsCreateResponseActionRunResponse,
   ResponseActionsDeleteResponseActionData,
@@ -14124,6 +14128,7 @@ export const registryRepositoriesGetPreviousRegistryVersion = (
  * @param data.kind
  * @param data.defendTechnique D3FEND technique ID; also matches techniques below it.
  * @param data.defendTactic
+ * @param data.revertible True for those with a revert action, false for the rest.
  * @param data.sortBy
  * @param data.descending
  * @returns Page_ResponseActionRead_ Successful Response
@@ -14145,6 +14150,7 @@ export const responseActionsListResponseActions = (
       kind: data.kind,
       defend_technique: data.defendTechnique,
       defend_tactic: data.defendTactic,
+      revertible: data.revertible,
       sort_by: data.sortBy,
       descending: data.descending,
     },
@@ -14182,7 +14188,7 @@ export const responseActionsCreateResponseAction = (
 
 /**
  * Update Response Action
- * Update a response action's ref, title, description, arguments or icon.
+ * Update a response action's ref, title, description, arguments, icon or revert action.
  *
  * Changing the ref fails with 409 while a case type or case task uses it.
  * @param data The data for the request.
@@ -14212,7 +14218,9 @@ export const responseActionsUpdateResponseAction = (
 
 /**
  * Delete Response Action
- * Remove a response action. Fails with 409 while case tasks use it.
+ * Remove a response action.
+ *
+ * Fails with 409 while case tasks use it or it is another's revert action.
  * @param data The data for the request.
  * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
@@ -14253,6 +14261,75 @@ export const responseActionsCreateResponseActionRun = (
     url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/runs",
     path: {
       response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action Check Run
+ * Start the check of a run of a response action.
+ *
+ * The check is the workflow or action the response action names as its
+ * check, such as a check that the target exists. It gets the inputs the
+ * run would start with: a check action reads them from `TRIGGER` in its
+ * arguments, and a check workflow starts with its arguments evaluated
+ * against them, or with the inputs themselves when it has none. The run
+ * itself is not started. With `case_task_id`, the check is listed under
+ * that case task.
+ * @param data The data for the request.
+ * @param data.responseActionId The response action's ref or ID.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseActionCheckRun = (
+  data: ResponseActionsCreateResponseActionCheckRunData
+): CancelablePromise<ResponseActionsCreateResponseActionCheckRunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/check-runs",
+    path: {
+      response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action Revert Run
+ * Revert a completed run of a response action by running its revert.
+ *
+ * The revert is the workflow or action the response action names as its
+ * revert. Its arguments read the run: `RUN.inputs` is what it was started
+ * with and `RUN.result` is what it returned. A revert workflow without
+ * arguments starts with the run's inputs. A run
+ * started from a case task is reverted on that task. Returns 409 when the
+ * run is already reverted or being reverted.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseActionRevertRun = (
+  data: ResponseActionsCreateResponseActionRevertRunData
+): CancelablePromise<ResponseActionsCreateResponseActionRevertRunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions/revert-runs",
+    path: {
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,

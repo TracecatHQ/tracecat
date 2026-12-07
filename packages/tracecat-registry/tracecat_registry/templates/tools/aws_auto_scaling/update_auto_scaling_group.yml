@@ -1,0 +1,59 @@
+type: action
+definition:
+  title: Update Auto Scaling group
+  description: >-
+    Update the size configuration of an Auto Scaling group, for example to scale it down to
+    zero.
+  display_group: Amazon EC2 Auto Scaling
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/autoscaling/client/update_auto_scaling_group.html
+  namespace: tools.aws_auto_scaling
+  name: update_auto_scaling_group
+  expects:
+    AutoScalingGroupName:
+      type: str
+      description: The name of the Auto Scaling group.
+    MinSize:
+      type: int | None
+      description: The minimum size of the Auto Scaling group.
+      default: null
+    MaxSize:
+      type: int | None
+      description: The maximum size of the Auto Scaling group.
+      default: null
+    DesiredCapacity:
+      type: int | None
+      description: >-
+        The desired capacity is the initial capacity of the Auto Scaling group after this
+        operation completes and the capacity it attempts to maintain.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_auto_scaling_group
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: autoscaling
+        method_name: update_auto_scaling_group
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          AutoScalingGroupName: ${{ inputs.AutoScalingGroupName }}
+          MinSize: ${{ inputs.MinSize }}
+          MaxSize: ${{ inputs.MaxSize }}
+          DesiredCapacity: ${{ inputs.DesiredCapacity }}
+  returns: ${{ steps.update_auto_scaling_group.result }}

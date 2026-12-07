@@ -1,0 +1,55 @@
+type: action
+definition:
+  title: Modify DB instance
+  description: >-
+    Modify settings of an RDS DB instance, for example to disable public accessibility.
+  display_group: Amazon RDS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/rds/client/modify_db_instance.html
+  namespace: tools.amazon_rds
+  name: modify_db_instance
+  expects:
+    DBInstanceIdentifier:
+      type: str
+      description: >-
+        The identifier of DB instance to modify. This value is stored as a lowercase string.
+    PubliclyAccessible:
+      type: bool | None
+      description: Specifies whether the DB instance is publicly accessible.
+      default: null
+    ApplyImmediately:
+      type: bool | None
+      description: >-
+        Specifies whether the modifications in this request and any pending modifications
+        are asynchronously applied as soon as possible, regardless of the PreferredMaintenanceWindow
+        setting for the DB instance. By default, this parameter is disabled.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: modify_db_instance
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: rds
+        method_name: modify_db_instance
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          DBInstanceIdentifier: ${{ inputs.DBInstanceIdentifier }}
+          PubliclyAccessible: ${{ inputs.PubliclyAccessible }}
+          ApplyImmediately: ${{ inputs.ApplyImmediately }}
+  returns: ${{ steps.modify_db_instance.result }}

@@ -161,6 +161,10 @@ class SessionWorkflowContext:
     author_id: UUID | None = None
     # The run that first sent a retried prompt; None for a new message.
     prompt_run_id: UUID | None = None
+    # The agent session that sent the prompt and how many agent-to-agent hops
+    # led to it; None for a person's prompt.
+    from_session_id: UUID | None = None
+    hop_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +183,9 @@ class SessionTurnContext:
     author_id: UUID | None = None
     # The run that first sent a retried prompt; None for a new message.
     prompt_run_id: UUID | None = None
+    # As on `SessionWorkflowContext`.
+    from_session_id: UUID | None = None
+    hop_count: int | None = None
     # The trigger that sent the prompt, set on the turn as TracecatTriggerId.
     trigger_id: UUID | None = None
 

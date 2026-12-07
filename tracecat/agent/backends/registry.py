@@ -49,6 +49,7 @@ def _validate_backend(identifier: str, backend: AgentBackend[Any, Any]) -> None:
     for flag in (
         "subagent_approvals",
         "steering",
+        "enqueuing",
         "withdrawing",
         "listing_pending",
         "caller_owned_turns",
@@ -57,6 +58,10 @@ def _validate_backend(identifier: str, backend: AgentBackend[Any, Any]) -> None:
             raise TypeError(f"Agent backend {identifier}: {flag} must be a bool")
     if backend.steering and type(backend).steer is AgentBackend.steer:
         raise TypeError(f"Agent backend {identifier}: steering requires a steer method")
+    if backend.enqueuing and type(backend).enqueue is AgentBackend.enqueue:
+        raise TypeError(
+            f"Agent backend {identifier}: enqueuing requires an enqueue method"
+        )
     if backend.withdrawing and type(backend).withdraw is AgentBackend.withdraw:
         raise TypeError(
             f"Agent backend {identifier}: withdrawing requires a withdraw method"

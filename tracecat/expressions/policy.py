@@ -366,6 +366,7 @@ class SecretValueObserver:
                 | "local_vars"
                 | "template_action_steps"
                 | "trigger"
+                | "run"
                 | "vars"
                 | "env"
             ):

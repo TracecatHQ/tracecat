@@ -1,0 +1,43 @@
+type: action
+definition:
+  title: Describe DB cluster snapshot attributes
+  description: >-
+    List the attribute names and values of a manual DB cluster snapshot, including the accounts
+    it is shared with.
+  display_group: Amazon RDS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/rds/client/describe_db_cluster_snapshot_attributes.html
+  namespace: tools.amazon_rds
+  name: describe_db_cluster_snapshot_attributes
+  expects:
+    DBClusterSnapshotIdentifier:
+      type: str
+      description: >-
+        The identifier for the DB cluster snapshot to describe the attributes for.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_db_cluster_snapshot_attributes
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: rds
+        method_name: describe_db_cluster_snapshot_attributes
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          DBClusterSnapshotIdentifier: ${{ inputs.DBClusterSnapshotIdentifier }}
+  returns: ${{ steps.describe_db_cluster_snapshot_attributes.result }}

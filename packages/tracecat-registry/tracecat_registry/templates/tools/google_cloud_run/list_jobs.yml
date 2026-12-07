@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: List jobs
+  description: List Cloud Run jobs in a project and location.
+  display_group: Google Cloud Run
+  doc_url: https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.jobs/list
+  namespace: tools.google_cloud_run
+  name: list_jobs
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        Required. The location and project to list resources on. Format: projects/{project}/locations/{location},
+        where {project} can be project id or number.
+    pageSize:
+      type: int | None
+      description: Maximum number of Jobs to return in this call.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        A page token received from a previous call to ListJobs. All other parameters must
+        match.
+      default: null
+    showDeleted:
+      type: bool | None
+      description: >-
+        If true, returns deleted (but unexpired) resources along with active ones.
+      default: null
+  steps:
+    - ref: list_jobs
+      action: tools.google_api.call_api
+      args:
+        service_name: run
+        version: v2
+        resource: projects.locations.jobs
+        method_name: list
+        params:
+          parent: ${{ inputs.parent }}
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+          showDeleted: ${{ inputs.showDeleted }}
+  returns: ${{ steps.list_jobs.result }}
