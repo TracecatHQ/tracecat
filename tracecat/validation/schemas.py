@@ -169,8 +169,23 @@ class ValidationResult(RootModel):
 
     @classmethod
     def from_dsl_error(cls, err: TracecatValidationError) -> ValidationResult:
+        raw_detail = err.detail
+        detail: list[ValidationDetail] | None
+        if raw_detail is None or isinstance(raw_detail, list):
+            detail = raw_detail
+        elif isinstance(raw_detail, dict):
+            code = raw_detail.get("code")
+            detail = [
+                ValidationDetail(
+                    type=str(code) if isinstance(code, str) and code else "dsl.error",
+                    msg=str(err),
+                    loc=(),
+                )
+            ]
+        else:
+            detail = [ValidationDetail(type="dsl.error", msg=str(raw_detail), loc=())]
         return cls(
             root=DSLValidationResult(
-                status="error", msg=str(err), detail=err.detail, ref=err.ref
+                status="error", msg=str(err), detail=detail, ref=err.ref
             )
         )

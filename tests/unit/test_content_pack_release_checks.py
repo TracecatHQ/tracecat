@@ -250,6 +250,28 @@ def test_version_bump_fails_when_baseline_content_sha_is_missing_and_cli_prints_
     assert "compute_content_pack_sha" in captured.err
 
 
+def test_check_shipped_content_pack_reports_manifest_validation_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """check_shipped_content_pack must report ContentPackManifestError from
+    validate_manifest(check_workflows=True) instead of silently swallowing it."""
+    from tracecat.content_pack import release_checks as rc_module
+    from tracecat.content_pack.manifest import ContentPackManifestError
+
+    def _fail_workflow_check(*_args: Any, **_kwargs: Any) -> None:
+        raise ContentPackManifestError(
+            "workflow 'tc_inventory_crowdstrike': schedule must ship offline"
+        )
+
+    monkeypatch.setattr(rc_module, "validate_manifest", _fail_workflow_check)
+    _, _, violations = rc_module.check_shipped_content_pack(include_udfs=False)
+    assert any(
+        v.code == ReleaseCheckCode.INVALID_MANIFEST
+        and "schedule must ship offline" in v.message
+        for v in violations
+    )
+
+
 def test_version_bump_passes_when_content_changes_and_version_increases() -> None:
     baseline = _fixture_manifest(version="0.1.0")
     current = _fixture_manifest(

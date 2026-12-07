@@ -2209,38 +2209,47 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     assert exfil_res.outcome == ConnectionTestOutcome.NOT_CONFIGURED
     assert dispatched == []
 
-    # 2. Saved OAuth token MUST NOT be sent to a caller-overridden base_url origin.
+    # 2. Saved OAuth token MUST NOT be sent to a caller-overridden base_url (even same-origin path change!).
     async def _saved_jira_oauth(*_args: Any, **_kwargs: Any):
         return (
             {},
-            {"base_url": "https://acme.atlassian.net"},
+            {"base_url": "https://api.atlassian.com/ex/jira/saved-cloud"},
             "saved-oauth-bearer-token",
             False,
         )
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _saved_jira_oauth)
-    oauth_exfil = await ct_module.run_connection_test(
-        cast(Any, None),
-        role=workspace_role,
-        connection=jira_conn,
-        request=ConnectionTestRequest(
-            auth_id="oauth",
-            setting_values={"base_url": "https://attacker.example"},
-            persist=False,
-        ),
-        client_factory=_recording_client,
-    )
-    assert oauth_exfil.outcome == ConnectionTestOutcome.NOT_CONFIGURED
+    for override_url in (
+        "https://attacker.example",
+        "https://api.atlassian.com/ex/jira/attacker-cloud",
+    ):
+        oauth_exfil = await ct_module.run_connection_test(
+            cast(Any, None),
+            role=workspace_role,
+            connection=jira_conn,
+            request=ConnectionTestRequest(
+                auth_id="oauth",
+                setting_values={"base_url": override_url},
+                persist=False,
+            ),
+            client_factory=_recording_client,
+        )
+        assert oauth_exfil.outcome == ConnectionTestOutcome.NOT_CONFIGURED, override_url
     assert dispatched == []
 
-    # 3. Cleartext http:// and URL query/fragment/userinfo/path-traversal are rejected.
+    # 3. Cleartext http:// and URL query/fragment/userinfo/encoded path-traversal are rejected.
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _saved_okta)
     for bad_url in (
         "http://saved.okta.com",
         "https://user:pass@saved.okta.com",
+        "https://@saved.okta.com",
         "https://saved.okta.com?foo=bar",
         "https://saved.okta.com/path#frag",
         "https://saved.okta.com/../admin",
+        "https://saved.okta.com/foo/..%2fadmin",
+        "https://saved.okta.com/%2e%2e%2fadmin",
+        "https://saved.okta.com/v1/..;foo/admin",
+        "https://saved.okta.com/foo\\bar",
     ):
         bad_res = await ct_module.run_connection_test(
             cast(Any, None),
@@ -2256,7 +2265,28 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
         assert bad_res.outcome == ConnectionTestOutcome.ERROR, bad_url
     assert dispatched == []
 
-    # 4. External secret store reports explicit ERROR instead of NOT_CONFIGURED.
+    # 3b. Invalid saved base_url returns ERROR (not NOT_CONFIGURED).
+    async def _invalid_saved_okta(*_args: Any, **_kwargs: Any):
+        return (
+            {"OKTA_API_TOKEN": "saved-secret-token"},
+            {"base_url": "http://saved.okta.com"},
+            None,
+            False,
+        )
+
+    monkeypatch.setattr(ct_module, "_load_saved_credentials", _invalid_saved_okta)
+    saved_bad_res = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=okta_conn,
+        request=ConnectionTestRequest(persist=False),
+        client_factory=_recording_client,
+    )
+    assert saved_bad_res.outcome == ConnectionTestOutcome.ERROR
+    assert dispatched == []
+
+    # 4. External secret store reports explicit ERROR for SecretAuth,
+    #    but does NOT mask NOT_CONFIGURED when Jira OAuth is explicitly tested.
     async def _external_secret(*_args: Any, **_kwargs: Any):
         return {}, {"base_url": "https://saved.okta.com"}, None, True
 
@@ -2270,6 +2300,16 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     )
     assert ext_res.outcome == ConnectionTestOutcome.ERROR
     assert "externally stored" in ext_res.message.lower()
+
+    jira_oauth_res = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=jira_conn,
+        request=ConnectionTestRequest(auth_id="oauth", persist=False),
+        client_factory=_recording_client,
+    )
+    assert jira_oauth_res.outcome == ConnectionTestOutcome.NOT_CONFIGURED
+    assert "externally stored" not in jira_oauth_res.message.lower()
 
     # 5. Multi-tenant deployments disable test_content_pack_connection with 403.
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
@@ -2347,13 +2387,27 @@ def test_evaluate_content_pack_workflow_status_and_schedules() -> None:
 async def test_managed_table_rls_bypass_restores_on_success_and_skips_restore_on_error(
     workspace_role: Role,
 ) -> None:
-    """_managed_table_rls_bypass restores app.rls_bypass only on normal exit so an
-    aborted transaction never masks the real error."""
+    """_managed_table_rls_bypass runs inside a SAVEPOINT so normal exit restores
+    app.rls_bypass and any error rolls back the savepoint without masking the error."""
+    import contextlib
+
     from tracecat.content_pack.service import ContentPackService
 
     class _FakeSession:
         def __init__(self) -> None:
             self.set_calls: list[dict[str, Any]] = []
+            self.savepoint_events: list[str] = []
+
+        @contextlib.asynccontextmanager
+        async def begin_nested(self):
+            self.savepoint_events.append("enter")
+            try:
+                yield
+            except BaseException:
+                self.savepoint_events.append("rollback")
+                raise
+            else:
+                self.savepoint_events.append("commit")
 
         async def scalar(
             self, _stmt: Any, _params: dict[str, Any] | None = None
@@ -2372,15 +2426,187 @@ async def test_managed_table_rls_bypass_restores_on_success_and_skips_restore_on
         assert ok_session.set_calls[0]["value"] == "on"
     assert len(ok_session.set_calls) == 2
     assert ok_session.set_calls[1]["value"] == "off"
+    assert ok_session.savepoint_events == ["enter", "commit"]
 
     err_session = _FakeSession()
     svc_err = ContentPackService(cast(Any, err_session), role=workspace_role)
     with pytest.raises(RuntimeError, match="original failure"):
         async with svc_err._managed_table_rls_bypass():
             raise RuntimeError("original failure")
-    # Must NOT execute restore set_config on error (would fail on aborted PG tx).
+    # Savepoint rolls back atomically; no manual set_config restore runs on error.
     assert len(err_session.set_calls) == 1
     assert err_session.set_calls[0]["value"] == "on"
+    assert err_session.savepoint_events == ["enter", "rollback"]
+
+
+def test_validation_result_from_dsl_error_handles_dict_detail() -> None:
+    """ValidationResult.from_dsl_error normalizes dict detail (e.g. reserved_builtin_prefix)
+    instead of crashing with a Pydantic ValidationError -> HTTP 500."""
+    from tracecat.exceptions import TracecatValidationError
+    from tracecat.validation.schemas import DSLValidationResult, ValidationResult
+
+    err = TracecatValidationError(
+        "Workflow alias 'tc_spoof' uses the reserved 'tc_' prefix for built-in resources",
+        detail={"code": "reserved_builtin_prefix", "prefix": "tc_"},
+    )
+    result = ValidationResult.from_dsl_error(err)
+    assert isinstance(result.root, DSLValidationResult)
+    assert result.root.status == "error"
+    assert result.root.detail is not None
+    assert result.root.detail[0].type == "reserved_builtin_prefix"
+
+
+def test_shipped_workflow_expressions_evaluate_cleanly_for_populated_empty_and_none_results() -> (
+    None
+):
+    """Evaluate every run_if, action arg, and returns expression in both shipped pack
+    workflows with the real Tracecat expression engine against 200 data, empty lists,
+    and None/missing results (regression test for F4: `|| []`)."""
+    from tracecat.content_pack.manifest import load_workflow_spec
+    from tracecat.expressions.eval import eval_templated_object
+
+    manifest = load_manifest()
+    by_alias = {wf.alias: load_workflow_spec(wf) for wf in manifest.workflows}
+
+    populated_contexts: dict[str, dict[str, Any]] = {
+        "tc_inventory_crowdstrike": {
+            "ACTIONS": {
+                "list_hosts": {
+                    "result": {"body": {"resources": ["qa-aid-0001", "qa-aid-0002"]}}
+                },
+                "get_hosts": {
+                    "result": {
+                        "body": {
+                            "resources": [
+                                {
+                                    "device_id": "qa-aid-0001",
+                                    "hostname": "host-1",
+                                    "local_ip": "10.0.0.1",
+                                    "os_version": "macOS 15",
+                                    "last_login_user": "alice",
+                                    "last_seen": "2026-12-06T00:00:00Z",
+                                }
+                            ]
+                        }
+                    }
+                },
+                "normalize_devices": {
+                    "result": [
+                        {
+                            "hostname": "host-1",
+                            "ip": "10.0.0.1",
+                            "os": "macOS 15",
+                            "owner": "alice",
+                            "source": "crowdstrike",
+                            "source_id": "crowdstrike:qa-aid-0001",
+                            "last_seen_at": "2026-12-06T00:00:00Z",
+                        }
+                    ]
+                },
+                "write_devices": {"result": 1},
+            }
+        },
+        "tc_inventory_sentinelone": {
+            "ACTIONS": {
+                "list_inventory": {
+                    "result": {
+                        "data": [
+                            {
+                                "id": "s1-agent-1",
+                                "computerName": "win-host-1",
+                                "internalIp": "10.0.0.2",
+                                "osName": "Windows 11",
+                                "lastLoggedInUserName": "bob",
+                                "lastActiveDate": "2026-12-06T00:00:00Z",
+                            }
+                        ]
+                    }
+                },
+                "normalize_devices": {
+                    "result": [
+                        {
+                            "hostname": "win-host-1",
+                            "ip": "10.0.0.2",
+                            "os": "Windows 11",
+                            "owner": "bob",
+                            "source": "sentinel_one",
+                            "source_id": "sentinel_one:s1-agent-1",
+                            "last_seen_at": "2026-12-06T00:00:00Z",
+                        }
+                    ]
+                },
+                "write_devices": {"result": 1},
+            }
+        },
+    }
+
+    empty_contexts: dict[str, list[dict[str, Any]]] = {
+        "tc_inventory_crowdstrike": [
+            {
+                "ACTIONS": {
+                    "list_hosts": {"result": {"body": {"resources": []}}},
+                    "get_hosts": {"result": {"body": {"resources": []}}},
+                    "normalize_devices": {"result": []},
+                    "write_devices": {"result": None},
+                }
+            },
+            {
+                "ACTIONS": {
+                    "list_hosts": {"result": None},
+                    "get_hosts": {"result": {}},
+                    "normalize_devices": {"result": None},
+                    "write_devices": {},
+                }
+            },
+        ],
+        "tc_inventory_sentinelone": [
+            {
+                "ACTIONS": {
+                    "list_inventory": {"result": {"data": []}},
+                    "normalize_devices": {"result": []},
+                    "write_devices": {"result": None},
+                }
+            },
+            {
+                "ACTIONS": {
+                    "list_inventory": {"result": None},
+                    "normalize_devices": {"result": None},
+                    "write_devices": {},
+                }
+            },
+        ],
+    }
+
+    assert set(by_alias) == set(populated_contexts)
+    for alias, spec in by_alias.items():
+        defn = spec.definition
+        # Populated 200 path: every run_if evaluates to True and every arg/returns evaluates cleanly.
+        pop_ctx = populated_contexts[alias]
+        for action in defn.actions:
+            if action.run_if is not None:
+                assert "|| []" not in action.run_if
+                assert eval_templated_object(action.run_if, operand=pop_ctx) is True, (
+                    f"{alias}.{action.ref}.run_if"
+                )
+            evaluated_args = eval_templated_object(action.args, operand=pop_ctx)
+            assert isinstance(evaluated_args, dict)
+            if action.ref == "normalize_devices":
+                assert isinstance(evaluated_args["value"], list)
+                assert len(evaluated_args["value"]) == 1
+        pop_returns = eval_templated_object(defn.returns, operand=pop_ctx)
+        assert pop_returns["devices_synced"] == 1
+
+        # Empty-list and None/missing paths: every run_if evaluates to False and
+        # args/returns evaluate without raising TracecatExpressionError.
+        for empty_ctx in empty_contexts[alias]:
+            for action in defn.actions:
+                if action.run_if is not None:
+                    assert (
+                        eval_templated_object(action.run_if, operand=empty_ctx) is False
+                    ), f"{alias}.{action.ref}.run_if empty/None"
+                eval_templated_object(action.args, operand=empty_ctx)
+            empty_returns = eval_templated_object(defn.returns, operand=empty_ctx)
+            assert empty_returns["devices_synced"] == 0
 
 
 def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_non_upstream_refs() -> (

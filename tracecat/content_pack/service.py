@@ -20,7 +20,6 @@ from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
-from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
@@ -1138,15 +1137,12 @@ class ContentPackService(BaseWorkspaceService):
             )
             or "off"
         )
-        await self.session.execute(
-            text("SELECT set_config(:name, :value, true)"),
-            {"name": RLS_BYPASS_VAR, "value": RLS_BYPASS_ON},
-        )
-        try:
+        async with self.session.begin_nested():
+            await self.session.execute(
+                text("SELECT set_config(:name, :value, true)"),
+                {"name": RLS_BYPASS_VAR, "value": RLS_BYPASS_ON},
+            )
             yield
-        except BaseException:
-            raise
-        else:
             await self.session.execute(
                 text("SELECT set_config(:name, :value, true)"),
                 {"name": RLS_BYPASS_VAR, "value": prev},
@@ -1190,16 +1186,6 @@ class ContentPackService(BaseWorkspaceService):
             .tuples()
             .all()
         )
-        schedule_runner_role = Role(
-            type="service",
-            service_id="tracecat-schedule-runner",
-            workspace_id=workspace_id,
-            organization_id=self.organization_id,
-            scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-schedule-runner"],
-        )
-        schedule_service = WorkflowSchedulesService(
-            self.session, role=schedule_runner_role
-        )
         for source_id, workflow_id in rows:
             existing = await self.session.scalar(
                 select(Schedule.id)
@@ -1212,6 +1198,32 @@ class ContentPackService(BaseWorkspaceService):
             if existing is not None:
                 continue
             spec = new_workflows[source_id]
+            action_scopes = {
+                f"action:{act.action}:execute" for act in spec.definition.actions
+            }
+            schedule_runner_role = Role(
+                type="service",
+                service_id="tracecat-schedule-runner",
+                workspace_id=workspace_id,
+                organization_id=self.organization_id,
+                scopes=frozenset(
+                    {
+                        "schedule:create",
+                        "workflow:read",
+                        "workflow:execute",
+                        "secret:read",
+                        "variable:read",
+                        "integration:read",
+                        "table:read",
+                        "table:update",
+                        "action:core.*:execute",
+                        *action_scopes,
+                    }
+                ),
+            )
+            schedule_service = WorkflowSchedulesService(
+                self.session, role=schedule_runner_role
+            )
             for schedule_spec in spec.schedules or ():
                 await schedule_service.create_schedule(
                     ScheduleCreate(

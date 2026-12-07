@@ -2564,6 +2564,13 @@ async def _apply_workflow_yaml_update(
 
     update_data = update_params.model_dump(exclude_unset=True)
     if update_data:
+        new_alias = update_data.get("alias")
+        if isinstance(new_alias, str):
+            from tracecat.workflow.management.management import (
+                assert_workflow_alias_allowed,
+            )
+
+            assert_workflow_alias_allowed(new_alias, current_alias=workflow.alias)
         for key, value in update_data.items():
             setattr(workflow, key, value)
     service.session.add(workflow)

@@ -182,7 +182,8 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
         hasGrantedScope("variable:create", grantedWorkspaceScopes)))
   const isWorkspaceIndexRoute =
     pathname === `/workspaces/${workspaceId}` ||
-    pathname === `/workspaces/${workspaceId}/`
+    pathname === `/workspaces/${workspaceId}/` ||
+    pathname === `/workspaces/${workspaceId}/resources`
 
   // Record the workspace as seen only after `?setup=` is actually observed in
   // the URL, so a concurrent redirect can never swallow the first-run dialog.

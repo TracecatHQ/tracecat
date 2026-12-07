@@ -1179,19 +1179,31 @@ def check_shipped_content_pack(
     preset_specs: list[AgentPresetResourceSpec] | None = None
     current_content_sha: str | None = None
     baseline_content_sha: str | None = None
+    validated_current_manifest = False
     if (
         skills_dir.resolve() == SKILLS_DIR.resolve()
         and workflows_dir.resolve() == WORKFLOWS_DIR.resolve()
     ):
+        baseline_content_sha = read_baseline_content_sha(baseline_path)
         try:
             validate_manifest(current, check_skills=True, check_workflows=True)
-            snapshot, _ = build_content_pack_snapshot(current)
+            validated_current_manifest = True
+            snapshot, current_content_sha = build_content_pack_snapshot(current)
             preset_specs = list(snapshot.spec.agent_presets.values())
-            current_content_sha = compute_content_pack_sha(current)
-            baseline_content_sha = read_baseline_content_sha(baseline_path)
-        except ContentPackManifestError:
-            # Structural or skill errors are reported below by `check_content_pack_release`.
+        except ContentPackManifestError as exc:
+            validated_current_manifest = True
             preset_specs = None
+            violations.append(
+                ReleaseCheckViolation(
+                    code=ReleaseCheckCode.INVALID_MANIFEST,
+                    subject="manifest",
+                    message=str(exc),
+                )
+            )
+            try:
+                current_content_sha = compute_content_pack_sha(current)
+            except OSError:
+                current_content_sha = None
 
     action_index = load_registry_action_index(
         templates_dir=templates_dir,
@@ -1205,6 +1217,7 @@ def check_shipped_content_pack(
             workflows_dir=workflows_dir,
             preset_specs=preset_specs,
             action_index=action_index,
+            validate_current_manifest=not validated_current_manifest,
             current_content_sha=current_content_sha,
             baseline_content_sha=baseline_content_sha,
         )

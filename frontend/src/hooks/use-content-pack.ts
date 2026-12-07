@@ -65,6 +65,9 @@ export function useInstallContentPack(workspaceId: string) {
     mutationFn: async () =>
       await contentPackInstallContentPack({ workspaceId }),
     onSuccess: (pack) => {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(`tracecat:setup-seen:${workspaceId}`, "1")
+      }
       queryClient.setQueryData(contentPackQueryKey(workspaceId), pack)
       queryClient.invalidateQueries({
         queryKey: managedResourceKeys.list(workspaceId),

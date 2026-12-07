@@ -993,7 +993,6 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
     from pydantic import SecretStr
     from temporalio.exceptions import ApplicationError
 
-    from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
     from tracecat.content_pack.workflow_gate import (
         check_content_pack_workflow_availability,
         list_content_pack_workflow_aliases,
@@ -1038,7 +1037,25 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
     assert len(seeded_schedule_roles) == 2
     for sch_role in seeded_schedule_roles:
         assert sch_role.service_id == "tracecat-schedule-runner"
-        assert sch_role.scopes == SERVICE_PRINCIPAL_SCOPES["tracecat-schedule-runner"]
+        assert sch_role.scopes is not None
+        assert {
+            "schedule:create",
+            "workflow:read",
+            "workflow:execute",
+            "secret:read",
+            "variable:read",
+            "table:read",
+            "table:update",
+            "action:core.*:execute",
+        }.issubset(sch_role.scopes)
+        # Least privilege: never grant org secrets, destructive deletes, or wildcard action execute.
+        assert "org:secret:read" not in sch_role.scopes
+        assert "workspace:delete" not in sch_role.scopes
+        assert "secret:delete" not in sch_role.scopes
+        assert "action:*:execute" not in sch_role.scopes
+    all_seeded_scopes = set().union(*(r.scopes or set() for r in seeded_schedule_roles))
+    assert "action:tools.crowdstrike.list_hosts:execute" in all_seeded_scopes
+    assert "action:tools.sentinel_one.list_inventory:execute" in all_seeded_scopes
     assert pack.install.installed is True
     assert set(pack.install.workflow_ids) == {
         "tc_inventory_crowdstrike",
@@ -1446,12 +1463,65 @@ async def test_reserved_tc_prefix_rejected_on_workflow_create_dsl_import_and_all
         await import_svc.import_workflows([remote_wf], sync_schedules=False)
     assert exc4.value.detail == {"code": "reserved_builtin_prefix", "prefix": "tc_"}
 
-    # 5. Allowed when managed_write_bypass is active (used by content-pack install).
+    # 5. MCP _apply_workflow_yaml_update also rejects tc_ alias without bypass.
+    from tracecat.mcp.server import _apply_workflow_yaml_update
+    from tracecat.workflow.management.schemas import WorkflowUpdate
+
+    custom_wf = await wf_mgmt.create_db_workflow_from_dsl(
+        sample_dsl, workflow_alias="custom_before_mcp"
+    )
+    with pytest.raises(TracecatValidationError) as exc5:
+        await _apply_workflow_yaml_update(
+            service=wf_mgmt,
+            role=role,
+            workflow=custom_wf,
+            workflow_id=WorkflowUUID.new(custom_wf.id),
+            definition_yaml=None,
+            yaml_payload=None,
+            update_params=WorkflowUpdate(alias="tc_spoof_mcp"),
+            update_mode="replace",
+        )
+    assert exc5.value.detail == {"code": "reserved_builtin_prefix", "prefix": "tc_"}
+
+    # 6. Allowed when managed_write_bypass is active (used by content-pack install).
     with managed_write_bypass():
         created = await wf_mgmt.create_db_workflow_from_dsl(
             sample_dsl, workflow_alias="tc_allowed_under_bypass"
         )
     assert created.alias == "tc_allowed_under_bypass"
+
+
+async def test_managed_table_rls_bypass_savepoint_reverts_guc_on_python_error(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    """A non-SQL Python exception inside _managed_table_rls_bypass must revert
+    app.rls_bypass via Postgres SAVEPOINT so bypass never leaks into the outer tx."""
+    from sqlalchemy import text
+
+    from tracecat.db.tenant_rls import RLS_BYPASS_VAR
+
+    ws = await _new_workspace(
+        session, svc_organization, name="rls-savepoint-ws", eligible=False
+    )
+    role = _oss_role(ws)
+    svc = ContentPackService(session, role=role)
+
+    before = await session.scalar(
+        text("SELECT current_setting(:name, true)"), {"name": RLS_BYPASS_VAR}
+    )
+    with pytest.raises(RuntimeError, match="python boom"):
+        async with svc._managed_table_rls_bypass():
+            inside = await session.scalar(
+                text("SELECT current_setting(:name, true)"), {"name": RLS_BYPASS_VAR}
+            )
+            assert inside == "on"
+            raise RuntimeError("python boom")
+    after = await session.scalar(
+        text("SELECT current_setting(:name, true)"), {"name": RLS_BYPASS_VAR}
+    )
+    assert (after or "off") == (before or "off")
+    assert after != "on"
 
 
 async def test_skill_collision_error_instructs_removal_not_rename(

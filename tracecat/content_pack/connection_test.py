@@ -69,6 +69,8 @@ def _parse_base_url(raw: str | None) -> tuple[str | None, str | None]:
     if not raw or not raw.strip():
         return None, None
     candidate = raw.strip().rstrip("/")
+    if "\\" in candidate:
+        return None, "Base URL must not contain backslashes."
     try:
         parsed = httpx.URL(candidate)
     except httpx.InvalidURL:
@@ -81,25 +83,21 @@ def _parse_base_url(raw: str | None) -> tuple[str | None, str | None]:
         return None, "Base URL must use https://."
     if not parsed.host:
         return None, "Base URL must include a hostname."
-    if parsed.userinfo:
+    raw_parts = urlsplit(candidate)
+    if parsed.userinfo or "@" in raw_parts.netloc:
         return None, "Base URL must not contain embedded credentials."
     if parsed.query or parsed.fragment or "?" in candidate or "#" in candidate:
         return None, "Base URL must not contain query parameters or fragments."
-    raw_path = urlsplit(candidate).path
-    if any(unquote(segment) in ("..", ".") for segment in raw_path.split("/")):
+    raw_path = raw_parts.path
+    lower_path = raw_path.lower()
+    if "%2f" in lower_path or "%5c" in lower_path:
+        return None, "Base URL must not contain encoded path separators."
+    decoded_path = unquote(raw_path).replace("\\", "/")
+    if any(
+        segment.split(";", 1)[0] in ("..", ".") for segment in decoded_path.split("/")
+    ):
         return None, "Base URL must not contain relative path segments."
     return str(parsed).rstrip("/"), None
-
-
-def _url_origin(raw: str | None) -> tuple[str, str, int] | None:
-    """Return canonical ``(scheme, host, port)`` for ``raw``, or ``None``."""
-    cleaned, err = _parse_base_url(raw)
-    if err is not None or cleaned is None:
-        return None
-    parsed = httpx.URL(cleaned)
-    scheme = parsed.scheme.lower()
-    default_port = 443 if scheme == "https" else 80
-    return (scheme, parsed.host.lower(), parsed.port or default_port)
 
 
 def build_vendor_probe(
@@ -323,9 +321,8 @@ async def _load_saved_credentials(
         auth.provider_id for auth in connection.auth if isinstance(auth, OAuthAuth)
     }
     role_scopes = role.scopes
-    can_read_oauth = role_scopes is not None and (
-        has_scope(role_scopes, "integration:read")
-        or has_scope(role_scopes, "integration:update")
+    can_read_oauth = role_scopes is not None and has_scope(
+        role_scopes, "integration:update"
     )
     if oauth_providers and can_read_oauth:
         integrations = (
@@ -383,8 +380,9 @@ async def run_connection_test(
         environment=environment,
     )
     requested_base_raw = req.setting_values.get("base_url", "").strip()
+    requested_base_norm: str | None = None
     if requested_base_raw:
-        _, base_url_err = _parse_base_url(requested_base_raw)
+        requested_base_norm, base_url_err = _parse_base_url(requested_base_raw)
         if base_url_err is not None:
             return ConnectionTestRead(
                 connection_id=connection.id,
@@ -398,13 +396,23 @@ async def run_connection_test(
     saved_base_effective = saved_settings.get("base_url") or (
         _CROWDSTRIKE_DEFAULT_BASE_URL if connection.id == "crowdstrike" else None
     )
+    saved_base_norm, saved_base_err = _parse_base_url(saved_base_effective)
+    if not requested_base_raw and saved_base_err is not None:
+        return ConnectionTestRead(
+            connection_id=connection.id,
+            outcome=ConnectionTestOutcome.ERROR,
+            definitive_auth_failure=False,
+            http_status=None,
+            message=saved_base_err,
+            tested_at=now,
+        )
     base_url_overridden = bool(
-        requested_base_raw
-        and _url_origin(requested_base_raw) != _url_origin(saved_base_effective)
+        requested_base_raw and requested_base_norm != saved_base_norm
     )
 
     # Security invariant: never transmit saved secrets or saved OAuth tokens to
-    # a caller-supplied base_url whose origin differs from the saved URL.
+    # a caller-supplied base_url that differs from the saved base URL (including
+    # path changes on shared multi-tenant origins such as api.atlassian.com).
     if base_url_overridden:
         merged_secrets: dict[str, str] = {}
         effective_oauth_token: str | None = None
@@ -428,8 +436,25 @@ async def run_connection_test(
         oauth_access_token=effective_oauth_token,
     )
     if probe is None:
-        if has_external_secret and not any(
-            v.strip() for v in req.secret_values.values()
+        selected_oauth = req.auth_id is not None and any(
+            isinstance(auth, OAuthAuth) and auth.id == req.auth_id
+            for auth in connection.auth
+        )
+        if base_url_overridden:
+            return ConnectionTestRead(
+                connection_id=connection.id,
+                outcome=ConnectionTestOutcome.NOT_CONFIGURED,
+                definitive_auth_failure=False,
+                http_status=None,
+                message=(
+                    f"Re-enter {connection.name} credentials to test against a new base URL."
+                ),
+                tested_at=now,
+            )
+        if (
+            has_external_secret
+            and not selected_oauth
+            and not any(v.strip() for v in req.secret_values.values())
         ):
             return ConnectionTestRead(
                 connection_id=connection.id,
@@ -439,17 +464,6 @@ async def run_connection_test(
                 message=(
                     f"Connection test is not supported for externally stored "
                     f"{connection.name} secrets."
-                ),
-                tested_at=now,
-            )
-        if base_url_overridden:
-            return ConnectionTestRead(
-                connection_id=connection.id,
-                outcome=ConnectionTestOutcome.NOT_CONFIGURED,
-                definitive_auth_failure=False,
-                http_status=None,
-                message=(
-                    f"Re-enter {connection.name} credentials to test against a new base URL."
                 ),
                 tested_at=now,
             )

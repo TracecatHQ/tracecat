@@ -206,7 +206,7 @@ class WorkflowImportService(BaseWorkspaceService):
     ) -> None:
         """Import workflows without committing the active transaction."""
         for remote_workflow in remote_workflows:
-            if not remote_workflow.alias:
+            if not is_reserved_workflow_alias(remote_workflow.alias):
                 continue
             existing_alias = await self.session.scalar(
                 select(Workflow.alias).where(
