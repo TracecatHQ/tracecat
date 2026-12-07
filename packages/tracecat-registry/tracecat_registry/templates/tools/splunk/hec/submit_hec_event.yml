@@ -17,7 +17,7 @@ definition:
         Example: {"action": "login", "username": "john", "ip": "192.168.1.100"}
     base_url:
       type: str | None
-      description: Splunk HEC endpoint URL (e.g. https://localhost:8088 or https://tracecat.splunkcloud.com:8088). Used only when the `splunk.base_url` workspace variable is not set.
+      description: Splunk HEC endpoint URL (e.g. https://localhost:8088 or https://tracecat.splunkcloud.com:8088).
       default: null
     index:
       type: str | None
@@ -43,7 +43,7 @@ definition:
     - ref: submit_event
       action: core.http_request
       args:
-        url: ${{ VARS.splunk.base_url || inputs.base_url }}/services/collector/event
+        url: ${{ inputs.base_url || VARS.splunk.base_url }}/services/collector/event
         method: POST
         verify_ssl: ${{ inputs.verify_ssl }}
         headers:

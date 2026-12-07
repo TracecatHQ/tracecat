@@ -35,6 +35,9 @@ VENDORS = {
     "sentinel_one": "sentinel_one",
     "crowdstrike": "crowdstrike",
 }
+# Splunk HEC uses its own endpoint (port 8088) and secret (`splunk_hec`), not the
+# management API that `splunk.base_url` points at, so its input keeps precedence.
+INPUT_FIRST = {Path("splunk/hec/submit_hec_event.yml")}
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 VARIABLE_URL = "https://configured.example.com"
 INPUT_URL = "https://input.example.com"
@@ -78,6 +81,7 @@ def _base_url_expressions(path: Path) -> list[tuple[str, str]]:
     [
         pytest.param(variable, path, id=str(path.relative_to(TEMPLATES)))
         for variable, path in _vendor_templates()
+        if path.relative_to(TEMPLATES) not in INPUT_FIRST
     ],
 )
 def test_template_reads_workspace_variable_before_base_url(
