@@ -69,11 +69,12 @@ from tracecat.agent.gateway_providers import (
     CUSTOM_MODEL_PROVIDER_SLUG,
     resolve_gateway_provider_config,
 )
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import agent_request_model, subagent_request_model
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
+    metered_body,
     prepare_metered_request,
 )
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
@@ -85,7 +86,8 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
-from tracecat.agent.usage.types import LLMUsageAttribution
+from tracecat.agent.usage.budget import RunBudget
+from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
@@ -1023,7 +1025,7 @@ def _direct_passthrough_routes(
     routes: dict[str, LLMRoute] = {}
     if config.passthrough:
         # Root routing is keyed by the model string the root agent sends.
-        routes[config.model_name] = _direct_passthrough_route(
+        routes[agent_request_model(config)] = _direct_passthrough_route(
             config.base_url,
             model_provider=config.model_provider,
             catalog_id=config.catalog_id,
@@ -1035,12 +1037,7 @@ def _direct_passthrough_routes(
             continue
         # Subagents usually send a synthetic scoped model key. If that subagent
         # is passthrough, the scoped key should direct-route to its own gateway.
-        request_model = subagent.model_route or get_litellm_route_model(
-            model_provider=subagent_config.model_provider,
-            model_name=subagent_config.model_name,
-            passthrough=True,
-        )
-        routes[request_model] = _direct_passthrough_route(
+        routes[subagent_request_model(subagent)] = _direct_passthrough_route(
             subagent_config.base_url,
             model_provider=subagent_config.model_provider,
             catalog_id=subagent_config.catalog_id,
@@ -1344,6 +1341,7 @@ class LLMSocketProxy:
         rewrite_tool_use: bool = True,
         backend: str | None = None,
         usage_attribution: LLMUsageAttribution | None = None,
+        run_budget: RunBudget | None = None,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1362,6 +1360,8 @@ class LLMSocketProxy:
             usage_attribution: Agent session that direct calls' token usage is
                 recorded against. Unset records nothing; the gateway records
                 managed calls.
+            run_budget: Budget that every inference call, managed or direct, is
+                priced against.
         """
         self.socket_path = socket_path
         self.routing_plan = routing_plan
@@ -1379,6 +1379,7 @@ class LLMSocketProxy:
         self._usage_recorder = (
             LLMUsageRecorder(usage_attribution) if usage_attribution else None
         )
+        self._run_budget = run_budget
 
     async def start(self) -> None:
         """Start the Unix socket server.
@@ -1735,6 +1736,22 @@ class LLMSocketProxy:
                 active_proxy_requests=end_snapshot.active_requests,
             )
 
+    def _on_usage(
+        self,
+        usage: LLMUsage,
+        *,
+        recorder: LLMUsageRecorder | None,
+        route: LLMRoute,
+        request_model: str | None,
+    ) -> None:
+        """Record a completed direct call and price any call against the run budget."""
+        if recorder is not None:
+            recorder.record(
+                usage, model_provider=route.model_provider, catalog_id=route.catalog_id
+            )
+        if self._run_budget is not None:
+            self._run_budget.record(request_model, usage)
+
     async def _forward_http_backend_request(
         self,
         *,
@@ -1774,16 +1791,18 @@ class LLMSocketProxy:
             if isinstance(parsed, dict):
                 data = parsed
 
-        request_model = data.get("model") if data is not None else None
+        model = data.get("model") if data is not None else None
+        request_model = model if isinstance(model, str) else None
         route = self.routing_plan.resolve(request_model)
-        # The gateway records managed calls; the proxy meters direct ones.
+        # The gateway records managed calls; the proxy records direct ones.
         recorder = self._usage_recorder if route.is_direct else None
+        metered = recorder is not None or self._run_budget is not None
         upstream_request = route.prepare_forward_request(
             path=path,
             headers=headers,
             body=body,
             data=data,
-            metered_route_path=route_path if recorder else None,
+            metered_route_path=route_path if metered else None,
         )
         if not route.is_direct:
             # Lets gateway logs be joined to proxy failures for this request.
@@ -1908,7 +1927,7 @@ class LLMSocketProxy:
                                     body=error_body,
                                     model=(
                                         request_model
-                                        if isinstance(request_model, str)
+                                        if request_model is not None
                                         and len(request_model) <= 128
                                         else None
                                     ),
@@ -1957,14 +1976,18 @@ class LLMSocketProxy:
                                 ) = await self._rewrite_tool_use(
                                     response, method=method, route_path=route_path
                                 )
-                                if recorder:
-                                    body_chunks = recorder.metered(
+                                if metered:
+                                    body_chunks = metered_body(
                                         body_chunks,
                                         response,
                                         method=method,
                                         route_path=route_path,
-                                        model_provider=route.model_provider,
-                                        catalog_id=route.catalog_id,
+                                        on_usage=partial(
+                                            self._on_usage,
+                                            recorder=recorder,
+                                            route=route,
+                                            request_model=request_model,
+                                        ),
                                     )
 
                             await self._write_response(

@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
+
+if TYPE_CHECKING:
+    from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
+    from tracecat.agent.types import AgentConfig
 
 _LITELLM_ROUTE_PREFIXES: dict[str, str] = {
     "openai": "openai",
@@ -52,3 +58,17 @@ def get_litellm_route_model(
         return model_name
 
     return f"{prefix}/{model_name}"
+
+
+def agent_request_model(config: SandboxAgentConfig | AgentConfig) -> str:
+    """Return the model string a root agent's LLM requests name."""
+    return get_litellm_route_model(
+        model_provider=config.model_provider,
+        model_name=config.model_name,
+        passthrough=config.passthrough,
+    )
+
+
+def subagent_request_model(subagent: SandboxSubagentConfig) -> str:
+    """Return the model string a subagent's LLM requests name."""
+    return subagent.model_route or agent_request_model(subagent.config)

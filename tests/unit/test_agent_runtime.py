@@ -11,6 +11,7 @@ import tempfile
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -31,6 +32,7 @@ from claude_agent_sdk.types import (
 )
 
 import tracecat.agent.runtime.claude_code.runtime as runtime_module
+from tests.unit.test_agent_run_limits import flat_rates
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxProcessExitError,
@@ -66,6 +68,8 @@ from tracecat.agent.runtime.claude_code.session_lines import (
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.agent.types import AgentConfig
+from tracecat.agent.usage.budget import RunBudget
+from tracecat.agent.usage.types import LLMUsage, ModelPrice
 from tracecat.executor.enums import ExecutorBackendType
 from tracecat.runtime.errors import RetryDisposition, RuntimeErrorKind
 from tracecat.sandbox.exceptions import SandboxFileSafetyError
@@ -3968,3 +3972,133 @@ async def test_result_message_fails_turn_only_on_model_api_error(
         )
     else:
         mock_socket_writer.send_error.assert_not_awaited()
+
+
+class TestClaudeAgentRuntimeRunLimits:
+    @staticmethod
+    def _options(runtime: ClaudeAgentRuntime, payload: RuntimeInitPayload) -> Any:
+        runtime._configure_runtime_state(payload)
+        return runtime._build_options(
+            payload=payload,
+            resume_session_id=None,
+            fork_session=False,
+            mcp_servers={},
+            stdio_mcp_servers={},
+            stdio_tools_by_server={},
+            agent_definitions=None,
+            stderr=lambda _: None,
+        )
+
+    def test_payload_round_trips_run_limits(
+        self, sample_init_payload: RuntimeInitPayload
+    ) -> None:
+        payload = replace(sample_init_payload, context_window_tokens=1000)
+
+        assert (
+            RuntimeInitPayload.from_dict(payload.to_dict()).context_window_tokens
+            == 1000
+        )
+        assert (
+            RuntimeInitPayload.from_dict(
+                sample_init_payload.to_dict()
+            ).context_window_tokens
+            is None
+        )
+
+    @pytest.mark.anyio
+    async def test_post_tool_use_hook_shows_budget_and_root_context(
+        self,
+        mock_socket_writer: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        run_budget = RunBudget(
+            Decimal(1),
+            root_price=ModelPrice("anthropic", flat_rates(1e-6)),
+            prices_by_model={},
+        )
+        # The proxy prices subagent calls the CLI never streams to the runtime.
+        run_budget.record("subagent-model", LLMUsage(input_tokens=100_000))
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _: MagicMock(),
+            run_budget=run_budget,
+        )
+        # The catalog window exceeds the window the CLI compacts against.
+        payload = replace(sample_init_payload, context_window_tokens=1_000_000)
+
+        options = self._options(runtime, payload)
+        [matcher] = options.hooks["PostToolUse"]
+        # Gateway adapters start with zero usage and report it in message_delta.
+        for event in (
+            {
+                "type": "message_start",
+                "message": {"id": "msg-1", "usage": {"input_tokens": 0}},
+            },
+            {
+                "type": "message_delta",
+                "usage": {
+                    "input_tokens": 300,
+                    "cache_read_input_tokens": 150,
+                    "output_tokens": 50,
+                },
+            },
+        ):
+            runtime._context_meter.observe(event)
+        root_output = await matcher.hooks[0](
+            cast(Any, {"hook_event_name": "PostToolUse"}),
+            "tool-1",
+            cast(HookContext, {"signal": None}),
+        )
+        # A parallel tool call in the same step repeats nothing.
+        repeat_output = await matcher.hooks[0](
+            cast(Any, {"hook_event_name": "PostToolUse"}),
+            "tool-2",
+            cast(HookContext, {"signal": None}),
+        )
+        subagent_output = await matcher.hooks[0](
+            cast(Any, {"hook_event_name": "PostToolUse", "agent_id": "agent-1"}),
+            "tool-3",
+            cast(HookContext, {"signal": None}),
+        )
+
+        assert runtime_module.AGENT_RUN_LIMITS_SYSTEM_PROMPT in options.system_prompt
+        assert root_output["hookSpecificOutput"]["additionalContext"] == (
+            "Budget: $0.100 of $1.00 used; $0.900 remaining.\n"
+            "Context: 500 of 200,000 tokens used; 199,500 remaining."
+        )
+        assert repeat_output == {}
+        assert subagent_output == {}
+
+        # A directive comes once; the parallel call after it repeats nothing.
+        run_budget.record("subagent-model", LLMUsage(input_tokens=400_000))
+        directive_output = await matcher.hooks[0](
+            cast(Any, {"hook_event_name": "PostToolUse"}),
+            "tool-4",
+            cast(HookContext, {"signal": None}),
+        )
+        after_directive_output = await matcher.hooks[0](
+            cast(Any, {"hook_event_name": "PostToolUse"}),
+            "tool-5",
+            cast(HookContext, {"signal": None}),
+        )
+        # $0.40 calls with $0.50 left: fewer than two fit, so wrap up.
+        directive = directive_output["hookSpecificOutput"]["additionalContext"]
+        assert "write your final answer now" in directive
+        assert after_directive_output == {}
+
+    def test_gateway_provider_window_is_the_pinned_compact_window(
+        self,
+        mock_socket_writer: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"model_provider": "openrouter"}
+            ),
+        )
+
+        assert (
+            ClaudeAgentRuntime._context_window_of(payload)
+            == runtime_module.CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
+        )

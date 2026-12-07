@@ -1,4 +1,4 @@
-"""Record token usage of direct inference responses the LLM socket proxy relays."""
+"""Meter token usage of inference responses the LLM socket proxy relays."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
 from tracecat.agent.usage.parsers import (
+    merge_messages_usage,
     usage_from_chat_completions,
     usage_from_messages,
     usage_from_responses,
@@ -143,16 +144,10 @@ class LLMUsageMeter:
             self._completed = True
 
     def _observe_messages_event(self, payload: Mapping[str, Any]) -> None:
-        match payload:
-            case {"type": "message_start", "message": {"usage": dict() as usage}}:
-                self._usage.update(usage)
-            case {"type": "message_delta", "usage": dict() as usage}:
-                # Delta counts are cumulative; null fields keep the start values.
-                self._usage.update({k: v for k, v in usage.items() if v is not None})
-            case {"type": "message_stop"}:
-                self._completed = True
-            case _:
-                pass
+        if payload.get("type") == "message_stop":
+            self._completed = True
+            return
+        merge_messages_usage(self._usage, payload)
 
     def _observe_responses_event(self, payload: Mapping[str, Any]) -> None:
         # An incomplete response, such as one cut at max_output_tokens, is billed.
@@ -167,6 +162,38 @@ class LLMUsageMeter:
                 pass
 
 
+def metered_body(
+    chunks: AsyncIterable[bytes],
+    response: httpx.Response,
+    *,
+    method: str,
+    route_path: str,
+    on_usage: Callable[[LLMUsage], None],
+) -> AsyncIterable[bytes]:
+    """Relay a response body, passing its usage to ``on_usage`` when it is inference."""
+    meter = LLMUsageMeter.for_response(
+        method=method,
+        route_path=route_path,
+        status_code=response.status_code,
+        content_type=response.headers.get("content-type", ""),
+    )
+    if meter is None:
+        return chunks
+    return _relay(chunks, meter, on_usage)
+
+
+async def _relay(
+    chunks: AsyncIterable[bytes],
+    meter: LLMUsageMeter,
+    on_usage: Callable[[LLMUsage], None],
+) -> AsyncIterator[bytes]:
+    async for chunk in chunks:
+        meter.observe(chunk)
+        yield chunk
+    if (usage := meter.finish()) is not None:
+        on_usage(usage)
+
+
 class LLMUsageRecorder:
     """Record direct calls' usage against one agent session, off the response path."""
 
@@ -174,42 +201,14 @@ class LLMUsageRecorder:
         self._attribution = attribution
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def metered(
+    def record(
         self,
-        chunks: AsyncIterable[bytes],
-        response: httpx.Response,
-        *,
-        method: str,
-        route_path: str,
-        model_provider: str,
-        catalog_id: uuid.UUID | None,
-    ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference."""
-        meter = LLMUsageMeter.for_response(
-            method=method,
-            route_path=route_path,
-            status_code=response.status_code,
-            content_type=response.headers.get("content-type", ""),
-        )
-        if meter is None:
-            return chunks
-        return self._relay(
-            chunks, meter, model_provider=model_provider, catalog_id=catalog_id
-        )
-
-    async def _relay(
-        self,
-        chunks: AsyncIterable[bytes],
-        meter: LLMUsageMeter,
+        usage: LLMUsage,
         *,
         model_provider: str,
         catalog_id: uuid.UUID | None,
-    ) -> AsyncIterator[bytes]:
-        async for chunk in chunks:
-            meter.observe(chunk)
-            yield chunk
-        if (usage := meter.finish()) is None:
-            return
+    ) -> None:
+        """Write one direct call's usage in the background."""
         task = asyncio.create_task(
             record_llm_usage(
                 self._attribution,

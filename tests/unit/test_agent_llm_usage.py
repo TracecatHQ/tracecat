@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.unit.test_agent_llm_proxy import _direct_plan, _forward, _request
+from tests.unit.test_agent_run_limits import flat_rates
 from tracecat.agent.catalog.enums import PricingSource
 from tracecat.agent.catalog.pricing import (
     _litellm_cost_map,
@@ -32,12 +33,13 @@ from tracecat.agent.sandbox.llm_usage_meter import (
     prepare_metered_request,
 )
 from tracecat.agent.usage import service as usage_service
+from tracecat.agent.usage.budget import RunBudget
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
 )
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution, ModelPrice
 from tracecat.db.models import (
     AgentCatalog,
     AgentCatalogPricing,
@@ -574,6 +576,33 @@ async def test_proxy_skips_calls_it_must_not_record(
     )
 
     assert await _totals(session, mock_agent_session.id) == (0, 0, 0, 0, Decimal(0), 0)
+
+
+@pytest.mark.anyio
+async def test_proxy_prices_managed_and_direct_calls_against_run_budget(
+    tmp_path: Path,
+) -> None:
+    # 110 tokens per call; the managed model falls back to the root's rates.
+    budget = RunBudget(
+        Decimal(1),
+        root_price=ModelPrice("anthropic", flat_rates(2e-6)),
+        prices_by_model={"direct-model": ModelPrice("openai", flat_rates(1e-6))},
+    )
+
+    for model in ("managed-model", "direct-model"):
+        await _forward(
+            tmp_path,
+            lambda _: httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                content=_MESSAGES_STREAM,
+            ),
+            _request({"model": model}, path="/v1/messages"),
+            routing_plan=_metered_plan(uuid.uuid4()),
+            run_budget=budget,
+        )
+
+    assert budget.spent_usd == Decimal("0.00033")
 
 
 _CHAT = "/v1/chat/completions?beta=true"

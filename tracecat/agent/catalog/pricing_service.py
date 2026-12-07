@@ -1,7 +1,8 @@
 """Stored per-token rates of agent catalog rows (``agent_catalog_pricing``)."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -188,6 +189,15 @@ class AgentCatalogPricingService(BaseService):
         self, *, org_id: UUID, catalog_id: UUID
     ) -> CatalogCallPricing | None:
         """Return a visible catalog row's model reference and stored rates."""
+        pricing = await self.get_calls_pricing(org_id=org_id, catalog_ids=[catalog_id])
+        return pricing.get(catalog_id)
+
+    async def get_calls_pricing(
+        self, *, org_id: UUID, catalog_ids: Collection[UUID]
+    ) -> dict[UUID, CatalogCallPricing]:
+        """Return each visible catalog row's model reference and stored rates."""
+        if not catalog_ids:
+            return {}
         joined_rates = sa.and_(
             AgentCatalogPricing.catalog_id == AgentCatalog.id,
             sa.or_(
@@ -207,6 +217,7 @@ class AgentCatalogPricingService(BaseService):
             (
                 await self.session.execute(
                     select(
+                        AgentCatalog.id,
                         AgentCatalog.organization_id,
                         AgentCatalog.model_provider,
                         AgentCatalog.model_metadata,
@@ -214,7 +225,7 @@ class AgentCatalogPricingService(BaseService):
                     )
                     .outerjoin(AgentCatalogPricing, joined_rates)
                     .where(
-                        AgentCatalog.id == catalog_id,
+                        AgentCatalog.id.in_(catalog_ids),
                         sa.or_(
                             AgentCatalog.organization_id == org_id,
                             AgentCatalog.organization_id.is_(None),
@@ -225,22 +236,23 @@ class AgentCatalogPricingService(BaseService):
             .tuples()
             .all()
         )
-        if not rows:
-            return None
-        rates = {
-            pricing.source: _token_rates(pricing)
-            for *_, pricing in rows
-            if pricing is not None
+        rates: dict[UUID, dict[PricingSource, AgentCatalogTokenRates]] = {}
+        references: dict[UUID, tuple[UUID | None, str, dict[str, Any]]] = {}
+        for catalog_id, catalog_org_id, provider, metadata, pricing in rows:
+            references[catalog_id] = (catalog_org_id, provider, metadata or {})
+            if pricing is not None:
+                rates.setdefault(catalog_id, {})[pricing.source] = _token_rates(pricing)
+        return {
+            catalog_id: CatalogCallPricing(
+                catalog_id=catalog_id,
+                catalog_organization_id=catalog_org_id,
+                model_provider=provider,
+                model_metadata=metadata,
+                list_rates=rates.get(catalog_id, {}).get(PricingSource.LIST),
+                customer_rates=rates.get(catalog_id, {}).get(PricingSource.CUSTOMER),
+            )
+            for catalog_id, (catalog_org_id, provider, metadata) in references.items()
         }
-        catalog_org_id, model_provider, metadata, _ = rows[0]
-        return CatalogCallPricing(
-            catalog_id=catalog_id,
-            catalog_organization_id=catalog_org_id,
-            model_provider=model_provider,
-            model_metadata=metadata or {},
-            list_rates=rates.get(PricingSource.LIST),
-            customer_rates=rates.get(PricingSource.CUSTOMER),
-        )
 
     async def write_back_list_rates(
         self, pricing: CatalogCallPricing, list_rates: AgentCatalogTokenRates

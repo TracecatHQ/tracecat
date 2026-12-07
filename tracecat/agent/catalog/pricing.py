@@ -17,8 +17,12 @@ from pydantic import ValidationError
 
 from tracecat.agent.bedrock import resolve_foundation_model_id
 from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
-from tracecat.agent.catalog.types import MODEL_REFERENCE_METADATA_KEYS
-from tracecat.agent.usage.types import LLMUsage
+from tracecat.agent.catalog.types import (
+    MODEL_REFERENCE_METADATA_KEYS,
+    CatalogCallPricing,
+    CatalogModelProfile,
+)
+from tracecat.agent.usage.types import LLMUsage, ModelPrice, TokenRates
 from tracecat.logger import logger
 
 # Shipped with the pinned LiteLLM; read as a file so the API never imports LiteLLM.
@@ -110,13 +114,12 @@ def _first_set(*rates: float | None) -> float:
     return next(rate for rate in rates if rate is not None)
 
 
-def price_usage(
-    usage: LLMUsage,
+def effective_token_rates(
     *,
     customer_rates: AgentCatalogTokenRates | None,
     list_rates: AgentCatalogTokenRates | None,
-) -> Decimal | None:
-    """Price ``usage`` at customer rates when set, else list rates, else None.
+) -> TokenRates | None:
+    """Return customer rates when set, else list rates, else None.
 
     A missing cache rate falls back to the list cache rate, then the input rate.
     """
@@ -124,19 +127,51 @@ def price_usage(
     if rates is None:
         return None
     fallback = list_rates or rates
-    cache_read = _first_set(
-        rates.cache_read_input_token_cost,
-        fallback.cache_read_input_token_cost,
-        rates.input_cost_per_token,
+    return TokenRates(
+        input_cost_per_token=rates.input_cost_per_token,
+        output_cost_per_token=rates.output_cost_per_token,
+        cache_read_input_token_cost=_first_set(
+            rates.cache_read_input_token_cost,
+            fallback.cache_read_input_token_cost,
+            rates.input_cost_per_token,
+        ),
+        cache_creation_input_token_cost=_first_set(
+            rates.cache_creation_input_token_cost,
+            fallback.cache_creation_input_token_cost,
+            rates.input_cost_per_token,
+        ),
     )
-    cache_write = _first_set(
-        rates.cache_creation_input_token_cost,
-        fallback.cache_creation_input_token_cost,
-        rates.input_cost_per_token,
+
+
+def price_usage(
+    usage: LLMUsage,
+    *,
+    customer_rates: AgentCatalogTokenRates | None,
+    list_rates: AgentCatalogTokenRates | None,
+) -> Decimal | None:
+    """Price ``usage`` at the rates ``effective_token_rates`` picks, else None."""
+    rates = effective_token_rates(customer_rates=customer_rates, list_rates=list_rates)
+    return rates.cost_of(usage) if rates is not None else None
+
+
+def catalog_model_profile(pricing: CatalogCallPricing) -> CatalogModelProfile:
+    """Return a catalog row's context window and the price its calls are charged."""
+    match pricing.model_metadata:
+        case {"max_input_tokens": int() as window} if (
+            not isinstance(window, bool) and window > 0
+        ):
+            pass
+        case _:
+            window = None
+    list_rates = pricing.list_rates or lookup_list_rates(
+        pricing.model_provider, pricing.model_metadata
     )
-    return (
-        usage.input_tokens * Decimal(str(rates.input_cost_per_token))
-        + usage.output_tokens * Decimal(str(rates.output_cost_per_token))
-        + usage.cache_read_tokens * Decimal(str(cache_read))
-        + usage.cache_write_tokens * Decimal(str(cache_write))
+    return CatalogModelProfile(
+        context_window_tokens=window,
+        price=ModelPrice(
+            pricing.model_provider,
+            effective_token_rates(
+                customer_rates=pricing.customer_rates, list_rates=list_rates
+            ),
+        ),
     )

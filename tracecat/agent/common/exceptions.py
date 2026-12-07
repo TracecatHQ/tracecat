@@ -11,6 +11,10 @@ class AgentSandboxValidationError(AgentSandboxError):
     """Raised when sandbox input validation fails."""
 
 
+class AgentModelUnpricedError(AgentSandboxValidationError):
+    """Raised when a run with a budget uses a model whose cost is unknown."""
+
+
 class AgentSandboxTimeoutError(AgentSandboxError):
     """Raised when agent execution times out."""
 
