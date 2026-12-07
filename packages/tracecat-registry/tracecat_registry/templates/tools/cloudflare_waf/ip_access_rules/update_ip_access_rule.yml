@@ -3,7 +3,8 @@ definition:
   title: Update IP Access rule
   description: >-
     Updates an IP Access rule defined. This operation will affect all zones in the account
-    or zone.
+    or zone. For zone-level rules, the Cloudflare API only documents `mode` and `notes` as
+    updatable.
   display_group: Cloudflare WAF
   doc_url: https://developers.cloudflare.com/api/resources/firewall/subresources/access_rules/methods/edit/
   namespace: tools.cloudflare_waf
