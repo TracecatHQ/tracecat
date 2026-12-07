@@ -555,6 +555,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.urlscan": createIconRenderer(UrlscanIcon),
     "tools.virustotal": createIconRenderer(VirusTotalIcon),
     "tools.wiz": createIconRenderer(WizIcon),
+    "tools.opensearch": createIconRenderer(OpenSearchIcon),
     "tools.pagerduty": createIconRenderer(PagerDutyToolIcon, {
       wrapperClassName: "rounded-xl",
     }),
@@ -695,6 +696,9 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       "google_cloud_secops_mcp"
     ),
     "tools.rapid7": createCatalogIconRenderer("rapid7_mcp"),
+    "tools.gitlab": createCatalogIconRenderer("gitlab_mcp"),
+    "tools.misp": createCatalogIconRenderer("misp_mcp"),
+    "tools.scanner": createCatalogIconRenderer("scanner_mcp"),
     // Semantic lucide fallbacks (no clean brand mark available)
     "tools.abuseipdb": createColoredLucideRenderer(
       ShieldBan,
@@ -1414,17 +1418,54 @@ export const secretIcons: Record<
   ),
 }
 
+/**
+ * Find the integration icon for a credential without a dedicated badge.
+ *
+ * Tries the `tools.<secretName>` namespace, then the actions that use the
+ * secret. Generic namespace icons (such as `tools`) are ignored.
+ */
+function resolveSecretActionIconKey(
+  secretName: string,
+  actions: readonly string[]
+): string | undefined {
+  for (const key of [`tools.${secretName}`, ...actions]) {
+    const resolvedKey = resolveIconKey(key)
+    if (resolvedKey?.startsWith("tools.")) {
+      return resolvedKey
+    }
+  }
+  return undefined
+}
+
+/**
+ * Render a credential badge.
+ *
+ * Falls back to the icon of the integration that uses the secret, then to a
+ * generic key icon.
+ */
 export function SecretIcon({
   secretName,
+  actions = [],
   className,
   ...rest
 }: {
   secretName: string
+  actions?: readonly string[]
   className?: string
 }) {
-  const Icon = secretIcons[secretName] ?? secretIcons["default"]
+  const Icon = secretIcons[secretName]
+  if (!Icon) {
+    const actionIconKey = resolveSecretActionIconKey(secretName, actions)
+    if (actionIconKey) {
+      return UDFIcons[actionIconKey]({
+        className: cn("overflow-hidden rounded-sm", className),
+        ...rest,
+      })
+    }
+  }
+  const FallbackIcon = Icon ?? secretIcons["default"]
   return (
-    <Icon
+    <FallbackIcon
       className={cn(
         "flex shrink-0 items-center justify-center overflow-hidden rounded-sm bg-muted p-1",
         className
@@ -2792,6 +2833,25 @@ export function WizIcon({ className, ...rest }: IconProps) {
       <path
         fill="#0254EC"
         d="M16.77.312c-.085-.416-.978-.416-1.063 0-.666 3.246-2.05 8.14-4.652 10.741-2.6 2.601-7.498 3.986-10.743 4.652-.416.085-.416.977 0 1.062 3.245.667 8.142 2.051 10.743 4.652 3.4 3.4 4.57 8.038 4.972 10.827.026.177.58.202.615.027.609-2.996 2-8.074 4.78-10.854 2.601-2.6 7.497-3.985 10.743-4.652.416-.085.416-.977 0-1.062-3.246-.666-8.142-2.05-10.744-4.652-2.6-2.6-3.985-7.495-4.651-10.741Z"
+      />
+    </svg>
+  )
+}
+
+/** OpenSearch brand mark, from Simple Icons (CC0). */
+export function OpenSearchIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      role="img"
+      viewBox="0 0 24 24"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      {...rest}
+    >
+      <title>OpenSearch</title>
+      <path
+        fill="#005EB8"
+        d="M23.1515 8.8125a.8484.8484 0 0 0-.8484.8485c0 6.982-5.6601 12.6421-12.6421 12.6421a.8485.8485 0 0 0 0 1.6969C17.5802 24 24 17.5802 24 9.661a.8485.8485 0 0 0-.8485-.8485Zm-5.121 5.4375c.816-1.3311 1.6051-3.1058 1.4498-5.5905-.3216-5.1468-4.9832-9.0512-9.3851-8.6281C8.372.1971 6.6025 1.6017 6.7598 4.1177c.0683 1.0934.6034 1.7386 1.473 2.2348.8279.4722 1.8914.7713 3.097 1.1104 1.4563.4096 3.1455.8697 4.4438 1.8265 1.5561 1.1467 2.6198 2.4759 2.2569 4.9606Zm-16.561-9C.6535 6.581-.1355 8.3558.0197 10.8405c.3216 5.1468 4.9832 9.0512 9.385 8.6281 1.7233-.1657 3.4927-1.5703 3.3355-4.0863-.0683-1.0934-.6034-1.7386-1.4731-2.2348-.8278-.4722-1.8913-.7713-3.0969-1.1104-1.4563-.4096-3.1455-.8697-4.4438-1.8265-1.5561-1.1467-2.6198-2.476-2.257-4.9606Z"
       />
     </svg>
   )
