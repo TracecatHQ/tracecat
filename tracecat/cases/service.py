@@ -1841,7 +1841,15 @@ class CasesService(BaseWorkspaceService):
         """
         # Lock and reload the row, so a concurrent update either lands before
         # the final snapshot or waits for the delete.
-        await self.session.refresh(case, with_for_update=True)
+        locked = await self.session.scalar(
+            select(Case)
+            .where(Case.id == case.id, Case.workspace_id == self.workspace_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
+            # Deleted concurrently: its own delete recorded the history.
+            return
         snapshots = await self._snapshots([case])
         await self._record_case_deleted(case, snapshots[case.id])
         await self.session.delete(case)
