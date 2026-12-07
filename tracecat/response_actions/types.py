@@ -36,6 +36,8 @@ class RunRevertState:
     """The run that reverts it."""
     reverts: str | None = None
     """The run it reverts."""
+    reverts_run_id: str | None = None
+    """The Temporal run ID of the run it reverts, which a reset changes."""
 
 
 @dataclass(frozen=True, slots=True)

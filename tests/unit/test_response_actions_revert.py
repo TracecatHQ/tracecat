@@ -413,6 +413,7 @@ async def test_revert_runs_the_revert_workflow_once(
     # The failed attempt is still known as a revert of the run
     states = await service.revert_states([(revert_exec_id, "run-1")])
     assert states[revert_exec_id, "run-1"].reverts == wf_exec_id
+    assert states[revert_exec_id, "run-1"].reverts_run_id == "run-1"
 
     # A reset gives the run a new run ID, which the earlier revert does not cover
     executions.runs[retry_exec_id].status = WorkflowExecutionStatus.COMPLETED

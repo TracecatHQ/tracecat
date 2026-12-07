@@ -3,7 +3,7 @@
 import { formatDistanceToNow } from "date-fns"
 import { CircleAlert, CircleCheck, Undo2, Workflow, Zap } from "lucide-react"
 import Link from "next/link"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import type {
   CasePriority,
   CaseTaskRead,
@@ -551,9 +551,8 @@ function groupReverts(
   runs: readonly WorkflowRunReadMinimal[]
 ): { run: WorkflowRunReadMinimal; nested: boolean }[] {
   const originals = runs.filter((run) => !run.reverts_wf_exec_id)
-  // Each revert nests under one original: the run it currently reverts, else
-  // (an earlier failed attempt) a run of that ID that has been reverted, else
-  // any run of that ID. A reset run shares its ID with the run it replaced.
+  // A reset run shares its execution ID with the run it replaced, so a revert
+  // is matched to its run by the run ID as well.
   const nestedUnder = new Map<
     WorkflowRunReadMinimal,
     WorkflowRunReadMinimal[]
@@ -562,15 +561,11 @@ function groupReverts(
     if (!run.reverts_wf_exec_id) {
       continue
     }
-    const sameId = originals.filter(
-      (original) => original.id === run.reverts_wf_exec_id
+    const owner = originals.find(
+      (original) =>
+        original.id === run.reverts_wf_exec_id &&
+        original.run_id === run.reverts_run_id
     )
-    const owner =
-      originals.find(
-        (original) => original.reverted_by_wf_exec_id === run.id
-      ) ??
-      sameId.find((original) => original.reverted_by_wf_exec_id) ??
-      sameId[0]
     if (owner) {
       nestedUnder.set(owner, [...(nestedUnder.get(owner) ?? []), run])
     }
@@ -655,6 +650,18 @@ function WorkflowRunLink({
   )
   const revertRun = useRevertResponseActionRun(workspaceId)
   const [revertConfirmOpen, setRevertConfirmOpen] = useState(false)
+  // A started revert removes the focused Revert control, which would drop
+  // focus to the page behind the drawer: keep it on the row instead.
+  const rowRef = useRef<HTMLDivElement>(null)
+  const revertControlRef = useRef<HTMLButtonElement>(null)
+  const revertHadFocusRef = useRef(false)
+  const canRevert = !run.check && !run.reverts_wf_exec_id && run.revertible
+  useEffect(() => {
+    if (!canRevert && revertHadFocusRef.current) {
+      rowRef.current?.focus()
+    }
+    revertHadFocusRef.current = false
+  }, [canRevert])
 
   function handleRevert() {
     revertRun.mutate(run.id, {
@@ -687,7 +694,14 @@ function WorkflowRunLink({
   } else if (run.revertible) {
     revertState = (
       <button
+        ref={revertControlRef}
         type="button"
+        onFocus={() => {
+          revertHadFocusRef.current = true
+        }}
+        onBlur={() => {
+          revertHadFocusRef.current = false
+        }}
         className="mr-2 flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
         aria-disabled={revertRun.isPending}
         onClick={
@@ -708,7 +722,11 @@ function WorkflowRunLink({
   }
 
   return (
-    <div className="flex items-center">
+    <div
+      ref={rowRef}
+      tabIndex={-1}
+      className="flex items-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+    >
       {href ? (
         <Link href={href} className={`${className} hover:bg-muted/50`}>
           {content}

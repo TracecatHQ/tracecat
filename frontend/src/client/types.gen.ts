@@ -17210,6 +17210,10 @@ export type WorkflowRunReadMinimal = {
    */
   reverts_wf_exec_id?: string | null
   /**
+   * The Temporal run ID of the run this run reverts. A reset run keeps its execution ID and gets a new run ID.
+   */
+  reverts_run_id?: string | null
+  /**
    * Whether the run checks a run of a response action.
    */
   check?: boolean

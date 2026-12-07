@@ -223,6 +223,13 @@ class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
     reverts_wf_exec_id: str | None = Field(
         default=None, description="The run this run reverts."
     )
+    reverts_run_id: str | None = Field(
+        default=None,
+        description=(
+            "The Temporal run ID of the run this run reverts. A reset run "
+            "keeps its execution ID and gets a new run ID."
+        ),
+    )
     check: bool = Field(
         default=False,
         description="Whether the run checks a run of a response action.",

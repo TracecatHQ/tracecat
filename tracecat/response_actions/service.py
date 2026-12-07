@@ -810,6 +810,7 @@ class ResponseActionsService(BaseWorkspaceService):
             for run, state in states.items():
                 if run[0] == revert:
                     state.reverts = reverted
+                    state.reverts_run_id = run_id
         checks = await self.session.scalars(
             select(ResponseActionCheck.wf_exec_id).where(
                 ResponseActionCheck.workspace_id == self.workspace_id,

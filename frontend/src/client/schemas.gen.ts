@@ -55528,6 +55528,19 @@ export const $WorkflowRunReadMinimal = {
       title: "Reverts Wf Exec Id",
       description: "The run this run reverts.",
     },
+    reverts_run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reverts Run Id",
+      description:
+        "The Temporal run ID of the run this run reverts. A reset run keeps its execution ID and gets a new run ID.",
+    },
     check: {
       type: "boolean",
       title: "Check",

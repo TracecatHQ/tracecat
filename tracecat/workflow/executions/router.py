@@ -624,6 +624,7 @@ async def search_workflow_executions(
         for item in items:
             state = revert_states[item.id, item.run_id]
             item.reverts_wf_exec_id = state.reverts
+            item.reverts_run_id = state.reverts_run_id
             item.reverted_by_wf_exec_id = state.reverted_by
             item.check = state.is_check
             if call_title := _call_action_title(item, action_metadata):

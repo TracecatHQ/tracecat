@@ -139,7 +139,11 @@ describe("CaseTaskDetailsDrawer", () => {
   it("marks a reverted run and offers no second revert", () => {
     renderDrawer([
       makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_4" }),
-      makeRun({ id: "wf_def/exec_4", reverts_wf_exec_id: "wf_abc/exec_123" }),
+      makeRun({
+        id: "wf_def/exec_4",
+        reverts_wf_exec_id: "wf_abc/exec_123",
+        reverts_run_id: "run-1",
+      }),
     ])
 
     expect(screen.getByText("Reverted")).toBeInTheDocument()
@@ -154,7 +158,11 @@ describe("CaseTaskDetailsDrawer", () => {
     renderDrawer([
       makeRun({ run_id: "reset-run", revertible: true }),
       makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_4" }),
-      makeRun({ id: "wf_def/exec_4", reverts_wf_exec_id: "wf_abc/exec_123" }),
+      makeRun({
+        id: "wf_def/exec_4",
+        reverts_wf_exec_id: "wf_abc/exec_123",
+        reverts_run_id: "run-1",
+      }),
     ])
 
     const rows = screen.getAllByRole("listitem")
@@ -166,11 +174,16 @@ describe("CaseTaskDetailsDrawer", () => {
   it("keeps a failed revert under its run after a retry", () => {
     renderDrawer([
       makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_5" }),
-      makeRun({ id: "wf_def/exec_5", reverts_wf_exec_id: "wf_abc/exec_123" }),
+      makeRun({
+        id: "wf_def/exec_5",
+        reverts_wf_exec_id: "wf_abc/exec_123",
+        reverts_run_id: "run-1",
+      }),
       makeRun({
         id: "wf_def/exec_4",
         status: "FAILED",
         reverts_wf_exec_id: "wf_abc/exec_123",
+        reverts_run_id: "run-1",
       }),
     ])
 
@@ -178,6 +191,34 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(rows).toHaveLength(3)
     expect(rows[1]).toHaveTextContent(/Revert · /)
     expect(rows[2]).toHaveTextContent(/Revert · failed/i)
+  })
+
+  it("keeps earlier attempts under their run when its reset is reverted", () => {
+    renderDrawer([
+      makeRun({
+        run_id: "reset-run",
+        revertible: false,
+        reverted_by_wf_exec_id: "wf_def/exec_6",
+      }),
+      makeRun({
+        id: "wf_def/exec_6",
+        reverts_wf_exec_id: "wf_abc/exec_123",
+        reverts_run_id: "reset-run",
+      }),
+      makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_5" }),
+      makeRun({
+        id: "wf_def/exec_4",
+        status: "FAILED",
+        reverts_wf_exec_id: "wf_abc/exec_123",
+        reverts_run_id: "run-1",
+      }),
+    ])
+
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(4)
+    expect(rows[1]).toHaveTextContent(/Revert · completed/i)
+    expect(rows[2]).not.toHaveTextContent(/Revert · /)
+    expect(rows[3]).toHaveTextContent(/Revert · failed/i)
   })
 
   it("lists the revert target of a revertible response action", () => {
