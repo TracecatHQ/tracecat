@@ -78,7 +78,7 @@ flowchart TB
 | `agent-executor` | — | Runs each agent turn in an nsjail sandbox, with model calls routed through LiteLLM. | Stateless |
 | `background-worker` | — | Runs case triggers, workspace Git sync, registry and semantic-search indexing, and platform jobs. | Stateless |
 | `litellm` | 4000 | Internal LLM gateway. Injects provider credentials outside the agent sandbox. | Stateless |
-| `migrations` | — | One-shot Alembic migration job. Runs before the app tier starts. | One-shot |
+| `migrations` | — | One-shot Alembic migration job. Runs before the other services start. | One-shot |
 | Temporal server | 7233 | Durable execution engine: task queues, timers, retries, and event history. | Temporal database |
 | PostgreSQL | 5432 | Application database with row-level tenant isolation. PostgreSQL 15 or newer. | Persistent |
 | Redis | 6379 | Cache, rate limits, per-organization admission leases, and live event streams. | Ephemeral |
