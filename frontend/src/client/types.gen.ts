@@ -909,7 +909,7 @@ export type AgentPeerGroupCreate = {
   name: string
   description?: string | null
   /**
-   * Hop limit for one agent-to-agent message chain in the budget window: a message whose hop count reaches it is refused.
+   * Hop limit for one agent-to-agent reply chain in the budget window: a message whose hop count reaches it is refused. A message's hop count is one more than the highest hop its sender received, so max_turns alone bounds an agent that sends without receiving.
    */
   max_hops?: number
   /**

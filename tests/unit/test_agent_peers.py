@@ -269,6 +269,9 @@ async def test_only_the_group_owner_adds_members(
     # Nor one they could act on but don't own, such as a shared workflow session.
     with pytest.raises(TracecatAuthorizationError):
         await groups.remove_member(group_id, member)
+    # Nor delete the group.
+    with pytest.raises(TracecatAuthorizationError):
+        await groups.delete_group(group_id)
     # The owner may add a stranger's session they can act on; its owner can leave.
     await AgentPeerGroupService(session, role).add_member(group_id, own.id)
     await groups.remove_member(group_id, own.id)
@@ -331,7 +334,7 @@ async def test_a_peer_the_owner_cannot_act_on_gets_nothing_and_costs_nothing(
     )
     service = AgentSessionService(session, gateway)
 
-    with pytest.raises(PeerAccessError):
+    with pytest.raises(TracecatAuthorizationError, match="cannot act"):
         await service.deliver_peer_message(
             from_session_id=sender,
             to_session_id=private.id,
@@ -360,8 +363,8 @@ async def test_a_preset_builder_peer_needs_agent_update(
     runner = AgentSessionService(
         session, role.model_copy(update={"scopes": frozenset({"agent:execute"})})
     )
-    with pytest.raises(PeerAccessError, match="agent:update"):
-        await runner._require_actable_peer(builder.id)
+    with pytest.raises(TracecatAuthorizationError, match="agent:update"):
+        await runner._require_actable_session(builder.id)
 
     editor = AgentSessionService(
         session,
@@ -369,7 +372,39 @@ async def test_a_preset_builder_peer_needs_agent_update(
             update={"scopes": frozenset({"agent:execute", "agent:update"})}
         ),
     )
-    await editor._require_actable_peer(builder.id)
+    await editor._require_actable_session(builder.id)
+
+
+@pytest.mark.anyio
+async def test_a_queued_builder_message_is_dropped_once_its_sender_loses_agent_update(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, role: Role
+) -> None:
+    """The queued turn's start applies the chat API's builder gate, not just act."""
+    assert role.workspace_id is not None and role.user_id is not None
+    builder = await _add_session(
+        session,
+        role.workspace_id,
+        entity_type=AgentSessionEntity.AGENT_PRESET_BUILDER,
+        created_by=role.user_id,
+    )
+
+    async def live_scopes(*_: Any) -> frozenset[str]:
+        # Demoted after queueing: still runs agents, no longer edits them.
+        return frozenset({"agent:read", "agent:execute"})
+
+    monkeypatch.setattr(session_service_module, "query_effective_scopes", live_scopes)
+    with pytest.raises(TracecatAuthorizationError, match="agent:update"):
+        async with AgentSessionService(session, role).queued_turn_context(
+            builder.id,
+            run_as_user_id=role.user_id,
+            run_id=uuid.uuid4(),
+            prompt="edit the preset",
+            origin=UserMessageOrigin.TRACECAT,
+            author_id=None,
+            from_session_id=uuid.uuid4(),
+            hop_count=1,
+        ):
+            pass
 
 
 @pytest.mark.anyio
@@ -538,7 +573,7 @@ class _Delivery:
         self.sender_service = AsyncMock(return_value=self.service)
         service._peer_sender_service = self.sender_service
         self.require_actable = AsyncMock()
-        service._require_actable_peer = self.require_actable
+        service._require_actable_session = self.require_actable
         self.owner_only = AsyncMock(return_value=True)
         service._only_owner_runs_turns = self.owner_only
         self.start = AsyncMock(

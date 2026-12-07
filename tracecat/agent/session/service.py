@@ -3121,13 +3121,13 @@ class AgentSessionService(BaseWorkspaceService):
                 scopes=scopes,
             ),
         )
-        if (
-            not has_scope(scopes, "agent:execute")
-            or not (await acting.session_access(agent_session)).act
-        ):
+        if not has_scope(scopes, "agent:execute"):
             raise TracecatAuthorizationError(
                 f"The person this message runs as can no longer act on session {session_id}"
             )
+        # The chat API's gates, as they stand now: act, agent:update for a
+        # preset builder, and the Workspace Chat entitlement.
+        await acting._require_actable_session(session_id)
         mention_prompt = await artifact_mention_prompt(acting.role, agent_session)
         async with acting._build_agent_config(agent_session) as config:
             if mention_prompt:
@@ -3318,7 +3318,7 @@ class AgentSessionService(BaseWorkspaceService):
         # Act as the person running the sending turn, so the peer's turn gets
         # that person's tools and access, never more.
         acting = await self._peer_sender_service(sender_user_id)
-        await acting._require_actable_peer(to_session_id)
+        await acting._require_actable_session(to_session_id)
         ticket = await roster.admit(
             from_session_id=from_session_id, to_session_id=to_session_id
         )
@@ -3552,27 +3552,30 @@ class AgentSessionService(BaseWorkspaceService):
             scopes=scopes,
         )
 
-    async def _require_actable_peer(self, session_id: uuid.UUID) -> None:
-        """Refuse a peer session this role may not message, as the chat API would.
+    async def _require_actable_session(self, session_id: uuid.UUID) -> None:
+        """Refuse a session this role may not run a turn in, as the chat API would.
 
         The role must be able to act on it, a preset builder needs
         ``agent:update``, and a Workspace Chat session needs the entitlement.
+
+        Raises:
+            TracecatAuthorizationError: If any of these fails.
         """
-        peer = await self.get_session(session_id)
-        if peer is None or not (await self.session_access(peer)).act:
-            raise PeerAccessError(
-                f"The person running this session cannot act on session {session_id}"
+        target = await self.get_session(session_id)
+        if target is None or not (await self.session_access(target)).act:
+            raise TracecatAuthorizationError(
+                f"This person cannot act on session {session_id}"
             )
-        if peer.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER and not (
+        if target.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER and not (
             self.role.scopes is not None and has_scope(self.role.scopes, "agent:update")
         ):
-            raise PeerAccessError(
+            raise TracecatAuthorizationError(
                 f"Session {session_id} edits an agent, which needs agent:update"
             )
-        if peer.id in await self.get_workspace_chat_session_ids(
-            [peer.id]
+        if target.id in await self.get_workspace_chat_session_ids(
+            [target.id]
         ) and not await is_workspace_chat_entitled(self.session, self.role):
-            raise PeerAccessError(
+            raise TracecatAuthorizationError(
                 f"Session {session_id} needs Workspace Chat, which isn't available"
             )
 
@@ -3612,7 +3615,7 @@ class AgentSessionService(BaseWorkspaceService):
         await roster.shared_group(
             from_session_id=from_session_id, to_session_id=to_session_id
         )
-        await self._require_actable_peer(to_session_id)
+        await self._require_actable_session(to_session_id)
         await self.session.commit()
 
     async def _load_message_session(

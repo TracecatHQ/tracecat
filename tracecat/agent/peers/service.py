@@ -101,8 +101,13 @@ class AgentPeerGroupService(BaseWorkspaceService):
 
         Raises:
             TracecatNotFoundError: If no such group is in the workspace.
+            TracecatAuthorizationError: If the caller does not own the group.
         """
         group = await self.get_group(group_id)
+        if not is_session_owner(self.role, group.created_by):
+            raise TracecatAuthorizationError(
+                "Only the peer group's owner can delete it"
+            )
         await self.session.delete(group)
         await self.session.commit()
 

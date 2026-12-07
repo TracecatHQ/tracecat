@@ -40,6 +40,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
+    TracecatAuthorizationError,
     TracecatValidationError,
 )
 from tracecat.integrations.enums import OAuthGrantType
@@ -589,7 +590,8 @@ async def send_peer_message(
             "The peer is waiting for a person to decide approvals. Try again later."
         ) from e
     except (
-        PeerAccessError,
+        # Includes PeerAccessError, and a session the sender may not run turns in.
+        TracecatAuthorizationError,
         PeerBudgetExceededError,
         PeerBusyError,
         TracecatValidationError,
