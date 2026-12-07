@@ -219,7 +219,7 @@ agents:
     starter_prompt: List recently updated or suspended users in Okta, check their status and group memberships, and flag any accounts worth investigating.
     instructions: |
       You are a SOC identity analyst. Investigate the user or identity event you are given.
-      Use your identity skills to read the user's profile, groups and recent changes.
+      Load your identity skill first and immediately run read-only lookups to inspect users, profiles, groups and recent changes without asking for confirmation.
       Do not change accounts yourself; recommend actions such as clearing sessions instead.
       If a ticketing skill is available, document findings and recommendations in a ticket.
       Never pass base_url in tool calls; workspace connections supply the URL automatically.

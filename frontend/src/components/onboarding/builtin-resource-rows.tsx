@@ -599,6 +599,10 @@ export function ContentPackCollisionBanner({
 }) {
   if (collisions.length === 0) return null
   const errorMessage = retryError ? getApiErrorDetail(retryError) : null
+  const hasSkillCollision = collisions.some((c) => c.resource_type === "skill")
+  const onlySkillCollisions = collisions.every(
+    (c) => c.resource_type === "skill"
+  )
   return (
     <div
       role="alert"
@@ -611,14 +615,31 @@ export function ContentPackCollisionBanner({
             Built-in resources are blocked by a name conflict
           </p>
           <p className="text-muted-foreground">
-            Rename or remove the conflicting workspace{" "}
-            {collisions.length === 1 ? "resource" : "resources"} below, then
-            retry install.
+            {onlySkillCollisions ? (
+              <>
+                Remove the conflicting{" "}
+                {collisions.length === 1 ? "skill" : "skills"} below, then retry
+                install. Renaming a skill does not change its slug.
+              </>
+            ) : hasSkillCollision ? (
+              <>
+                Remove conflicting skills (renaming a skill does not change its
+                slug) and rename or remove the other conflicting workspace
+                resources below, then retry install.
+              </>
+            ) : (
+              <>
+                Rename or remove the conflicting workspace{" "}
+                {collisions.length === 1 ? "resource" : "resources"} below, then
+                retry install.
+              </>
+            )}
           </p>
           <ul className="flex flex-wrap gap-1.5 pt-1">
             {collisions.map((collision) => {
               const href = collisionResourceHref(workspaceId, collision)
               const label = `${collisionKindLabel(collision.resource_type)}: ${collision.identity}`
+              const isSkill = collision.resource_type === "skill"
               return (
                 <li
                   key={`${collision.resource_type}:${collision.local_id}`}
@@ -633,10 +654,12 @@ export function ContentPackCollisionBanner({
                   {href && (
                     <Link
                       href={href}
-                      aria-label={`Open ${label}`}
+                      aria-label={
+                        isSkill ? `Open ${label} to delete` : `Open ${label}`
+                      }
                       className="text-amber-300 underline-offset-2 hover:underline"
                     >
-                      Open
+                      {isSkill ? "Open to delete" : "Open"}
                     </Link>
                   )}
                 </li>

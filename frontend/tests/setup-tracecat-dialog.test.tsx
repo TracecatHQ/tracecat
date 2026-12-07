@@ -399,6 +399,28 @@ describe("SetupTracecatDialog", () => {
     expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 
+  it("does not auto-open on an existing upgraded workspace when pack is neither installed nor auto-installable", () => {
+    mockSearchParams = new URLSearchParams()
+    mockBundle = {
+      ...baseBundle(false),
+      install: {
+        installed: false,
+        installed_version: null,
+        available_version: "0.1.0",
+        can_auto_install: false,
+        has_managed_target: false,
+        collisions: [],
+        agent_ids: {},
+        skill_ids: {},
+        workflow_ids: {},
+        table_ids: {},
+      },
+    }
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(mockRouterReplace).not.toHaveBeenCalled()
+  })
+
   it("does not show the Add built-in resources banner on the done step", () => {
     mockSearchParams = new URLSearchParams("setup=done")
     mockBundle = {

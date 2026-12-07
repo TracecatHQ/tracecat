@@ -2341,3 +2341,113 @@ def test_evaluate_content_pack_workflow_status_and_schedules() -> None:
     conns = {c.id: c for c in pack.connections}
     assert conns["crowdstrike"].unlocks_workflows == ["tc_inventory_crowdstrike"]
     assert conns["sentinel_one"].unlocks_workflows == ["tc_inventory_sentinelone"]
+
+
+@pytest.mark.anyio
+async def test_managed_table_rls_bypass_restores_on_success_and_skips_restore_on_error(
+    workspace_role: Role,
+) -> None:
+    """_managed_table_rls_bypass restores app.rls_bypass only on normal exit so an
+    aborted transaction never masks the real error."""
+    from tracecat.content_pack.service import ContentPackService
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.set_calls: list[dict[str, Any]] = []
+
+        async def scalar(
+            self, _stmt: Any, _params: dict[str, Any] | None = None
+        ) -> str:
+            return "off"
+
+        async def execute(
+            self, _stmt: Any, params: dict[str, Any] | None = None
+        ) -> None:
+            self.set_calls.append(dict(params or {}))
+
+    ok_session = _FakeSession()
+    svc_ok = ContentPackService(cast(Any, ok_session), role=workspace_role)
+    async with svc_ok._managed_table_rls_bypass():
+        assert len(ok_session.set_calls) == 1
+        assert ok_session.set_calls[0]["value"] == "on"
+    assert len(ok_session.set_calls) == 2
+    assert ok_session.set_calls[1]["value"] == "off"
+
+    err_session = _FakeSession()
+    svc_err = ContentPackService(cast(Any, err_session), role=workspace_role)
+    with pytest.raises(RuntimeError, match="original failure"):
+        async with svc_err._managed_table_rls_bypass():
+            raise RuntimeError("original failure")
+    # Must NOT execute restore set_config on error (would fail on aborted PG tx).
+    assert len(err_session.set_calls) == 1
+    assert err_session.set_calls[0]["value"] == "on"
+
+
+def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_non_upstream_refs() -> (
+    None
+):
+    """Both shipped workflows declare full depends_on chains, and the dependency
+    checker rejects run_if/args referencing actions not upstream in depends_on."""
+    from tracecat.content_pack.dependencies import analyze_content_pack_workflows
+    from tracecat.content_pack.manifest import load_workflow_spec
+    from tracecat.dsl.common import ActionStatement, DSLEntrypoint, DSLInput
+    from tracecat.workspace_sync.schemas import WorkflowResourceSpec
+
+    manifest = load_manifest()
+    by_alias = {wf.alias: load_workflow_spec(wf) for wf in manifest.workflows}
+
+    cs_deps = {
+        a.ref: list(a.depends_on)
+        for a in by_alias["tc_inventory_crowdstrike"].definition.actions
+    }
+    assert cs_deps == {
+        "list_hosts": [],
+        "get_hosts": ["list_hosts"],
+        "normalize_devices": ["get_hosts"],
+        "write_devices": ["normalize_devices"],
+    }
+    s1_deps = {
+        a.ref: list(a.depends_on)
+        for a in by_alias["tc_inventory_sentinelone"].definition.actions
+    }
+    assert s1_deps == {
+        "list_inventory": [],
+        "normalize_devices": ["list_inventory"],
+        "write_devices": ["normalize_devices"],
+    }
+
+    shipped_reports = analyze_content_pack_workflows(manifest)
+    for alias, report in shipped_reports.items():
+        assert report.errors == [], f"{alias}: {report.errors}"
+
+    # Missing depends_on on a downstream action whose run_if & args read upstream ACTIONS.
+    broken_spec = WorkflowResourceSpec(
+        id="broken-s1",
+        version=1,
+        alias="tc_inventory_sentinelone",
+        definition=DSLInput(
+            title="Broken SentinelOne inventory",
+            description="Broken inventory workflow missing depends_on",
+            entrypoint=DSLEntrypoint(ref="list_inventory"),
+            actions=[
+                ActionStatement(
+                    ref="list_inventory",
+                    action="tools.sentinel_one.list_inventory",
+                    args={"limit": 10},
+                ),
+                ActionStatement(
+                    ref="normalize_devices",
+                    action="core.transform.apply",
+                    run_if="${{ FN.not_empty(ACTIONS.list_inventory.result.data || []) }}",
+                    args={"value": "${{ ACTIONS.list_inventory.result.data }}"},
+                ),
+            ],
+        ),
+    )
+    broken_reports = analyze_content_pack_workflows(
+        manifest,
+        workflow_specs={**by_alias, "tc_inventory_sentinelone": broken_spec},
+    )
+    s1_errors = broken_reports["tc_inventory_sentinelone"].errors
+    assert any("run_if" in err and "ACTIONS.list_inventory" in err for err in s1_errors)
+    assert any("args" in err and "ACTIONS.list_inventory" in err for err in s1_errors)

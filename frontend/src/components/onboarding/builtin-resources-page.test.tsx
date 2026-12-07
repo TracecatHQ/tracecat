@@ -194,6 +194,42 @@ describe("BuiltinResourcesPage", () => {
     expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
   })
 
+  it("instructs removing colliding skills and links to delete instead of renaming", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle({
+        installed: false,
+        installed_version: null,
+        collisions: [
+          {
+            resource_type: "skill",
+            identity: "tc-identity-okta",
+            display_name: "tc-identity-okta",
+            local_id: "skill-99",
+          },
+        ],
+      }),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(
+      screen.getByText(
+        /Remove the conflicting skill below, then retry install/i
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Renaming a skill does not change its slug/i)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Rename or remove/i)).not.toBeInTheDocument()
+    const link = screen.getByRole("link", {
+      name: "Open Skill: tc-identity-okta to delete",
+    })
+    expect(link).toHaveTextContent("Open to delete")
+    expect(link).toHaveAttribute("href", "/workspaces/ws-1/skills/skill-99")
+  })
+
   it("hides install CTA and collision banner on managed rollout workspaces", () => {
     mockUseContentPack.mockReturnValue({
       contentPack: baseBundle({

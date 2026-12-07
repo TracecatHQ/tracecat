@@ -80,6 +80,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         for violation in violations:
             print(f"  - {violation}", file=sys.stderr)
+        if any(
+            "content_sha" in v.message or "content digest" in v.message
+            for v in violations
+        ):
+            print(
+                "\nTo refresh '# content_sha:' in tracecat/content_pack/released_manifest.yml "
+                "when updating the baseline, run:\n"
+                '  uv run python -c "from tracecat.content_pack.manifest import load_manifest; '
+                "from tracecat.content_pack.snapshot import compute_content_pack_sha; "
+                "print(f'# content_sha: {compute_content_pack_sha(load_manifest())}')\"",
+                file=sys.stderr,
+            )
         return 1
 
     current_version = current.version if current is not None else "unknown"

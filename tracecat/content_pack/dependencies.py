@@ -36,7 +36,11 @@ from tracecat.content_pack.types import (
     ContentPackWorkflow,
     SecretAuth,
 )
+from tracecat.dsl.common import DSLInput, edge_components_from_dep
 from tracecat.dsl.enums import PlatformAction
+from tracecat.exceptions import TracecatExpressionError
+from tracecat.expressions.common import ExprContext
+from tracecat.expressions.core import extract_expressions
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
@@ -283,6 +287,83 @@ def derive_action_connections(
     return derived
 
 
+def _validate_workflow_action_upstream_refs(
+    alias: str,
+    defn: DSLInput,
+    errors: list[str],
+) -> None:
+    """Reject ``run_if``/``args`` expressions referencing non-upstream actions."""
+    parents: dict[str, set[str]] = {}
+    for action in defn.actions:
+        direct_parents: set[str] = set()
+        for dep in action.depends_on:
+            try:
+                src, _ = edge_components_from_dep(dep)
+            except ValueError:
+                errors.append(
+                    f"workflow {alias!r} action {action.ref!r}: invalid depends_on ref {dep!r}"
+                )
+                continue
+            direct_parents.add(src)
+        parents[action.ref] = direct_parents
+
+    # Compute transitive upstream ancestors for each action and catch cycles.
+    ancestors: dict[str, set[str]] = {}
+    reported_cycles: set[str] = set()
+
+    def _compute_ancestors(ref: str, visiting: set[str]) -> set[str]:
+        if ref in ancestors:
+            return ancestors[ref]
+        if ref in visiting:
+            if ref not in reported_cycles:
+                reported_cycles.add(ref)
+                errors.append(
+                    f"workflow {alias!r}: depends_on cycle involving action {ref!r}"
+                )
+            return set()
+        visiting.add(ref)
+        found: set[str] = set()
+        for parent in parents.get(ref, ()):
+            if parent in parents:
+                found.add(parent)
+                found.update(_compute_ancestors(parent, visiting))
+        visiting.remove(ref)
+        ancestors[ref] = found
+        return found
+
+    for ref in parents:
+        _compute_ancestors(ref, set())
+
+    for action in defn.actions:
+        upstream = ancestors.get(action.ref, set())
+        fields_to_check = (
+            ("run_if", action.run_if),
+            ("args", action.args),
+            ("for_each", action.for_each),
+            ("wait_until", action.wait_until),
+        )
+        for field_name, field_value in fields_to_check:
+            if field_value is None:
+                continue
+            try:
+                referenced = extract_expressions({field_name: field_value}).get(
+                    ExprContext.ACTIONS, set()
+                )
+            except (TracecatExpressionError, ValueError) as exc:
+                errors.append(
+                    f"workflow {alias!r} action {action.ref!r}: invalid expression in "
+                    f"{field_name}: {exc}"
+                )
+                continue
+            for dep_ref in sorted(referenced):
+                if dep_ref not in upstream:
+                    errors.append(
+                        f"workflow {alias!r} action {action.ref!r}: {field_name} "
+                        f"references ACTIONS.{dep_ref} which is not an upstream "
+                        f"dependency in depends_on"
+                    )
+
+
 def analyze_content_pack_workflows(
     manifest: ContentPackManifest,
     *,
@@ -320,6 +401,7 @@ def analyze_content_pack_workflows(
                 f"workflow {alias!r}: environment override "
                 f"{defn.config.environment!r} is forbidden in builtin workflows"
             )
+        _validate_workflow_action_upstream_refs(alias, defn, errors)
 
         unconditional: set[str] = set()
         conditional: set[str] = set()

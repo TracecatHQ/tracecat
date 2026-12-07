@@ -1313,3 +1313,173 @@ async def test_resolve_content_pack_alias_savepoint_keeps_caller_session_alive_o
         select(Workspace.name).where(Workspace.id == workspace.id)
     )
     assert ws_name == "alias-savepoint-ws"
+
+
+async def test_save_last_test_reloads_workspace_settings_with_populate_existing(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    """_save_last_test must refresh a Workspace already in the session identity map
+    so concurrent/out-of-session settings updates are not overwritten."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from tracecat.content_pack.schemas import ConnectionTestOutcome, ConnectionTestRead
+
+    ws = await _new_workspace(
+        session, svc_organization, name="populate-existing-ws", eligible=False
+    )
+    role = _oss_role(ws)
+    # Keep `ws` cached in `session`'s identity map with empty settings.
+    assert ws.settings is None or "content_pack_last_tests" not in ws.settings
+
+    # Simulate an out-of-session update to workspace.settings without synchronizing
+    # the identity map, leaving `ws.settings` stale in `session`.
+    okta_result = ConnectionTestRead(
+        connection_id="okta",
+        outcome=ConnectionTestOutcome.OK,
+        http_status=200,
+        message="ok",
+        tested_at=datetime.now(UTC),
+    )
+    await session.execute(
+        update(Workspace)
+        .where(Workspace.id == ws.id)
+        .values(
+            settings={
+                "content_pack_last_tests": {"okta": okta_result.model_dump(mode="json")}
+            }
+        )
+        .execution_options(synchronize_session=False)
+    )
+    assert ws.settings is None or "content_pack_last_tests" not in ws.settings
+
+    # Now save a CrowdStrike result using the same session whose cached Workspace
+    # still holds stale settings; populate_existing=True must preserve Okta too.
+    cs_result = ConnectionTestRead(
+        connection_id="crowdstrike",
+        outcome=ConnectionTestOutcome.OK,
+        http_status=201,
+        message="ok",
+        tested_at=datetime.now(UTC),
+    )
+    svc = ContentPackService(session, role=role)
+    await svc._save_last_test("crowdstrike", cs_result)
+
+    refreshed = await session.scalar(
+        select(Workspace)
+        .where(Workspace.id == ws.id)
+        .execution_options(populate_existing=True)
+    )
+    assert refreshed is not None
+    saved = (refreshed.settings or {}).get("content_pack_last_tests", {})
+    assert set(saved.keys()) == {"okta", "crowdstrike"}
+
+
+async def test_reserved_tc_prefix_rejected_on_workflow_create_dsl_import_and_allowed_under_bypass(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Customer workflow creation/DSL/import paths must reject tc_ aliases unless
+    managed_write_bypass is active (or EE multi-tenant is enabled)."""
+    from tracecat import config
+    from tracecat.dsl.common import ActionStatement, DSLEntrypoint, DSLInput
+    from tracecat.exceptions import TracecatValidationError
+    from tracecat.workflow.management.management import WorkflowsManagementService
+    from tracecat.workflow.store.import_service import WorkflowImportService
+    from tracecat.workflow.store.schemas import RemoteWorkflowDefinition
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    ws = await _new_workspace(
+        session, svc_organization, name="wf-tc-prefix-ws", eligible=False
+    )
+    role = _oss_role(ws)
+    wf_mgmt = WorkflowsManagementService(session, role=role)
+    sample_dsl = DSLInput(
+        title="Sample workflow",
+        description="Sample workflow for tc_ prefix guard test",
+        entrypoint=DSLEntrypoint(ref="step_1"),
+        actions=[
+            ActionStatement(
+                ref="step_1",
+                action="core.transform.apply",
+                args={"value": [1], "python_lambda": "lambda x: x"},
+            )
+        ],
+    )
+
+    # 1. create_db_workflow_from_dsl rejects tc_ alias without bypass.
+    with pytest.raises(TracecatValidationError) as exc1:
+        await wf_mgmt.create_db_workflow_from_dsl(
+            sample_dsl, workflow_alias="tc_spoof_db"
+        )
+    assert exc1.value.detail == {"code": "reserved_builtin_prefix", "prefix": "tc_"}
+
+    # 2. create_workflow_from_dsl rejects tc_ alias without bypass.
+    with pytest.raises(TracecatValidationError) as exc2:
+        await wf_mgmt.create_workflow_from_dsl(
+            {"alias": "tc_spoof_dsl", **sample_dsl.model_dump(mode="json")}
+        )
+    assert exc2.value.detail == {"code": "reserved_builtin_prefix", "prefix": "tc_"}
+
+    # 3. create_workflow_from_external_definition rejects tc_ alias without bypass.
+    with pytest.raises(TracecatValidationError) as exc3:
+        await wf_mgmt.create_workflow_from_external_definition(
+            {"alias": "tc_spoof_ext", "definition": sample_dsl.model_dump(mode="json")}
+        )
+    assert exc3.value.detail == {"code": "reserved_builtin_prefix", "prefix": "tc_"}
+
+    # 4. WorkflowImportService validation & import reject tc_ alias without bypass.
+    from tracecat.identifiers.workflow import WorkflowUUID
+
+    import_svc = WorkflowImportService(session, role=role)
+    remote_wf = RemoteWorkflowDefinition(
+        id=WorkflowUUID.make_short(uuid.uuid4()),
+        alias="tc_spoof_import",
+        definition=sample_dsl,
+    )
+    diagnostics = await import_svc.validate_workflows([remote_wf])
+    assert any(d.details.get("code") == "reserved_builtin_prefix" for d in diagnostics)
+    with pytest.raises(TracecatValidationError) as exc4:
+        await import_svc.import_workflows([remote_wf], sync_schedules=False)
+    assert exc4.value.detail == {"code": "reserved_builtin_prefix", "prefix": "tc_"}
+
+    # 5. Allowed when managed_write_bypass is active (used by content-pack install).
+    with managed_write_bypass():
+        created = await wf_mgmt.create_db_workflow_from_dsl(
+            sample_dsl, workflow_alias="tc_allowed_under_bypass"
+        )
+    assert created.alias == "tc_allowed_under_bypass"
+
+
+async def test_skill_collision_error_instructs_removal_not_rename(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    """Skill slugs are immutable on rename, so a skill collision 409 instructs removal."""
+    from tracecat.agent.skill.service import SkillService
+
+    ws = await _new_workspace(
+        session, svc_organization, name="skill-collision-msg-ws", eligible=True
+    )
+    role = _oss_role(ws)
+    skill_svc = SkillService(session, role=role)
+    with managed_write_bypass():
+        await skill_svc.create_skill(
+            SkillCreate(
+                name="tc-identity-okta",
+                description="Pre-existing custom skill",
+            )
+        )
+
+    svc = ContentPackService(session, role=role)
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await svc.install()
+    msg = str(exc_info.value)
+    assert exc_info.value.detail is not None
+    assert exc_info.value.detail["code"] == "content_pack_name_collision"
+    assert "Remove the conflicting skill(s)" in msg
+    assert "does not change its slug" in msg
+    assert "Rename or remove" not in msg

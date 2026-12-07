@@ -18,12 +18,16 @@ definition:
     - ref: get_hosts
       action: tools.crowdstrike.get_hosts
       description: Fetch device details for returned host IDs.
+      depends_on:
+        - list_hosts
       run_if: ${{ FN.not_empty(ACTIONS.list_hosts.result.body.resources || []) }}
       args:
         ids: ${{ ACTIONS.list_hosts.result.body.resources }}
     - ref: normalize_devices
       action: core.transform.apply
       description: Normalize CrowdStrike host details into tc_devices rows.
+      depends_on:
+        - get_hosts
       run_if: ${{ FN.not_empty(ACTIONS.get_hosts.result.body.resources || []) }}
       args:
         value: ${{ ACTIONS.get_hosts.result.body.resources }}
@@ -44,6 +48,8 @@ definition:
     - ref: write_devices
       action: core.table.insert_rows
       description: Upsert normalized CrowdStrike devices into tc_devices.
+      depends_on:
+        - normalize_devices
       run_if: ${{ FN.not_empty(ACTIONS.normalize_devices.result || []) }}
       args:
         table: tc_devices

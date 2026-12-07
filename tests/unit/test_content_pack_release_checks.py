@@ -215,6 +215,41 @@ def test_version_bump_fails_when_packaged_content_sha_changes_without_bump() -> 
     )
 
 
+def test_version_bump_fails_when_baseline_content_sha_is_missing_and_cli_prints_refresh_hint(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    baseline = _fixture_manifest(version="0.1.0")
+    current = _fixture_manifest(version="0.1.0")
+    violations = check_version_bump(
+        current,
+        baseline,
+        current_content_sha="aaaa",
+        baseline_content_sha=None,
+    )
+    assert [v.code for v in violations] == [ReleaseCheckCode.INVALID_MANIFEST]
+    assert violations[0].subject == "baseline"
+    assert "# content_sha:" in violations[0].message
+
+    # Stripping the `# content_sha:` header from the real baseline must fail the CLI
+    # and tell the operator how to refresh the baseline digest.
+    from scripts.check_content_pack_release import main as cli_main
+    from tracecat.content_pack.release_checks import RELEASED_MANIFEST_PATH
+
+    stripped_lines = [
+        line
+        for line in RELEASED_MANIFEST_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.strip().startswith("# content_sha:")
+    ]
+    stripped_baseline = tmp_path / "released_manifest.yml"
+    stripped_baseline.write_text("\n".join(stripped_lines) + "\n", encoding="utf-8")
+
+    exit_code = cli_main(["--baseline", str(stripped_baseline), "--no-udfs"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "# content_sha:" in captured.err
+    assert "compute_content_pack_sha" in captured.err
+
+
 def test_version_bump_passes_when_content_changes_and_version_increases() -> None:
     baseline = _fixture_manifest(version="0.1.0")
     current = _fixture_manifest(

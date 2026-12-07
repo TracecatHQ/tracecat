@@ -218,7 +218,10 @@ class ContentPackService(BaseWorkspaceService):
         self, connection_id: str, result: ConnectionTestRead
     ) -> None:
         workspace = await self.session.scalar(
-            select(Workspace).where(Workspace.id == self.workspace_id).with_for_update()
+            select(Workspace)
+            .where(Workspace.id == self.workspace_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if workspace is None:
             return
@@ -813,10 +816,28 @@ class ContentPackService(BaseWorkspaceService):
             await self.session.commit()
             if raise_on_collision:
                 names = ", ".join(c.identity for c in collisions)
+                has_skill = any(
+                    c.resource_type == SyncResourceType.SKILL for c in collisions
+                )
+                only_skills = all(
+                    c.resource_type == SyncResourceType.SKILL for c in collisions
+                )
+                if only_skills:
+                    action_hint = (
+                        "Remove the conflicting skill(s) and retry "
+                        "(renaming a skill does not change its slug)."
+                    )
+                elif has_skill:
+                    action_hint = (
+                        "Remove conflicting skills (renaming a skill does not "
+                        "change its slug) and rename or remove other conflicting "
+                        "resources, then retry."
+                    )
+                else:
+                    action_hint = "Rename or remove them and retry."
                 raise TracecatConflictError(
                     f"Cannot install built-in content pack because existing "
-                    f"workspace resources use reserved names: {names}. Rename "
-                    "or remove them and retry.",
+                    f"workspace resources use reserved names: {names}. {action_hint}",
                     detail={
                         "code": "content_pack_name_collision",
                         "collisions": [c.model_dump(mode="json") for c in collisions],
@@ -1123,7 +1144,9 @@ class ContentPackService(BaseWorkspaceService):
         )
         try:
             yield
-        finally:
+        except BaseException:
+            raise
+        else:
             await self.session.execute(
                 text("SELECT set_config(:name, :value, true)"),
                 {"name": RLS_BYPASS_VAR, "value": prev},

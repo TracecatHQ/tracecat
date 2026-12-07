@@ -493,6 +493,21 @@ def check_version_bump(
                 ),
             )
         )
+    elif current_content_sha is not None and baseline_content_sha is None:
+        violations.append(
+            ReleaseCheckViolation(
+                code=ReleaseCheckCode.INVALID_MANIFEST,
+                subject="baseline",
+                message=(
+                    "Released baseline manifest is missing required "
+                    "'# content_sha: <sha256>' header "
+                    f"(current content_sha is {current_content_sha}). "
+                    "Add '# content_sha: <sha256>' to "
+                    "tracecat/content_pack/released_manifest.yml using "
+                    "compute_content_pack_sha(load_manifest())."
+                ),
+            )
+        )
     elif (
         current_ver == baseline_ver
         and current_content_sha is not None
@@ -504,9 +519,12 @@ def check_version_bump(
                 code=ReleaseCheckCode.VERSION_NOT_BUMPED,
                 subject="manifest",
                 message=(
-                    f"Packaged skill/workflow content digest changed while pack version "
-                    f"stayed at {current.version!r}; bump version above "
-                    f"baseline {baseline.version!r}"
+                    f"Packaged skill/workflow content digest changed "
+                    f"({baseline_content_sha[:12]} -> {current_content_sha[:12]}) "
+                    f"while pack version stayed at {current.version!r}; bump "
+                    f"version above baseline {baseline.version!r} (or refresh "
+                    "'# content_sha:' in released_manifest.yml when updating "
+                    "the unreleased baseline)."
                 ),
             )
         )

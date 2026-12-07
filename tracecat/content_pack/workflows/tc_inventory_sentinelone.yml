@@ -19,6 +19,8 @@ definition:
     - ref: normalize_devices
       action: core.transform.apply
       description: Normalize SentinelOne assets into tc_devices rows.
+      depends_on:
+        - list_inventory
       run_if: ${{ FN.not_empty(ACTIONS.list_inventory.result.data || []) }}
       args:
         value: ${{ ACTIONS.list_inventory.result.data || [] }}
@@ -39,6 +41,8 @@ definition:
     - ref: write_devices
       action: core.table.insert_rows
       description: Upsert normalized SentinelOne devices into tc_devices.
+      depends_on:
+        - normalize_devices
       run_if: ${{ FN.not_empty(ACTIONS.normalize_devices.result || []) }}
       args:
         table: tc_devices
