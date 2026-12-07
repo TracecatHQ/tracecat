@@ -20,8 +20,8 @@ export interface ManagedBadgeProps {
 }
 
 /**
- * "Managed by Tracecat" badge. The tooltip shows the package tag the resource
- * was deployed from and when the last rollout wrote it.
+ * "Managed" badge. The tooltip spells out "Managed by Tracecat" and shows the
+ * package tag the resource was deployed from and when the last rollout wrote it.
  */
 export function ManagedBadge({
   managed,
@@ -58,7 +58,7 @@ export function ManagedBadge({
             )}
           >
             <LockKeyholeIcon className="size-3" />
-            {!compact && <span>Managed by Tracecat</span>}
+            {!compact && <span>Managed</span>}
           </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-xs space-y-1">
