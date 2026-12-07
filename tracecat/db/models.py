@@ -4657,7 +4657,10 @@ class TableRowChange(Base):
         TIMESTAMP(timezone=True),
         primary_key=True,
         server_default=func.now(),
-        doc="Start of the statement that made the change.",
+        doc=(
+            "When the line was written, after the write took its row locks, so "
+            "a write that waited for another on the same row is later than it."
+        ),
     )
     workspace_id: Mapped[WorkspaceID] = mapped_column(
         UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
