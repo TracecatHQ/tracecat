@@ -40,6 +40,7 @@ from claude_agent_sdk.types import (
     McpHttpServerConfig,
     McpServerConfig,
     McpStdioServerConfig,
+    PostToolUseHookSpecificOutput,
     PreToolUseHookSpecificOutput,
     ResultMessage,
     StreamEvent,
@@ -62,6 +63,10 @@ from tracecat.agent.common.exceptions import (
 )
 from tracecat.agent.common.output_format import build_sdk_output_format
 from tracecat.agent.common.protocol import RuntimeInitPayload
+from tracecat.agent.common.run_limits import (
+    AGENT_RUN_LIMITS_SYSTEM_PROMPT,
+    ContextMeter,
+)
 from tracecat.agent.common.socket_io import MAX_PAYLOAD_SIZE
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -84,7 +89,7 @@ from tracecat.agent.error_policy import (
     agent_runtime_failure,
 )
 from tracecat.agent.gateway_providers import is_gateway_provider
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import agent_request_model, subagent_request_model
 from tracecat.agent.mcp.metadata import (
     PROXY_TOOL_CALL_ID_KEY,
     PROXY_TOOL_METADATA_KEY,
@@ -106,6 +111,7 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     is_synthetic_session_line,
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
+from tracecat.agent.usage.budget import RunBudget
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
 from tracecat.logger import logger
 from tracecat.process_env import is_loader_env_var
@@ -328,7 +334,10 @@ TRUSTED_MCP_BRIDGE_URL = f"http://127.0.0.1:{TRACECAT__AGENT_MCP_BRIDGE_PORT}/mc
 # Increase the SDK's stdout/stderr capture buffer above its default 1 MiB so
 # larger tool responses do not truncate during agent execution.
 CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES = 5 * 1024 * 1024
-CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW = "128000"
+CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW = 128_000
+# The pinned CLI sizes every model at 200k behind a custom base URL; asking it
+# via get_context_usage costs count_tokens calls on every run.
+CLAUDE_CLI_DEFAULT_CONTEXT_WINDOW = 200_000
 
 # Cap on how many times the CLI may re-invoke the model to satisfy a Stop hook
 # (e.g. structured-output schema validation). Without a cap the CLI can death-loop
@@ -359,6 +368,7 @@ class ClaudeAgentRuntime:
         cwd: Path | None = None,
         cwd_setup_path: Path | None = None,
         system_prompt_fragments: Sequence[str] = (),
+        run_budget: RunBudget | None = None,
     ):
         self._event_writer = event_writer
         self._session_id: uuid.UUID | None = None
@@ -397,6 +407,10 @@ class ClaudeAgentRuntime:
         self._system_prompt_fragments = tuple(system_prompt_fragments)
         # Tracks Stop hook retries within this run to break structured-output loops
         self._stop_hook_retries: int = 0
+        # Shared with the LLM proxy, which prices every call of the run.
+        self._run_budget = run_budget
+        self._context_meter = ContextMeter(CLAUDE_CLI_DEFAULT_CONTEXT_WINDOW)
+        self._last_status: str | None = None
 
     @staticmethod
     def _is_manual_compaction_prompt(prompt: str) -> bool:
@@ -1405,6 +1419,37 @@ class ClaudeAgentRuntime:
         )
         return {"continue_": False, "stopReason": reason}
 
+    async def _post_tool_use_hook(
+        self,
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> SyncHookJSONOutput:
+        """PostToolUse hook: show the agent what remains of its run limits."""
+        # Subagents have their own context; the root's status would mislead them.
+        if self._is_subagent_scope(input_data):
+            return {}
+        budget = self._run_budget
+        status = "\n".join(
+            line
+            for line in (
+                budget.status() if budget else None,
+                self._context_meter.status(),
+            )
+            if line is not None
+        )
+        directive = budget.take_directive() if budget else None
+        # Parallel tool calls each run the hook; repeat nothing unchanged.
+        if not directive and status == (self._last_status or ""):
+            return {}
+        self._last_status = status
+        # Hook context reaches the model as a harness reminder, not tool output.
+        hook_output: PostToolUseHookSpecificOutput = {
+            "hookEventName": "PostToolUse",
+            "additionalContext": "\n".join(filter(None, (status, directive))),
+        }
+        return {"hookSpecificOutput": hook_output}
+
     def _build_system_prompt(
         self, instructions: str | None, output_type: str | dict[str, Any] | None = None
     ) -> str:
@@ -1493,14 +1538,7 @@ class ClaudeAgentRuntime:
             definitions[subagent.alias] = AgentDefinition(
                 description=subagent.description,
                 prompt=subagent_prompt,
-                model=(
-                    subagent.model_route
-                    or get_litellm_route_model(
-                        model_provider=subagent.config.model_provider,
-                        model_name=subagent.config.model_name,
-                        passthrough=subagent.config.passthrough,
-                    )
-                ),
+                model=subagent_request_model(subagent),
                 tools=allowed_tools,
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
@@ -1520,6 +1558,8 @@ class ClaudeAgentRuntime:
         self._client_connected_event = asyncio.Event()
         self._query_sent_event = asyncio.Event()
         self.registry_tools = payload.allowed_actions
+        self._context_meter = ContextMeter(self._context_window_of(payload))
+        self._last_status = None
         self._root_only_actions = frozenset(payload.root_only_actions)
         self.tool_approvals = payload.config.tool_approvals
         self._stdio_approval_blocked_tools = set()
@@ -1616,13 +1656,23 @@ class ClaudeAgentRuntime:
         return sandbox_settings
 
     @staticmethod
+    def _context_window_of(payload: RuntimeInitPayload) -> int:
+        """Return the catalog window, capped at the window the CLI compacts against."""
+        cli_window = (
+            CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
+            if is_gateway_provider(payload.config.model_provider)
+            else CLAUDE_CLI_DEFAULT_CONTEXT_WINDOW
+        )
+        return min(payload.context_window_tokens or cli_window, cli_window)
+
+    @staticmethod
     def _sdk_env(payload: RuntimeInitPayload) -> dict[str, str]:
         """Return child-process environment overrides for the Claude SDK."""
         env = {"ANTHROPIC_AUTH_TOKEN": payload.llm_gateway_auth_token}
         # Gateway providers serve models the CLI cannot size, so pin a
         # conservative auto-compact window instead of the Claude default.
         if is_gateway_provider(payload.config.model_provider):
-            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = (
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(
                 CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
             )
         # Claude Code adds an attribution block (x-anthropic-billing-header) with
@@ -1666,6 +1716,7 @@ class ClaudeAgentRuntime:
         )
         if stdio_tools_prompt := self._stdio_tools_system_prompt(stdio_tools_by_server):
             system_prompt = f"{system_prompt}\n\n{stdio_tools_prompt}"
+        system_prompt = f"{system_prompt}\n\n{AGENT_RUN_LIMITS_SYSTEM_PROMPT}"
         logger.info(
             "Claude runtime system prompt prepared",
             session_id=str(payload.session_id),
@@ -1683,11 +1734,7 @@ class ClaudeAgentRuntime:
             ),
             setting_sources=["user"],
             env=self._sdk_env(payload),
-            model=get_litellm_route_model(
-                model_provider=payload.config.model_provider,
-                model_name=payload.config.model_name,
-                passthrough=payload.config.passthrough,
-            ),
+            model=agent_request_model(payload.config),
             system_prompt=system_prompt,
             mcp_servers=mcp_servers,
             allowed_tools=self._root_allowed_tools(
@@ -1707,6 +1754,7 @@ class ClaudeAgentRuntime:
                     )
                 ],
                 "Stop": [HookMatcher(hooks=[self._stop_hook])],
+                "PostToolUse": [HookMatcher(hooks=[self._post_tool_use_hook])],
             },
             cwd=self._cwd,
             max_buffer_size=CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
@@ -2006,6 +2054,7 @@ class ClaudeAgentRuntime:
                                 log_benchmark_phase("runtime_first_stream_event")
 
                             if message.parent_tool_use_id is None:
+                                self._context_meter.observe(message.event)
                                 event_type = message.event.get("type")
                                 if event_type == "message_start":
                                     self._root_message_done.clear()

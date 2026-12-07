@@ -47,6 +47,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     build_llm_routing_plan,
 )
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
+from tracecat.agent.usage.budget import RunBudget
 from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.observability.otel import (
     get_platform_tracing,
@@ -199,6 +200,7 @@ async def _forward(
     routing_plan: LLMRoutingPlan | None = None,
     rewrite_tool_use: bool = True,
     usage_attribution: LLMUsageAttribution | None = None,
+    run_budget: RunBudget | None = None,
 ) -> tuple[str, list[LLMProxyError]]:
     errors: list[LLMProxyError] = []
     socket_proxy = LLMSocketProxy(
@@ -207,6 +209,7 @@ async def _forward(
         on_error=errors.append,
         rewrite_tool_use=rewrite_tool_use,
         usage_attribution=usage_attribution,
+        run_budget=run_budget,
     )
     writer = _FakeWriter()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:

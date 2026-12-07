@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
@@ -19,6 +20,7 @@ from typing import Any, cast
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 from pydantic import AliasChoices, BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from temporalio import activity
 from tracecat_ee.workspace_chat.policy import (
     is_workspace_chat_entitled,
@@ -42,11 +44,15 @@ from tracecat.agent.cancellation import (
     TURN_CANCEL_POLL_INTERVAL_SECONDS,
     read_turn_cancel_signal,
 )
+from tracecat.agent.catalog.pricing import catalog_model_profile
+from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
+from tracecat.agent.catalog.types import CatalogModelProfile
 from tracecat.agent.common.config import (
     TRACECAT__AGENT_SANDBOX_MEMORY_MB,
     TRACECAT__EXECUTOR_BACKEND,
 )
 from tracecat.agent.common.exceptions import (
+    AgentModelUnpricedError,
     AgentSandboxExecutionError,
     AgentSandboxValidationError,
 )
@@ -74,6 +80,7 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work_dir
+from tracecat.agent.llm_routing import agent_request_model, subagent_request_model
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
@@ -127,6 +134,7 @@ from tracecat.agent.skill.builtin import (
 from tracecat.agent.skill.builtin.staging import stage_platform_skill_plugin
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
+from tracecat.agent.usage.budget import RunBudget
 from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
@@ -269,6 +277,8 @@ class AgentExecutorInput(BaseModel):
     is_approval_continuation: bool = False
     # True when forking from parent session (SDK should use fork_session=True)
     is_fork: bool = False
+    # Spend left for this run when it starts; None shows the agent no budget.
+    budget_usd: Decimal | None = Field(default=None, ge=0)
     # When the user sent this turn, or resumed it after approvals, and the
     # session's surface. Turn metrics only; None on legacy inputs skips them.
     turn_started_at: datetime | None = None
@@ -566,7 +576,9 @@ class SandboxedAgentExecutor:
             **extra,
         )
 
-    async def _create_llm_socket_proxy(self, socket_path: Path) -> LLMSocketProxy:
+    async def _create_llm_socket_proxy(
+        self, socket_path: Path, run_budget: RunBudget | None
+    ) -> LLMSocketProxy:
         """Create the host-side LiteLLM transport proxy for this execution."""
 
         def on_error(error: LLMProxyError) -> None:
@@ -599,6 +611,7 @@ class SandboxedAgentExecutor:
             on_error=on_error,
             backend=_CLAUDE_CODE_BACKEND,
             usage_attribution=usage_attribution,
+            run_budget=run_budget,
         )
 
     async def _resolve_agent_otel_config(self) -> ResolvedAgentOtelConfig:
@@ -661,7 +674,76 @@ class SandboxedAgentExecutor:
         )
         return sandbox_env
 
-    def _build_runtime_init_payload(self) -> RuntimeInitPayload:
+    async def _resolve_run_limits(self) -> tuple[int | None, RunBudget | None]:
+        """Read the root's context window and, with a budget, every agent's price.
+
+        A budget is enforced only if every agent can be priced; otherwise the run
+        fails closed.
+
+        Raises:
+            AgentModelUnpricedError: A budget is set and an agent's model has no price.
+            SQLAlchemyError: A budget is set and the catalog could not be read.
+        """
+        config = self.input.config
+        org_id = self.input.role.organization_id
+        budget_usd = self.input.budget_usd
+        # Keys are the model string each agent's requests name.
+        agents = {agent_request_model(config): (config.model_name, config.catalog_id)}
+        if budget_usd is not None:
+            agents |= {
+                subagent_request_model(subagent): (
+                    f"{subagent.alias} ({subagent.config.model_name})",
+                    subagent.config.catalog_id,
+                )
+                for subagent in self.input.subagents
+            }
+        catalog_ids = {catalog_id for _, catalog_id in agents.values() if catalog_id}
+        profiles: dict[uuid.UUID, CatalogModelProfile] = {}
+        if org_id is not None and catalog_ids:
+            try:
+                async with AgentCatalogPricingService.with_session() as pricing_service:
+                    pricing = await pricing_service.get_calls_pricing(
+                        org_id=org_id, catalog_ids=catalog_ids
+                    )
+                profiles = {
+                    catalog_id: catalog_model_profile(call_pricing)
+                    for catalog_id, call_pricing in pricing.items()
+                }
+            except SQLAlchemyError as exc:
+                if budget_usd is not None:
+                    raise
+                # Without a budget, limits only inform the agent.
+                logger.warning(
+                    "Failed to resolve run limits; running without them",
+                    error_type=type(exc).__name__,
+                )
+        root = profiles.get(config.catalog_id) if config.catalog_id else None
+        window = root.context_window_tokens if root else None
+        if budget_usd is None:
+            return window, None
+        prices = {
+            model: profile.price
+            for model, (_, catalog_id) in agents.items()
+            if catalog_id
+            and (profile := profiles.get(catalog_id)) is not None
+            and profile.price.is_priced
+        }
+        if unpriced := [
+            name for model, (name, _) in agents.items() if model not in prices
+        ]:
+            raise AgentModelUnpricedError(
+                "This run has a budget, but these models have no price: "
+                + ", ".join(unpriced)
+            )
+        return window, RunBudget(
+            budget_usd,
+            root_price=prices[agent_request_model(config)],
+            prices_by_model=prices,
+        )
+
+    def _build_runtime_init_payload(
+        self, context_window_tokens: int | None
+    ) -> RuntimeInitPayload:
         """Build the runtime init payload for this execution."""
         sandbox_config = SandboxAgentConfig.from_agent_config(self.input.config)
         if requires_sandbox_internet_access(
@@ -690,6 +772,7 @@ class SandboxedAgentExecutor:
             sdk_session_data=self.input.sdk_session_data,
             is_approval_continuation=self.input.is_approval_continuation,
             is_fork=self.input.is_fork,
+            context_window_tokens=context_window_tokens,
         )
 
     async def run(self) -> AgentExecutorResult:
@@ -708,12 +791,13 @@ class SandboxedAgentExecutor:
             # Create job directory with sockets
             self._job_dir = await self._create_job_directory()
             socket_dir = self._job_dir / "sockets"
-            init_payload = self._build_runtime_init_payload()
             self._log_benchmark_phase(
                 "job_dir_ready",
                 job_dir=str(self._job_dir),
                 socket_dir=str(socket_dir),
             )
+            context_window_tokens, run_budget = await self._resolve_run_limits()
+            init_payload = self._build_runtime_init_payload(context_window_tokens)
 
             # Resolve Agent OTel config inside the activity (org settings + headers
             # decryption stay trusted-side, never cross Temporal payload boundary).
@@ -766,7 +850,9 @@ class SandboxedAgentExecutor:
             handler = LoopbackHandler(input=loopback_input)
 
             llm_socket_path = socket_dir / LLM_SOCKET_NAME
-            self._llm_proxy = await self._create_llm_socket_proxy(llm_socket_path)
+            self._llm_proxy = await self._create_llm_socket_proxy(
+                llm_socket_path, run_budget
+            )
             artifact_working_set = await self._load_artifact_working_set()
 
             await self._run_with_broker(
@@ -777,6 +863,7 @@ class SandboxedAgentExecutor:
                 llm_socket_path=llm_socket_path,
                 artifact_working_set=artifact_working_set,
                 otel_socket_path=otel_socket_path,
+                run_budget=run_budget,
             )
 
         except AgentSandboxValidationError as e:
@@ -893,6 +980,7 @@ class SandboxedAgentExecutor:
         llm_socket_path: Path,
         artifact_working_set: ArtifactWorkingSetInput | None,
         otel_socket_path: Path | None,
+        run_budget: RunBudget | None,
     ) -> None:
         """Execute the Claude turn through the worker-global warm broker."""
         if self._job_dir is None:
@@ -936,6 +1024,7 @@ class SandboxedAgentExecutor:
             if _agent_fs_persistence_enabled()
             else None,
             otel_socket_path=otel_socket_path,
+            run_budget=run_budget,
         )
 
         async def wait_fatal_error() -> LLMProxyError:

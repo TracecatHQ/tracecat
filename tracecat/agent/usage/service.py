@@ -7,8 +7,7 @@ from sqlalchemy import update
 
 from tracecat.agent.catalog.pricing import lookup_list_rates, price_usage
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
-from tracecat.agent.gateway_providers import reports_billed_cost
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution, billed_cost
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import AgentSession
@@ -36,7 +35,7 @@ class AgentSessionUsageService(BaseWorkspaceService):
         the catalog row's rates. With neither, the call only counts toward
         ``unpriced_call_count``.
         """
-        cost = usage.reported_cost_usd if reports_billed_cost(model_provider) else None
+        cost = billed_cost(usage, model_provider)
         if cost is None and catalog_id is not None:
             cost = await self._catalog_cost(catalog_id, usage)
         priced_total = (

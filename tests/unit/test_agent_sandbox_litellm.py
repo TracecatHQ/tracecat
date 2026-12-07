@@ -79,6 +79,7 @@ from tracecat.agent.sandbox.llm_proxy import (
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig
+from tracecat.agent.usage.budget import RunBudget
 from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.exceptions import TracecatAuthorizationError
@@ -698,8 +699,9 @@ class _FakeLLMSocketProxy:
         on_error: Callable[[llm_proxy_module.LLMProxyError], None] | None = None,
         backend: str | None = None,
         usage_attribution: LLMUsageAttribution | None = None,
+        run_budget: RunBudget | None = None,
     ) -> None:
-        del on_error, backend
+        del on_error, backend, run_budget
         self.usage_attribution = usage_attribution
         self.socket_path = socket_path
         self.routing_plan = routing_plan
@@ -1027,8 +1029,9 @@ class _FakeRuntimeConnectingTransport:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del system_prompt_fragments
+        del system_prompt_fragments, run_budget
         self.transport_factory = transport_factory
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -1058,8 +1061,9 @@ class _FakeRuntimeReadingTransport:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del system_prompt_fragments
+        del system_prompt_fragments, run_budget
         self.transport_factory = transport_factory
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -1093,8 +1097,9 @@ class _FakeRuntimeReadingDuckDBTransport:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del system_prompt_fragments
+        del system_prompt_fragments, run_budget
         self.transport_factory = transport_factory
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -1131,8 +1136,9 @@ class _FakeLoopbackRuntime:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del transport_factory, system_prompt_fragments
+        del transport_factory, system_prompt_fragments, run_budget
         self.handler = handler
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -2151,8 +2157,9 @@ async def _run_executor_with_fake_broker(
     async def fake_create_llm_socket_proxy(
         self: SandboxedAgentExecutor,
         socket_path: Path,
+        run_budget: RunBudget | None,
     ) -> _FakeProxy:
-        del self
+        del self, run_budget
         created_socket_paths.append(socket_path)
         return fake_proxy
 
@@ -2210,8 +2217,9 @@ async def _run_activity_with_fake_loopback_runtime(
     async def fake_create_llm_socket_proxy(
         self: SandboxedAgentExecutor,
         socket_path: Path,
+        run_budget: RunBudget | None,
     ) -> _FakeProxy:
-        del self, socket_path
+        del self, socket_path, run_budget
         return fake_proxy
 
     async def fake_initialize_stream_sink(self: LoopbackHandler) -> _InMemoryStreamSink:
@@ -3311,7 +3319,7 @@ async def test_executor_keeps_direct_passthrough_available_for_root_with_subagen
     ).model_copy(update={"subagents": [subagent]})
     executor = SandboxedAgentExecutor(input=executor_input)
 
-    proxy = await executor._create_llm_socket_proxy(tmp_path / LLM_SOCKET_NAME)
+    proxy = await executor._create_llm_socket_proxy(tmp_path / LLM_SOCKET_NAME, None)
 
     assert proxy.routing_plan.managed_route.base_url == (
         app_config.TRACECAT__LITELLM_BASE_URL.rstrip("/")
@@ -3351,7 +3359,7 @@ async def test_executor_routes_passthrough_subagent_by_its_own_model_config(
     ).model_copy(update={"subagents": [subagent]})
     executor = SandboxedAgentExecutor(input=executor_input)
 
-    proxy = await executor._create_llm_socket_proxy(tmp_path / LLM_SOCKET_NAME)
+    proxy = await executor._create_llm_socket_proxy(tmp_path / LLM_SOCKET_NAME, None)
 
     # The subagent's own passthrough config adds a second direct route keyed by
     # the scoped model string that the runtime sends for that subagent.

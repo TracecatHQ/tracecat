@@ -381,6 +381,50 @@ async def test_get_catalog_entry_returns_platform_row(
 
 
 @pytest.mark.anyio
+async def test_get_calls_pricing_returns_visible_rows_with_their_rates(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    """Only visible rows return, each with its list and this org's customer rates."""
+    platform_row = _catalog(None, "openai", "gpt-priced")
+    unpriced_row = _catalog(svc_organization.id, "custom-model-provider", "unpriced")
+    other_org = await _other_org(session)
+    foreign_row = _catalog(other_org.id, "openai", "gpt-foreign")
+    session.add_all([platform_row, unpriced_row, foreign_row])
+    await session.flush()
+    session.add(
+        AgentCatalogPricing(
+            organization_id=None,
+            catalog_id=platform_row.id,
+            source=PricingSource.LIST,
+            input_cost_per_token=Decimal("0.000003"),
+            output_cost_per_token=Decimal("0.000015"),
+        )
+    )
+    customer_rates = AgentCatalogTokenRates.model_validate(_RATES)
+    pricing_service = AgentCatalogPricingService(session)
+    await pricing_service.set_customer_rates(
+        org_id=svc_organization.id,
+        catalog_id=platform_row.id,
+        customer_rates=customer_rates,
+    )
+    await session.commit()
+
+    pricing = await pricing_service.get_calls_pricing(
+        org_id=svc_organization.id,
+        catalog_ids={platform_row.id, unpriced_row.id, foreign_row.id},
+    )
+
+    assert pricing.keys() == {platform_row.id, unpriced_row.id}
+    assert pricing[platform_row.id].customer_rates == customer_rates
+    assert pricing[platform_row.id].list_rates == AgentCatalogTokenRates(
+        input_cost_per_token=3e-6, output_cost_per_token=15e-6
+    )
+    assert pricing[unpriced_row.id].list_rates is None
+    assert pricing[unpriced_row.id].customer_rates is None
+
+
+@pytest.mark.anyio
 async def test_get_catalog_entry_rejects_other_org(
     session: AsyncSession,
     svc_organization: Organization,
