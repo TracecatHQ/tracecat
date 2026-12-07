@@ -18,7 +18,7 @@ from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession, User
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
-from tracecat.tiers.enums import Entitlement
+from tracecat.tiers import defaults as tier_defaults
 
 pytestmark = pytest.mark.anyio
 
@@ -82,6 +82,7 @@ async def _session(
     entity: AgentSessionEntity,
     created_by: uuid.UUID | None,
     spawned_by: uuid.UUID | None = None,
+    backend_id: str = "oss",
 ) -> AgentSession:
     agent_session = AgentSession(
         id=uuid.uuid4(),
@@ -90,7 +91,7 @@ async def _session(
         entity_type=entity.value,
         entity_id=uuid.uuid4(),
         created_by=created_by,
-        backend_id="oss",
+        backend_id=backend_id,
         spawned_by_session_id=spawned_by,
     )
     session.add(agent_session)
@@ -274,25 +275,85 @@ async def test_a_queued_turn_never_starts_in_a_subagent_session(
     await _refused(AgentSessionService(session, role=svc_role), child.id, sender.id)
 
 
+@pytest.mark.parametrize("entitled", [True, False], ids=["entitled", "lost"])
 async def test_a_backend_the_organization_lost_refuses_the_queued_turn(
     session: AsyncSession,
     svc_role: Role,
     live_scopes: LiveScopes,
     monkeypatch: pytest.MonkeyPatch,
+    entitled: bool,
 ) -> None:
     sender = _user("sender")
     session.add(sender)
+    await session.flush()
+    # Not the built-in backend: its turns need the agent runtime entitlement.
+    agent_session = await _session(
+        session,
+        svc_role,
+        AgentSessionEntity.AGENT_PRESET,
+        sender.id,
+        backend_id="external",
+    )
+    live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+    monkeypatch.setattr(
+        tier_defaults,
+        "DEFAULT_ENTITLEMENTS",
+        tier_defaults.DEFAULT_ENTITLEMENTS.model_copy(
+            update={"agent_runtime_preview": entitled}
+        ),
+    )
+    service = AgentSessionService(session, role=svc_role)
+
+    if not entitled:
+        await _refused(service, agent_session.id, sender.id)
+        return
+    async with service.queued_turn_context(
+        agent_session.id,
+        run_as_user_id=sender.id,
+        run_id=uuid.uuid4(),
+        prompt="hello",
+        origin=UserMessageOrigin.TRACECAT,
+        author_id=None,
+        from_session_id=uuid.uuid4(),
+        hop_count=1,
+    ) as context:
+        assert context.role.user_id == sender.id
+
+
+async def test_a_queued_turn_has_no_author_but_the_person_it_runs_as(
+    session: AsyncSession, svc_role: Role, live_scopes: LiveScopes
+) -> None:
+    """Authorship grants participation: a queued turn can't credit someone else."""
+    sender, other = _user("sender"), _user("other")
+    session.add_all([sender, other])
     await session.flush()
     agent_session = await _session(
         session, svc_role, AgentSessionEntity.AGENT_PRESET, sender.id
     )
     live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+    service = AgentSessionService(session, role=svc_role)
 
-    async def missing(*args: object, **kwargs: object) -> Entitlement:
-        return Entitlement.WORKSPACE_CHAT
-
-    monkeypatch.setattr(session_service, "missing_backend_entitlement", missing)
-
-    await _refused(
-        AgentSessionService(session, role=svc_role), agent_session.id, sender.id
-    )
+    with pytest.raises(TracecatAuthorizationError):
+        async with service.queued_turn_context(
+            agent_session.id,
+            run_as_user_id=sender.id,
+            run_id=uuid.uuid4(),
+            prompt="hello",
+            origin=UserMessageOrigin.TRACECAT,
+            author_id=other.id,
+            from_session_id=None,
+            hop_count=None,
+        ):
+            pytest.fail("A turn credited to someone else must not be built")
+    # Their own message, queued: credited to them.
+    async with service.queued_turn_context(
+        agent_session.id,
+        run_as_user_id=sender.id,
+        run_id=uuid.uuid4(),
+        prompt="hello",
+        origin=UserMessageOrigin.TRACECAT,
+        author_id=sender.id,
+        from_session_id=None,
+        hop_count=None,
+    ) as context:
+        assert context.author_id == sender.id

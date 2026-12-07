@@ -3025,8 +3025,8 @@ class AgentSessionService(BaseWorkspaceService):
 
         Raises:
             TracecatNotFoundError: If no session exists with this ID.
-            TracecatAuthorizationError: If the turn may not start: the person
-                or organization is inactive, the person no longer holds
+            TracecatAuthorizationError: If the turn may not start: it names an
+                author other than the person, the person or organization is inactive, the person no longer holds
                 ``agent:execute`` here or may no longer act on the session, the
                 session is a subagent's, or the organization lost an entitlement
                 the session needs.
@@ -3037,6 +3037,11 @@ class AgentSessionService(BaseWorkspaceService):
         organization_id = self.role.organization_id
         if organization_id is None:
             raise TracecatAuthorizationError("A queued turn needs an organization")
+        if author_id is not None and author_id != run_as_user_id:
+            # Authorship grants participation in the session.
+            raise TracecatAuthorizationError(
+                "A queued message's author can only be the person it runs as"
+            )
         if agent_session.spawned_by_session_id is not None:
             # Only the parent's runtime executes a spawned child.
             raise TracecatAuthorizationError(
