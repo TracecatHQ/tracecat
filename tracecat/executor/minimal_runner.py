@@ -461,6 +461,7 @@ def _run_udf(
             workspace_id=os.environ.get("TRACECAT__WORKSPACE_ID", ""),
             workflow_id=os.environ.get("TRACECAT__WORKFLOW_ID", ""),
             run_id=os.environ.get("TRACECAT__RUN_ID", ""),
+            environment=os.environ.get("TRACECAT__ENVIRONMENT", "default"),
             api_url=_API_URL,
             token=os.environ.get("TRACECAT__EXECUTOR_TOKEN", ""),
         )
