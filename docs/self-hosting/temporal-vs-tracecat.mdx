@@ -152,7 +152,7 @@ Tracecat keeps credentials out of workflow history and model context.
 - Executors resolve secrets when the action runs. Workflow history holds only `${{ SECRETS.* }}` references.
 - Executors mask secret values in results and errors.
 - Secret environments give one workflow different credentials per environment.
-- Enterprise workspaces can reference AWS Secrets Manager, Bitwarden Secrets Manager, or Azure Key Vault. Tracecat stores only the reference, with read-only access granted per workspace.
+- Enterprise workspaces can reference AWS Secrets Manager, Bitwarden Secrets Manager, or Azure Key Vault. Tracecat stores only the reference. AWS Secrets Manager supports cross-account access, so secrets stay in your own AWS account with read-only access granted per workspace.
 - Git sync exports secret references, never values.
 - See [Secrets](/automations/core-concepts/secrets) and [External secret stores](/automations/core-concepts/external-secret-stores).
 
