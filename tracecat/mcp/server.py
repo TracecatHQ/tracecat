@@ -86,6 +86,7 @@ from tracecat.agent.authoring_context import (
 from tracecat.agent.authoring_context import (
     WorkflowAuthoringContextResponse as SharedWorkflowAuthoringContextResponse,
 )
+from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminRead,
     AgentCatalogTokenRates,
@@ -4269,14 +4270,10 @@ async def set_agent_catalog_customer_rates(
                 metadata=None,
                 customer_rates=customer_rates,
             )
-            stored_rates = (
-                await svc.get_customer_rates_map(
-                    org_id=organization_id, catalog_ids=[updated.id]
-                )
-            ).get(updated.id)
-            return AgentCatalogAdminRead.from_catalog(
-                updated, customer_rates=stored_rates
-            )
+            [read] = await AgentCatalogPricingService(
+                svc.session
+            ).read_with_customer_rates([updated], org_id=organization_id)
+            return read
     except ToolError:
         raise
     except ScopeDeniedError as e:

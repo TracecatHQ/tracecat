@@ -9,21 +9,21 @@ from tracecat.agent.access.schemas import (
     WorkspaceAgentModelAccessUpdate,
 )
 from tracecat.agent.access.service import AgentModelAccessService
+from tracecat.agent.catalog.pricing_service import (
+    CUSTOMER_RATES_SCOPE,
+    UNCHANGED,
+    AgentCatalogPricingService,
+)
 from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminListResponse,
     AgentCatalogAdminRead,
     AgentCatalogCreate,
     AgentCatalogListResponse,
     AgentCatalogRead,
-    AgentCatalogTokenRates,
     AgentCatalogUpdate,
     WorkspaceAgentModelListResponse,
 )
-from tracecat.agent.catalog.service import (
-    CUSTOMER_RATES_SCOPE,
-    UNCHANGED,
-    AgentCatalogService,
-)
+from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.api.common import route_name_unique_id
 from tracecat.auth.dependencies import (
     OrgActorRole,
@@ -44,15 +44,16 @@ def _can_manage_customer_rates(role: Role) -> bool:
     return role.scopes is not None and has_scope(role.scopes, CUSTOMER_RATES_SCOPE)
 
 
-def _catalog_read(
-    row: AgentCatalog,
-    role: Role,
-    *,
-    customer_rates: AgentCatalogTokenRates | None = None,
+async def _catalog_read(
+    service: AgentCatalogService, row: AgentCatalog, role: Role
 ) -> AgentCatalogAdminRead | AgentCatalogRead:
     """Serialize a catalog row, with customer rates only for org admins."""
-    if _can_manage_customer_rates(role):
-        return AgentCatalogAdminRead.from_catalog(row, customer_rates=customer_rates)
+    if _can_manage_customer_rates(role) and role.organization_id is not None:
+        pricing_service = AgentCatalogPricingService(service.session)
+        [read] = await pricing_service.read_with_customer_rates(
+            [row], org_id=role.organization_id
+        )
+        return read
     return AgentCatalogRead.model_validate(row)
 
 
@@ -83,19 +84,11 @@ async def list_catalog(
             model_name_filter=model_name,
             cursor_params=params,
         )
-        if _can_manage_customer_rates(role):
-            assert role.organization_id is not None  # OrgActorRole guarantees this
-            rates_map = await service.get_customer_rates_map(
-                org_id=role.organization_id,
-                catalog_ids=[row.id for row in rows],
-            )
+        if _can_manage_customer_rates(role) and role.organization_id is not None:
             return AgentCatalogAdminListResponse(
-                items=[
-                    AgentCatalogAdminRead.from_catalog(
-                        row, customer_rates=rates_map.get(row.id)
-                    )
-                    for row in rows
-                ],
+                items=await AgentCatalogPricingService(
+                    session
+                ).read_with_customer_rates(rows, org_id=role.organization_id),
                 next_cursor=next_cursor,
             )
         return AgentCatalogListResponse.model_validate(
@@ -135,16 +128,7 @@ async def get_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    customer_rates = (
-        (
-            await service.get_customer_rates_map(
-                org_id=role.organization_id, catalog_ids=[row.id]
-            )
-        ).get(row.id)
-        if _can_manage_customer_rates(role)
-        else None
-    )
-    return _catalog_read(row, role, customer_rates=customer_rates)
+    return await _catalog_read(service, row, role)
 
 
 @router.post(
@@ -184,16 +168,7 @@ async def create_catalog_entry(
     except TracecatValidationError:
         # Already enabled — ignore duplicate access row
         pass
-    stored_rates = (
-        (
-            await catalog_service.get_customer_rates_map(
-                org_id=role.organization_id, catalog_ids=[row.id]
-            )
-        ).get(row.id)
-        if _can_manage_customer_rates(role)
-        else None
-    )
-    return _catalog_read(row, role, customer_rates=stored_rates)
+    return await _catalog_read(catalog_service, row, role)
 
 
 @router.patch(
@@ -224,19 +199,16 @@ async def update_catalog_entry(
     metadata = params.model_dump(
         exclude={"model_provider", "customer_rates"}, exclude_unset=True
     )
-    # Omitted keeps the stored rates; an explicit null clears them.
-    customer_rates_arg = (
-        params.customer_rates
-        if "customer_rates" in params.model_fields_set
-        else UNCHANGED
-    )
     try:
         updated = await service.update_catalog_entry(
             row,
             org_id=role.organization_id,
             expected_provider=params.model_provider,
             metadata=metadata,
-            customer_rates=customer_rates_arg,
+            # Omitted keeps the stored rates; an explicit null clears them.
+            customer_rates=params.customer_rates
+            if "customer_rates" in params.model_fields_set
+            else UNCHANGED,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -248,16 +220,7 @@ async def update_catalog_entry(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         ) from e
-    stored_rates = (
-        (
-            await service.get_customer_rates_map(
-                org_id=role.organization_id, catalog_ids=[updated.id]
-            )
-        ).get(updated.id)
-        if _can_manage_customer_rates(role)
-        else None
-    )
-    return _catalog_read(updated, role, customer_rates=stored_rates)
+    return await _catalog_read(service, updated, role)
 
 
 @router.delete(

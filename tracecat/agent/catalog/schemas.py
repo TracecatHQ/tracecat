@@ -67,18 +67,6 @@ class AgentCatalogAdminRead(AgentCatalogRead):
 
     customer_rates: AgentCatalogTokenRates | None = None
 
-    @classmethod
-    def from_catalog(
-        cls,
-        row: Any,
-        *,
-        customer_rates: AgentCatalogTokenRates | None = None,
-    ) -> "AgentCatalogAdminRead":
-        """Build an admin read schema from an ``AgentCatalog`` row and its rates."""
-        return cls.model_validate(row).model_copy(
-            update={"customer_rates": customer_rates}
-        )
-
 
 class AgentCatalogAdminListResponse(BaseModel):
     """Org-settings catalog entries, with negotiated rates, and pagination."""

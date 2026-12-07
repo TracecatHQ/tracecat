@@ -5,15 +5,8 @@ from decimal import Decimal
 
 from sqlalchemy import update
 
-from tracecat.agent.catalog.pricing import (
-    lookup_list_rates,
-    parse_token_rates,
-    price_usage,
-)
-from tracecat.agent.catalog.pricing_store import (
-    fetch_catalog_pricing_context,
-    write_back_cloud_list_rates,
-)
+from tracecat.agent.catalog.pricing import lookup_list_rates, price_usage
+from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.gateway_providers import reports_billed_cost
 from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
@@ -74,35 +67,23 @@ class AgentSessionUsageService(BaseWorkspaceService):
     async def _catalog_cost(
         self, catalog_id: uuid.UUID, usage: LLMUsage
     ) -> Decimal | None:
-        """Price ``usage`` at a catalog row's rates, persisting cloud list rates it lacks."""
-        ctx = await fetch_catalog_pricing_context(
-            self.session,
-            org_id=self.organization_id,
-            catalog_id=catalog_id,
+        """Price ``usage`` at a catalog row's rates, writing back list rates it lacks."""
+        pricing_service = AgentCatalogPricingService(self.session)
+        pricing = await pricing_service.get_call_pricing(
+            org_id=self.organization_id, catalog_id=catalog_id
         )
-        if ctx is None:
+        if pricing is None:
             return None
-        list_rates = ctx.pricing.list_rates
+        list_rates = pricing.list_rates
         if list_rates is None:
-            # Fallback for platform rows synced before agent_catalog_pricing existed.
-            list_rates = parse_token_rates(ctx.model_metadata)
-        if list_rates is None:
-            list_rates = lookup_list_rates(ctx.model_provider, ctx.model_metadata)
-            if (
-                list_rates is not None
-                and ctx.catalog_organization_id == self.organization_id
-            ):
-                await write_back_cloud_list_rates(
-                    self.session,
-                    catalog_id=catalog_id,
-                    org_id=self.organization_id,
-                    model_provider=ctx.model_provider,
-                    metadata=ctx.model_metadata,
-                    list_rates=list_rates,
-                )
+            list_rates = lookup_list_rates(
+                pricing.model_provider, pricing.model_metadata
+            )
+            if list_rates is not None:
+                await pricing_service.write_back_list_rates(pricing, list_rates)
         return price_usage(
             usage,
-            customer_rates=ctx.pricing.customer_rates,
+            customer_rates=pricing.customer_rates,
             list_rates=list_rates,
         )
 

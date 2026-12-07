@@ -90,30 +90,26 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "source IN ('list', 'customer')",
-            name="ck_agent_catalog_pricing_source",
-        ),
-        sa.CheckConstraint(
             "source = 'list' OR organization_id IS NOT NULL",
-            name="ck_agent_catalog_pricing_customer_requires_org",
+            name=op.f("ck_agent_catalog_pricing_customer_requires_org"),
         ),
         sa.CheckConstraint(
             "input_cost_per_token >= 0 AND input_cost_per_token <= 1",
-            name="ck_agent_catalog_pricing_input_range",
+            name=op.f("ck_agent_catalog_pricing_input_range"),
         ),
         sa.CheckConstraint(
             "output_cost_per_token >= 0 AND output_cost_per_token <= 1",
-            name="ck_agent_catalog_pricing_output_range",
+            name=op.f("ck_agent_catalog_pricing_output_range"),
         ),
         sa.CheckConstraint(
             "cache_read_input_token_cost IS NULL OR "
             "(cache_read_input_token_cost >= 0 AND cache_read_input_token_cost <= 1)",
-            name="ck_agent_catalog_pricing_cache_read_range",
+            name=op.f("ck_agent_catalog_pricing_cache_read_range"),
         ),
         sa.CheckConstraint(
             "cache_creation_input_token_cost IS NULL OR "
             "(cache_creation_input_token_cost >= 0 AND cache_creation_input_token_cost <= 1)",
-            name="ck_agent_catalog_pricing_cache_creation_range",
+            name=op.f("ck_agent_catalog_pricing_cache_creation_range"),
         ),
         sa.ForeignKeyConstraint(
             ["organization_id"],
