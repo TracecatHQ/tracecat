@@ -227,6 +227,10 @@ function TableColumnDeleteDialog({
           <AlertDialogDescription>
             To confirm deletion, type the column name <b>{column.name}</b>{" "}
             below. This action cannot be undone.
+            <span className="mt-2 block">
+              Every value in this column is deleted. The table&apos;s history
+              records that the column was dropped, but does not keep its values.
+            </span>
             {selected && (
               <span className="mt-2 block">
                 This column is included in semantic search. Deleting it removes

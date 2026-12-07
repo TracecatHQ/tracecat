@@ -6,6 +6,7 @@ import {
   ChevronDownIcon,
   FileDownIcon,
   FileUpIcon,
+  HistoryIcon,
   Loader2,
   PencilIcon,
   Trash2Icon,
@@ -20,6 +21,7 @@ import {
 import { TableImportCsvDialog } from "@/components/tables/table-import-csv-dialog"
 import { TableInsertColumnDialog } from "@/components/tables/table-insert-column-dialog"
 import { TableInsertRowDialog } from "@/components/tables/table-insert-row-dialog"
+import { TableSchemaHistoryDialog } from "@/components/tables/table-schema-history-dialog"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -33,7 +35,7 @@ import {
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useTableCsvExport } from "@/hooks/use-table-csv-export"
 
-type DialogType = "row" | "column" | "csv" | null
+type DialogType = "row" | "column" | "csv" | "history" | null
 
 const ITEM_ICON_CLASS = "size-4 text-foreground/80"
 
@@ -104,6 +106,15 @@ export function TableActionsButton() {
               Export table
             </DropdownMenuItem>
           </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="gap-2"
+            disabled={!tableId}
+            onSelect={() => setActiveDialog("history")}
+          >
+            <HistoryIcon className={ITEM_ICON_CLASS} />
+            Schema history
+          </DropdownMenuItem>
           {(canEdit || canDelete) && (
             <>
               <DropdownMenuSeparator />
@@ -149,6 +160,12 @@ export function TableActionsButton() {
 
       <TableImportCsvDialog
         open={activeDialog === "csv"}
+        onOpenChange={() => setActiveDialog(null)}
+      />
+
+      <TableSchemaHistoryDialog
+        tableId={tableId}
+        open={activeDialog === "history"}
         onOpenChange={() => setActiveDialog(null)}
       />
     </>
