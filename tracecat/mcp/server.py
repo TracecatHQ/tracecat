@@ -10044,7 +10044,8 @@ async def list_case_events(
     ``case_deleted`` event holding the case's last ``snapshot``.
 
     An event an agent made, or one made via a workflow, has ``overridden_by``:
-    the first person who later changed one of its values directly. That
+    the first person whose direct change replaced one of its values (the next
+    change to that value). That
     person's event has ``is_override`` true. See ``list_overrides``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``

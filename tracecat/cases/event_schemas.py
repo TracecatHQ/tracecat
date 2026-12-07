@@ -47,8 +47,8 @@ class CaseEventReadBase(Schema):
         default=None,
         description=(
             "For an event an agent made, or one made via a workflow: the first "
-            "person who later changed one of the values it set directly. Null "
-            "if no one has."
+            "person whose direct change replaced one of the values it set, "
+            "meaning that change was the next one to that value. Null if none."
         ),
     )
     is_override: bool = Field(

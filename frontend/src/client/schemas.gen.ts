@@ -7890,7 +7890,7 @@ export const $AssigneeChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -8167,7 +8167,7 @@ export const $AttachmentCreatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -8275,7 +8275,7 @@ export const $AttachmentDeletedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -11662,7 +11662,7 @@ export const $CaseDeletedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -17739,7 +17739,7 @@ export const $CaseViewedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -19203,7 +19203,7 @@ export const $ClosedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -19397,7 +19397,7 @@ export const $CommentCreatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -19505,7 +19505,7 @@ export const $CommentDeletedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -19603,7 +19603,7 @@ export const $CommentReplyCreatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -19711,7 +19711,7 @@ export const $CommentReplyDeletedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -19809,7 +19809,7 @@ export const $CommentReplyUpdatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -19901,7 +19901,7 @@ export const $CommentUpdatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -20215,7 +20215,7 @@ export const $CreatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -23237,7 +23237,7 @@ export const $DescriptionChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -23457,7 +23457,7 @@ export const $DropdownValueChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -23571,7 +23571,7 @@ export const $DurationChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -25305,7 +25305,7 @@ export const $FieldChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -35701,7 +35701,7 @@ export const $ParentChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -35813,7 +35813,7 @@ export const $PayloadChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -36601,7 +36601,7 @@ export const $PriorityChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -38546,7 +38546,7 @@ export const $ReopenedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -44918,7 +44918,7 @@ export const $SeverityChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -46899,7 +46899,7 @@ export const $StatusChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -47054,7 +47054,7 @@ export const $SubCasesAddedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -47131,7 +47131,7 @@ export const $SubCasesRemovedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -48299,7 +48299,7 @@ export const $TableRowChangeRead = {
         },
       ],
       description:
-        "For a change an agent made, or one made via a workflow: the first person who later changed one of its columns (or deleted the row) directly. Null if no one has.",
+        "For a change an agent made, or one made via a workflow: the person whose direct change replaced it, meaning the next change to one of its columns (or the row's delete). Null if the next change was not a person's direct change, or there is none yet.",
     },
   },
   type: "object",
@@ -48510,7 +48510,7 @@ export const $TableRowLinkedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -48626,7 +48626,7 @@ export const $TableRowUnlinkedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -49405,7 +49405,7 @@ export const $TagAddedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -49566,7 +49566,7 @@ export const $TagRemovedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -49702,7 +49702,7 @@ export const $TaskAssigneeChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -49781,7 +49781,7 @@ export const $TaskCreatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -49867,7 +49867,7 @@ export const $TaskDeletedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -49952,7 +49952,7 @@ export const $TaskPriorityChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -50107,7 +50107,7 @@ export const $TaskStatusChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -50196,7 +50196,7 @@ export const $TaskUpdatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -50314,7 +50314,7 @@ export const $TaskWorkflowChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -53079,7 +53079,7 @@ export const $UpdatedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",
@@ -54368,7 +54368,7 @@ export const $VerdictChangedEventRead = {
         },
       ],
       description:
-        "For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.",
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
     },
     is_override: {
       type: "boolean",

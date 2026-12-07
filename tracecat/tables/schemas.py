@@ -460,9 +460,10 @@ class TableRowChangeRead(Schema):
     overridden_by: ChangeSetRead | None = Field(
         default=None,
         description=(
-            "For a change an agent made, or one made via a workflow: the first "
-            "person who later changed one of its columns (or deleted the row) "
-            "directly. Null if no one has."
+            "For a change an agent made, or one made via a workflow: the person "
+            "whose direct change replaced it, meaning the next change to one of "
+            "its columns (or the row's delete). Null if the next change was not "
+            "a person's direct change, or there is none yet."
         ),
     )
 

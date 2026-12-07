@@ -388,10 +388,7 @@ export function CaseFeed({
   const [overridesOnly, setOverridesOnly] = useState(false)
   const allEvents = caseEvents?.events ?? []
   const hasOverrides = allEvents.some(isOverrideEvent)
-  const events =
-    overridesOnly && hasOverrides
-      ? allEvents.filter(isOverrideEvent)
-      : allEvents
+  const events = overridesOnly ? allEvents.filter(isOverrideEvent) : allEvents
   const users = useMemo(() => usersById(caseEvents?.users ?? []), [caseEvents])
   const caseFieldDisplayNameById = useMemo(
     () => createCaseFieldDisplayNameMap(caseFields),
@@ -452,7 +449,8 @@ export function CaseFeed({
 
   return (
     <div className="mx-auto w-full">
-      {hasOverrides && (
+      {/* Stays while checked, so it can be unchecked once overrides are gone. */}
+      {(hasOverrides || overridesOnly) && (
         <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
           <Switch
             id="case-feed-overrides-only"

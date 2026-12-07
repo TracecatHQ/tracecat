@@ -2255,7 +2255,7 @@ export type AssigneeChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -2329,7 +2329,7 @@ export type AttachmentCreatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -2364,7 +2364,7 @@ export type AttachmentDeletedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -3325,7 +3325,7 @@ export type CaseDeletedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5096,7 +5096,7 @@ export type CaseViewedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5685,7 +5685,7 @@ export type ClosedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5762,7 +5762,7 @@ export type CommentCreatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5801,7 +5801,7 @@ export type CommentDeletedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5835,7 +5835,7 @@ export type CommentReplyCreatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5874,7 +5874,7 @@ export type CommentReplyDeletedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5908,7 +5908,7 @@ export type CommentReplyUpdatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -5942,7 +5942,7 @@ export type CommentUpdatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -6060,7 +6060,7 @@ export type CreatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -7228,7 +7228,7 @@ export type DescriptionChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -7306,7 +7306,7 @@ export type DropdownValueChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -7347,7 +7347,7 @@ export type DurationChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -7999,7 +7999,7 @@ export type FieldChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -11277,7 +11277,7 @@ export type ParentChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -11317,7 +11317,7 @@ export type PayloadChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -11545,7 +11545,7 @@ export type PriorityChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -12225,7 +12225,7 @@ export type ReopenedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -14187,7 +14187,7 @@ export type SeverityChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -14763,7 +14763,7 @@ export type StatusChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -14822,7 +14822,7 @@ export type SubCasesAddedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -14854,7 +14854,7 @@ export type SubCasesRemovedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15239,7 +15239,7 @@ export type TableRowChangeRead = {
    */
   actor?: ChangeSetRead | null
   /**
-   * For a change an agent made, or one made via a workflow: the first person who later changed one of its columns (or deleted the row) directly. Null if no one has.
+   * For a change an agent made, or one made via a workflow: the person whose direct change replaced it, meaning the next change to one of its columns (or the row's delete). Null if the next change was not a person's direct change, or there is none yet.
    */
   overridden_by?: ChangeSetRead | null
 }
@@ -15327,7 +15327,7 @@ export type TableRowLinkedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15371,7 +15371,7 @@ export type TableRowUnlinkedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15668,7 +15668,7 @@ export type TagAddedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15733,7 +15733,7 @@ export type TagRemovedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15779,7 +15779,7 @@ export type TaskAssigneeChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15812,7 +15812,7 @@ export type TaskCreatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15845,7 +15845,7 @@ export type TaskDeletedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15880,7 +15880,7 @@ export type TaskPriorityChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15930,7 +15930,7 @@ export type TaskStatusChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -15970,7 +15970,7 @@ export type TaskUpdatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -16005,7 +16005,7 @@ export type TaskWorkflowChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -16839,7 +16839,7 @@ export type UpdatedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**
@@ -17181,7 +17181,7 @@ export type VerdictChangedEventRead = {
    */
   actor: ChangeSetRead
   /**
-   * For an event an agent made, or one made via a workflow: the first person who later changed one of the values it set directly. Null if no one has.
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
    */
   overridden_by?: ChangeSetRead | null
   /**

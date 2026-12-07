@@ -85,9 +85,9 @@ def created_lines(
 
     They go with the ``case_created`` event besides its ``case`` snapshot
     line, so a later change to one of these values finds the line it
-    supersedes. A fixed field with no value gets no line: null, empty, or
-    ``unknown`` (what the create case action sets for an omitted status,
-    priority or severity). The payload gets none, and neither does a custom
+    supersedes. A fixed field with no value gets no line: null or empty, and
+    for status, priority and severity also ``unknown`` (what the create case
+    action sets when they are omitted). The payload gets none, and neither does a custom
     field the creator did not pass, even if it got a default.
 
     Args:
