@@ -55,6 +55,7 @@ class ClaudeTurnRequest:
     enable_internet_access: bool
     artifact_working_set: ArtifactWorkingSetInput | None = None
     skills_dir: Path | None = None
+    platform_plugin_dir: Path | None = None
     hydrate_work_dir: Callable[[Path], Awaitable[None]] | None = None
     otel_socket_path: Path | None = None
 
@@ -178,6 +179,7 @@ class ClaudeRuntimeBroker:
                     use_jailed_paths=TRACECAT__EXECUTOR_BACKEND.uses_nsjail,
                     session_id=str(request.init_payload.session_id),
                     skills_dir=request.skills_dir,
+                    platform_plugin_dir=request.platform_plugin_dir,
                     otel_socket_path=request.otel_socket_path,
                 ),
                 session_home_dir=path_mapping.host_home_dir,

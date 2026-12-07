@@ -212,18 +212,32 @@ class TestResolveBuiltinWorkspaceChatSkills:
 
 
 class TestStageBuiltinSkills:
-    """The executor copies vendored built-in skills into the run skills dir."""
+    """The executor resolves the worker's shared, read-only platform plugin."""
+
+    @pytest.fixture(autouse=True)
+    def isolated_plugin_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Path:
+        from tracecat.agent.executor import activity as activity_mod
+        from tracecat.agent.skill.builtin import staging
+
+        cache_root = tmp_path / "skill-cache"
+        monkeypatch.setattr(
+            activity_mod, "TRACECAT__AGENT_SKILL_CACHE_DIR", str(cache_root)
+        )
+        monkeypatch.setattr(staging, "_staged_plugins", {})
+        return cache_root
 
     @pytest.mark.anyio
-    async def test_noop_when_no_builtin_skills(self, tmp_path: Path):
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
-        await _executor_with_builtin_skills(None).stage(skills_dir)
-        assert list(skills_dir.iterdir()) == []
+    async def test_noop_when_no_builtin_skills(self):
+        assert await _executor_with_builtin_skills(None).stage() is None
 
     @pytest.mark.anyio
     async def test_stages_from_vendored_directory(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        isolated_plugin_cache: Path,
     ):
         """The vendored directory is the source of truth when it exists."""
         from tracecat.agent.executor import activity as activity_mod
@@ -240,13 +254,14 @@ class TestStageBuiltinSkills:
             str(vendored_root),
         )
 
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
-        await _executor_with_builtin_skills(
+        plugin = await _executor_with_builtin_skills(
             ["tracecat-automation-best-practices"]
-        ).stage(skills_dir)
+        ).stage()
+
+        assert plugin is not None
+        assert plugin.parent == isolated_plugin_cache
         staged_markdown = (
-            skills_dir / "skills" / "automation-best-practices" / "SKILL.md"
+            plugin / "skills" / "automation-best-practices" / "SKILL.md"
         ).read_text()
         assert staged_markdown.endswith("vendored content")
         frontmatter = parse_skill_markdown(staged_markdown)
@@ -266,21 +281,19 @@ class TestStageBuiltinSkills:
             str(tmp_path / "does-not-exist"),
         )
 
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
         with pytest.raises(FileNotFoundError, match="Vendored copilot skills"):
             await _executor_with_builtin_skills(
                 ["tracecat-automation-best-practices"]
-            ).stage(skills_dir)
+            ).stage()
 
     @pytest.mark.anyio
-    async def test_skips_unknown_or_unprefixed_names(self, tmp_path: Path):
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
-        await _executor_with_builtin_skills(
-            ["not-prefixed", "tracecat-does-not-exist"]
-        ).stage(skills_dir)
-        assert list(skills_dir.iterdir()) == []
+    async def test_skips_unknown_or_unprefixed_names(self):
+        assert (
+            await _executor_with_builtin_skills(
+                ["not-prefixed", "tracecat-does-not-exist"]
+            ).stage()
+            is None
+        )
 
 
 class TestWorkspaceChatPrompt:
