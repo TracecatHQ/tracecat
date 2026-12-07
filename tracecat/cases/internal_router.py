@@ -1153,20 +1153,26 @@ async def _run_response_action(
     inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
     run_text = await render_case_task_run_text(session, role, task)
     try:
-        target = await ResponseActionsService(session, role=role).build_run_target(
+        response_actions = ResponseActionsService(session, role=role)
+        target = await response_actions.build_run_target(
             response_action, case_id=task.case_id
         )
-        exec_service = await WorkflowExecutionsService.connect(
-            role=role, session=session
-        )
-        response = await exec_service.create_workflow_execution_wait_for_start(
-            dsl=target.dsl,
-            wf_id=target.wf_id,
-            payload={**inputs, "case_id": str(task.case_id), "task_id": str(task.id)},
-            registry_lock=target.registry_lock,
-            correlation_id=build_case_task_correlation_id(task.id),
-            trigger_chain=await current_trigger_chain(session, role.workspace_id),
-        )
+        async with response_actions.starting(target):
+            exec_service = await WorkflowExecutionsService.connect(
+                role=role, session=session
+            )
+            response = await exec_service.create_workflow_execution_wait_for_start(
+                dsl=target.dsl,
+                wf_id=target.wf_id,
+                payload={
+                    **inputs,
+                    "case_id": str(task.case_id),
+                    "task_id": str(task.id),
+                },
+                registry_lock=target.registry_lock,
+                correlation_id=build_case_task_correlation_id(task.id),
+                trigger_chain=await current_trigger_chain(session, role.workspace_id),
+            )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     await record_case_task_run(session, task, response["wf_exec_id"], run_text)

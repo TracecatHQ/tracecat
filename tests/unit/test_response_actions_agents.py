@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecutionStatus
+from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tests.unit.test_response_actions_revert import _Execution, _Executions
 from tracecat.agent.preset.service import AgentPresetService
@@ -272,6 +273,35 @@ async def test_an_agent_runs_as_one_step_in_a_session_listed_under_the_case(
         )
     )
     assert linked.all() == [target.agent_session_id]
+
+
+async def test_a_run_that_fails_to_start_leaves_no_agent_session(
+    service: ResponseActionsService, session: AsyncSession
+) -> None:
+    delete = await _delete_database(service)
+
+    async def session_of(target_session_id: uuid.UUID | None) -> AgentSession | None:
+        return await session.scalar(
+            select(AgentSession).where(AgentSession.id == target_session_id)
+        )
+
+    failed = await service.build_run_target(delete)
+    with pytest.raises(RuntimeError):
+        async with service.starting(failed):
+            raise RuntimeError("Temporal is unreachable")
+    assert await session_of(failed.agent_session_id) is None
+
+    # The run that holds the execution ID is using the session
+    taken = await service.build_run_target(delete)
+    with pytest.raises(WorkflowAlreadyStartedError):
+        async with service.starting(taken):
+            raise WorkflowAlreadyStartedError("wf", "DSLWorkflow")
+    assert await session_of(taken.agent_session_id) is not None
+
+    started = await service.build_run_target(delete)
+    async with service.starting(started):
+        pass
+    assert await session_of(started.agent_session_id) is not None
 
 
 async def test_agent_run_sessions_report_the_session_of_a_run(

@@ -9683,22 +9683,26 @@ async def run_case_task(
                     **(task.default_trigger_values or {}),
                     **(inputs or {}),
                 }
-                target = await ResponseActionsService(
-                    svc.session, role=role
-                ).build_run_target(response_action, case_id=case_id)
-                run_text = await render_case_task_run_text(svc.session, role, task)
-                exec_service = await WorkflowExecutionsService.connect(role=role)
-                response = await exec_service.create_workflow_execution_wait_for_start(
-                    dsl=target.dsl,
-                    wf_id=target.wf_id,
-                    payload={
-                        **trigger_inputs,
-                        "case_id": str(case_id),
-                        "task_id": str(task_id),
-                    },
-                    registry_lock=target.registry_lock,
-                    correlation_id=build_case_task_correlation_id(task_id),
+                response_actions = ResponseActionsService(svc.session, role=role)
+                target = await response_actions.build_run_target(
+                    response_action, case_id=case_id
                 )
+                async with response_actions.starting(target):
+                    run_text = await render_case_task_run_text(svc.session, role, task)
+                    exec_service = await WorkflowExecutionsService.connect(role=role)
+                    response = (
+                        await exec_service.create_workflow_execution_wait_for_start(
+                            dsl=target.dsl,
+                            wf_id=target.wf_id,
+                            payload={
+                                **trigger_inputs,
+                                "case_id": str(case_id),
+                                "task_id": str(task_id),
+                            },
+                            registry_lock=target.registry_lock,
+                            correlation_id=build_case_task_correlation_id(task_id),
+                        )
+                    )
                 await record_case_task_run(
                     svc.session, task, response["wf_exec_id"], run_text
                 )

@@ -5185,6 +5185,11 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
                 agent_session_id=agent_session_id,
             )
 
+        @contextlib.asynccontextmanager
+        async def starting(self, target):
+            built["guarded"] = target.agent_session_id
+            yield
+
     started: dict[str, Any] = {}
     execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
 
@@ -5231,6 +5236,7 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     assert built["target"] is response_action
     # The agent's session is listed under the case and returned to the caller
     assert built["case_id"] == case_id
+    assert built["guarded"] == agent_session_id
     assert payload["agent_session_id"] == str(agent_session_id)
     assert started["payload"] == {
         "value": "override",

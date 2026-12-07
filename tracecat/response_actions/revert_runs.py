@@ -190,13 +190,14 @@ async def start_revert_run(
             target = await service.build_call_target(
                 response_action, ResponseActionCallKind.REVERT, action_args=action_args
             )
-        response = executions.create_workflow_execution_nowait(
-            dsl=target.dsl,
-            wf_id=target.wf_id,
-            payload=payload,
-            registry_lock=target.registry_lock,
-            correlation_id=correlation_id,
-        )
+        async with service.starting(target):
+            response = executions.create_workflow_execution_nowait(
+                dsl=target.dsl,
+                wf_id=target.wf_id,
+                payload=payload,
+                registry_lock=target.registry_lock,
+                correlation_id=correlation_id,
+            )
     except Exception:
         await service.session.delete(revert)
         await service.session.commit()

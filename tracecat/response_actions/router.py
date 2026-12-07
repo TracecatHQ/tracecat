@@ -199,21 +199,24 @@ async def create_response_action_run(
         target = await service.build_run_target(
             response_action, case_id=task.case_id if task is not None else None
         )
-        run_text = (
-            await render_case_task_run_text(session, role, task)
-            if task is not None
-            else None
-        )
-        executions = await WorkflowExecutionsService.connect(role=role)
-        response = executions.create_workflow_execution_nowait(
-            dsl=target.dsl,
-            wf_id=target.wf_id,
-            payload=payload,
-            registry_lock=target.registry_lock,
-            correlation_id=(
-                build_case_task_correlation_id(task.id) if task is not None else None
-            ),
-        )
+        async with service.starting(target):
+            run_text = (
+                await render_case_task_run_text(session, role, task)
+                if task is not None
+                else None
+            )
+            executions = await WorkflowExecutionsService.connect(role=role)
+            response = executions.create_workflow_execution_nowait(
+                dsl=target.dsl,
+                wf_id=target.wf_id,
+                payload=payload,
+                registry_lock=target.registry_lock,
+                correlation_id=(
+                    build_case_task_correlation_id(task.id)
+                    if task is not None
+                    else None
+                ),
+            )
         if task is not None:
             await record_case_task_run(session, task, response["wf_exec_id"], run_text)
         if target.agent_session_id is not None:

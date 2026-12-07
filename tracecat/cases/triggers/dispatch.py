@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import timedelta
 from typing import Any
 
@@ -1070,6 +1071,7 @@ class CaseTriggerOutboxDispatcher:
         dsl: DSLInput | None = None
         registry_lock: RegistryLock | None = None
         trigger_defaults: dict[str, Any] = {}
+        start_guard: AbstractAsyncContextManager[None] = nullcontext()
         if trigger.response_action_id is not None:
             # A registry action or an agent: runs as a one-step workflow
             response_actions = ResponseActionsService(session, role=role)
@@ -1084,6 +1086,8 @@ class CaseTriggerOutboxDispatcher:
                 log.warning("Comment response action missing or invalid")
                 return False
             dsl, registry_lock = target.dsl, target.registry_lock
+            # A start that fails must not leave the agent's session behind
+            start_guard = response_actions.starting(target)
         else:
             defn = await WorkflowDefinitionsService(
                 session, role=role
@@ -1107,20 +1111,21 @@ class CaseTriggerOutboxDispatcher:
                 session, role=role
             ).workflow_trigger_defaults(trigger.workflow_id)
         try:
-            await service.create_workflow_execution_wait_for_start(
-                dsl=dsl,
-                wf_id=WorkflowUUID.new(trigger.workflow_id),
-                wf_exec_id=trigger.wf_exec_id,
-                payload={
-                    **trigger_defaults,
-                    **build_comment_workflow_payload(
-                        case=case, event=event, trigger=trigger
-                    ),
-                },
-                trigger_type=TriggerType.CASE,
-                registry_lock=registry_lock,
-                trigger_chain=trigger.trigger_chain[:TRIGGER_CHAIN_MAX_LENGTH],
-            )
+            async with start_guard:
+                await service.create_workflow_execution_wait_for_start(
+                    dsl=dsl,
+                    wf_id=WorkflowUUID.new(trigger.workflow_id),
+                    wf_exec_id=trigger.wf_exec_id,
+                    payload={
+                        **trigger_defaults,
+                        **build_comment_workflow_payload(
+                            case=case, event=event, trigger=trigger
+                        ),
+                    },
+                    trigger_type=TriggerType.CASE,
+                    registry_lock=registry_lock,
+                    trigger_chain=trigger.trigger_chain[:TRIGGER_CHAIN_MAX_LENGTH],
+                )
         except WorkflowAlreadyStartedError:
             # The ID may be held by a tombstone from an earlier attempt that
             # lost its commit, rather than by the run itself.

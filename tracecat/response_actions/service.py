@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Collection
+from contextlib import asynccontextmanager
 from typing import Any
 
 import sqlalchemy as sa
@@ -9,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
+from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.backends.registry import DEFAULT_AGENT_BACKEND
@@ -1187,6 +1189,36 @@ class ResponseActionsService(BaseWorkspaceService):
             )
             await self.session.commit()
         return agent_session.id
+
+    @asynccontextmanager
+    async def starting(self, target: ResponseActionRunTarget) -> AsyncIterator[None]:
+        """Wrap the start of a run, deleting its agent session if the start fails.
+
+        The session of an agent target is created before the run, so a run
+        that never starts would leave an empty session listed under the case.
+        """
+        try:
+            yield
+        except WorkflowAlreadyStartedError:
+            # The run exists, so its session is in use
+            raise
+        except Exception:
+            if target.agent_session_id is not None:
+                await self._delete_agent_session(target.agent_session_id)
+            raise
+
+    async def _delete_agent_session(self, agent_session_id: uuid.UUID) -> None:
+        sessions = AgentSessionService(self.session, self.role)
+        try:
+            if agent_session := await sessions.get_session(agent_session_id):
+                await sessions.delete_session(agent_session)
+        except Exception as e:
+            # The start failure is the error to report
+            self.logger.warning(
+                "Could not delete the agent session of a run that did not start",
+                agent_session_id=str(agent_session_id),
+                error_type=type(e).__name__,
+            )
 
     async def _build_target(
         self,
