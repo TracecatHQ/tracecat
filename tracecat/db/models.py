@@ -4477,6 +4477,10 @@ class CaseEventChange(Base):
     - ``status``, ``priority``, ``severity``, ``verdict``, ``assignee``,
       ``summary``, ``description``, ``payload``, ``parent``: fixed fields.
     - ``case``: the whole case (a snapshot), new on create and old on delete.
+      Creating a case also writes, with ``old`` null, a line per fixed field
+      above that the creator gave a value (not ``payload`` or ``parent``,
+      nor one that is null, empty or ``unknown``) and per custom field the
+      creator passed, so a later change to one supersedes it.
     - ``field:<ref>``: a custom field.
     - ``dropdown:<definition_id>``: a dropdown's option ID. Keyed by ID, not
       ref, so the key survives a rename of the definition.

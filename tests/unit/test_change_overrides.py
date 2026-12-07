@@ -21,8 +21,8 @@ from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
-from tracecat.cases.schemas import CaseCreate, CaseUpdate
-from tracecat.cases.service import CasesService
+from tracecat.cases.schemas import CaseCreate, CaseFieldCreate, CaseUpdate
+from tracecat.cases.service import CaseFieldsService, CasesService
 from tracecat.change_sets import router as overrides_router
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.schemas import OverrideListRead
@@ -294,6 +294,72 @@ async def test_case_overrides(
         ("status_changed", "user", None, True),
     ]
     assert alice.id in {user.id for user in feed.users}
+
+
+async def test_overriding_values_an_agent_created_the_case_with(
+    session: AsyncSession, role: Role, alice: User, agent_session: AgentSession
+) -> None:
+    fields = CaseFieldsService(session=session, role=role)
+    await fields.create_field(CaseFieldCreate(name="hostname", type=SqlType.TEXT))
+    await fields.create_field(CaseFieldCreate(name="owner", type=SqlType.TEXT))
+    cases = CasesService(session=session, role=role)
+    with as_agent(agent_session):
+        case = await cases.create_case(
+            CaseCreate(
+                summary="Ransomware",
+                description="EDR alert",
+                status=CaseStatus.NEW,
+                # Unknown is no value: the create case action's default.
+                priority=CasePriority.UNKNOWN,
+                severity=CaseSeverity.HIGH,
+                fields={"hostname": "web-1"},
+            )
+        )
+    case_id = case.id
+
+    # Alice changes values the agent set, and ones it didn't.
+    await _update_case(
+        cases,
+        case_id,
+        CaseUpdate(
+            severity=CaseSeverity.LOW,
+            priority=CasePriority.HIGH,
+            fields={"hostname": "web-2", "owner": "alice"},
+        ),
+    )
+
+    page = await _overrides(session, role, case_id=case_id)
+    assert sorted(
+        (item.field_key, item.old, item.new, item.overridden.value)
+        for item in page.items
+    ) == [
+        ("field:hostname", "web-1", "web-2", "web-1"),
+        ("severity", "high", "low", "high"),
+    ]
+    for item in page.items:
+        assert item.overridden.actor is not None
+        assert item.overridden.actor.actor_id == agent_session.id
+        assert item.actor is not None
+        assert item.actor.actor_id == alice.id
+
+    # The agent's case created event shows who overrode it.
+    feed = await cases.events.list_events_with_users(case_id)
+    marks = {
+        event.root.type.value: (
+            event.root.overridden_by.actor_id
+            if event.root.overridden_by is not None
+            else None,
+            event.root.is_override,
+        )
+        for event in feed.events
+        if event.root.type.value != "case_viewed"
+    }
+    assert marks == {
+        "case_created": (alice.id, False),
+        "severity_changed": (None, True),
+        "priority_changed": (None, False),
+        "fields_changed": (None, True),
+    }
 
 
 @pytest.fixture

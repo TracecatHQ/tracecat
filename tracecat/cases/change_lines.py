@@ -7,6 +7,7 @@ listed on ``tracecat.db.models.CaseEventChange``.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, assert_never
 
@@ -16,6 +17,7 @@ from tracecat.cases.event_schemas import (
     AttachmentDeletedEvent,
     CaseDeletedEvent,
     CaseEventVariant,
+    CaseSnapshot,
     CaseViewedEvent,
     ClosedEvent,
     CommentCreatedEvent,
@@ -71,6 +73,44 @@ def change_lines(event: CaseEventVariant) -> list[ChangeLine]:
     return [
         ChangeLine(key, _json(old), _json(new)) for key, old, new in _changes(event)
     ]
+
+
+def created_lines(
+    snapshot: CaseSnapshot, field_names: Iterable[str]
+) -> list[ChangeLine]:
+    """The values a new case's creator set, one line each, with ``old`` null.
+
+    They go with the ``case_created`` event besides its ``case`` snapshot
+    line, so a later change to one of these values finds the line it
+    supersedes. A fixed field with no value gets no line: null, empty, or
+    ``unknown`` (what the create case action sets for an omitted status,
+    priority or severity). The payload gets none, and neither does a custom
+    field the creator did not pass, even if it got a default.
+
+    Args:
+        snapshot: The case as created.
+        field_names: The custom fields the creator passed.
+    """
+    fixed: dict[str, Any] = {
+        "status": snapshot.status,
+        "priority": snapshot.priority,
+        "severity": snapshot.severity,
+        "verdict": snapshot.verdict,
+        "assignee": snapshot.assignee_id,
+        "summary": snapshot.summary,
+        "description": snapshot.description,
+    }
+    lines = [
+        ChangeLine(key, None, _json(value))
+        for key, value in fixed.items()
+        if value not in (None, "", "unknown")
+    ]
+    lines.extend(
+        ChangeLine(f"field:{name}", None, _json(snapshot.fields[name]))
+        for name in field_names
+        if snapshot.fields.get(name) is not None
+    )
+    return lines
 
 
 def _json(value: Any) -> Any:

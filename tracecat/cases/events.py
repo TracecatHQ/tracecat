@@ -17,7 +17,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.agent_sessions.service import (
     CaseAgentSessionInteractionService,
 )
-from tracecat.cases.change_lines import change_lines
+from tracecat.cases.change_lines import ChangeLine, change_lines
 from tracecat.cases.durations.materialization import sync_case_duration
 from tracecat.cases.durations.sync_queue import (
     enqueue_case_duration_sync_after_commit,
@@ -229,15 +229,16 @@ class CaseEventsService(BaseWorkspaceService):
         system_generated: bool = False,
         record_agent_interaction: bool = True,
         agent: AgentActor | None = None,
+        extra_lines: Sequence[ChangeLine] = (),
     ) -> CaseEvent:
         """Create a non-committing activity record for a case.
 
         The event's change lines (``case_event_change``) go out in the same
-        flush. With ``publish_case_trigger``, a case trigger outbox row is added
-        in the same transaction when the event may start a workflow.
-        ``comment_workflow`` is the workflow a user picked on a comment; it
-        always gets a row. ``agent`` credits the event to that agent instead of
-        the request's actor.
+        flush, followed by ``extra_lines``. With ``publish_case_trigger``, a
+        case trigger outbox row is added in the same transaction when the
+        event may start a workflow. ``comment_workflow`` is the workflow a user
+        picked on a comment; it always gets a row. ``agent`` credits the event
+        to that agent instead of the request's actor.
         """
         change_set = await self.change_sets.current(
             system=system_generated, agent=agent
@@ -248,7 +249,7 @@ class CaseEventsService(BaseWorkspaceService):
             change_set_id=change_set.id,
             user_id=None if system_generated else self.role.user_id,
         )
-        lines = self._new_lines(db_event, event)
+        lines = self._new_lines(db_event, event, extra_lines)
         if change_set.human:
             await self._link_superseded(lines)
         self.session.add(db_event)
@@ -412,7 +413,10 @@ class CaseEventsService(BaseWorkspaceService):
         )
 
     def _new_lines(
-        self, db_event: CaseEvent, event: CaseEventVariant
+        self,
+        db_event: CaseEvent,
+        event: CaseEventVariant,
+        extra_lines: Sequence[ChangeLine] = (),
     ) -> list[CaseEventChange]:
         return [
             CaseEventChange(
@@ -424,7 +428,7 @@ class CaseEventsService(BaseWorkspaceService):
                 old_value=line.old,
                 new_value=line.new,
             )
-            for line in change_lines(event)
+            for line in [*change_lines(event), *extra_lines]
         ]
 
     async def _link_superseded(self, lines: Sequence[CaseEventChange]) -> None:
