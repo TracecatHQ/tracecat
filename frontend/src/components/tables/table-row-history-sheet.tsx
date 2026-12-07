@@ -3,12 +3,7 @@
 import { type LucideIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { useMemo } from "react"
 import type { RowChangeOperation, TableRowChangeRead } from "@/client"
-import {
-  ActorVia,
-  getFeedActor,
-  getOnBehalfOf,
-} from "@/components/cases/case-event-actor"
-import { EventActor } from "@/components/cases/cases-feed-event"
+import { ChangeActor, usersById } from "@/components/audit/change-actor"
 import { InlineDotSeparator } from "@/components/separator"
 import { compactTimeAgo } from "@/components/timestamps"
 import { Button } from "@/components/ui/button"
@@ -20,7 +15,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { useTableRowHistory } from "@/hooks/use-table-row-history"
-import { User } from "@/lib/auth"
+import type { User } from "@/lib/auth"
+import { formatChangeValue } from "@/lib/change-values"
 
 const SYSTEM_COLUMNS = new Set(["id", "created_at", "updated_at"])
 
@@ -81,29 +77,23 @@ function RowHistoryList({
   rowId: string
 }) {
   const {
-    changes,
+    items: changes,
     users,
-    changesIsLoading,
-    changesError,
+    isLoading,
+    error,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
   } = useTableRowHistory({ workspaceId, tableId, rowId })
-  const userMap = useMemo(() => {
-    const result: Record<string, User> = {}
-    for (const user of users) {
-      result[user.id] = new User(user)
-    }
-    return result
-  }, [users])
+  const userMap = useMemo(() => usersById(users), [users])
 
-  if (changesIsLoading) {
+  if (isLoading) {
     return <p className="text-xs text-muted-foreground">Loading history...</p>
   }
-  if (changesError) {
+  if (error) {
     return (
       <p className="text-xs text-destructive">
-        Couldn't load the history: {changesError.message}
+        Couldn&apos;t load the history: {error.message}
       </p>
     )
   }
@@ -124,7 +114,7 @@ function RowHistoryList({
           variant="outline"
           size="sm"
           disabled={isFetchingNextPage}
-          onClick={() => void fetchNextPage()}
+          onClick={fetchNextPage}
         >
           {isFetchingNextPage ? "Loading..." : "Load more"}
         </Button>
@@ -147,7 +137,7 @@ function RowChange({
     <div className="space-y-1.5 text-xs">
       <div className="flex flex-wrap items-center gap-1">
         <Icon className="size-3 text-muted-foreground" />
-        <RowChangeActor change={change} users={users} />
+        <ChangeActor actor={change.actor} users={users} />
         <span>{verb}</span>
         <InlineDotSeparator />
         <span
@@ -166,13 +156,15 @@ function RowChange({
                 {change.operation === "update" && (
                   <>
                     <span className="break-all line-through">
-                      {formatValue(before)}
+                      {formatChangeValue(before)}
                     </span>
                     <span>→</span>
                   </>
                 )}
                 <span className="break-all text-foreground">
-                  {formatValue(change.operation === "delete" ? before : after)}
+                  {formatChangeValue(
+                    change.operation === "delete" ? before : after
+                  )}
                 </span>
               </dd>
             </div>
@@ -180,34 +172,6 @@ function RowChange({
         </dl>
       )}
     </div>
-  )
-}
-
-function RowChangeActor({
-  change,
-  users,
-}: {
-  change: TableRowChangeRead
-  users: Record<string, User>
-}) {
-  const { actor } = change
-  if (!actor) {
-    return <span className="font-medium">Unknown</span>
-  }
-  const source = { actor }
-  const onBehalfOf = getOnBehalfOf(source, users)
-  return (
-    <>
-      <EventActor user={getFeedActor(source, users)} />
-      {onBehalfOf && (
-        <span className="text-muted-foreground">
-          for <EventActor user={onBehalfOf} />
-        </span>
-      )}
-      <span className="text-muted-foreground">
-        <ActorVia actor={actor} />
-      </span>
-    </>
   )
 }
 
@@ -225,30 +189,4 @@ function changedValues(
     before: old[column],
     after: next[column],
   }))
-}
-
-function isTruncated(
-  value: unknown
-): value is { truncated: true; bytes: number } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "truncated" in value &&
-    value.truncated === true &&
-    "bytes" in value &&
-    typeof value.bytes === "number"
-  )
-}
-
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return "empty"
-  }
-  if (isTruncated(value)) {
-    return `(large value, ${value.bytes.toLocaleString()} bytes)`
-  }
-  if (typeof value === "string") {
-    return value
-  }
-  return JSON.stringify(value)
 }

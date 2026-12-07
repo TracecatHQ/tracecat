@@ -55,10 +55,13 @@ export function TableActionsButton() {
   const { canEdit, canDelete } = useSelectedRowActions()
   const [rowDialog, setRowDialog] = useState<BulkRowDialog>(null)
   const workspaceId = useWorkspaceId()
+  // The toggle shows the table's current setting, so it needs to read it too.
+  const canReadTable = useScopeCheck("table:read") === true
   const canUpdateTable = useScopeCheck("table:update") === true
+  const canToggleAudit = canReadTable && canUpdateTable
   const { table } = useGetTable(
     { tableId: tableId ?? "", workspaceId },
-    { enabled: Boolean(tableId) }
+    { enabled: Boolean(tableId) && canReadTable }
   )
   const { updateTable, updateTableIsPending } = useUpdateTable()
   const auditEnabled = table?.audit_enabled ?? true
@@ -127,7 +130,7 @@ export function TableActionsButton() {
             <HistoryIcon className={ITEM_ICON_CLASS} />
             Schema history
           </DropdownMenuItem>
-          {canUpdateTable && tableId && (
+          {canToggleAudit && tableId && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>

@@ -1,3 +1,5 @@
+"use client"
+
 import {
   type ApiError,
   type TableRowChangeRead,
@@ -5,28 +7,38 @@ import {
   tablesListRowHistory,
   type UserRead,
 } from "@/client"
+import { retryHandler } from "@/lib/errors"
 import { useInfiniteQuery } from "@/lib/query"
 
-const ROW_HISTORY_PAGE_SIZE = 25
-const EMPTY_CHANGES: readonly TableRowChangeRead[] = []
+const PAGE_SIZE = 50
+const EMPTY_ITEMS: readonly TableRowChangeRead[] = []
 const EMPTY_USERS: readonly UserRead[] = []
 
-/** Identifies one table row. */
-export interface TableRowHistoryScope {
-  workspaceId: string
-  tableId: string
-  rowId: string
+/** One table row's history, newest first, with its load-more controls. */
+export interface TableRowHistory {
+  items: readonly TableRowChangeRead[]
+  users: readonly UserRead[]
+  isLoading: boolean
+  error: ApiError | null
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  fetchNextPage: () => void
 }
 
 /**
- * A table row's recorded changes, newest first, a page at a time, with the
- * people their actors name. Fetches only while `enabled`.
+ * Lists a table row's recorded changes (inserts, updates, deletes), newest
+ * first, one page at a time, with the people their actors name. Failures
+ * render inline, so they raise no toast.
  */
-export function useTableRowHistory(
-  { workspaceId, tableId, rowId }: TableRowHistoryScope,
-  options: { enabled?: boolean } = {}
-) {
-  const enabled = options.enabled ?? true
+export function useTableRowHistory({
+  workspaceId,
+  tableId,
+  rowId,
+}: {
+  workspaceId: string
+  tableId: string
+  rowId: string
+}): TableRowHistory {
   const query = useInfiniteQuery<
     TableRowHistoryRead,
     ApiError,
@@ -34,29 +46,31 @@ export function useTableRowHistory(
     readonly unknown[],
     string | null
   >({
-    queryKey: ["rows", "history", tableId, rowId, workspaceId],
+    // Under ["rows", tableId], so row writes refresh it.
+    queryKey: ["rows", tableId, rowId, "history", workspaceId],
     queryFn: ({ pageParam }) =>
       tablesListRowHistory({
         workspaceId,
         tableId,
         rowId,
-        limit: ROW_HISTORY_PAGE_SIZE,
+        limit: PAGE_SIZE,
         cursor: pageParam,
       }),
     initialPageParam: null,
-    getNextPageParam: (lastPage) =>
-      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
-    enabled: enabled && Boolean(workspaceId && tableId && rowId),
+    getNextPageParam: (page) =>
+      page.has_more ? (page.next_cursor ?? undefined) : undefined,
+    enabled: Boolean(workspaceId && tableId && rowId),
+    retry: retryHandler,
+    meta: { suppressErrorToast: true },
   })
-
   const pages = query.data?.pages
   return {
-    changes: pages?.flatMap((page) => page.items) ?? EMPTY_CHANGES,
+    items: pages?.flatMap((page) => page.items) ?? EMPTY_ITEMS,
     users: pages?.flatMap((page) => page.users ?? []) ?? EMPTY_USERS,
-    changesIsLoading: query.isLoading,
-    changesError: query.error,
+    isLoading: query.isLoading,
+    error: query.error,
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
-    fetchNextPage: query.fetchNextPage,
+    fetchNextPage: () => void query.fetchNextPage(),
   }
 }

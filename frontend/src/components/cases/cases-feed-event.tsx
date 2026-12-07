@@ -21,6 +21,7 @@ import type {
   AttachmentCreatedEventRead,
   AttachmentDeletedEventRead,
   CaseDeletedEventRead,
+  CaseDurationSnapshot,
   CaseEventRead,
   CaseRef,
   ClosedEventRead,
@@ -54,17 +55,13 @@ import type {
   UpdatedEventRead,
   VerdictChangedEventRead,
 } from "@/client"
+import { EventActor, type FeedActor } from "@/components/audit/change-actor"
 import {
   PRIORITIES,
   SEVERITIES,
   STATUSES,
   VERDICTS,
 } from "@/components/cases/case-categories"
-import {
-  AutomationActorName,
-  type FeedActor,
-} from "@/components/cases/case-event-actor"
-import { UserHoverCard } from "@/components/cases/case-panel-common"
 import { InlineDotSeparator } from "@/components/separator"
 import {
   Tooltip,
@@ -72,8 +69,9 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { User } from "@/lib/auth"
+import type { User } from "@/lib/auth"
 import { caseHref } from "@/lib/cases/urls"
+import { formatChangeValue } from "@/lib/change-values"
 import { cn, formatFileSize } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -95,19 +93,6 @@ export function EventIcon({
         <Icon className="stroke-inherit/5 size-3 scale-75" strokeWidth={3} />
       </div>
     </div>
-  )
-}
-
-export function EventActor({ user }: { user: FeedActor }) {
-  if (!(user instanceof User)) {
-    return <AutomationActorName actor={user} />
-  }
-  return (
-    <UserHoverCard user={user}>
-      <span className="inline-block cursor-pointer font-medium hover:underline">
-        {user.getDisplayName()}
-      </span>
-    </UserHoverCard>
   )
 }
 
@@ -380,9 +365,50 @@ export function DescriptionChangedEvent({
     <div className="flex items-center space-x-2 text-xs">
       <EventIcon icon={PencilIcon} />
       <span>
-        <EventActor user={actor} /> {verb}
+        <EventActor user={actor} />{" "}
+        <ChangeValuesTooltip old={event.old} next={event.new}>
+          {verb}
+        </ChangeValuesTooltip>
       </span>
     </div>
+  )
+}
+
+const TOOLTIP_VALUE_LENGTH = 300
+
+/** A recorded value as tooltip text, cut short if long. */
+function tooltipValue(value: unknown): string {
+  const text = formatChangeValue(value)
+  return text.length > TOOLTIP_VALUE_LENGTH
+    ? `${text.slice(0, TOOLTIP_VALUE_LENGTH)}…`
+    : text
+}
+
+/** Feed text with a tooltip showing the value before and after the change. */
+function ChangeValuesTooltip({
+  old,
+  next,
+  children,
+}: {
+  old: unknown
+  next: unknown
+  children: ReactNode
+}) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="cursor-default hover:underline">{children}</span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-sm">
+          <span className="flex flex-wrap items-center gap-1 whitespace-pre-wrap break-words">
+            <span>{tooltipValue(old)}</span>
+            <span>→</span>
+            <span>{tooltipValue(next)}</span>
+          </span>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 
@@ -428,7 +454,13 @@ export function DurationChangedEvent({
     <div className="flex items-center space-x-2 text-xs">
       <EventIcon icon={TimerIcon} />
       <span>
-        <EventActor user={actor} /> {verb}
+        <EventActor user={actor} />{" "}
+        <ChangeValuesTooltip
+          old={durationPeriod(event.old)}
+          next={durationPeriod(event.new)}
+        >
+          {verb}
+        </ChangeValuesTooltip>
         {event.definition_name ? (
           <span>
             {" "}
@@ -733,21 +765,37 @@ export function TaskUpdatedEvent({
   event: TaskUpdatedEventRead
   actor: FeedActor
 }) {
-  const changed = event.changes
-    .map(({ field }) => TASK_ATTRIBUTE_LABELS[field] ?? field)
-    .join(", ")
   return (
     <div className="flex items-center space-x-2 text-xs">
       <EventIcon icon={PencilIcon} />
-      <span>
-        <EventActor user={actor} /> edited the task{" "}
-        <span className="font-medium">{event.title}</span>
-        {changed ? (
-          <span className="text-muted-foreground"> ({changed})</span>
-        ) : null}
-      </span>
+      <div className="flex flex-wrap items-center gap-1">
+        <span>
+          <EventActor user={actor} /> edited the task{" "}
+          <span className="font-medium">{event.title}</span>
+        </span>
+        {event.changes.map(({ field, old, new: next }, index) => (
+          <Fragment key={`${field}-${index}`}>
+            <InlineDotSeparator />
+            <ChangeValuesTooltip old={old} next={next}>
+              {TASK_ATTRIBUTE_LABELS[field] ?? field}
+            </ChangeValuesTooltip>
+          </Fragment>
+        ))}
+      </div>
     </div>
   )
+}
+
+/** A duration record as "start to end", or null when there is none. */
+function durationPeriod(
+  duration: CaseDurationSnapshot | null | undefined
+): string | null {
+  if (!duration) {
+    return null
+  }
+  const at = (value: string | null | undefined) =>
+    value ? new Date(value).toLocaleString() : "not set"
+  return `${at(duration.started_at)} to ${at(duration.ended_at)}`
 }
 
 const TASK_STATUS_LABELS: Record<

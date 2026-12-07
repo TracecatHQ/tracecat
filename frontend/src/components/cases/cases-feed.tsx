@@ -5,9 +5,10 @@ import { useMemo } from "react"
 import type { CaseEventRead, CaseFieldRead } from "@/client"
 import {
   ActorVia,
+  EventActor,
   getFeedActor,
   getOnBehalfOf,
-} from "@/components/cases/case-event-actor"
+} from "@/components/audit/change-actor"
 import {
   AssigneeChangedEvent,
   AttachmentCreatedEvent,
@@ -26,7 +27,6 @@ import {
   DescriptionChangedEvent,
   DropdownValueChangedEvent,
   DurationChangedEvent,
-  EventActor,
   EventIcon,
   FieldsChangedEvent,
   ParentChangedEvent,
@@ -112,8 +112,8 @@ function CaseFeedEvent({
   users: Record<string, User>
   caseFieldDisplayNameById: ReadonlyMap<string, string>
 }) {
-  const actor = getFeedActor(event, users)
-  const onBehalfOf = getOnBehalfOf(event, users)
+  const actor = getFeedActor(event.actor, users)
+  const onBehalfOf = getOnBehalfOf(event.actor, users)
 
   return (
     <div className="relative">

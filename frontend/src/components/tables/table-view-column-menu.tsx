@@ -228,8 +228,8 @@ function TableColumnDeleteDialog({
             To confirm deletion, type the column name <b>{column.name}</b>{" "}
             below. This action cannot be undone.
             <span className="mt-2 block">
-              Every value in this column is deleted. The table&apos;s history
-              records that the column was dropped, but does not keep its values.
+              Dropping the column deletes its current values. Values already in
+              row history stay there until retention removes them.
             </span>
             {selected && (
               <span className="mt-2 block">
