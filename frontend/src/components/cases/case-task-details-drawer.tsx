@@ -295,7 +295,7 @@ function ResponseActionSection({
               ) : (
                 <CircleAlert className="size-3" />
               )}
-              {responseAction.revertible ? "Reversible" : "Non-reversible"}
+              {responseAction.revertible ? "Revertible" : "Non-revertible"}
             </span>
           </span>
         </span>

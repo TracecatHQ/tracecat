@@ -157,7 +157,7 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(rows[2]).toHaveTextContent(/Revert · /)
   })
 
-  it("lists the revert target of a reversible response action", () => {
+  it("lists the revert target of a revertible response action", () => {
     renderDrawer([], {
       id: "ra-1",
       title: "Isolate endpoint",
@@ -167,7 +167,7 @@ describe("CaseTaskDetailsDrawer", () => {
       revert: { workflow_title: "Release endpoint" },
     } as ResponseActionRead)
 
-    expect(screen.getByText("Reversible")).toBeInTheDocument()
+    expect(screen.getByText("Revertible")).toBeInTheDocument()
     expect(screen.getByText("Release endpoint")).toBeInTheDocument()
     expect(screen.queryByText("Check target")).toBeNull()
     expect(screen.queryByRole("button", { name: "Check" })).toBeNull()
@@ -183,7 +183,7 @@ describe("CaseTaskDetailsDrawer", () => {
     } as ResponseActionRead)
 
     expect(screen.getByText("Check target")).toBeInTheDocument()
-    expect(screen.getByText("Non-reversible")).toBeInTheDocument()
+    expect(screen.getByText("Non-revertible")).toBeInTheDocument()
     expect(screen.getByRole("listitem")).toHaveTextContent(/Check · /)
     // The whole row is the control, not a nested button.
     const run = screen.getByRole("button", { name: "Run" })

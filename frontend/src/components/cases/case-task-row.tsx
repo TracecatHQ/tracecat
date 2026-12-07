@@ -487,7 +487,7 @@ function CaseTaskReadRow({
                         ) : null}
                         {resolvedResponseAction.revertible ? (
                           <Undo2
-                            aria-label="Reversible"
+                            aria-label="Revertible"
                             className="size-3 shrink-0 opacity-60"
                           />
                         ) : null}
