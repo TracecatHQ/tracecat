@@ -122,6 +122,10 @@ CLAUDE_PROJECT_DIR_MAX_LENGTH = 200
 # Headroom reserved for session-envelope metadata when checking whether a
 # serialized session line still fits inside a MAX_PAYLOAD_SIZE socket frame.
 _SESSION_FRAME_MARGIN = 4096
+# Send a batch once it reaches either bound, so a large session file isn't
+# held in memory (and persisted) as one batch of decoded lines.
+_SESSION_BATCH_MAX_BYTES = 4 * 1024 * 1024
+_SESSION_BATCH_MAX_LINES = 500
 MODEL_REQUEST_FAILED_MESSAGE = (
     "The model request failed after retries. Please retry the agent execution."
 )
@@ -1063,6 +1067,7 @@ class ClaudeAgentRuntime:
                 # Persist every complete line in this read together, so a turn
                 # costs one database transaction per flush instead of one per line.
                 batch: list[SessionLine] = []
+                batch_bytes = 0
                 line_offset = start_offset
                 incomplete = False
                 for raw_line in tail.splitlines(keepends=True):
@@ -1105,7 +1110,17 @@ class ClaudeAgentRuntime:
                         and is_approval_continuation_prompt_line(line_data)
                     )
                     batch.append(SessionLine(line=line, internal=internal))
+                    batch_bytes += len(line_bytes)
                     line_offset = next_offset
+                    if (
+                        batch_bytes >= _SESSION_BATCH_MAX_BYTES
+                        or len(batch) >= _SESSION_BATCH_MAX_LINES
+                    ):
+                        await self._send_session_lines(
+                            sdk_session_id, batch, end_offset=line_offset
+                        )
+                        batch = []
+                        batch_bytes = 0
 
                 await self._send_session_lines(
                     sdk_session_id, batch, end_offset=line_offset

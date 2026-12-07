@@ -3404,6 +3404,60 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         assert runtime._last_seen_byte_offset == len(first_bytes + second_bytes)
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("cap", ["bytes", "lines"])
+    async def test_emit_new_session_lines_splits_batches_at_cap(
+        self,
+        mock_socket_writer: MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        cap: str,
+    ) -> None:
+        """A chunk past either batch cap is sent as several batches."""
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+        )
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime._sdk_session_id = sdk_session_id
+        lines = [
+            self._line_bytes(
+                {
+                    "type": "user",
+                    "uuid": f"line-{i}",
+                    "message": {"role": "user", "content": "x"},
+                }
+            )
+            for i in range(3)
+        ]
+        if cap == "bytes":
+            monkeypatch.setattr(
+                "tracecat.agent.runtime.claude_code.runtime._SESSION_BATCH_MAX_BYTES",
+                len(lines[0]) + len(lines[1]) - 2,
+            )
+        else:
+            monkeypatch.setattr(
+                "tracecat.agent.runtime.claude_code.runtime._SESSION_BATCH_MAX_LINES",
+                2,
+            )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        session_file.write_bytes(b"".join(lines))
+
+        await runtime._emit_new_session_lines()
+
+        batches = [
+            [line.line for line in call.args[1]]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+        ]
+        assert batches == [
+            [lines[0].rstrip(b"\n").decode(), lines[1].rstrip(b"\n").decode()],
+            [lines[2].rstrip(b"\n").decode()],
+        ]
+        assert runtime._last_seen_byte_offset == len(b"".join(lines))
+
+    @pytest.mark.anyio
     async def test_emit_new_session_lines_keeps_normal_continue_prompt_visible(
         self,
         mock_socket_writer: MagicMock,
