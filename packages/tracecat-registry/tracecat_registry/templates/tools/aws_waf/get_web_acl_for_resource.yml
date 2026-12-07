@@ -3,7 +3,8 @@ definition:
   title: Get web ACL for resource
   description: >-
     Retrieves the WebACL for the specified resource. For Amazon CloudFront, don't use this
-    call. Instead, call the CloudFront action GetDistributionConfig.
+    call. Instead, call the CloudFront action GetDistributionConfig. Each
+    `ByteMatchStatement.SearchString` in the response is base64-encoded.
   display_group: AWS WAF
   doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_web_acl_for_resource.html
   namespace: tools.aws_waf
@@ -41,6 +42,7 @@ definition:
         region_name: ${{ inputs.region_name }}
         role_arn: ${{ inputs.role_arn }}
         external_id: ${{ inputs.external_id }}
+        base64_blobs: true
         params:
           ResourceArn: ${{ inputs.ResourceArn }}
   returns: ${{ steps.get_web_acl_for_resource.result }}

@@ -60,7 +60,7 @@ Default: `null`.
 
 Action ID: `tools.aws_waf.get_rule_group`
 
-Retrieves the specified RuleGroup. Identify it by Name, Scope and Id, or by ARN.
+Retrieves the specified RuleGroup. Identify it by Name, Scope and Id, or by ARN. Each `ByteMatchStatement.SearchString` in the response is base64-encoded.
 
 Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_rule_group.html](https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_rule_group.html)
 
@@ -190,7 +190,7 @@ Default: `null`.
 
 Action ID: `tools.aws_waf.get_web_acl`
 
-Retrieves the specified WebACL. Identify it by Name, Scope and Id, or by ARN.
+Retrieves the specified WebACL. Identify it by Name, Scope and Id, or by ARN. Each `ByteMatchStatement.SearchString` in the response is base64-encoded.
 
 Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_web_acl.html](https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_web_acl.html)
 
@@ -256,7 +256,7 @@ Default: `null`.
 
 Action ID: `tools.aws_waf.get_web_acl_for_resource`
 
-Retrieves the WebACL for the specified resource. For Amazon CloudFront, don't use this call. Instead, call the CloudFront action GetDistributionConfig.
+Retrieves the WebACL for the specified resource. For Amazon CloudFront, don't use this call. Instead, call the CloudFront action GetDistributionConfig. Each `ByteMatchStatement.SearchString` in the response is base64-encoded.
 
 Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_web_acl_for_resource.html](https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_web_acl_for_resource.html)
 
@@ -590,7 +590,7 @@ Default: `null`.
 
 <ParamField path="Rules" type="array[object] | null">
 
-The Rule statements used to identify the web requests that you want to manage. Each rule includes one top-level statement that WAF uses to identify matching web requests, and parameters that govern how WAF handles them.
+The Rule statements used to identify the web requests that you want to manage. Each rule includes one top-level statement that WAF uses to identify matching web requests, and parameters that govern how WAF handles them. Each `ByteMatchStatement.SearchString` must be base64-encoded, as returned by get_web_acl and get_rule_group.
 
 Default: `null`.
 
@@ -732,7 +732,7 @@ Default: `null`.
 
 <ParamField path="Rules" type="array[object] | null">
 
-The Rule statements used to identify the web requests that you want to manage. Each rule includes one top-level statement that WAF uses to identify matching web requests, and parameters that govern how WAF handles them.
+The Rule statements used to identify the web requests that you want to manage. Each rule includes one top-level statement that WAF uses to identify matching web requests, and parameters that govern how WAF handles them. Each `ByteMatchStatement.SearchString` must be base64-encoded, as returned by get_web_acl and get_rule_group.
 
 Default: `null`.
 

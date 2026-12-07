@@ -18,25 +18,25 @@ definition:
       description: >-
         The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
       default: null
+    cursor:
+      type: str | None
+      description: >-
+        The cursor to use for the next page.
+      default: null
     per_page:
       type: int | None
       description: >-
         The number of rulesets to return per page.
       default: null
-    limit:
-      type: int | None
-      description: >-
-        Maximum number of items to return across all pages. If null, fetches every page.
-      default: null
   steps:
     - ref: list_rulesets
-      action: tools.cloudflare_sdk.call_paginated_method
+      action: tools.cloudflare_sdk.call_method
       args:
         resource: rulesets
         method_name: list
         params:
           account_id: ${{ inputs.account_id }}
           zone_id: ${{ inputs.zone_id }}
+          cursor: ${{ inputs.cursor }}
           per_page: ${{ inputs.per_page }}
-        limit: ${{ inputs.limit }}
   returns: ${{ steps.list_rulesets.result }}

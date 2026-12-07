@@ -126,6 +126,14 @@ Default: `null`.
 
 </ParamField>
 
+<ParamField path="dry_run" type="boolean | null">
+
+Validates the request without persisting changes when set to `true`. Responses that normally return 200 return `result: null`; endpoints that normally return 204 continue to return 204.
+
+Default: `null`.
+
+</ParamField>
+
 <ParamField path="enabled" type="boolean | null">
 
 Whether the rule should be executed.
@@ -283,6 +291,14 @@ The unique ID of the ruleset.
 <ParamField path="account_id" type="string | null">
 
 The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="dry_run" type="boolean | null">
+
+Validates the request without persisting changes when set to `true`. Responses that normally return 200 return `result: null`; endpoints that normally return 204 continue to return 204.
 
 Default: `null`.
 
@@ -560,9 +576,9 @@ Default: `null`.
 
 </ParamField>
 
-<ParamField path="limit" type="integer | null">
+<ParamField path="cursor" type="string | null">
 
-Maximum number of items to return across all pages. If null, fetches every page.
+The cursor to use for the next page.
 
 Default: `null`.
 
@@ -685,6 +701,14 @@ Default: `null`.
 <ParamField path="description" type="string | null">
 
 An informative description of the rule.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="dry_run" type="boolean | null">
+
+Validates the request without persisting changes when set to `true`. Responses that normally return 200 return `result: null`; endpoints that normally return 204 continue to return 204.
 
 Default: `null`.
 

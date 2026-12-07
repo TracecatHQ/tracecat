@@ -2,7 +2,8 @@ type: action
 definition:
   title: Get rule group
   description: >-
-    Retrieves the specified RuleGroup. Identify it by Name, Scope and Id, or by ARN.
+    Retrieves the specified RuleGroup. Identify it by Name, Scope and Id, or by ARN. Each
+    `ByteMatchStatement.SearchString` in the response is base64-encoded.
   display_group: AWS WAF
   doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_rule_group.html
   namespace: tools.aws_waf
@@ -58,6 +59,7 @@ definition:
         region_name: ${{ inputs.region_name }}
         role_arn: ${{ inputs.role_arn }}
         external_id: ${{ inputs.external_id }}
+        base64_blobs: true
         params:
           Name: ${{ inputs.Name }}
           Scope: ${{ inputs.Scope }}

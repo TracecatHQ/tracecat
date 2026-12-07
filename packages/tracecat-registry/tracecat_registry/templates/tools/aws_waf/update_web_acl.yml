@@ -44,7 +44,9 @@ definition:
       description: >-
         The Rule statements used to identify the web requests that you want to manage.
         Each rule includes one top-level statement that WAF uses to identify matching
-        web requests, and parameters that govern how WAF handles them.
+        web requests, and parameters that govern how WAF handles them. Each
+        `ByteMatchStatement.SearchString` must be base64-encoded, as returned by
+        get_web_acl and get_rule_group.
       default: null
     VisibilityConfig:
       type: dict[str, Any]
@@ -139,6 +141,7 @@ definition:
         region_name: ${{ inputs.region_name }}
         role_arn: ${{ inputs.role_arn }}
         external_id: ${{ inputs.external_id }}
+        base64_blobs: true
         params:
           Name: ${{ inputs.Name }}
           Scope: ${{ inputs.Scope }}

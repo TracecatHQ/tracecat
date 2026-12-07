@@ -26,6 +26,13 @@ definition:
       description: >-
         The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
       default: null
+    dry_run:
+      type: bool | None
+      description: >-
+        Validates the request without persisting changes when set to `true`. Responses
+        that normally return 200 return `result: null`; endpoints that normally return
+        204 continue to return 204.
+      default: null
   steps:
     - ref: delete_ruleset_rule
       action: tools.cloudflare_sdk.call_method
@@ -37,4 +44,5 @@ definition:
           ruleset_id: ${{ inputs.ruleset_id }}
           account_id: ${{ inputs.account_id }}
           zone_id: ${{ inputs.zone_id }}
+          dry_run: ${{ inputs.dry_run }}
   returns: ${{ steps.delete_ruleset_rule.result }}
