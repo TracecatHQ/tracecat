@@ -1,4 +1,5 @@
 import type { ScopeRead } from "@/client"
+import { capitalizeFirst } from "@/lib/utils"
 
 // Permission levels for resource categories
 export type PermissionLevel =
@@ -109,20 +110,40 @@ export const LEVEL_LABELS: Record<PermissionLevel, string> = {
   mixed: "Custom",
 }
 
-/** Levels offered in a category's menu; Write stays visible on Organization only when set. */
+const EXECUTE_ONLY_ACTIONS = LEVEL_ACTIONS.execute.filter(
+  (action) => action !== "read"
+)
+
+/**
+ * Levels offered in a category's menu. Execute appears only where an execute
+ * scope exists; Write stays visible on Organization only when set.
+ */
 export function getAvailableLevels(
   categoryKey: string,
+  categoryScopes: ScopeRead[],
   currentLevel: PermissionLevel
 ): Exclude<PermissionLevel, "mixed">[] {
   const levels: Exclude<PermissionLevel, "mixed">[] = ["none", "read"]
   if (categoryKey !== "organization" || currentLevel === "write") {
     levels.push("write")
   }
-  if (["workflows", "agents", "forms"].includes(categoryKey)) {
+  if (
+    categoryScopes.some((scope) =>
+      EXECUTE_ONLY_ACTIONS.includes(scope.action.split(":")[0])
+    )
+  ) {
     levels.push("execute")
   }
   levels.push("admin")
   return levels
+}
+
+const MAX_SUMMARY_NAMES = 3
+
+/** The first few names, with an ellipsis when more are hidden. */
+export function summarizeNames(names: string[]): string {
+  const shown = names.slice(0, MAX_SUMMARY_NAMES).join(", ")
+  return names.length > MAX_SUMMARY_NAMES ? `${shown} …` : shown
 }
 
 const MAX_DESCRIBED_ACTIONS = 4
@@ -153,7 +174,7 @@ export function describePermissionLevel(
   const shown = actions.slice(0, MAX_DESCRIBED_ACTIONS)
   const hidden = actions.length - shown.length
   const words = shown.map((action, index) =>
-    index === 0 ? action[0].toUpperCase() + action.slice(1) : action
+    index === 0 ? capitalizeFirst(action) : action
   )
   if (hidden > 0) return `${words.join(", ")} and ${hidden} more`
   if (words.length === 1) return words[0]
@@ -207,16 +228,6 @@ function isActionScopeResource(resource: string): boolean {
   return resource === "action" || resource.startsWith("action:")
 }
 
-function extractNamespace(value: string): string | null {
-  const normalized = value.trim()
-  if (!normalized) return null
-  const delimiter = [".", "/", ":"].find((separator) =>
-    normalized.includes(separator)
-  )
-  if (!delimiter) return normalized
-  return normalized.slice(0, normalized.indexOf(delimiter))
-}
-
 function getActionScopeTarget(scope: ScopeRead): string | null {
   const sourceRef = scope.source_ref?.trim()
   if (sourceRef) return sourceRef
@@ -232,38 +243,6 @@ function getActionScopeTarget(scope: ScopeRead): string | null {
   }
 
   return null
-}
-
-export function getScopeActionNamespace(scope: ScopeRead): string | null {
-  if (!isActionScopeResource(scope.resource)) return null
-  const target = getActionScopeTarget(scope)
-  if (!target) return null
-  return extractNamespace(target)
-}
-
-export function getScopeActionLabel(scope: ScopeRead): string {
-  if (!isActionScopeResource(scope.resource)) return scope.action
-
-  const namespace = getScopeActionNamespace(scope)
-  const target = getActionScopeTarget(scope)
-  if (!target || !namespace || target === namespace) {
-    return scope.action
-  }
-
-  const namespacePrefix = `${namespace}.`
-  if (target.startsWith(namespacePrefix)) {
-    return target.slice(namespacePrefix.length)
-  }
-  const colonPrefix = `${namespace}:`
-  if (target.startsWith(colonPrefix)) {
-    return target.slice(colonPrefix.length)
-  }
-  const slashPrefix = `${namespace}/`
-  if (target.startsWith(slashPrefix)) {
-    return target.slice(slashPrefix.length)
-  }
-
-  return target
 }
 
 // Replaced by `workspace_sync:push` and `workspace_sync:pull`. Migrated roles

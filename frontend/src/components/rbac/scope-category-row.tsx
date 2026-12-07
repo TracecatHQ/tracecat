@@ -40,10 +40,12 @@ import {
   getCategoryScopes,
   LEVEL_LABELS,
   type PermissionLevel,
+  summarizeNames,
 } from "@/lib/rbac"
+import { cn } from "@/lib/utils"
 
 /** Icons for permission categories, matching the sidebar entries. */
-export const CATEGORY_ICONS: Record<string, LucideIcon> = {
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
   workflows: WorkflowIcon,
   forms: ClipboardListIcon,
   cases: LayersIcon,
@@ -67,10 +69,88 @@ export const LEVEL_ICONS: Record<PermissionLevel, LucideIcon> = {
   mixed: SlidersHorizontalIcon,
 }
 
-const SUMMARY_SCOPE_COUNT = 3
+/** Column layout shared by every permissions row: chevron, name, summary, menu. */
+export const PERMISSION_ROW_GRID =
+  "grid grid-cols-[20px_150px_minmax(0,1fr)_132px] items-center gap-2 pl-3 pr-2"
+
+/** One choice in an access menu; the description shows on hover. */
+export interface AccessOption<T extends string> {
+  value: T
+  label: string
+  description: string
+  icon: LucideIcon
+}
+
+/** Ghost trigger plus a radio menu of icon and label choices. */
+export function AccessMenu<T extends string>({
+  ariaLabel,
+  current,
+  value,
+  options,
+  onValueChange,
+}: {
+  ariaLabel: string
+  /** What the trigger shows; may be a value the menu does not offer, e.g. Custom. */
+  current: { label: string; icon: LucideIcon }
+  value: string
+  options: AccessOption<T>[]
+  onValueChange: (value: T) => void
+}) {
+  const CurrentIcon = current.icon
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={ariaLabel}
+          className="h-7 w-full justify-start gap-1.5 px-2 text-xs"
+        >
+          <CurrentIcon className="size-3.5 text-muted-foreground" />
+          {current.label}
+          <ChevronDownIcon className="ml-auto size-3.5 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-[var(--radix-dropdown-menu-trigger-width)]"
+      >
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) => onValueChange(next as T)}
+        >
+          {options.map((option) => {
+            const OptionIcon = option.icon
+            return (
+              <DropdownMenuRadioItem
+                key={option.value}
+                value={option.value}
+                className="gap-2"
+                title={option.description}
+              >
+                <OptionIcon className="size-3.5 text-muted-foreground" />
+                {option.label}
+              </DropdownMenuRadioItem>
+            )
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+type SettableLevel = Exclude<PermissionLevel, "mixed">
+const SETTABLE_LEVELS: SettableLevel[] = [
+  "none",
+  "read",
+  "write",
+  "execute",
+  "admin",
+]
 
 /** Props for one permission category row. */
-export interface ScopeCategoryRowProps {
+interface ScopeCategoryRowProps {
   categoryKey: string
   category: { label: string; description: string; resources: string[] }
   scopes: ScopeRead[]
@@ -98,46 +178,60 @@ export const ScopeCategoryRow = memo(function ScopeCategoryRow({
     () => getCategoryScopes(category.resources, scopes),
     [scopes, category.resources]
   )
+  // Level helpers filter by resource, so the category's own scopes suffice.
   const currentLevel = useMemo(
     () =>
-      getCategoryPermissionLevel(category.resources, scopes, selectedScopeIds),
-    [category.resources, scopes, selectedScopeIds]
+      getCategoryPermissionLevel(
+        category.resources,
+        categoryScopes,
+        selectedScopeIds
+      ),
+    [category.resources, categoryScopes, selectedScopeIds]
   )
-  const levelOptions = useMemo(
+  const allLevelOptions = useMemo(
     () =>
-      getAvailableLevels(categoryKey, currentLevel).map((level) => ({
-        level,
-        description: describePermissionLevel(category.resources, scopes, level),
-      })),
-    [categoryKey, currentLevel, category.resources, scopes]
+      SETTABLE_LEVELS.map(
+        (level): AccessOption<SettableLevel> => ({
+          value: level,
+          label: LEVEL_LABELS[level],
+          description: describePermissionLevel(
+            category.resources,
+            categoryScopes,
+            level
+          ),
+          icon: LEVEL_ICONS[level],
+        })
+      ),
+    [category.resources, categoryScopes]
   )
+  const levelOptions = useMemo(() => {
+    const available = getAvailableLevels(
+      categoryKey,
+      categoryScopes,
+      currentLevel
+    )
+    return allLevelOptions.filter((option) => available.includes(option.value))
+  }, [allLevelOptions, categoryKey, categoryScopes, currentLevel])
   const summary = useMemo(() => {
     const selected = categoryScopes
       .filter((scope) => selectedScopeIds.has(scope.id))
       .map((scope) => scope.name)
     if (selected.length === 0) return ""
-    const shown = selected.slice(0, SUMMARY_SCOPE_COUNT).join(", ")
-    const more = selected.length > SUMMARY_SCOPE_COUNT ? " …" : ""
-    return `${selected.length}/${categoryScopes.length} · ${shown}${more}`
+    return `${selected.length}/${categoryScopes.length} · ${summarizeNames(selected)}`
   }, [categoryScopes, selectedScopeIds])
 
   const handleLevelChange = useCallback(
-    (value: string) => {
-      const level = value as PermissionLevel
-      if (level === "mixed") return
-      onLevelChange(category.resources, level)
-    },
+    (level: SettableLevel) => onLevelChange(category.resources, level),
     [category.resources, onLevelChange]
   )
 
   if (categoryScopes.length === 0) return null
 
   const CategoryIcon = CATEGORY_ICONS[categoryKey] ?? BoxIcon
-  const CurrentLevelIcon = LEVEL_ICONS[currentLevel]
 
   return (
     <div className="border-b border-border/50 last:border-b-0">
-      <div className="grid h-10 grid-cols-[20px_150px_minmax(0,1fr)_132px] items-center gap-2 pl-3 pr-2">
+      <div className={cn(PERMISSION_ROW_GRID, "h-10")}>
         <button
           type="button"
           aria-expanded={expanded}
@@ -161,45 +255,16 @@ export const ScopeCategoryRow = memo(function ScopeCategoryRow({
         <span className="truncate font-mono text-[11px] text-muted-foreground">
           {summary}
         </span>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={`${category.label} access: ${LEVEL_LABELS[currentLevel]}`}
-              className="h-7 w-full justify-start gap-1.5 px-2 text-xs"
-            >
-              <CurrentLevelIcon className="size-3.5 text-muted-foreground" />
-              {LEVEL_LABELS[currentLevel]}
-              <ChevronDownIcon className="ml-auto size-3.5 text-muted-foreground" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="min-w-[var(--radix-dropdown-menu-trigger-width)]"
-          >
-            <DropdownMenuRadioGroup
-              value={currentLevel}
-              onValueChange={handleLevelChange}
-            >
-              {levelOptions.map(({ level, description }) => {
-                const LevelIcon = LEVEL_ICONS[level]
-                return (
-                  <DropdownMenuRadioItem
-                    key={level}
-                    value={level}
-                    className="gap-2"
-                    title={description}
-                  >
-                    <LevelIcon className="size-3.5 text-muted-foreground" />
-                    {LEVEL_LABELS[level]}
-                  </DropdownMenuRadioItem>
-                )
-              })}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <AccessMenu
+          ariaLabel={`${category.label} access: ${LEVEL_LABELS[currentLevel]}`}
+          current={{
+            label: LEVEL_LABELS[currentLevel],
+            icon: LEVEL_ICONS[currentLevel],
+          }}
+          value={currentLevel}
+          options={levelOptions}
+          onValueChange={handleLevelChange}
+        />
       </div>
 
       {expanded && (
@@ -265,14 +330,10 @@ const ScopeGrid = memo(function ScopeGrid({
                 return (
                   <td key={action} className="px-2 py-1.5 text-center">
                     {scope ? (
-                      <Checkbox
-                        aria-label={scope.name}
-                        title={scope.description ?? scope.name}
+                      <ScopeCheckbox
+                        scope={scope}
                         checked={selectedScopeIds.has(scope.id)}
-                        onCheckedChange={(checked) =>
-                          onToggle(scope.id, checked === true)
-                        }
-                        className="align-middle"
+                        onToggle={onToggle}
                       />
                     ) : (
                       <span
@@ -290,5 +351,26 @@ const ScopeGrid = memo(function ScopeGrid({
         </tbody>
       </table>
     </div>
+  )
+})
+
+/** One grid cell; memoized so a toggle re-renders only the cell that changed. */
+const ScopeCheckbox = memo(function ScopeCheckbox({
+  scope,
+  checked,
+  onToggle,
+}: {
+  scope: ScopeRead
+  checked: boolean
+  onToggle: (scopeId: string, checked: boolean) => void
+}) {
+  return (
+    <Checkbox
+      aria-label={scope.name}
+      title={scope.description ?? scope.name}
+      checked={checked}
+      onCheckedChange={(value) => onToggle(scope.id, value === true)}
+      className="align-middle"
+    />
   )
 })

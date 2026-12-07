@@ -27,8 +27,6 @@ export interface RoleFormDialogProps {
   ) => Promise<void>
   isPending: boolean
   onOpenChange: (open: boolean) => void
-  /** Filter resource categories to show (defaults to all) */
-  categoryFilter?: (categoryKey: string) => boolean
 }
 
 export function RoleFormDialog({
@@ -39,7 +37,6 @@ export function RoleFormDialog({
   onSubmit,
   isPending,
   onOpenChange,
-  categoryFilter,
 }: RoleFormDialogProps) {
   const [name, setName] = useState(initialData?.name ?? "")
   const [roleDescription, setRoleDescription] = useState(
@@ -92,7 +89,6 @@ export function RoleFormDialog({
             scopes={scopes}
             selectedScopeIds={selectedScopeIds}
             onSelectedScopeIdsChange={setSelectedScopeIds}
-            categoryFilter={categoryFilter}
           />
         </DialogBody>
         <DialogFooter>

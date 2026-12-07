@@ -28,7 +28,7 @@ export interface ActionScopePickerDialogProps {
   /** Per-action scopes to choose from; the all-actions wildcard is excluded. */
   actionScopes: ScopeRead[]
   selectedScopeIds: Set<string>
-  /** Called on Done with the chosen action scope ids. */
+  /** Called on Done with the chosen action scope ids, only if they changed. */
   onDone: (scopeIds: Set<string>) => void
 }
 
@@ -104,10 +104,13 @@ function PickerContent({
 }: Omit<ActionScopePickerDialogProps, "open" | "onOpenChange"> & {
   onClose: () => void
 }) {
-  const [draft, setDraft] = useState(() => {
+  // Done without a change commits nothing, so All (the wildcard) survives a
+  // picker that opened empty.
+  const [initial] = useState(() => {
     const actionIds = new Set(actionScopes.map((scope) => scope.id))
     return new Set([...selectedScopeIds].filter((id) => actionIds.has(id)))
   })
+  const [draft, setDraft] = useState(initial)
   const [query, setQuery] = useState("")
   const [source, setSource] = useState<Source>({ kind: "all" })
   const deferredQuery = useDeferredValue(query.trim().toLowerCase())
@@ -115,14 +118,15 @@ function PickerContent({
 
   const groups = useMemo(() => groupActionScopes(actionScopes), [actionScopes])
 
+  // Only the Selected view filters by the draft, so other views skip
+  // rebuilding rows on every toggle.
+  const selectedFilter = source.kind === "selected" ? draft : null
   const rows = useMemo(() => {
     const result: PickerRow[] = []
     for (const group of groups) {
       if (source.kind === "group" && source.id !== group.id) continue
       const items = group.items.filter((item) => {
-        if (source.kind === "selected" && !draft.has(item.scope.id)) {
-          return false
-        }
+        if (selectedFilter && !selectedFilter.has(item.scope.id)) return false
         return !deferredQuery || item.key.toLowerCase().includes(deferredQuery)
       })
       if (items.length === 0) continue
@@ -134,7 +138,17 @@ function PickerContent({
       for (const item of items) result.push({ kind: "item", item })
     }
     return result
-  }, [groups, source, draft, deferredQuery])
+  }, [groups, source, selectedFilter, deferredQuery])
+  const selectedCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const group of groups) {
+      counts.set(
+        group.id,
+        group.items.filter((item) => draft.has(item.scope.id)).length
+      )
+    }
+    return counts
+  }, [groups, draft])
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -190,9 +204,7 @@ function PickerContent({
             Integrations
           </p>
           {groups.map((group) => {
-            const selected = group.items.filter((item) =>
-              draft.has(item.scope.id)
-            ).length
+            const selected = selectedCounts.get(group.id) ?? 0
             return (
               <RailButton
                 key={group.id}
@@ -234,6 +246,7 @@ function PickerContent({
                       <GroupHeader
                         group={row.group}
                         visibleIds={row.visibleIds}
+                        groupSelected={selectedCounts.get(row.group.id) ?? 0}
                         draft={draft}
                         onToggleAll={setMany}
                       />
@@ -270,7 +283,10 @@ function PickerContent({
           size="sm"
           className="ml-auto"
           onClick={() => {
-            onDone(draft)
+            const changed =
+              draft.size !== initial.size ||
+              [...draft].some((id) => !initial.has(id))
+            if (changed) onDone(draft)
             onClose()
           }}
         >
@@ -315,20 +331,18 @@ function GroupHeader({
   group,
   draft,
   visibleIds,
+  groupSelected,
   onToggleAll,
 }: {
   group: ActionGroup
   /** Rows shown under the current filter; select all never reaches hidden ones. */
   visibleIds: string[]
+  groupSelected: number
   draft: Set<string>
   onToggleAll: (ids: string[], checked: boolean) => void
 }) {
-  const ids = visibleIds
-  const selected = ids.filter((id) => draft.has(id)).length
-  const groupSelected = group.items.filter((item) =>
-    draft.has(item.scope.id)
-  ).length
-  const allSelected = selected === ids.length
+  const selected = visibleIds.filter((id) => draft.has(id)).length
+  const allSelected = selected === visibleIds.length
   let checkedState: boolean | "indeterminate" = allSelected
   if (!allSelected && selected > 0) checkedState = "indeterminate"
   return (
@@ -336,7 +350,7 @@ function GroupHeader({
       <Checkbox
         aria-label={`All ${group.id} actions`}
         checked={checkedState}
-        onCheckedChange={() => onToggleAll(ids, !allSelected)}
+        onCheckedChange={() => onToggleAll(visibleIds, !allSelected)}
       />
       {getIcon(group.id, { inline: true, className: "size-4" })}
       <span className="truncate font-mono font-medium">{group.id}</span>

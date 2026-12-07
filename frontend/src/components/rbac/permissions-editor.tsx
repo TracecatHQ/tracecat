@@ -1,21 +1,17 @@
 "use client"
 
-import { BoxIcon, ChevronDownIcon, SearchIcon } from "lucide-react"
+import { BoxIcon, SearchIcon } from "lucide-react"
 import { type SetStateAction, useCallback, useMemo, useState } from "react"
 import type { ScopeRead } from "@/client"
 import { ActionScopePickerDialog } from "@/components/rbac/action-scope-picker-dialog"
 import {
+  AccessMenu,
+  type AccessOption,
   LEVEL_ICONS,
+  PERMISSION_ROW_GRID,
   ScopeCategoryRow,
 } from "@/components/rbac/scope-category-row"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import {
   type ActionAccessMode,
@@ -28,32 +24,32 @@ import {
   getScopesForLevel,
   type PermissionLevel,
   RESOURCE_CATEGORIES,
+  summarizeNames,
   withoutDeprecatedScopes,
 } from "@/lib/rbac"
+import { cn } from "@/lib/utils"
 
-const ACTIONS_CATEGORY_KEY = "actions"
-const SUMMARY_GROUP_COUNT = 3
+const ACTIONS_CATEGORY = RESOURCE_CATEGORIES.actions
+// Actions get their own row; every other category is a level row.
+const RESOURCE_CATEGORY_ENTRIES = Object.entries(RESOURCE_CATEGORIES).filter(
+  ([, category]) => category !== ACTIONS_CATEGORY
+)
 
-const ACTION_MODE_OPTIONS: {
-  mode: ActionAccessMode
-  label: string
-  description: string
-  icon: typeof BoxIcon
-}[] = [
+const ACTION_MODE_OPTIONS: AccessOption<ActionAccessMode>[] = [
   {
-    mode: "none",
+    value: "none",
     label: "None",
     description: "Can't run registry actions",
     icon: LEVEL_ICONS.none,
   },
   {
-    mode: "all",
+    value: "all",
     label: "All actions",
     description: "Every action, including ones added later",
     icon: BoxIcon,
   },
   {
-    mode: "selected",
+    value: "selected",
     label: "Selected",
     description: "Only the actions you choose",
     icon: LEVEL_ICONS.mixed,
@@ -65,8 +61,6 @@ export interface PermissionsEditorProps {
   scopes: ScopeRead[]
   selectedScopeIds: Set<string>
   onSelectedScopeIdsChange: (update: SetStateAction<Set<string>>) => void
-  /** Filter resource categories to show (defaults to all). */
-  categoryFilter?: (categoryKey: string) => boolean
 }
 
 /** Per-resource access levels, a scope grid per resource, and registry actions. */
@@ -74,51 +68,37 @@ export function PermissionsEditor({
   scopes,
   selectedScopeIds,
   onSelectedScopeIdsChange,
-  categoryFilter,
 }: PermissionsEditorProps) {
   const [filter, setFilter] = useState("")
   const [pickerOpen, setPickerOpen] = useState(false)
   const query = filter.trim().toLowerCase()
 
-  const categories = useMemo(
-    () =>
-      Object.entries(RESOURCE_CATEGORIES).filter(
-        ([key]) => !categoryFilter || categoryFilter(key)
-      ),
-    [categoryFilter]
-  )
-  const resourceCategories = useMemo(
-    () => categories.filter(([key]) => key !== ACTIONS_CATEGORY_KEY),
-    [categories]
-  )
-  const showActions = categories.some(([key]) => key === ACTIONS_CATEGORY_KEY)
-
   const actionScopes = useMemo(
-    () =>
-      showActions
-        ? getCategoryScopes(RESOURCE_CATEGORIES.actions.resources, scopes)
-        : [],
-    [scopes, showActions]
+    () => getCategoryScopes(ACTIONS_CATEGORY.resources, scopes),
+    [scopes]
   )
   const pickableActionScopes = useMemo(
     () => actionScopes.filter((scope) => scope.name !== ALL_ACTIONS_SCOPE_NAME),
     [actionScopes]
   )
-  const actionMode = getActionAccessMode(actionScopes, selectedScopeIds)
+  const actionMode = useMemo(
+    () => getActionAccessMode(actionScopes, selectedScopeIds),
+    [actionScopes, selectedScopeIds]
+  )
 
   const scopeCount = useMemo(() => {
     let total = 0
-    for (const [, category] of categories) {
+    for (const category of Object.values(RESOURCE_CATEGORIES)) {
       total += getCategoryScopes(category.resources, scopes).filter((scope) =>
         selectedScopeIds.has(scope.id)
       ).length
     }
     return total
-  }, [categories, scopes, selectedScopeIds])
+  }, [scopes, selectedScopeIds])
 
   const visibleCategories = useMemo(
     () =>
-      resourceCategories.filter(
+      RESOURCE_CATEGORY_ENTRIES.filter(
         ([, category]) =>
           !query ||
           category.label.toLowerCase().includes(query) ||
@@ -126,17 +106,20 @@ export function PermissionsEditor({
             scope.name.toLowerCase().includes(query)
           )
       ),
-    [resourceCategories, scopes, query]
+    [scopes, query]
   )
-  const actionsVisible =
-    actionScopes.length > 0 &&
-    (!query ||
-      "actions".includes(query) ||
-      actionScopes.some(
-        (scope) =>
-          scope.name.toLowerCase().includes(query) ||
-          getActionScopeKey(scope)?.toLowerCase().includes(query)
-      ))
+  const actionsVisible = useMemo(
+    () =>
+      actionScopes.length > 0 &&
+      (!query ||
+        ACTIONS_CATEGORY.label.toLowerCase().includes(query) ||
+        actionScopes.some(
+          (scope) =>
+            scope.name.toLowerCase().includes(query) ||
+            getActionScopeKey(scope)?.toLowerCase().includes(query)
+        )),
+    [actionScopes, query]
+  )
 
   const toggleScope = useCallback(
     (scopeId: string, checked: boolean) => {
@@ -178,8 +161,7 @@ export function PermissionsEditor({
     [actionScopes, onSelectedScopeIdsChange, scopes]
   )
 
-  function handleActionModeChange(value: string) {
-    const mode = value as ActionAccessMode
+  function handleActionModeChange(mode: ActionAccessMode) {
     if (mode === "none") replaceActionScopes([])
     if (mode === "all") replaceActionScopes(getAllActionsScopeIds(actionScopes))
     if (mode === "selected") setPickerOpen(true)
@@ -195,20 +177,17 @@ export function PermissionsEditor({
     const selected = pickableActionScopes.filter((scope) =>
       selectedScopeIds.has(scope.id)
     )
-    const groups: string[] = []
+    const groups = new Set<string>()
     for (const scope of selected) {
       const group = getActionScopeGroup(scope)
-      if (group && !groups.includes(group)) groups.push(group)
+      if (group) groups.add(group)
     }
-    const shown = groups.slice(0, SUMMARY_GROUP_COUNT).join(", ")
-    const more = groups.length > SUMMARY_GROUP_COUNT ? " …" : ""
-    return `${selected.length} actions · ${shown}${more}`
+    return `${selected.length} actions · ${summarizeNames([...groups])}`
   }, [actionMode, actionScopes, pickableActionScopes, selectedScopeIds])
 
   const currentActionOption =
-    ACTION_MODE_OPTIONS.find((option) => option.mode === actionMode) ??
+    ACTION_MODE_OPTIONS.find((option) => option.value === actionMode) ??
     ACTION_MODE_OPTIONS[0]
-  const CurrentActionIcon = currentActionOption.icon
 
   return (
     <div className="flex flex-col gap-2">
@@ -242,11 +221,11 @@ export function PermissionsEditor({
           />
         ))}
         {actionsVisible && (
-          <div className="grid min-h-11 grid-cols-[20px_150px_minmax(0,1fr)_132px] items-center gap-2 pl-3 pr-2">
+          <div className={cn(PERMISSION_ROW_GRID, "min-h-11")}>
             <span />
             <span className="flex items-center gap-2 text-sm font-medium">
               <BoxIcon className="size-4 shrink-0 text-muted-foreground" />
-              Actions
+              {ACTIONS_CATEGORY.label}
             </span>
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-xs text-muted-foreground">
@@ -264,45 +243,13 @@ export function PermissionsEditor({
                 </Button>
               )}
             </span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Actions access: ${currentActionOption.label}`}
-                  className="h-7 w-full justify-start gap-1.5 px-2 text-xs"
-                >
-                  <CurrentActionIcon className="size-3.5 text-muted-foreground" />
-                  {currentActionOption.label}
-                  <ChevronDownIcon className="ml-auto size-3.5 text-muted-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="min-w-[var(--radix-dropdown-menu-trigger-width)]"
-              >
-                <DropdownMenuRadioGroup
-                  value={actionMode}
-                  onValueChange={handleActionModeChange}
-                >
-                  {ACTION_MODE_OPTIONS.map((option) => {
-                    const OptionIcon = option.icon
-                    return (
-                      <DropdownMenuRadioItem
-                        key={option.mode}
-                        value={option.mode}
-                        className="gap-2"
-                        title={option.description}
-                      >
-                        <OptionIcon className="size-3.5 text-muted-foreground" />
-                        {option.label}
-                      </DropdownMenuRadioItem>
-                    )
-                  })}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <AccessMenu
+              ariaLabel={`Actions access: ${currentActionOption.label}`}
+              current={currentActionOption}
+              value={actionMode}
+              options={ACTION_MODE_OPTIONS}
+              onValueChange={handleActionModeChange}
+            />
           </div>
         )}
         {visibleCategories.length === 0 && !actionsVisible && (
@@ -316,11 +263,7 @@ export function PermissionsEditor({
         onOpenChange={setPickerOpen}
         actionScopes={pickableActionScopes}
         selectedScopeIds={selectedScopeIds}
-        onDone={(actionScopeIds) => {
-          // Done with nothing picked keeps All rather than revoking every action.
-          if (actionScopeIds.size === 0 && actionMode === "all") return
-          replaceActionScopes(actionScopeIds)
-        }}
+        onDone={replaceActionScopes}
       />
     </div>
   )
