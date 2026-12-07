@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: List functions
+  description: >-
+    Return a list of functions that belong to the requested project and location.
+  display_group: Google Cloud Functions
+  doc_url: https://cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/list
+  namespace: tools.google_cloud_functions
+  name: list_functions
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        Required. The project and location from which the function should be listed, specified
+        in the format `projects/*/locations/*` If you want to list functions in all locations,
+        use "-" in place of a location. When listing functions in all locations, if one or
+        more location(s) are unreachable, the response will contain functions from all reachable
+        locations along with the names of any unreachable locations.
+    filter:
+      type: str | None
+      description: >-
+        The filter for Functions that match the filter expression, following the syntax outlined
+        in https://google.aip.dev/160.
+      default: null
+    orderBy:
+      type: str | None
+      description: >-
+        The sorting order of the resources returned. Value should be a comma separated list
+        of fields. The default sorting order is ascending.
+      default: null
+    pageSize:
+      type: int | None
+      description: >-
+        Maximum number of functions to return per call. The largest allowed page_size is 1,000,
+        if the page_size is omitted or specified as greater than 1,000 then it will be replaced
+        as 1,000. The size of the list response can be less than specified when used with
+        filters.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        The value returned by the last `ListFunctionsResponse`; indicates that this is a continuation
+        of a prior `ListFunctions` call, and that the system should return the next page of
+        data.
+      default: null
+  steps:
+    - ref: list_functions
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudfunctions
+        version: v2
+        resource: projects.locations.functions
+        method_name: list
+        params:
+          parent: ${{ inputs.parent }}
+          filter: ${{ inputs.filter }}
+          orderBy: ${{ inputs.orderBy }}
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+  returns: ${{ steps.list_functions.result }}

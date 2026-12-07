@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Get trail status
+  description: >-
+    Get status information for a trail, including delivery errors and whether it is logging.
+  display_group: AWS CloudTrail
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/cloudtrail/client/get_trail_status.html
+  namespace: tools.aws_cloudtrail
+  name: get_trail_status
+  expects:
+    Name:
+      type: str
+      description: >-
+        Specifies the name or the CloudTrail ARN of the trail for which you are requesting
+        status. To get the status of a shadow trail (a replication of the trail in another
+        Region), you must specify its ARN.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_trail_status
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: cloudtrail
+        method_name: get_trail_status
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Name: ${{ inputs.Name }}
+  returns: ${{ steps.get_trail_status.result }}

@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Get database account
+  description: >-
+    Retrieve the properties of an existing Azure Cosmos DB database account.
+  display_group: Azure Cosmos DB
+  doc_url: https://learn.microsoft.com/en-us/rest/api/cosmos-db-resource-provider/database-accounts/get?view=rest-cosmos-db-resource-provider-2026-07-15
+  namespace: tools.azure_cosmos_db
+  name: get_database_account
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    accountName:
+      type: str
+      description: Cosmos DB database account name.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-07-15"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: get_database_account
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.DocumentDB/databaseAccounts/${{ FN.url_encode(inputs.accountName) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.get_database_account.result }}

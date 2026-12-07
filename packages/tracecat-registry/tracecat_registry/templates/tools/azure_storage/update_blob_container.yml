@@ -1,0 +1,72 @@
+type: action
+definition:
+  title: Update blob container
+  description: >-
+    Update properties of a blob container, for example to set its public access level to None.
+  display_group: Azure Storage
+  doc_url: https://learn.microsoft.com/en-us/rest/api/storagerp/blob-containers/update?view=rest-storagerp-2026-09-01
+  namespace: tools.azure_storage
+  name: update_blob_container
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    accountName:
+      type: str
+      description: >-
+        The name of the storage account within the specified resource group. Storage account
+        names must be between 3 and 24 characters in length and use numbers and lower-case
+        letters only.
+    containerName:
+      type: str
+      description: >-
+        The name of the blob container within the specified storage account. Blob container
+        names must be between 3 and 63 characters in length and use numbers, lower-case letters
+        and dash (-) only. Every dash (-) character must be immediately preceded and followed
+        by a letter or number.
+    payload:
+      # Generic: the request body is a partial or nested resource. A literal map would send
+      # unset fields as explicit nulls, which Azure Resource Manager rejects or treats as
+      # clearing the field.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Only the fields you include are sent. Documented fields for
+        PATCH Microsoft.Storage/storageAccounts/{accountName}/blobServices/default/containers/{containerName}
+        include: `properties.publicAccess`, `properties.metadata`, `properties.defaultEncryptionScope`,
+        `properties.denyEncryptionScopeOverride`.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-09-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: update_blob_container
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Storage/storageAccounts/${{ FN.url_encode(inputs.accountName) }}/blobServices/default/containers/${{ FN.url_encode(inputs.containerName) }}
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.update_blob_container.result }}

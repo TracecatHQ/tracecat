@@ -79,3 +79,57 @@ async def test_read_streaming_body_allows_exactly_max_bytes(
     body = _make_chunked_body(data, chunk_size=16 * 1024)
 
     assert await aws_boto3._read_streaming_body(body) == data
+
+
+def test_drop_none_params_omits_unset_optional_inputs() -> None:
+    """Botocore rejects `None`, so unset optional template inputs must be omitted."""
+    import botocore.session
+    from botocore.exceptions import ParamValidationError
+
+    client = botocore.session.get_session().create_client(
+        "ec2",
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    operation_model = client.meta.service_model.operation_model("StopInstances")
+    params = {"InstanceIds": ["i-00000000000000000"], "Force": None, "DryRun": False}
+
+    with pytest.raises(ParamValidationError):
+        client._convert_to_request_dict(  # pyright: ignore[reportAttributeAccessIssue]
+            params, operation_model, endpoint_url="https://example.com"
+        )
+
+    pruned = aws_boto3.drop_none_params(client, "stop_instances", params)
+    assert pruned == {"InstanceIds": ["i-00000000000000000"], "DryRun": False}
+    client._convert_to_request_dict(  # pyright: ignore[reportAttributeAccessIssue]
+        pruned, operation_model, endpoint_url="https://example.com"
+    )
+    assert aws_boto3.drop_none_params(client, "stop_instances", None) == {}
+
+
+def test_drop_none_params_keeps_document_nulls() -> None:
+    """A `None` document parameter is a JSON null that botocore accepts."""
+    import botocore.session
+
+    client = botocore.session.get_session().create_client(
+        "mwaa",
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    params = {
+        "Name": "example",
+        "Path": "/dags",
+        "Method": "POST",
+        "Body": None,
+        "QueryParameters": None,
+    }
+
+    assert aws_boto3.drop_none_params(client, "invoke_rest_api", params) == {
+        "Name": "example",
+        "Path": "/dags",
+        "Method": "POST",
+        "Body": None,
+        "QueryParameters": None,
+    }

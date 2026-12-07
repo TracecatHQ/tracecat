@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Delete access entry
+  description: >-
+    Delete an access entry from an Amazon EKS cluster, removing the Kubernetes permissions
+    of its IAM principal.
+  display_group: Amazon EKS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/eks/client/delete_access_entry.html
+  namespace: tools.amazon_eks
+  name: delete_access_entry
+  expects:
+    clusterName:
+      type: str
+      description: The name of your cluster.
+    principalArn:
+      type: str
+      description: The ARN of the IAM principal for the AccessEntry.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: delete_access_entry
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: eks
+        method_name: delete_access_entry
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          clusterName: ${{ inputs.clusterName }}
+          principalArn: ${{ inputs.principalArn }}
+  returns: ${{ steps.delete_access_entry.result }}

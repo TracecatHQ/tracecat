@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: Set node pool autoscaling
+  description: Set the autoscaling settings of a specific node pool.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools/setAutoscaling
+  namespace: tools.google_kubernetes_engine
+  name: set_node_pool_autoscaling
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The name (project, location, cluster, node pool) of the node pool to set autoscaler
+        settings. Specified in the format `projects/*/locations/*/clusters/*/nodePools/*`.
+    autoscaling:
+      type: dict[str, Any]
+      description: Required. Autoscaling configuration for the node pool.
+  steps:
+    - ref: set_node_pool_autoscaling
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters.nodePools
+        method_name: setAutoscaling
+        params:
+          name: ${{ inputs.name }}
+          body:
+            autoscaling: ${{ inputs.autoscaling }}
+  returns: ${{ steps.set_node_pool_autoscaling.result }}

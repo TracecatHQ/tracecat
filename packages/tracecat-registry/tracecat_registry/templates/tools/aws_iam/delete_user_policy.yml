@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Delete user policy
+  description: Delete an inline policy that is embedded in an IAM user.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/delete_user_policy.html
+  namespace: tools.aws_iam
+  name: delete_user_policy
+  expects:
+    UserName:
+      type: str
+      description: >-
+        The name (friendly name, not ARN) identifying the user that the policy is embedded
+        in.
+    PolicyName:
+      type: str
+      description: The name identifying the policy document to delete.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: delete_user_policy
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: delete_user_policy
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          UserName: ${{ inputs.UserName }}
+          PolicyName: ${{ inputs.PolicyName }}
+  returns: ${{ steps.delete_user_policy.result }}

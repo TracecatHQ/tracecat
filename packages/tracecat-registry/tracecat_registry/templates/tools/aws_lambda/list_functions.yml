@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: List functions
+  description: >-
+    List Lambda functions, with the version-specific configuration of each.
+  display_group: AWS Lambda
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/list_functions.html
+  namespace: tools.aws_lambda
+  name: list_functions
+  expects:
+    FunctionVersion:
+      type: str | None
+      description: >-
+        Set to ALL to include entries for all published versions of each function.
+      default: null
+    Marker:
+      type: str | None
+      description: >-
+        Specify the pagination token that's returned by a previous request to retrieve the
+        next page of results.
+      default: null
+    MaxItems:
+      type: int | None
+      description: >-
+        The maximum number of functions to return in the response. Note that ListFunctions
+        returns a maximum of 50 items in each response, even if you set the number higher.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_functions
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: lambda
+        method_name: list_functions
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          FunctionVersion: ${{ inputs.FunctionVersion }}
+          Marker: ${{ inputs.Marker }}
+          MaxItems: ${{ inputs.MaxItems }}
+  returns: ${{ steps.list_functions.result }}

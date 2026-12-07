@@ -1,0 +1,72 @@
+type: action
+definition:
+  title: Update event source mapping
+  description: >-
+    Update an event source mapping, for example to pause invocation by disabling it.
+  display_group: AWS Lambda
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_event_source_mapping.html
+  namespace: tools.aws_lambda
+  name: update_event_source_mapping
+  expects:
+    UUID:
+      type: str
+      description: The identifier of the event source mapping.
+    Enabled:
+      type: bool | None
+      description: >-
+        When true, the event source mapping is active. When false, Lambda pauses polling and
+        invocation.
+      default: null
+    FunctionName:
+      type: str | None
+      description: >-
+        The name or ARN of the Lambda function. Name formats Function name – MyFunction.
+      default: null
+    BatchSize:
+      type: int | None
+      description: >-
+        The maximum number of records in each batch that Lambda pulls from your stream or
+        queue and sends to your function. Lambda passes all of the records in the batch to
+        the function in a single call, up to the payload limit for synchronous invocation
+        (6 MB).
+      default: null
+    MaximumBatchingWindowInSeconds:
+      type: int | None
+      description: >-
+        The maximum amount of time, in seconds, that Lambda spends gathering records before
+        invoking the function, from 0 to 300. For Kinesis, DynamoDB, and Amazon SQS event
+        sources, when you set `BatchSize` to a value greater than 10, you must set
+        `MaximumBatchingWindowInSeconds` to at least 1.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_event_source_mapping
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: lambda
+        method_name: update_event_source_mapping
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          UUID: ${{ inputs.UUID }}
+          Enabled: ${{ inputs.Enabled }}
+          FunctionName: ${{ inputs.FunctionName }}
+          BatchSize: ${{ inputs.BatchSize }}
+          MaximumBatchingWindowInSeconds: ${{ inputs.MaximumBatchingWindowInSeconds }}
+  returns: ${{ steps.update_event_source_mapping.result }}

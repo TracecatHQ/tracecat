@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Start virtual machine
+  description: Start a virtual machine.
+  display_group: Azure Compute
+  doc_url: https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/start?view=rest-compute-2026-04-01
+  namespace: tools.azure_compute
+  name: start_virtual_machine
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    vmName:
+      type: str
+      description: The name of the virtual machine.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-04-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: start_virtual_machine
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Compute/virtualMachines/${{ FN.url_encode(inputs.vmName) }}/start
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.start_virtual_machine.result }}

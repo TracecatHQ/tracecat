@@ -1,0 +1,43 @@
+type: action
+definition:
+  title: Update cluster
+  description: >-
+    Update the settings of a specific GKE cluster, for example to restrict control plane access
+    with master authorized networks or enable workload identity.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/update
+  namespace: tools.google_kubernetes_engine
+  name: update_cluster
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The name (project, location, cluster) of the cluster to update. Specified in the format
+        `projects/*/locations/*/clusters/*`.
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `UpdateClusterRequest` request body. Only the fields you include are sent.
+        Documented fields include: `update`.
+  steps:
+    - ref: update_cluster
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters
+        method_name: update
+        params:
+          name: ${{ inputs.name }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.update_cluster.result }}

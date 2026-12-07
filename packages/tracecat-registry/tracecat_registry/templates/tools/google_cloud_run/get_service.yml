@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Get service
+  description: Get information about a Cloud Run service.
+  display_group: Google Cloud Run
+  doc_url: https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/get
+  namespace: tools.google_cloud_run
+  name: get_service
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Required. The full name of the Service. Format: projects/{project}/locations/{location}/services/{service},
+        where {project} can be project id or number.
+  steps:
+    - ref: get_service
+      action: tools.google_api.call_api
+      args:
+        service_name: run
+        version: v2
+        resource: projects.locations.services
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_service.result }}
