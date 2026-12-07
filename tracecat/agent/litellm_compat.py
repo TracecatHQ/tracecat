@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from typing import Any, cast
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 OPENAI_MAX_TOOL_CALL_ID_LENGTH = 40
 _TOOL_ID_HASH_LENGTH = 8
 _TOOL_ID_PREFIX_LENGTH = OPENAI_MAX_TOOL_CALL_ID_LENGTH - _TOOL_ID_HASH_LENGTH - 1
+_SAFE_TOOL_REFERENCE_NAME_RE = re.compile(r"\A[A-Za-z0-9_.:/-]{1,128}\Z")
 
 
 def truncate_tool_call_id(tool_id: str) -> str:
@@ -183,7 +185,9 @@ def _rewrite_tool_references_as_text(
                     "type": "text",
                     "text": (
                         f"Loaded tool: {tool_name}"
-                        if (tool_name := str(part.get("tool_name") or "").strip())
+                        if _SAFE_TOOL_REFERENCE_NAME_RE.fullmatch(
+                            tool_name := str(part.get("tool_name") or "").strip()
+                        )
                         else "Loaded tool"
                     ),
                 }

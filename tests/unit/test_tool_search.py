@@ -138,15 +138,50 @@ class TestToolSearchPolicy:
                 {"name": "bad name!", "enabled": True, "status": "available"},
             ],
         }
+        empty_probed_stdio: MCPStdioServerConfig = {
+            "type": "stdio",
+            "name": "local-empty",
+            "command": "uvx",
+            "tools": [],
+        }
+        servers: list[MCPServerConfig] = [http_server, stdio_server, empty_probed_stdio]
+
+        assert count_stdio_mcp_tools(servers) == 2
+        assert count_stdio_mcp_tools(None) == 0
+
+    def test_unprobed_stdio_server_returns_unknown_and_keeps_tool_search_on(
+        self,
+    ) -> None:
         unprobed_stdio: MCPStdioServerConfig = {
             "type": "stdio",
             "name": "local-unprobed",
             "command": "uvx",
         }
-        servers: list[MCPServerConfig] = [http_server, stdio_server, unprobed_stdio]
 
-        assert count_stdio_mcp_tools(servers) == 2
-        assert count_stdio_mcp_tools(None) == 0
+        assert count_stdio_mcp_tools([unprobed_stdio]) is None
+        assert (
+            should_enable_tool_search(
+                model_provider="openai",
+                model_name="gpt-6-luna",
+                mcp_tool_count=None,
+            )
+            is True
+        )
+        assert (
+            should_enable_tool_search(
+                model_provider="bedrock",
+                model_name="bedrock-profile",
+                mcp_tool_count=None,
+            )
+            is False
+        )
+        assert select_always_load_actions(
+            model_provider="openai",
+            model_name="gpt-6-luna",
+            mcp_tool_count=None,
+            explicit_actions=["core.cases.list_cases"],
+            available_tools=["core.cases.list_cases"],
+        ) == ["core.cases.list_cases"]
 
 
 class TestSelectAlwaysLoadActions:

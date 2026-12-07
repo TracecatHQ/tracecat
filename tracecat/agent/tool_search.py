@@ -77,8 +77,14 @@ def is_claude_model_family(model_provider: str, model_name: str) -> bool:
     return bool(_CLAUDE_MODEL_NAME_RE.search(model_name))
 
 
-def count_stdio_mcp_tools(mcp_servers: Sequence[MCPServerConfig] | None) -> int:
-    """Count active stdio MCP tools advertised in configured server specs."""
+def count_stdio_mcp_tools(mcp_servers: Sequence[MCPServerConfig] | None) -> int | None:
+    """Count active stdio MCP tools advertised in configured server specs.
+
+    Returns ``None`` when any configured stdio MCP server omits saved ``tools``
+    summaries (unprobed server with unknown live tool count) so callers fail
+    safe and keep deferred tool loading enabled rather than risking a 128-tool
+    API rejection.
+    """
     if not mcp_servers:
         return 0
     total = 0
@@ -86,10 +92,9 @@ def count_stdio_mcp_tools(mcp_servers: Sequence[MCPServerConfig] | None) -> int:
         if config.get("type", "http") != "stdio":
             continue
         stdio_config = cast(MCPStdioServerConfig, config)
-        tools = stdio_config.get("tools")
-        if not tools:
-            continue
-        for tool in tools:
+        if "tools" not in stdio_config or stdio_config["tools"] is None:
+            return None
+        for tool in stdio_config["tools"]:
             name = tool.get("name")
             if not name or not MCP_TOOL_NAME_RE.fullmatch(name):
                 continue
@@ -105,12 +110,19 @@ def should_enable_tool_search(
     *,
     model_provider: str,
     model_name: str,
-    mcp_tool_count: int,
+    mcp_tool_count: int | None,
 ) -> bool:
-    """Return whether deferred tool loading should be enabled for an agent scope."""
+    """Return whether deferred tool loading should be enabled for an agent scope.
+
+    When ``mcp_tool_count`` is ``None`` (e.g. an unprobed stdio MCP server whose
+    live tool count is unknown), non-Bedrock providers keep tool search enabled
+    as a fail-safe against provider 128-tool request caps.
+    """
     if model_provider == "bedrock":
         return False
     if is_claude_model_family(model_provider, model_name):
+        return True
+    if mcp_tool_count is None:
         return True
     return mcp_tool_count > NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD
 
@@ -119,7 +131,7 @@ def select_always_load_actions(
     *,
     model_provider: str,
     model_name: str,
-    mcp_tool_count: int,
+    mcp_tool_count: int | None,
     explicit_actions: Sequence[str] | None,
     available_tools: Collection[str],
     max_tools: int = ALWAYS_LOAD_MAX_TOOLS,

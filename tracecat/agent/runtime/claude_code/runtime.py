@@ -304,9 +304,54 @@ TOOL_SEARCH_TOOL_NAME = "ToolSearch"
 def _scope_mcp_tool_count(
     allowed_actions: dict[str, MCPToolDefinition] | None,
     mcp_servers: list[MCPServerConfig] | None,
-) -> int:
-    """Return total MCP tools exposed to an agent scope (registry/proxy + stdio)."""
-    return len(allowed_actions or ()) + count_stdio_mcp_tools(mcp_servers)
+) -> int | None:
+    """Return total MCP tools exposed to an agent scope, or ``None`` if unknown."""
+    stdio_count = count_stdio_mcp_tools(mcp_servers)
+    if stdio_count is None:
+        return None
+    return len(allowed_actions or ()) + stdio_count
+
+
+def _root_wants_tool_search(payload: RuntimeInitPayload) -> bool:
+    """Return whether the root agent scope itself wants tool search enabled."""
+    return should_enable_tool_search(
+        model_provider=payload.config.model_provider,
+        model_name=payload.config.model_name,
+        mcp_tool_count=_scope_mcp_tool_count(
+            payload.allowed_actions,
+            payload.config.mcp_servers,
+        ),
+    )
+
+
+def _any_subagent_wants_tool_search(payload: RuntimeInitPayload) -> bool:
+    """Return whether any explicit subagent scope wants tool search enabled."""
+    return any(
+        should_enable_tool_search(
+            model_provider=subagent.config.model_provider,
+            model_name=subagent.config.model_name,
+            mcp_tool_count=_scope_mcp_tool_count(
+                subagent.allowed_actions,
+                subagent.config.mcp_servers,
+            ),
+        )
+        for subagent in payload.subagents
+    )
+
+
+def _root_needs_server_always_load(payload: RuntimeInitPayload) -> bool:
+    """Return True when root prefers eager tools but a subagent needs tool search.
+
+    When process-wide ``ENABLE_TOOL_SEARCH=true`` is kept on for a subagent
+    (e.g. a >100-tool or Claude subagent under a small non-Claude root), mark
+    the root's own MCP servers ``alwaysLoad=True`` so the small root still gets
+    all of its tools eagerly on turn 1 without risking ToolSearch skips.
+    """
+    return (
+        payload.config.model_provider != "bedrock"
+        and not _root_wants_tool_search(payload)
+        and _any_subagent_wants_tool_search(payload)
+    )
 
 
 # Tools that require internet access (these bypass sandbox network isolation
@@ -462,8 +507,12 @@ class ClaudeAgentRuntime:
         }
 
     @staticmethod
-    def _trusted_mcp_server_config(auth_token: str) -> McpHttpServerConfig:
-        return {
+    def _trusted_mcp_server_config(
+        auth_token: str,
+        *,
+        always_load: bool = False,
+    ) -> McpHttpServerConfig:
+        server_config: dict[str, Any] = {
             "type": "http",
             "url": TRUSTED_MCP_BRIDGE_URL,
             "headers": {
@@ -471,6 +520,9 @@ class ClaudeAgentRuntime:
                 "Accept-Encoding": "identity",
             },
         }
+        if always_load:
+            server_config["alwaysLoad"] = True
+        return cast(McpHttpServerConfig, server_config)
 
     @staticmethod
     def _mcp_tool_name_for_action(server_name: str, action_name: str) -> str:
@@ -577,6 +629,7 @@ class ClaudeAgentRuntime:
         source_configs: list[MCPServerConfig] | None,
         name_prefix: str | None = None,
         existing_names: set[str] | None = None,
+        always_load: bool = False,
     ) -> _StdioMCPServerSpec:
         servers: dict[str, McpStdioServerConfig] = {}
         tools_by_server: dict[str, list[MCPServerToolSummary]] = {}
@@ -644,6 +697,8 @@ class ClaudeAgentRuntime:
                     server_config["env"] = sanitized_env
             if (timeout := stdio_config.get("timeout")) is not None:
                 server_config["timeout"] = timeout
+            if always_load:
+                server_config["alwaysLoad"] = True
             servers[server_name] = cast(McpStdioServerConfig, server_config)
             if "tools" in stdio_config:
                 active_tools = cls._active_stdio_tool_summaries(
@@ -836,7 +891,8 @@ class ClaudeAgentRuntime:
 
         if self.registry_tools:
             mcp_servers[REGISTRY_MCP_SERVER_NAME] = self._trusted_mcp_server_config(
-                payload.mcp_auth_token
+                payload.mcp_auth_token,
+                always_load=_root_needs_server_always_load(payload),
             )
 
         return _PreparedResumeAndMCP(
@@ -1687,18 +1743,18 @@ class ClaudeAgentRuntime:
         if payload.config.model_provider != "anthropic":
             env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
         # Defer MCP tools via ToolSearch for Claude models (excluding Bedrock
-        # per #3257) and for non-Claude models only when the turn's MCP tool
-        # count exceeds the eager-loading budget (keeping total tools safely
-        # under OpenAI/Azure/Gemini/Mistral's 128-tool cap). Subagents apply
-        # the same gate through their per-agent disallowed tools.
-        enable_tool_search = should_enable_tool_search(
-            model_provider=payload.config.model_provider,
-            model_name=payload.config.model_name,
-            mcp_tool_count=_scope_mcp_tool_count(
-                payload.allowed_actions,
-                payload.config.mcp_servers,
-            ),
-        )
+        # per #3257) and for non-Claude models when the scope's MCP tool count
+        # exceeds the eager-loading budget (or is unknown due to unprobed stdio
+        # servers). Keep process-wide tool search enabled when any subagent
+        # needs it (for non-Bedrock roots) so large subagents never breach the
+        # 128-tool cap; the small root marks its own MCP servers alwaysLoad=True
+        # so its tools still load eagerly on turn 1.
+        if payload.config.model_provider == "bedrock":
+            enable_tool_search = False
+        else:
+            enable_tool_search = _root_wants_tool_search(
+                payload
+            ) or _any_subagent_wants_tool_search(payload)
         env["ENABLE_TOOL_SEARCH"] = "true" if enable_tool_search else "false"
         # The CLI backgrounds subagents and Bash by default, ending the turn
         # before results arrive. The sandbox never re-invokes the agent, so
@@ -1948,6 +2004,7 @@ class ClaudeAgentRuntime:
             stdio_mcp_spec = self._stdio_mcp_server_spec(
                 source_configs=payload.config.mcp_servers,
                 existing_names=set(mcp_servers) | reserved_subagent_server_names,
+                always_load=_root_needs_server_always_load(payload),
             )
             self._stdio_approval_blocked_tools = stdio_mcp_spec.blocked_approval_tools
             stdio_mcp_servers = stdio_mcp_spec.servers

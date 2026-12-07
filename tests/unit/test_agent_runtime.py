@@ -1490,7 +1490,7 @@ class TestClaudeAgentRuntimeRun:
             "ScheduleWakeup",
             "ListAgents",
         }
-        assert "ToolSearch" in (agent_def.disallowedTools or [])
+        assert "ToolSearch" not in (agent_def.disallowedTools or [])
 
     @pytest.mark.parametrize(
         ("model_provider", "model_name", "tool_count", "expect_disallowed"),
@@ -1551,6 +1551,134 @@ class TestClaudeAgentRuntimeRun:
         disallowed = definitions["analyst"].disallowedTools or []
         assert ("ToolSearch" in disallowed) is expect_disallowed
         assert runtime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "true"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("child_provider", "child_model", "child_tool_count"),
+        [
+            ("openai", "gpt-6-luna", 221),
+            ("anthropic", "claude-sonnet-4-5", 5),
+        ],
+    )
+    async def test_small_non_claude_root_keeps_tool_search_for_subagent_and_always_loads_root(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+        child_provider: str,
+        child_model: str,
+        child_tool_count: int,
+    ) -> None:
+        child_actions = {
+            f"core.child_action_{i}": MCPToolDefinition(
+                name=f"core.child_action_{i}",
+                description=f"Child action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(child_tool_count)
+        }
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Subagent needing tool search.",
+            prompt="Analyze.",
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": child_provider,
+                    "model_name": child_model,
+                }
+            ),
+            mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": "openai",
+                    "model_name": "gpt-6-luna",
+                    "mcp_servers": [
+                        {
+                            "type": "stdio",
+                            "name": "root-stdio",
+                            "command": "uvx",
+                            "tools": [{"name": "ping", "enabled": True}],
+                        }
+                    ],
+                }
+            ),
+            subagents=[child],
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        assert captured_options
+        options = captured_options[0]
+        assert options.env["ENABLE_TOOL_SEARCH"] == "true"
+        assert options.mcp_servers["tracecat-registry"].get("alwaysLoad") is True
+        assert options.mcp_servers["root-stdio"].get("alwaysLoad") is True
+        assert options.agents is not None
+        analyst = options.agents["analyst"]
+        assert "ToolSearch" not in (analyst.disallowedTools or [])
+        assert analyst.mcpServers is not None
+        child_registry = analyst.mcpServers[0]["tracecat-registry-analyst"]
+        assert "alwaysLoad" not in child_registry
+
+    def test_bedrock_root_keeps_tool_search_off_even_with_large_openai_subagent(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        child_actions = {
+            f"core.child_action_{i}": MCPToolDefinition(
+                name=f"core.child_action_{i}",
+                description=f"Child action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(150)
+        }
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Large child.",
+            prompt="Analyze.",
+            config=sample_init_payload.config.model_copy(
+                update={"model_provider": "openai", "model_name": "gpt-6-luna"}
+            ),
+            mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"model_provider": "bedrock", "model_name": "bedrock-profile"}
+            ),
+            subagents=[child],
+        )
+
+        assert ClaudeAgentRuntime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "false"
+
+    def test_openai_root_with_unprobed_stdio_server_keeps_tool_search_enabled(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": "openai",
+                    "model_name": "gpt-6-luna",
+                    "mcp_servers": [
+                        {
+                            "type": "stdio",
+                            "name": "unprobed-local",
+                            "command": "uvx",
+                        }
+                    ],
+                }
+            ),
+        )
+
+        assert ClaudeAgentRuntime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "true"
 
     def test_explicit_subagent_without_scoped_tools_stays_toolless(
         self,

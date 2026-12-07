@@ -805,8 +805,11 @@ class DurableAgentWorkflow:
         info = workflow.info()
         always_load_actions: list[str] = []
         if scope_config is not None:
-            mcp_tool_count = len(build_result.tool_definitions) + count_stdio_mcp_tools(
-                scope_config.mcp_servers
+            stdio_count = count_stdio_mcp_tools(scope_config.mcp_servers)
+            mcp_tool_count = (
+                None
+                if stdio_count is None
+                else len(build_result.tool_definitions) + stdio_count
             )
             always_load_actions = select_always_load_actions(
                 model_provider=scope_config.model_provider,
