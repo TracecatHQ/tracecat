@@ -81,6 +81,14 @@ REQUIRED: The resource for which the policy is being requested. See [Resource na
 
 </ParamField>
 
+<ParamField path="options_requestedPolicyVersion" type="integer | null">
+
+Optional. The maximum policy version that will be used to format the policy. Valid values are 0, 1, and 3. Requests for policies with any conditional role bindings must specify version 3. Sent as `options.requestedPolicyVersion`.
+
+Default: `null`.
+
+</ParamField>
+
 ## List functions
 
 Action ID: `tools.google_cloud_functions.list_functions`
