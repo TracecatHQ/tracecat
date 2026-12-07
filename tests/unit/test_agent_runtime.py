@@ -1184,6 +1184,7 @@ class TestClaudeAgentRuntimeRun:
                 {
                     "ENABLE_TOOL_SEARCH": "true",
                     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 },
                 {"CLAUDE_CODE_ATTRIBUTION_HEADER"},
                 id="anthropic",
@@ -1222,6 +1223,25 @@ class TestClaudeAgentRuntimeRun:
         for key, value in present.items():
             assert env[key] == value
         assert absent.isdisjoint(env)
+
+    def test_sdk_env_keeps_otel_export_with_quiet_traffic(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        """Quiet-traffic mode and our OTel export are set together."""
+        payload = replace(
+            sample_init_payload,
+            agent_otel_sandbox_env={
+                "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+                "OTEL_TRACES_EXPORTER": "otlp",
+            },
+        )
+
+        env = ClaudeAgentRuntime._sdk_env(payload)
+
+        assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+        assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
+        assert env["OTEL_TRACES_EXPORTER"] == "otlp"
 
     @pytest.mark.anyio
     async def test_general_purpose_agent_tool_is_always_available(
