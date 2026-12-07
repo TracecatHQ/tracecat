@@ -567,7 +567,7 @@ gets tools pinned to each bound resource, named like
 `resource.table.<slug>_<hash8>.search_rows`, where the slug comes from the
 resource's name and the 8-character hash from its ID; skills add their own
 through `metadata.resources` in SKILL.md. Tools whose action the invoking user
-cannot execute are left out. Bedrock agents can bind at most 8.
+cannot execute are left out. Bedrock agents can bind at most 16.
 `get_agent_preset` lists those tools under `resource_bindings[].tools`, and
 the skills' resources under `skill_resource_bindings` (read-only). Each tool
 has its `action` and that action's registry `requires_approval` default.
