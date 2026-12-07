@@ -91,7 +91,7 @@ class TestGatewayManifests:
 
     def test_key_rotation_restarts_pod(self) -> None:
         before = build_deployment(_spec(), SETTINGS)
-        rotated = GatewaySpec(**{**_spec().__dict__, "gateway_key": "new-key"})
+        rotated = GatewaySpec(**{**_spec().__dict__, "gateway_key": "new-key"})  # ty: ignore[invalid-argument-type]
         after = build_deployment(rotated, SETTINGS)
         annotation = k8s.CONFIG_HASH_ANNOTATION
         assert (

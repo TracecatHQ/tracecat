@@ -101,7 +101,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: source_id for source_id in dropdowns},
-            model=CaseDropdownDefinition,
+            model=CaseDropdownDefinition,  # ty: ignore[invalid-argument-type]
             name_column=CaseDropdownDefinition.ref,
             noun="ref",
             kind_label="Case dropdown",
@@ -177,7 +177,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         workspace_service: SyncMappingService,
         *,
         source_id: str,
-        swap: NameSwapPlan[CaseDropdownDefinition],
+        swap: NameSwapPlan[CaseDropdownDefinition],  # ty: ignore[invalid-type-arguments]
     ) -> CaseDropdownDefinition | None:
         """Resolve the existing dropdown a spec maps to, by source id then ref.
 
@@ -240,6 +240,6 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=CaseDropdownDefinition,
+            model=CaseDropdownDefinition,  # ty: ignore[invalid-argument-type]
             options=(selectinload(CaseDropdownDefinition.options),),
         )

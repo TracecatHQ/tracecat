@@ -749,7 +749,7 @@ class TestOrganizationServiceDeleteMember:
             await service.delete_member(superuser.id)
 
         # Verify superuser was NOT deleted
-        result = await session.execute(select(User).where(User.id == superuser.id))  # pyright: ignore[reportArgumentType]
+        result = await session.execute(select(User).where(User.id == superuser.id))  # ty: ignore[invalid-argument-type]
         assert result.scalar_one_or_none() is not None
 
     @pytest.mark.anyio
@@ -1694,7 +1694,7 @@ class TestOrganizationServiceInvitations:
         # Verify inviter info is available
         assert retrieved.invited_by == admin_in_org1.id
         result = await session.execute(
-            select(User).where(User.id == retrieved.invited_by)  # pyright: ignore[reportArgumentType]
+            select(User).where(User.id == retrieved.invited_by)  # ty: ignore[invalid-argument-type]
         )
         inviter = result.scalar_one()
         assert inviter.first_name == "John"

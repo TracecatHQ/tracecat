@@ -816,11 +816,11 @@ async def test_only_a_waking_run_asks_to_be_queued(wake_enabled: bool) -> None:
 
 def test_wake_signal_for_a_run_without_the_wake_is_ignored() -> None:
     workflow = _build_workflow()
-    workflow._action_admission._active = 1  # pyright: ignore[reportPrivateUsage]
+    workflow._action_admission._active = 1
 
     workflow._on_admission_wake()
 
-    assert workflow._action_admission._woken is False  # pyright: ignore[reportPrivateUsage]
+    assert workflow._action_admission._woken is False
 
 
 def test_resolve_child_loop_batch_plan_uses_dispatch_window(

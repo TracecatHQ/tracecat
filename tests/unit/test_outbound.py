@@ -305,7 +305,7 @@ async def test_scoped_ipv6_is_rejected(network: RecordingBackend) -> None:
 @pytest.mark.parametrize("override", ["proxy", "mounts", "transport", "trust_env"])
 def test_transport_bypasses_are_rejected(override: str) -> None:
     with pytest.raises(ValueError):
-        create_outbound_http_client(origin_url=None, **{override: True})  # pyright: ignore[reportArgumentType]
+        create_outbound_http_client(origin_url=None, **{override: True})  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio

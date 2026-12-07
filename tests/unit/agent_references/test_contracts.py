@@ -295,7 +295,7 @@ def test_snapshot_owns_deeply_immutable_serializable_values():
             "changed"
         )
     with pytest.raises(ValidationError):
-        scope.registry_lock.origins = {"synthetic": "v4"}
+        scope.registry_lock.origins = {"synthetic": "v4"}  # ty: ignore[invalid-assignment]
     assert snapshot.model_dump_json() == original_json
     restored = ResolvedReferenceSnapshot.model_validate_json(original_json)
     assert restored == snapshot

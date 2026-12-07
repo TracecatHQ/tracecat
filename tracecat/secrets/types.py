@@ -128,7 +128,7 @@ class EncryptedColumn:
 
     @property
     def label(self) -> str:
-        return f"{self.attr.parent.mapper.local_table.name}.{self.attr.key}"
+        return f"{self.attr.parent.mapper.local_table.name}.{self.attr.key}"  # ty: ignore[missing-attribute]
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,7 +141,7 @@ class EncryptedJSONFields:
 
     @property
     def label(self) -> str:
-        return f"{self.attr.parent.mapper.local_table.name}.{self.attr.key}"
+        return f"{self.attr.parent.mapper.local_table.name}.{self.attr.key}"  # ty: ignore[missing-attribute]
 
 
 @dataclass(slots=True)

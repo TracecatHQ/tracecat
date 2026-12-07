@@ -29,7 +29,7 @@ def async_command[F: Callable[..., Any]](func: F) -> F:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         return asyncio.run(func(*args, **kwargs))
 
-    return wrapper  # type: ignore[return-value]
+    return wrapper  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
 
 def print_dev_seed(message: str) -> None:

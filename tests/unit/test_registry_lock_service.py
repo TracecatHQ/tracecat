@@ -381,7 +381,7 @@ async def test_resolve_lock_shared_origin_precedence(
 
     service = RegistryLockService(session, role=svc_role)
     if not custom_registry_enabled:
-        service.has_entitlement = AsyncMock(return_value=False)  # pyright: ignore[reportAttributeAccessIssue]
+        service.has_entitlement = AsyncMock(return_value=False)
 
     lock = await service.resolve_lock_with_bindings({action_name})
 
@@ -405,7 +405,7 @@ async def test_resolve_lock_requires_entitlement_for_custom_only_action(
     await session.commit()
 
     service = RegistryLockService(session, role=svc_role)
-    service.has_entitlement = AsyncMock(return_value=False)  # pyright: ignore[reportAttributeAccessIssue]
+    service.has_entitlement = AsyncMock(return_value=False)
 
     with pytest.raises(EntitlementRequired, match="custom_registry") as exc_info:
         await service.resolve_lock_with_bindings({"tools.custom.only_action"})
@@ -643,7 +643,7 @@ async def test_resolve_lock_cache_hit_skips_manifest_query(
     await session.commit()
     builds = _count_lock_index_builds(monkeypatch)
     service = RegistryLockService(session, role=svc_role)
-    service.has_entitlement = AsyncMock(return_value=True)  # pyright: ignore[reportAttributeAccessIssue]
+    service.has_entitlement = AsyncMock(return_value=True)
     first = await service.resolve_lock_with_bindings({"org.action"})
     # Other tests may leave current versions behind, so count rather than assume.
     cold_builds = len(builds)
@@ -670,7 +670,7 @@ async def test_org_without_registries_skips_entitlement_check(
     role = svc_role.model_copy(update={"organization_id": uuid.uuid4()})
     service = RegistryLockService(session, role=role)
     has_entitlement = AsyncMock(return_value=False)
-    service.has_entitlement = has_entitlement  # pyright: ignore[reportAttributeAccessIssue]
+    service.has_entitlement = has_entitlement
     await service.resolve_lock_with_bindings({"core.transform.reshape"})
 
     statements = _record_statements(session, monkeypatch)
@@ -808,7 +808,7 @@ async def test_unfingerprintable_org_manifest_only_fails_locks_that_include_it(
     await _add_org_version(session, svc_role, "org_origin", "1.0.0", manifest)
     await session.commit()
     service = RegistryLockService(session, role=svc_role)
-    service.has_entitlement = AsyncMock(return_value=custom_registry_enabled)  # pyright: ignore[reportAttributeAccessIssue]
+    service.has_entitlement = AsyncMock(return_value=custom_registry_enabled)
 
     if custom_registry_enabled:
         with pytest.raises(TypeError, match="64-bit"):

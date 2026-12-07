@@ -111,7 +111,7 @@ def _token(**overrides: object) -> str:
         "subject": "wf-exec-1",
     }
     params.update(overrides)
-    return mint_tunnel_token(**params)  # pyright: ignore[reportArgumentType]
+    return mint_tunnel_token(**params)  # ty: ignore[invalid-argument-type]
 
 
 async def _request(
@@ -507,7 +507,7 @@ async def test_gateway_refuses_to_start_without_policy(policy: str | None) -> No
 
 
 def _policy_client(handler: object) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))  # pyright: ignore[reportArgumentType]
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))  # ty: ignore[invalid-argument-type]
 
 
 async def test_fetch_policy_signs_request_and_parses_policy() -> None:

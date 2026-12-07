@@ -93,7 +93,7 @@ def register(
         if not callable(fn):
             raise ValueError("The provided object is not callable.")
 
-        key = f"{namespace}.{fn.__name__}"
+        key = f"{namespace}.{fn.__name__}"  # ty: ignore[missing-attribute]
 
         setattr(fn, "__tracecat_udf", True)
         setattr(fn, "__tracecat_udf_key", key)

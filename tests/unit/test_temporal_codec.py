@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 import orjson
 import pytest
 from botocore.exceptions import EndpointConnectionError
+from cramjam import (
+    zstd as cramjam_zstd,  # pyright: ignore[reportAttributeAccessIssue]
+)
 from temporalio.api.common.v1 import Payload
 from temporalio.converter import (
     DefaultFailureConverter,
@@ -728,6 +733,91 @@ async def test_compression_codec_rejects_invalid_algorithm_when_enabled() -> Non
         await codec.encode([payload])
 
 
+@pytest.mark.anyio
+async def test_compression_codec_zstd_uses_level_3_and_decodes_legacy_level_11() -> (
+    None
+):
+    """zstd uses level 3 on encode and remains wire-compatible with level 11 payloads."""
+    assert temporal_codec._ZSTD_COMPRESSION_LEVEL == 3
+
+    codec = CompressionPayloadCodec(threshold_bytes=10, algorithm="zstd", enabled=True)
+    observed_levels: list[int] = []
+    real_compress = codec._zstd.compress
+
+    def spy_compress(data: bytes, level: int = 0) -> object:
+        observed_levels.append(level)
+        return real_compress(data, level)
+
+    codec._zstd = type(
+        "_SpyZstd",
+        (),
+        {"compress": staticmethod(spy_compress), "decompress": cramjam_zstd.decompress},
+    )()
+
+    raw_data = b'{"events": [' + b'{"k": "value"},' * 50 + b'{"k": "last"}]}'
+    payload = Payload(metadata={"encoding": b"json/plain"}, data=raw_data)
+
+    encoded = await codec.encode([payload])
+    assert observed_levels == [3]
+    assert encoded[0].metadata["encoding"] == b"binary/zstd"
+    decoded = await codec.decode(encoded)
+    assert decoded[0].data == raw_data
+    assert decoded[0].metadata["encoding"] == b"json/plain"
+
+    # Existing historical payload compressed at legacy zstd level 11 still decodes.
+    legacy_compressed = bytes(cramjam_zstd.compress(raw_data, 11))
+    legacy_payload = Payload(
+        metadata={
+            "encoding": b"binary/zstd",
+            "original_encoding": b"json/plain",
+            "original_size": str(len(raw_data)).encode(),
+            "compressed_size": str(len(legacy_compressed)).encode(),
+        },
+        data=legacy_compressed,
+    )
+    decoded_legacy = await codec.decode([legacy_payload])
+    assert decoded_legacy[0].data == raw_data
+    assert decoded_legacy[0].metadata["encoding"] == b"json/plain"
+
+
+@pytest.mark.anyio
+async def test_compression_codec_offloads_only_large_payloads_to_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Payloads above 256 KiB offload compression via asyncio.to_thread; smaller run inline."""
+    threshold = temporal_codec._COMPRESSION_THREAD_OFFLOAD_THRESHOLD_BYTES
+    assert threshold == 256 * 1024
+
+    offload_sizes: list[int] = []
+    real_to_thread = asyncio.to_thread
+
+    async def spy_to_thread(
+        func: Callable[..., Any], /, *args: Any, **kwargs: Any
+    ) -> Any:
+        if args and isinstance(args[0], bytes):
+            offload_sizes.append(len(args[0]))
+        return await real_to_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr(temporal_codec.asyncio, "to_thread", spy_to_thread)
+
+    codec = CompressionPayloadCodec(
+        threshold_bytes=1024, algorithm="zstd", enabled=True
+    )
+    inline_data = b"a" * threshold  # Exactly at threshold -> inline
+    large_data = b"b" * (threshold + 1)  # Above threshold -> offloaded
+
+    encoded = await codec.encode(
+        [
+            Payload(metadata={"encoding": b"json/plain"}, data=inline_data),
+            Payload(metadata={"encoding": b"json/plain"}, data=large_data),
+        ]
+    )
+    assert offload_sizes == [len(large_data)]
+    decoded = await codec.decode(encoded)
+    assert decoded[0].data == inline_data
+    assert decoded[1].data == large_data
+
+
 # --- CompositePayloadCodec / get_payload_codec factory tests ---
 
 
@@ -744,11 +834,11 @@ def test_get_payload_codec_compression_flag_controls_encode_only() -> None:
     """compression_enabled=False disables encode but codec is still present for decode."""
     codec = get_payload_codec(compression_enabled=False)
     assert isinstance(codec, CompositePayloadCodec)
-    assert not codec.codecs[0].enabled  # type: ignore[union-attr]
+    assert not codec.codecs[0].enabled  # type: ignore[union-attr]  # ty: ignore[missing-attribute]
 
     codec_on = get_payload_codec(compression_enabled=True)
     assert isinstance(codec_on, CompositePayloadCodec)
-    assert codec_on.codecs[0].enabled  # type: ignore[union-attr]
+    assert codec_on.codecs[0].enabled  # type: ignore[union-attr]  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.anyio

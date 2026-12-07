@@ -14,7 +14,7 @@ def _make_streaming_body(data: bytes, chunk_size: int = 16 * 1024) -> StreamingB
         reader.feed_data(data[i : i + chunk_size])
     reader.feed_eof()
     raw = SimpleNamespace(content=reader, url="https://example.com/object")
-    return StreamingBody(raw, str(len(data)))  # pyright: ignore[reportArgumentType]
+    return StreamingBody(raw, str(len(data)))  # ty: ignore[invalid-argument-type]
 
 
 class _ChunkedReader:
@@ -36,7 +36,7 @@ def _make_chunked_body(data: bytes, chunk_size: int) -> StreamingBody:
     raw = SimpleNamespace(
         content=_ChunkedReader(data, chunk_size), url="https://example.com/object"
     )
-    return StreamingBody(raw, str(len(data)))  # pyright: ignore[reportArgumentType]
+    return StreamingBody(raw, str(len(data)))  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio
@@ -96,13 +96,13 @@ def test_drop_none_params_omits_unset_optional_inputs() -> None:
     params = {"InstanceIds": ["i-00000000000000000"], "Force": None, "DryRun": False}
 
     with pytest.raises(ParamValidationError):
-        client._convert_to_request_dict(  # pyright: ignore[reportAttributeAccessIssue]
+        client._convert_to_request_dict(  # ty: ignore[missing-attribute]
             params, operation_model, endpoint_url="https://example.com"
         )
 
     pruned = aws_boto3.drop_none_params(client, "stop_instances", params)
     assert pruned == {"InstanceIds": ["i-00000000000000000"], "DryRun": False}
-    client._convert_to_request_dict(  # pyright: ignore[reportAttributeAccessIssue]
+    client._convert_to_request_dict(  # ty: ignore[missing-attribute]
         pruned, operation_model, endpoint_url="https://example.com"
     )
     assert aws_boto3.drop_none_params(client, "stop_instances", None) == {}

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import orjson
 import pytest
-from asyncpg.pgproto.pgproto import UUID as PgUUID
+from asyncpg.pgproto.pgproto import UUID as PgUUID  # ty: ignore[import-not-found]
 from fastapi import HTTPException, status
 from fastapi.responses import StreamingResponse
 from redis.exceptions import ConnectionError as RedisConnectionError

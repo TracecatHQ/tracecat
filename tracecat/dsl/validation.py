@@ -28,7 +28,7 @@ _CACHE_KEY_ORJSON_OPTIONS = (
     | orjson.OPT_PASSTHROUGH_DATACLASS
 )
 _EXPECTATION_MODEL_CACHE_LOCK = threading.Lock()
-_EXPECTATION_MODEL_CACHE: TTLCache[bytes, type[BaseModel]] = TTLCache(
+_EXPECTATION_MODEL_CACHE: TTLCache[bytes, type[BaseModel]] = TTLCache(  # ty: ignore[invalid-type-form]
     maxsize=_EXPECTATION_MODEL_CACHE_MAXSIZE,
     ttl=_EXPECTATION_MODEL_CACHE_TTL_SECONDS,
 )

@@ -1238,7 +1238,7 @@ def registry_version_with_manifest(default_org: None) -> Iterator[None]:
                 if existing_index is None:
                     # Ensure include_in_schema is True so actions appear in list queries
                     options = action_data.get("options", {})
-                    options.setdefault("include_in_schema", True)
+                    options.setdefault("include_in_schema", True)  # ty: ignore[missing-union-attribute, no-matching-overload]
                     index_entry = PlatformRegistryIndex(
                         registry_version_id=platform_rv.id,
                         namespace=action_data["namespace"],

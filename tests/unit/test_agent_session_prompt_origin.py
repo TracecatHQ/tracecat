@@ -45,7 +45,7 @@ def _use(monkeypatch: pytest.MonkeyPatch, client: _BrokenRedis) -> None:
 
 @pytest.mark.parametrize(
     "error",
-    [RedisError("down"), RetryError(last_attempt=None)],  # pyright: ignore[reportArgumentType]
+    [RedisError("down"), RetryError(last_attempt=None)],  # ty: ignore[invalid-argument-type]
 )
 async def test_a_redis_failure_falls_back_to_the_rows_own_run(
     monkeypatch: pytest.MonkeyPatch, error: BaseException

@@ -47,7 +47,7 @@ def _override_role_dependency() -> Role:
 
 
 @pytest.fixture(autouse=True)
-def _override_organization_role_dependencies(  # pyright: ignore[reportUnusedFunction]
+def _override_organization_role_dependencies(
     client: TestClient,
 ):
     role_dependencies = [

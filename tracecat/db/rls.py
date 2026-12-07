@@ -153,7 +153,7 @@ async def _apply_rls_context_async(
 
 
 @event.listens_for(sqlalchemy.orm.Session, "after_begin")
-def _reapply_rls_context_after_begin(  # pyright: ignore[reportUnusedFunction] - SQLAlchemy event listener
+def _reapply_rls_context_after_begin(
     session: sqlalchemy.orm.Session,
     transaction: sqlalchemy.orm.SessionTransaction,  # noqa: ARG001
     connection: Connection,
@@ -300,7 +300,7 @@ async def verify_rls_access(
     # Try to fetch the record under current RLS context
     # If RLS blocks access, the query returns None
     result = await session.execute(
-        select(table_class).where(table_class.id == record_id)
+        select(table_class).where(table_class.id == record_id)  # ty: ignore[missing-attribute]
     )
     return result.scalar_one_or_none() is not None
 
@@ -332,14 +332,14 @@ async def require_rls_access(
         role = ctx_role.get()
         # Log the violation for audit purposes
         audit_rls_violation(
-            table=table_class.__tablename__,
+            table=table_class.__tablename__,  # ty: ignore[missing-attribute]
             operation=operation,
             record_id=record_id,
             role=role,
         )
         raise TracecatRLSViolationError(
-            f"RLS blocked {operation} on {table_class.__tablename__}",
-            table=table_class.__tablename__,
+            f"RLS blocked {operation} on {table_class.__tablename__}",  # ty: ignore[missing-attribute]
+            table=table_class.__tablename__,  # ty: ignore[missing-attribute]
             operation=operation,
             org_id=str(role.organization_id) if role else None,
             workspace_id=str(role.workspace_id) if role and role.workspace_id else None,
