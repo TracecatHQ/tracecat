@@ -30,6 +30,14 @@ definition:
         the function in a single call, up to the payload limit for synchronous invocation
         (6 MB).
       default: null
+    MaximumBatchingWindowInSeconds:
+      type: int | None
+      description: >-
+        The maximum amount of time, in seconds, that Lambda spends gathering records before
+        invoking the function, from 0 to 300. For Kinesis, DynamoDB, and Amazon SQS event
+        sources, when you set `BatchSize` to a value greater than 10, you must set
+        `MaximumBatchingWindowInSeconds` to at least 1.
+      default: null
     region_name:
       type: str | None
       description: >-
@@ -60,4 +68,5 @@ definition:
           Enabled: ${{ inputs.Enabled }}
           FunctionName: ${{ inputs.FunctionName }}
           BatchSize: ${{ inputs.BatchSize }}
+          MaximumBatchingWindowInSeconds: ${{ inputs.MaximumBatchingWindowInSeconds }}
   returns: ${{ steps.update_event_source_mapping.result }}
