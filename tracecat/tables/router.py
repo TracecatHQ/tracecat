@@ -21,6 +21,7 @@ from sqlalchemy.exc import DBAPIError, ProgrammingError
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
+from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -280,6 +281,7 @@ async def delete_table(
             detail=str(e),
         ) from e
     try:
+        await CaseTableRowsService(session, role).record_table_deleted(table)
         await service.delete_table(table)
     except TracecatConflictError as e:
         raise HTTPException(

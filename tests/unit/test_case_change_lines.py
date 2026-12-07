@@ -41,15 +41,25 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.event_schemas import CaseViewedEvent
 from tracecat.cases.events import CaseEventsService
+from tracecat.cases.rows.schemas import CaseTableRowLinkCreate
+from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.schemas import (
     CaseCommentCreate,
     CaseCommentUpdate,
     CaseCreate,
     CaseFieldCreate,
+    CaseTaskCreate,
+    CaseTaskUpdate,
     CaseUpdate,
 )
-from tracecat.cases.service import CaseCommentsService, CaseFieldsService, CasesService
+from tracecat.cases.service import (
+    CaseCommentsService,
+    CaseFieldsService,
+    CasesService,
+    CaseTasksService,
+)
 from tracecat.cases.tags.service import CaseTagsService
+from tracecat.cases.user_removal import record_user_unassigned
 from tracecat.cases.versions.service import CaseVersionsService
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.change_sets.service import ChangeSetService
@@ -64,11 +74,19 @@ from tracecat.db.models import (
     CaseEvent,
     CaseEventChange,
     ChangeSet,
+    ResponseAction,
+    User,
+    Workflow,
+    Workspace,
 )
 from tracecat.exceptions import TracecatNotFoundError
+from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
 from tracecat.tables.enums import SqlType
+from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableRowInsert
+from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagUpdate
+from tracecat.workflow.management.management import WorkflowsManagementService
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -574,3 +592,98 @@ async def test_agent_change_sets_are_kept_apart_by_whom_they_act_for(
 
     assert for_first != for_second
     assert again == for_first
+
+
+async def test_deletes_elsewhere_record_what_they_clear_on_cases(
+    session: AsyncSession, svc_role: Role, svc_workspace: Workspace
+) -> None:
+    """Deleting a table, a workflow or a user records what it took off cases.
+
+    Each delete clears case data through a foreign key (a row link, a task's
+    workflow and response action, an assignee), so it must record that on the
+    case first.
+    """
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(_case_create())
+    case_id = case.id
+
+    # A table whose row is linked to the case.
+    tables = TablesService(session=session, role=svc_role)
+    table = await tables.create_table(
+        TableCreate(
+            name=f"audit_{uuid.uuid4().hex[:8]}",
+            columns=[TableColumnCreate(name="value", type=SqlType.TEXT)],
+        )
+    )
+    table_id = table.id
+    row = await tables.insert_row(table, TableRowInsert(data={"value": "a"}))
+    row_id = row["id"]
+    rows = CaseTableRowsService(session=session, role=svc_role)
+    await rows.link_row(
+        case=case, params=CaseTableRowLinkCreate(table_id=table_id, row_id=row_id)
+    )
+    await rows.record_table_deleted(table)
+    await tables.delete_table(table)
+    assert (await _lines(session, case_id))[-1] == (
+        "table_row_unlinked",
+        f"row:{table_id}:{row_id}",
+        True,
+        False,
+    )
+
+    # A task that runs a workflow through its response action.
+    workflow = Workflow(
+        title="audit-workflow",
+        workspace_id=svc_workspace.id,
+        description="",
+        status="active",
+    )
+    session.add(workflow)
+    await session.flush()
+    action = ResponseAction(
+        workspace_id=svc_workspace.id, kind="workflow", workflow_id=workflow.id
+    )
+    session.add(action)
+    await session.commit()
+    workflow_id = WorkflowUUID.new(workflow.id)
+    action_id = action.id
+    tasks = CaseTasksService(session=session, role=svc_role)
+    task = await tasks.create_task(
+        case_id, CaseTaskCreate(title="Contain", workflow_id=workflow_id)
+    )
+    task_id = task.id
+    await session.refresh(task)
+    assert task.response_action_id == action_id
+    await WorkflowsManagementService(session, role=svc_role).delete_workflow(
+        workflow_id
+    )
+    lines = await _lines(session, case_id)
+    assert lines[-2:] == [
+        (
+            "task_workflow_changed",
+            f"task:{task_id}:workflow",
+            str(workflow_id),
+            None,
+        ),
+        ("task_updated", f"task:{task_id}:response_action_id", str(action_id), None),
+    ]
+
+    # A user assigned to the case and to a task.
+    user = User(
+        email=f"audit-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="synthetic-unused-password-hash",
+        is_active=True,
+    )
+    session.add(user)
+    await session.commit()
+    user_id = user.id
+    await cases.update_case(case, CaseUpdate(assignee_id=user_id))
+    await tasks.update_task(task_id, CaseTaskUpdate(assignee_id=user_id))
+    await record_user_unassigned(session, user_id)
+    await session.delete(user)
+    await session.commit()
+    lines = await _lines(session, case_id)
+    assert lines[-2:] == [
+        ("assignee_changed", "assignee", str(user_id), None),
+        ("task_assignee_changed", f"task:{task_id}:assignee", str(user_id), None),
+    ]

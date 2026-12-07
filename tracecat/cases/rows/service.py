@@ -623,6 +623,39 @@ class CaseTableRowsService(BaseWorkspaceService):
         await self.session.commit()
         return True
 
+    async def record_table_deleted(self, table: Table) -> None:
+        """Record a row unlinked event on each case linked to a table's rows.
+
+        Call in the same transaction, right before deleting the table: the
+        delete cascades the links away, so the cases would otherwise lose the
+        rows with no trace. Locks the table first, so no link is added between
+        reading the links and the delete. Does not commit.
+        """
+        await self.session.execute(
+            select(Table.id)
+            .where(Table.workspace_id == self.workspace_id, Table.id == table.id)
+            .with_for_update()
+        )
+        links = await self.session.execute(
+            select(CaseTableRow.case_id, CaseTableRow.row_id)
+            .where(
+                CaseTableRow.workspace_id == self.workspace_id,
+                CaseTableRow.table_id == table.id,
+            )
+            .order_by(CaseTableRow.case_id, CaseTableRow.row_id)
+        )
+        await CaseEventsService(self.session, self.role).record_removed_values(
+            [
+                (
+                    case_id,
+                    TableRowUnlinkedEvent(
+                        table_id=table.id, table_name=table.name, row_id=row_id
+                    ),
+                )
+                for case_id, row_id in links.tuples()
+            ]
+        )
+
     async def unlink_rows(
         self,
         *,
