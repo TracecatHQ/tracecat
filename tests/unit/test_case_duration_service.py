@@ -17,6 +17,7 @@ from tracecat.cases.durations import (
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
 )
+from tracecat.cases.durations.records import CaseDurationRecordsService
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
@@ -1441,7 +1442,7 @@ async def test_duration_rejects_events_not_on_case(
 ) -> None:
     cases_service = CasesService(session=session, role=svc_role)
     definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
-    duration_service = CaseDurationService(session=session, role=svc_role)
+    duration_service = CaseDurationRecordsService(session=session, role=svc_role)
     definition = await definition_service.create_definition(
         CaseDurationDefinitionCreate(
             name="Event reference check",

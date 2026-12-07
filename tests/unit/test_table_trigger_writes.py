@@ -43,14 +43,16 @@ from tracecat.service import BaseOrgService
 from tracecat.tables import service as tables_service_module
 from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
+from tracecat.tables.row_changes import wrap_row_write
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
     TableRowInsert,
+    TableUpdate,
 )
 from tracecat.tables.service import BaseTablesService, TablesService
-from tracecat.tables.triggers import load_table_for_write, queue_trigger_events
+from tracecat.tables.triggers import load_table_for_write
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TableTriggerOperation,
@@ -234,6 +236,8 @@ async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
     table: Table,
     entitlement_checks: EntitlementChecks,
 ) -> None:
+    # Row history also wraps writes; with it off the write reads no old rows.
+    table = await tables.update_table(table, TableUpdate(audit_enabled=False))
     statements: list[str] = []
 
     def _record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
@@ -251,10 +255,13 @@ async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
 
     assert await _queued(session) == []
     assert entitlement_checks.calls == []
-    # No outbox write, no row lock, no envelope CTE and no chain lookup.
+    # No outbox write, no row lock, no old rows, no history and no chain
+    # lookup: the write is only wrapped to select what it returns.
     assert not [s for s in statements if "event_outbox" in s or "agent_session" in s]
     assert not [s for s in statements if "FOR UPDATE" in s and table.name in s]
-    assert not [s for s in statements if "__tc_written" in s or "__tc_old_rows" in s]
+    assert not [
+        s for s in statements if "__tc_old_rows" in s or "table_row_change" in s
+    ]
 
 
 @pytest.mark.parametrize(
@@ -662,6 +669,36 @@ async def test_a_batch_upsert_fires_per_row_as_insert_or_changed_update(
     assert by_key["new"].payload["previous"] is None
 
 
+async def test_wide_batch_upserts_with_large_filters_stay_within_the_bind_limit(
+    tables: TablesService,
+    triggers: TriggersService,
+    session: AsyncSession,
+    workflow: Workflow,
+) -> None:
+    # 1,000 rows of 32 values, plus each row's key to find its old row, bind
+    # 33,000 parameters, and five filters of 1,000 values bind 5,000 more:
+    # the statements must split around both, not just the rows.
+    names = [f"c{i}" for i in range(31)]
+    table = await tables.create_table(
+        TableCreate(
+            name=f"wide_{uuid.uuid4().hex[:6]}",
+            columns=[
+                TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
+                *(TableColumnCreate(name=name, type=SqlType.TEXT) for name in names),
+            ],
+        )
+    )
+    values = [f"v{i}" for i in range(1000)]
+    for _ in range(5):
+        await _trigger(
+            triggers, table, workflow, {"field": "c0", "op": "in", "value": values}
+        )
+    rows = [{"key": str(i), **dict.fromkeys(names, "v1")} for i in range(1000)]
+
+    assert await tables.batch_insert_rows(table, rows, upsert=True) == 1000
+    assert len(await _queued(session)) == 5000
+
+
 # Chains
 
 
@@ -875,9 +912,9 @@ async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
         # As if another writer inserted the key after this statement's snapshot.
         if (old_rows := kwargs.get("old_rows")) is not None:
             kwargs["old_rows"] = old_rows.where(sa.false())
-        return queue_trigger_events(*args, **kwargs)
+        return wrap_row_write(*args, **kwargs)
 
-    monkeypatch.setattr(tables_service_module, "queue_trigger_events", hide_old_rows)
+    monkeypatch.setattr(tables_service_module, "wrap_row_write", hide_old_rows)
 
     await tables.insert_row(
         table, TableRowInsert(data={"key": "a", "severity": "low"}, upsert=True)

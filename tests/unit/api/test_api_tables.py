@@ -28,6 +28,7 @@ def mock_table(test_workspace: Workspace) -> Table:
         id=uuid.UUID("ffffffff-ffff-4fff-ffff-ffffffffffff"),
         workspace_id=test_workspace.id,
         name="test_table",
+        audit_enabled=True,
         created_at=datetime(2024, 1, 1, tzinfo=UTC),
         updated_at=datetime(2024, 1, 1, tzinfo=UTC),
     )

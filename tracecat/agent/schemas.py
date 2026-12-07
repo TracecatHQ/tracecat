@@ -65,6 +65,9 @@ class RunAgentArgs(BaseModel):
     author_id: uuid.UUID | None = None
     """The prompt's author when it is not the role's user. Only channel
     ingress sets it, for a linked sender."""
+    from_session_id: uuid.UUID | None = None
+    """The agent session that sent the prompt, for a peer agent's message. Such
+    a prompt has no person author."""
     config: AgentConfig | None = None
     """Configuration for the agent. Required if preset_slug is not provided."""
     preset_slug: str | None = None

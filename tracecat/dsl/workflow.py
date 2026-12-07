@@ -574,7 +574,7 @@ class DSLWorkflow:
                         trigger_inputs=trigger_inputs,
                         key=trigger_key(str(self.workspace_id), self.wf_exec_id),
                     ),
-                    start_to_close_timeout=timedelta(seconds=10),
+                    start_to_close_timeout=timedelta(seconds=60),
                     retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             except ActivityError as e:
@@ -1671,7 +1671,7 @@ class DSLWorkflow:
         try:
             self.dependency_plan = await workflow.execute_activity(
                 DSLActivities.compile_dsl_dependencies_activity,
-                arg=self.dsl,
+                args=[self.dsl],
                 start_to_close_timeout=self.start_to_close_timeout,
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
             )

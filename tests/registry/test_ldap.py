@@ -75,8 +75,32 @@ def live_ldap_server() -> Iterator[dict[str, Any]]:
     _run_docker(run_args)
 
     server = ldap3.Server("localhost", port=LDAP_PORT, get_info=ldap3.NONE)
-    deadline = time.time() + 60
-    while time.time() < deadline:
+    deadline = time.monotonic() + 60
+    # osixia/openldap starts a temporary slapd during first-start setup, then
+    # stops it (terminating any active sessions), creates slapd-first-start-done,
+    # and launches the real foreground slapd. Wait for first-start setup to
+    # finish before probing LDAP so tests never bind to the temporary slapd.
+    while time.monotonic() < deadline:
+        ready = _run_docker(
+            [
+                "exec",
+                LDAP_CONTAINER_NAME,
+                "test",
+                "-f",
+                "/container/run/state/slapd-first-start-done",
+            ],
+            check=False,
+        )
+        if ready.returncode == 0:
+            break
+        time.sleep(0.5)
+    else:
+        logs = _run_docker(["logs", LDAP_CONTAINER_NAME], check=False)
+        raise RuntimeError(
+            f"LDAP server first-start setup did not finish:\nSTDOUT:\n{logs.stdout}\nSTDERR:\n{logs.stderr}"
+        )
+
+    while time.monotonic() < deadline:
         try:
             conn = ldap3.Connection(
                 server,
@@ -87,7 +111,7 @@ def live_ldap_server() -> Iterator[dict[str, Any]]:
             conn.unbind()
             break
         except LDAPException:
-            time.sleep(1)
+            time.sleep(0.5)
     else:
         logs = _run_docker(["logs", LDAP_CONTAINER_NAME], check=False)
         raise RuntimeError(

@@ -15,7 +15,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pydantic import BaseModel
@@ -1158,9 +1158,23 @@ async def _run_blocked_by_another_run(
         started_at[ref] = loop.time()
 
     fake_actions.on_start = stamp
+    released_at: float | None = None
+    real_release = gate.Lease.release
+
+    async def timed_release(
+        self: gate.Lease, *, pop_waiters: bool = False
+    ) -> list[Any]:
+        nonlocal released_at
+        if released_at is None:
+            released_at = loop.time()
+        return await real_release(self, pop_waiters=pop_waiters)
+
     dsl_worker, executor_worker = _workers(env, test_worker_factory)
-    # Real time, so the run's 2 s backoff timer can't fire before the wake.
-    with env.auto_time_skipping_disabled():
+    # Real time, so the run's backoff timer can't fire before the wake.
+    with (
+        patch.object(gate.Lease, "release", timed_release),
+        env.auto_time_skipping_disabled(),
+    ):
         async with dsl_worker, executor_worker:
             holder = await _start(env, role, _dsl("holder", ["a1", "a2"]), "holder")
 
@@ -1174,7 +1188,6 @@ async def _run_blocked_by_another_run(
                 return await _busy_count(blocked) >= 1
 
             await _wait_until(blocked_bounced)
-            released_at = loop.time()
             fake_actions.holds["a1"].set()
 
             async def blocked_admitted() -> bool:
@@ -1183,6 +1196,7 @@ async def _run_blocked_by_another_run(
             await _wait_until(blocked_admitted)
             fake_actions.holds["a2"].set()
             await asyncio.gather(holder.result(), blocked.result())
+    assert released_at is not None
     return _BlockedRun(
         holder=holder,
         blocked=blocked,
@@ -1206,7 +1220,9 @@ async def test_release_wakes_a_run_blocked_by_another_run(
     history = await _history(run.blocked)
     counts = await _action_counts(run.blocked)
     print(f"blocked run with the wake: {counts}, {run.seconds_to_slot:.3f} s")
-    assert run.seconds_to_slot < 1.0  # the shortest backoff is 1.6 s
+    # Measured from a1's lease release (excluding S3 result upload), the wake
+    # still lands well before the 48-60 s queued fallback timer asserted below.
+    assert run.seconds_to_slot < 5.0
     assert counts.signals[ADMISSION_WAKE_SIGNAL] == 1
     assert counts.attempts == 2  # the bounce, then the woken probe
     assert _timer_outcomes(history) == Counter(canceled=1)

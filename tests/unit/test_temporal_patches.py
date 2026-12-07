@@ -1,4 +1,8 @@
-from tracecat.temporal.patches import ExecuteRegistryToolWorkflowPatch, WorkflowPatch
+from tracecat.temporal.patches import (
+    ExecuteRegistryToolWorkflowPatch,
+    WorkflowPatch,
+    WorkspaceSyncLifecycleWorkflowPatch,
+)
 
 
 def test_workflow_patch_ids_are_history_stable() -> None:
@@ -31,5 +35,15 @@ def test_registry_tool_workflow_patch_ids_are_history_stable() -> None:
         "ACTIVITY_TIMEOUT": "registry-tool-activity-timeout-v1",
         "PRESERVE_TEMPORAL_CANCELLATION": (
             "registry-tool-preserve-temporal-cancellation-v1"
+        ),
+    }
+
+
+def test_workspace_sync_lifecycle_workflow_patch_ids_are_history_stable() -> None:
+    assert {
+        patch.name: patch.value for patch in WorkspaceSyncLifecycleWorkflowPatch
+    } == {
+        "WAIT_FOR_ACTIVATION_TRANSITION": (
+            "workspace-sync-wait-for-activation-transition-v1"
         ),
     }

@@ -347,6 +347,11 @@ once the chain reaches the maximum length (10).
 - `create_case(..., verdict=None)` and `update_case(..., verdict=None)` take an OCSF Incident Finding verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, `suspicious`, `benign`, or `test`. Cases have no verdict until one is set; pass `verdict="none"` to `update_case` to clear it.
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
 
+## Case activity
+
+- `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`. `actor_type` is `user`, `agent` (a Tracecat agent session or an external MCP client), `service_account` or `system` for every change recorded since actors were tracked; older events read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`, with `via` `workflow` and `wf_exec_id` when they recorded a run. `via` says how the actor made the change: `workflow` (a workflow action running as the actor: its user, the service account that started it, or `system`), `mcp`, or null for directly. Each actor also has `actor_id` (the user, the service account, or for a Tracecat agent its session; omitted for `system` and for MCP clients, which have no session), `actor_name` (the agent's preset name or, for the session's owner, its session title, or the service account name; null without `agent:read` or service account read access), `on_behalf_of_user_id` (the person an agent acted for), and, where known, `wf_id`, `wf_title` (null without `workflow:read`), `wf_exec_id` (the run the change was made via, or for agents the run that started the session), `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes user actors and the people agents acted for. Events carry both sides of a change: `case_created` has a `snapshot` of the new case; `case_updated` (summary) has `old` and `new`; `description_changed` and `case_updated` have the `version_id` they wrote (and `restored_from_version_id` for a restore; read the version for the description text); `payload_changed` has a JSON Patch (RFC 6902) `patch`; `task_updated` lists title, description and action input `changes`; and `duration_changed` has the `old` and `new` duration record. Comment text is not in events. Deleting a tag, dropdown or custom field definition records the removed value on each case that had it. Events recorded before these fields existed may lack `snapshot` (older `case_created` events), `version_id` or `patch`, and a large `snapshot` payload or `patch` reads as a truncation stub (`{"truncated": true, "sha256": ..., "bytes": ...}`). A deleted case's events stay readable by its ID and end with a `case_deleted` event holding the case's last `snapshot`.
+- Changes made through this MCP server are recorded as an `agent` with no session, `via` `mcp`, on behalf of the signed-in user, because an AI client usually chose the values.
+
 ## Sub-case tools
 
 - `search_cases(..., parent_id=None, hierarchy="all")` lists a parent's sub-cases with `parent_id`, or only top-level cases with `hierarchy="top_level"`
@@ -389,6 +394,18 @@ Notes:
 - Personal views are visible only to their owner. Sharing a view with the workspace requires `case:update`.
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
+
+### Agent peer groups
+
+A peer group lets its root agent sessions list each other and send each other messages. Agents in a group get two gateway tools, `internal.peers.list_peers` and `internal.peers.send_message`, on their next turn. A message to an idle peer starts a turn; a message to a busy peer is queued behind its running turn and runs as its sender. With `interrupt` set, it is steered into the running turn instead, but only when that turn can only be the sender's; otherwise it is queued. Each group has loop budgets within a rolling hour: `max_turns` (default 30) limits how many peer messages the group delivers, and `max_hops` (default 6) refuses a message once its reply-chain hop count reaches it. A message's hop count is one more than the highest hop its sender received, so `max_turns` alone bounds an agent that keeps sending without receiving.
+
+- `list_agent_peer_groups(workspace_id, limit=..., cursor=None)` lists the workspace's peer groups, newest first; needs `agent:read`
+- `create_agent_peer_group(workspace_id, name, description=None, max_hops=6, max_turns=30)` creates an empty group; needs `agent:create`
+- `list_agent_peer_group_members(workspace_id, group_id, limit=..., cursor=None)` lists a group's sessions, oldest member first; needs `agent:read`
+- `add_agent_peer_group_member(workspace_id, group_id, session_id)` adds a root session you can act on to a group you own; needs `agent:execute`. A session is in at most one group
+- `remove_agent_peer_group_member(workspace_id, group_id, session_id)` removes a session; needs `agent:execute`. The group's owner can remove any member, and a session's owner can take their own session out
+
+There is no MCP tool that deletes a peer group; use the REST API (`DELETE /agent-peer-groups/{group_id}`), which needs `agent:delete` and only the group's owner may call.
 
 ## Case type tools
 
@@ -472,10 +489,21 @@ Notes:
 
 ## Table tools
 
-- `list_tables(workspace_id, limit=20, cursor=None)`
+- `list_tables(workspace_id, limit=20, cursor=None)`: needs `table:read`.
 - `create_table(workspace_id, name, columns_json=None)`
-- `get_table(workspace_id, table_id)`
-- `update_table(workspace_id, table_id, name=None)`
+- `get_table(workspace_id, table_id)`: needs `table:read`.
+- `update_table(workspace_id, table_id, name=None, audit_enabled=None)`: needs
+  `table:update`, including to turn row history on or off.
+- `list_table_schema_events(workspace_id, table_id, limit=20, cursor=None)`: schema
+  changes, newest first, each with its `actor`, plus the `users` the actors
+  name. Types are `table_created`, `table_updated`, `table_deleted`,
+  `column_created`, `column_updated` and `column_deleted`. Updates have `old`
+  and `new` values holding only the settings that changed: for a table, its
+  `name` (a rename) and `audit_enabled` (row history on or off); for a column,
+  its `name` (a rename), `type`, `nullable`, `default`, `options` and
+  `is_index` (a unique index created or dropped). Column updates also have
+  `column_id` and `column_name`. Needs `table:read`. Works for deleted tables. Row values are never recorded
+  here.
 - `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`
 - `create_table_folder(workspace_id, path, parents=False)`
 - `rename_table_folder(workspace_id, path, new_name)`
@@ -489,6 +517,7 @@ Notes:
 - `update_rows(workspace_id, table_id, row_ids, row_json)`
 - `search_table_rows(workspace_id, table_id, search_term=None, limit=100, cursor=None)`
 - `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
+- `list_table_row_history(workspace_id, table_id, row_id, limit=20, cursor=None)`
 - `export_csv(workspace_id, table_id, include_header=True)`
 
 ### Template and CSV file transfer notes
@@ -497,6 +526,16 @@ Notes:
 - `prepare_template_file_upload` is required for remote template validation.
 - `export_csv` no longer returns inline CSV text. It returns a short-lived `download_url` for remote `/mcp` clients.
 - `export_csv` writes the same CSV as `GET /tables/{table_id}/csv`: system columns are omitted, JSON and multi-select cells are JSON-encoded, and booleans are `true`/`false`, so the file can be re-imported unchanged.
+
+### Table row history notes
+
+- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors, where `via` is `workflow`, `mcp`, or null for a direct change), plus the `users` those actors name. It needs `table:read`.
+- An insert has `old` null and `new` the whole row; a delete has `old` the whole row and `new` null. An update records only the columns that changed, in both; its `old` is null when another write changed the row at the same moment and the previous values couldn't be read. A write that changed nothing records nothing.
+- Values over 64 KB, or nested too deeply to serialize, read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
+- `actor` is null for a change with no recorded change set, and its `actor_type` is `unknown` when the change set no longer says who.
+- Changes are recorded only while both the operator's `TRACECAT__TABLE_ROW_AUDIT_ENABLED` switch and the table's `audit_enabled` setting are on. `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept.
+- Dropping a column deletes its current values; values already in row history stay there until retention removes them.
+- History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default). It is stored in monthly partitions and a month is dropped only once all of it is past retention, so up to one extra month can be kept.
 
 ### Skill file transfer notes
 

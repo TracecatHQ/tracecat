@@ -1,123 +1,206 @@
 ---
 title: Architecture
-description: "Architecture overview for self-hosted Tracecat: services, networking, authentication boundaries, and dependencies between API, executor, worker, LiteLLM, and frontend."
+description: "Architecture of self-hosted Tracecat: services, data flows, networking, and autoscaling, independent of deployment method."
+keywords: ["architecture", "services", "Temporal", "task queues", "networking", "KEDA", "autoscaling", "self-hosting"]
 ---
+
+Tracecat has 10 services: `ui`, `api`, `mcp`, `worker`, `executor`, `agent-worker`, `agent-executor`, `background-worker`, `litellm`, and `migrations`. They depend on Temporal, PostgreSQL, Redis, and S3-compatible object storage. This page applies to every deployment method.
+
+- See [Temporal vs Tracecat](/self-hosting/temporal-vs-tracecat) for what Tracecat builds on top of Temporal and the footguns of running Temporal directly.
+- See [Docker Compose](/self-hosting/docker-compose#services-and-networking), [Kubernetes](/self-hosting/kubernetes), or [AWS ECS Fargate](/self-hosting/aws-fargate) for deployment-specific configuration.
+
+```mermaid
+flowchart TB
+  subgraph edge["Ingress"]
+    browser["Browser"]
+    webhooks["Webhooks and triggers"]
+    ide["IDE and MCP clients"]
+  end
+
+  subgraph app["App services"]
+    ui["ui"]
+    api["api"]
+    mcp["mcp"]
+  end
+
+  subgraph temporal["Temporal"]
+    tq1["tracecat-task-queue"]
+    tq2["shared-action-queue"]
+    tq3["shared-agent-queue"]
+    tq4["shared-agent-executor-queue"]
+    tq5["shared-background-queue"]
+  end
+
+  subgraph workers["Workers"]
+    worker["worker<br/>workflow orchestration"]
+    executor["executor<br/>action runs in sandbox"]
+    agentWorker["agent-worker<br/>agent orchestration"]
+    agentExecutor["agent-executor<br/>agent turns in sandbox"]
+    bg["background-worker<br/>Git sync, case triggers, indexing"]
+  end
+
+  subgraph data["Dependencies"]
+    pg["PostgreSQL"]
+    redis["Redis"]
+    s3["S3-compatible storage"]
+    litellm["LiteLLM gateway"]
+  end
+
+  browser --> ui --> api
+  webhooks --> api
+  ide --> mcp
+  mcp --> pg
+  api -->|start workflows| tq1
+  api --> tq5
+  tq1 --> worker
+  worker -->|schedule actions| tq2 --> executor
+  worker -->|agent actions| tq3 --> agentWorker
+  agentWorker -->|LLM turns| tq4 --> agentExecutor
+  agentWorker -->|tool calls| tq2
+  tq5 --> bg
+  agentExecutor --> litellm
+  api --> pg
+  workers --> pg
+  workers --> redis
+  workers --> s3
+```
 
 ## Services
 
-Use PostgreSQL 15 or newer for the Tracecat application database. The bundled
-Docker Compose database uses PostgreSQL 16.
-
-The Docker Compose stack runs 18 containers. Only `caddy` is exposed externally; all other ports are internal to the Docker network.
-
-| Service | Port | Description |
-| :------ | :--- | :---------- |
-| `caddy` | 80 (configurable) | Reverse proxy and TLS termination |
-| `api` | 8000 | REST API and webhook receiver |
-| `ui` | 3000 | Next.js frontend |
-| `worker` | — | Workflow orchestrator |
-| `background-worker` | — | Case triggers, Git sync, semantic-search indexing, and platform background tasks |
-| `executor` | — | Action executor with optional sandbox |
-| `agent-worker` | — | AI agent orchestrator |
-| `agent-executor` | — | AI agent action executor |
-| `litellm` | 4000 | Managed LiteLLM gateway for AI model requests |
-| `mcp` | 8099 | MCP server for IDE integrations |
-| `postgres_db` | 5432 | Application database (PostgreSQL 16) |
-| `temporal` | 7233 | Workflow engine |
-| `temporal_postgres_db` | 5432 | Temporal database (PostgreSQL 13) |
-| `temporal_ui` | 8081 (not exposed) | Temporal web UI |
-| `minio` | 9000, 9001 | S3-compatible object storage |
-| `minio-init` | — | One-shot MinIO data-volume ownership initialization |
-| `redis` | 6379 | Cache and message broker |
-| `migrations` | — | One-shot database migration runner |
+| Service | Default port | Role | State |
+| :------ | :----------- | :--- | :---- |
+| `ui` | 3000 | Next.js frontend. Calls the API from the browser and from server-side rendering. | Stateless |
+| `api` | 8000 | REST API, webhook receiver, auth, and Temporal client that starts and signals workflows. | Stateless |
+| `mcp` | 8099 | Tracecat MCP server for IDEs and external agents, with its own OAuth flow. Enforces the same scopes as the API. | Stateless |
+| `worker` | — | Runs workflow definitions as Temporal workflows. Schedules every action onto the executor queue. | Stateless |
+| `executor` | — | Runs actions, custom integrations, and registry syncs, each in a fresh subprocess or nsjail sandbox. | Stateless, local registry cache |
+| `agent-worker` | — | Runs durable agent sessions as Temporal workflows: turns, tool calls, and approvals. | Stateless |
+| `agent-executor` | — | Runs each agent turn in an nsjail sandbox, with model calls routed through LiteLLM. | Stateless |
+| `background-worker` | — | Runs case triggers, workspace Git sync, registry and semantic-search indexing, and platform jobs. | Stateless |
+| `litellm` | 4000 | Internal LLM gateway. Injects provider credentials outside the agent sandbox. | Stateless |
+| `migrations` | — | One-shot Alembic migration job. Runs before the other services start. | One-shot |
+| Temporal server | 7233 | Durable execution engine: task queues, timers, retries, and event history. | Temporal database |
+| PostgreSQL | 5432 | Application database with row-level tenant isolation. PostgreSQL 15 or newer. | Persistent |
+| Redis | 6379 | Cache, rate limits, per-organization admission leases, and live event streams. | Ephemeral |
+| S3-compatible storage | 9000 (MinIO) | Registry artifacts, externalized action results, attachments, and agent artifacts. | Persistent |
 
 ## Networking
 
-### Caddy routing
+### Ingress routing
 
-Caddy is the single entry point for all external traffic. It forwards requests based on path:
+A reverse proxy or ingress is the single entry point for external traffic. Docker Compose uses Caddy. Kubernetes uses an Ingress or Istio VirtualService. AWS ECS Fargate uses a public ALB.
 
 | Path | Destination | Purpose |
 | :--- | :---------- | :------ |
-| `/api*` | `api:8000` | REST API |
+| `/api*` | `api:8000` | REST API and webhooks |
 | `/mcp*` | `mcp:8099` | MCP server |
 | `/.well-known/oauth-*`, `/authorize*`, `/token`, `/register`, `/consent*`, `/auth/callback*` | `mcp:8099` | MCP OAuth flow |
-| `/s3/*` | `minio:9000` | Presigned URL proxy |
 | `/*` | `ui:3000` | Frontend (default) |
 
-### Data flow
+### Network boundaries
 
-The browser connects to Caddy, which proxies to the API or UI. The UI server also calls the API directly via `INTERNAL_API_URL` for server-side rendering.
+- Only the ingress is public. Every other service listens on the internal network.
+- `ui` calls `api` through `INTERNAL_API_URL` for server-side rendering. The browser calls `api` through the ingress.
+- `litellm` is internal. Only `agent-executor` and trusted services call it.
+- Keep PostgreSQL, the Temporal database, and Redis on internal networks with no internet route.
+- Do not expose the Temporal Web UI publicly. It shows raw workflow histories to anyone who can reach it.
+- Executors need egress to the APIs your workflows call. Agent sandboxes deny network access by default.
+- See [Docker Compose](/self-hosting/docker-compose#services-and-networking) for the Docker network layout and [Kubernetes](/self-hosting/kubernetes#networking) for Ingress and VirtualService configuration.
 
-External systems send webhooks to `/api/webhooks/...`, which Caddy forwards to the API service.
+## Data flows
 
-The API submits workflow runs to the Temporal server on port 7233. Workers pull tasks from Temporal's task queue and dispatch actions to executors. Executors run individual action steps, optionally inside an nsjail sandbox.
+### Workflow runs
 
-Case triggers, Git sync, and semantic-search indexing require `background-worker`, which polls `shared-background-queue` by default. Set `TRACECAT__BACKGROUND_QUEUE` to the same value on the API and background worker when overriding it.
+- Webhooks, schedules, case triggers, and the UI all reach `api`, which starts the run on Temporal.
+- `api` is the only service that writes workflow definitions and starts runs.
+- Services never call each other's workers directly. All background work flows through five Temporal task queues:
 
-Agent workers and agent executors follow the same Temporal-based pattern for AI agent workflows.
+| Task queue | Polled by | Work |
+| :--------- | :-------- | :--- |
+| `tracecat-task-queue` | `worker` | Workflow orchestration and short platform activities |
+| `shared-action-queue` | `executor` | Action runs, agent tool calls, and registry syncs |
+| `shared-agent-queue` | `agent-worker` | Durable agent session workflows |
+| `shared-agent-executor-queue` | `agent-executor` | Sandboxed agent turns |
+| `shared-background-queue` | `background-worker` | Case triggers, Git sync, indexing |
+
+- The worker resolves each action's inputs, then dispatches the action to the executor queue with a start-to-close timeout of the action timeout plus a platform margin, and a 60 second heartbeat timeout.
+- Executors resolve secrets, variables, and registry artifacts at run time. Workflow history holds only references and encoded payloads.
+- `api` and `background-worker` must use the same `TRACECAT__BACKGROUND_QUEUE` value if you override it.
+
+### Agent runs
+
+- Agent actions start a subflow on the agent queue.
+- The agent worker sends model turns to the agent executor and tool calls back to the executor queue, so tools run under the same sandbox and registry lock as workflow actions.
+- Approvals pause the agent session durably in Temporal until an authorized user decides.
 
 ### LiteLLM request path
 
-The `litellm` container runs Tracecat's managed LiteLLM gateway on port 4000. It is an internal service, not a public API endpoint. When an agent workflow reaches a model call, `agent-executor` sends the request to `http://litellm:4000` by default. The LiteLLM gateway validates the request, resolves the selected model provider, injects the provider credentials, and forwards the request upstream. This keeps provider credentials out of the sandboxed agent process while giving all managed model requests one internal routing point. Custom provider configurations can bypass the managed gateway when passthrough mode is enabled. Otherwise, root agents and subagents use the internal LiteLLM gateway.
+- `agent-executor` sends model requests to `litellm` (`http://litellm:4000` by default).
+- `litellm` validates the request, resolves the model provider, injects provider credentials, and forwards upstream.
+- Provider credentials never enter the agent sandbox.
+- Custom providers in passthrough mode bypass the gateway.
 
-### Docker networks
+### Results and artifacts
 
-Four networks isolate traffic between service groups:
+- Results above 128 KiB move to object storage. Temporal history keeps a small typed reference.
+- Registry sync uploads per-commit artifacts to object storage. Executors download and cache them locally.
+- Attachments and agent artifacts live in object storage. The browser reads them through presigned URLs.
 
-| Network | Scope | Services |
-| :------ | :---- | :------- |
-| `core` | default | caddy, api, ui, worker, background-worker, executor, agent-worker, agent-executor, litellm, mcp, redis, minio, temporal, temporal_ui, migrations |
-| `core-db` | internal | api, worker, background-worker, executor, agent-worker, agent-executor, litellm, mcp, migrations, postgres_db |
-| `temporal` | default | temporal, temporal_ui, worker, background-worker, executor, agent-worker, agent-executor, mcp |
-| `temporal-db` | internal | temporal, temporal_postgres_db |
+### State
 
-Networks marked `internal` cannot reach the internet, preventing direct external access to databases.
+| Store | Holds |
+| :---- | :---- |
+| PostgreSQL | Workflow definitions, cases, tables, encrypted secrets, and users |
+| Temporal database | Workflow histories, timers, and task queues |
+| Object storage | Registry artifacts, large results, attachments, and agent artifacts |
+| Redis | Caches, rate limits, admission leases, and live streams. Safe to rebuild. |
 
-## OIDC
+## Autoscaling
 
-Set `TRACECAT__AUTH_TYPES=oidc` in your `.env` file and configure these variables:
+Scale `worker`, `executor`, and `agent-executor` on their own task queue backlog. See [Scaling](/self-hosting/scaling) to size replicas for a target throughput.
 
-- `OIDC_ISSUER` — your identity provider's issuer URL
-- `OIDC_CLIENT_ID` — client ID from your identity provider
-- `OIDC_CLIENT_SECRET` — client secret from your identity provider
+### Kubernetes and KEDA
 
-Set the callback URI in your identity provider to `<your-domain>/auth/oauth/callback`.
+The [Helm chart](/self-hosting/kubernetes) runs each service as its own Deployment and scales queue-backed workers with [KEDA's Temporal scaler](https://keda.sh/docs/2.17/scalers/temporal/).
 
-See [OIDC configuration](/authentication/oidc) for provider-specific setup instructions.
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `<component>.autoscaling.enabled` | `false` | Creates a `ScaledObject` for `worker`, `executor`, or `agent-executor`, bound to that component's queue. |
+| `targetQueueSize` | `5` | Backlog per replica before KEDA adds a pod. |
+| `activationTargetQueueSize` | `0` | Backlog at which a Deployment at zero replicas wakes up. Ignored when `minReplicas` is 1 or more. |
+| `minReplicas` / `maxReplicas` | `1` / `8` | Replica bounds. Static `replicas` is ignored when autoscaling is on. |
+| `cooldownPeriod` | `120` | Seconds to wait after the last trigger before scaling down. |
+| `executor.terminationGracePeriodSeconds` | `630` | Twice the default action timeout plus cleanup. |
 
-## SAML
+- KEDA scales on Temporal backlog, not CPU or memory. CPU lags queue depth for API-bound actions and overreacts for transform-heavy ones.
+- Each component scales on its own queue, so an agent backlog never scales action executors.
+- Put a transaction-mode pooler such as PgDog in front of PostgreSQL when executor replicas grow. The chart can deploy PgDog for you.
+- Give Temporal and its database a dedicated node, or use Temporal Cloud. See [Scaling](/self-hosting/scaling) for sizing.
 
-Set `TRACECAT__AUTH_TYPES=saml` in your `.env` file and configure `SAML_IDP_METADATA_URL` with your identity provider's metadata URL.
+<Info>
+  **KEDA footguns**
 
-Supported identity providers: Okta, Microsoft Entra ID, Authentik, and Keycloak.
-
-See [SAML configuration](/authentication/saml) for provider-specific setup instructions.
+  - Keep `minReplicas` at 1 or more for the worker. A worker at zero stalls every run, including timers and approvals.
+  - Size `maxReplicas` against PostgreSQL connections, not cluster capacity.
+  - A grace period shorter than the action timeout kills in-flight actions on every scale-down and Spot node drain.
+  - Scale on backlog and schedule-to-start latency, not CPU ([task queues](https://docs.temporal.io/task-queue), [SDK metrics](https://docs.temporal.io/references/sdk-metrics)).
+</Info>
 
 ## FAQ
 
 <AccordionGroup>
-  <Accordion title="Can I use an external PostgreSQL or Redis?">
-    Yes. Update `TRACECAT__DB_URI` to point to your managed PostgreSQL 15 or newer instance and `REDIS_URL` for Redis. For Temporal, update the Temporal PostgreSQL credentials in your `.env` file.
-
-    Tracecat uses the single database user in `TRACECAT__DB_URI` by default. To give the services, the migrations and people separate roles, set them up as the database admin with `tracecat db roles upgrade`, then point the migrations at `migrator` and the services at `app`. Once the roles are set up, the migrations container refuses any login but `migrator`. See [Database roles](/self-hosting/database-roles).
-
-    See [Security](/self-hosting/security) for production credential recommendations.
+  <Accordion title="Can I point Tracecat at my existing Temporal cluster or Temporal Cloud?">
+    Yes. Set `TEMPORAL__CLUSTER_URL` and `TEMPORAL__CLUSTER_NAMESPACE`, plus `TEMPORAL__API_KEY` for Temporal Cloud. Use a dedicated namespace so Tracecat's queues, retention, and fairness settings do not collide with other applications.
   </Accordion>
-
-  <Accordion title="How do I enable production TLS?">
-    Caddy auto-provisions TLS certificates from Let's Encrypt when `BASE_DOMAIN` is set to a real domain. Set `PUBLIC_APP_URL` to use `https://` and expose ports 80 and 443 on the Caddy container.
-
-    See [TLS and certificates](/self-hosting/tls) for step-by-step instructions.
-  </Accordion>
-
-  <Accordion title="Can I use any S3-compatible bucket?">
-    Yes. Tracecat has been tested with Amazon S3, MinIO, SeaweedFS, and RustFS.
-  </Accordion>
-
-  <Accordion title="How do I connect Tracecat MCP from my IDE?">
-    Point your IDE's MCP configuration to `<PUBLIC_APP_URL>/mcp`. Authentication uses a built-in OIDC provider — your agent will be redirected to sign in through the browser on first connection.
-
-    See [Tracecat MCP](/automations/tracecat-mcp#setup) for IDE-specific setup instructions.
+  <Accordion title="How many PostgreSQL connections do I need?">
+    Budget each service's pool size plus overflow, times its replica count, for both the Tracecat and Temporal databases. Add a transaction-mode pooler before executor replicas exceed what `max_connections` allows. See [Scaling](/self-hosting/scaling).
   </Accordion>
 </AccordionGroup>
+
+## Related pages
+
+- See [Temporal vs Tracecat](/self-hosting/temporal-vs-tracecat) for what Tracecat builds on top of Temporal and the footguns of running it directly.
+- See [Security architecture](/security/architecture) for the threat model, sandbox boundaries, and credential handling.
+- See [Scaling](/self-hosting/scaling) to size executors, PostgreSQL, and Temporal for a target throughput.
+- See [Kubernetes](/self-hosting/kubernetes) for Helm values, KEDA autoscaling, and resource defaults.
+- See [Docker Compose](/self-hosting/docker-compose) for the Compose service layout and Docker networks.

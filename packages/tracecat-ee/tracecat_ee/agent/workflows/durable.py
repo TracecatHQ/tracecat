@@ -265,6 +265,7 @@ def _build_approved_tool_run_input(
         logical_time=logical_time,
         environment=environment,
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call.tool_call_id,
         tunnel=(tool_tunnels or {}).get(action_name),
     )
 
@@ -1573,6 +1574,7 @@ class DurableAgentWorkflow:
             user_prompt=args.agent_args.user_prompt,
             origin=args.agent_args.origin,
             author_id=args.agent_args.author_id,
+            from_session_id=args.agent_args.from_session_id,
             config=cfg,
             role=self.role,
             mcp_auth_token=compiled_run.root.mcp_auth_token,
@@ -1809,6 +1811,7 @@ class DurableAgentWorkflow:
                     user_prompt=args.agent_args.user_prompt,
                     origin=args.agent_args.origin,
                     author_id=args.agent_args.author_id,
+                    from_session_id=args.agent_args.from_session_id,
                     config=cfg,
                     role=self.role,
                     mcp_auth_token=compiled_run.root.mcp_auth_token,

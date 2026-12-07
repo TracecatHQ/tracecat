@@ -429,7 +429,7 @@ def test_registry_sync_startup_uses_bypass_session_manager() -> None:
 @pytest.mark.parametrize(
     "func",
     [
-        LoopbackHandler._persist_session_line,
+        LoopbackHandler._persist_session_lines,
         LoopbackHandler._persist_artifact_side_effects,
         get_workspace_organization_id_activity,
         get_registry_artifacts_for_lock,

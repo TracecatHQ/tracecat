@@ -65,7 +65,7 @@ from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import AgentSession
 from tracecat.dsl.client import get_temporal_client
-from tracecat.exceptions import TracecatConflictError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.logger import logger
 from tracecat.temporal.fairness import org_priority
 from tracecat.workflow.executions.correlation import build_agent_session_correlation_id
@@ -500,6 +500,7 @@ class AgentBackend[InputT, OutputT](ABC):
         session_id = session.id
         dispatch = TurnDispatchClient(client.service_client, context.db.commit)
         commit_reconciled = False
+        failure: Exception | None = None
         try:
             args = await self.build_workflow_args(workflow_context(context))
             search_attributes = self._search_attributes(context, trigger_link)
@@ -536,7 +537,8 @@ class AgentBackend[InputT, OutputT](ABC):
             if not dispatch.committed:
                 await context.db.rollback()
             raise
-        except Exception:
+        except Exception as exc:
+            failure = exc
             if not dispatch.committed:
                 if dispatch.commit_attempted and not reissue:
                     commit_reconciled = await self._reconcile_failed_commit(
@@ -556,6 +558,13 @@ class AgentBackend[InputT, OutputT](ABC):
         if not dispatch.committed:
             if dispatch.commit_attempted and not commit_reconciled:
                 raise SessionDispatchUncertain("Dispatch requires reconciliation")
+            if (
+                isinstance(failure, TracecatValidationError)
+                and not dispatch.commit_attempted
+            ):
+                # The backend refused the turn's input, such as peer text it won't
+                # run, before anything was reserved: keep the refusal's type.
+                raise failure
             raise RuntimeError("Agent workflow start failed before dispatch")
         if dispatch.already_started:
             # An earlier start of this run holds the ID, maybe a concurrent retry's,

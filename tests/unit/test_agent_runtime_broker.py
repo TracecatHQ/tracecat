@@ -71,6 +71,7 @@ def _make_transport(
     tmp_path: Path,
     *,
     use_jailed_paths: bool,
+    platform_plugin_dir: Path | None = None,
 ) -> SandboxedCLITransport:
     runtime_home_dir = Path("/home/agent") if use_jailed_paths else tmp_path / "home"
     runtime_work_dir = Path("/work") if use_jailed_paths else tmp_path / "work"
@@ -89,6 +90,7 @@ def _make_transport(
         path_mapping=path_mapping,
         enable_internet_access=False,
         use_jailed_paths=use_jailed_paths,
+        platform_plugin_dir=platform_plugin_dir,
     )
 
 
@@ -569,13 +571,15 @@ async def test_transport_close_preserves_caller_owned_job_directory(
 def test_transport_loads_platform_plugin_on_fresh_and_resumed_turns(
     tmp_path: Path, use_jailed_paths: bool, resume: str | None
 ) -> None:
-    plugin = tmp_path / "platform-skills"
+    plugin = tmp_path / "skill-cache" / "platform-skills-abc"
     manifest = plugin / ".claude-plugin" / "plugin.json"
     manifest.parent.mkdir(parents=True)
     manifest.write_text('{"name":"tracecat"}')
-    transport = _make_transport(tmp_path, use_jailed_paths=use_jailed_paths)
+    transport = _make_transport(
+        tmp_path, use_jailed_paths=use_jailed_paths, platform_plugin_dir=plugin
+    )
     options = transport._options_with_platform_skills(ClaudeAgentOptions(resume=resume))
-    expected = Path("/run/tracecat/job/platform-skills") if use_jailed_paths else plugin
+    expected = Path("/run/tracecat/platform-skills") if use_jailed_paths else plugin
     assert options.plugins == [{"type": "local", "path": str(expected)}]
     assert options.resume == resume
 

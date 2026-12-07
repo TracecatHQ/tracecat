@@ -19,11 +19,20 @@ from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.case_types.references import ensure_workflows_not_referenced
+from tracecat.cases.event_schemas import (
+    CaseEventVariant,
+    FieldDiff,
+    TaskUpdatedEvent,
+    TaskWorkflowChangedEvent,
+)
+from tracecat.cases.events import CaseEventsService
 from tracecat.contexts import ctx_logical_time
 from tracecat.db.models import (
     Action,
+    CaseTask,
     CaseTrigger,
     Form,
+    ResponseAction,
     Schedule,
     Webhook,
     Workflow,
@@ -842,6 +851,74 @@ class WorkflowsManagementService(BaseWorkspaceService):
         await self.session.refresh(workflow)
         return workflow
 
+    async def _record_task_workflows_cleared(self, workflow_uuid: WorkflowUUID) -> None:
+        """Record what deleting a workflow clears on case tasks.
+
+        The delete sets the workflow of each task that runs it to null, and
+        cascades to the workflow's response actions, which sets their tasks'
+        response action to null. Both go through foreign keys, so without
+        this the cases would lose them with no trace.
+        """
+        action_ids = select(ResponseAction.id).where(
+            ResponseAction.workspace_id == self.workspace_id,
+            ResponseAction.workflow_id == workflow_uuid,
+        )
+        tasks = await self.session.execute(
+            select(
+                CaseTask.case_id,
+                CaseTask.id,
+                CaseTask.title,
+                CaseTask.workflow_id,
+                CaseTask.response_action_id,
+                CaseTask.response_action_id.in_(action_ids),
+            )
+            .where(
+                CaseTask.workspace_id == self.workspace_id,
+                or_(
+                    CaseTask.workflow_id == workflow_uuid,
+                    CaseTask.response_action_id.in_(action_ids),
+                ),
+            )
+            .order_by(CaseTask.case_id, CaseTask.id)
+            # Held until the delete, so no task changes between this read and
+            # the values the delete clears.
+            .with_for_update()
+        )
+        items: list[tuple[uuid.UUID, CaseEventVariant]] = []
+        for (
+            case_id,
+            task_id,
+            title,
+            workflow_id,
+            action_id,
+            action_removed,
+        ) in tasks.tuples():
+            if workflow_id == workflow_uuid:
+                items.append(
+                    (
+                        case_id,
+                        TaskWorkflowChangedEvent(
+                            task_id=task_id, title=title, old=workflow_uuid, new=None
+                        ),
+                    )
+                )
+            if action_removed:
+                items.append(
+                    (
+                        case_id,
+                        TaskUpdatedEvent(
+                            task_id=task_id,
+                            title=title,
+                            changes=[
+                                FieldDiff(
+                                    field="response_action_id", old=action_id, new=None
+                                )
+                            ],
+                        ),
+                    )
+                )
+        await CaseEventsService(self.session, self.role).record_removed_values(items)
+
     @require_scope("workflow:delete")
     @audit_log(resource_type="workflow", action="delete")
     async def delete_workflow(self, workflow_id: WorkflowID) -> None:
@@ -857,9 +934,14 @@ class WorkflowsManagementService(BaseWorkspaceService):
             resource_type=SyncResourceType.WORKFLOW,
             local_id=workflow_uuid,
         )
-        statement = select(Workflow).where(
-            Workflow.workspace_id == self.workspace_id,
-            Workflow.id == workflow_uuid,
+        # Locked so no case task can start using it before the delete.
+        statement = (
+            select(Workflow)
+            .where(
+                Workflow.workspace_id == self.workspace_id,
+                Workflow.id == workflow_uuid,
+            )
+            .with_for_update()
         )
         result = await self.session.execute(statement)
         workflow = result.scalar_one()
@@ -899,6 +981,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             self.session, self.workspace_id, Form.workflow_id == workflow_uuid
         )
 
+        await self._record_task_workflows_cleared(workflow_uuid)
         # Now delete the workflow (cascade will handle database schedule cleanup)
         await self.session.delete(workflow)
         await self.session.commit()

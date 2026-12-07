@@ -55,6 +55,7 @@ from tracecat.auth.schemas import UserCreate, UserUpdate
 from tracecat.auth.secrets import get_user_auth_secret
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.enums import ScimConnectionStatus
+from tracecat.cases.user_removal import record_user_unassigned
 from tracecat.contexts import ctx_request_audit, ctx_role
 from tracecat.db.engine import (
     SupportsExecute,
@@ -72,6 +73,7 @@ from tracecat.db.models import (
     ScimConnection,
     User,
 )
+from tracecat.db.rls import set_rls_context
 from tracecat.exceptions import TracecatAuthorizationError, TracecatNotFoundError
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
@@ -916,9 +918,19 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     ) -> None:
         # The user delete cascades to refresh tokens and memberships; lock
         # first so a concurrent MCP token rotation cannot deadlock with it.
-        await lock_mcp_refresh_token_users(self._user_db.session, [user.id])
-        await delete_personal_case_views(self._user_db.session, user.id)
-        await delete_personal_views(self._user_db.session, user.id)
+        session = self._user_db.session
+        await lock_mcp_refresh_token_users(session, [user.id])
+        # Only a platform superuser reaches this route, and the cleanup below
+        # spans every workspace. The route's session starts before its role
+        # is known, so switch it to the platform bypass for this transaction.
+        actor = ctx_role.get()
+        actor_id = actor.user_id if actor is not None else None
+        await set_rls_context(
+            session, org_id=None, workspace_id=None, user_id=actor_id, bypass=True
+        )
+        await delete_personal_case_views(session, user.id)
+        await delete_personal_views(session, user.id)
+        await record_user_unassigned(session, user.id, actor_id=actor_id)
 
     async def saml_callback(
         self,
