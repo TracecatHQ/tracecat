@@ -5,7 +5,7 @@ Expand-only: new NOT NULL columns on ``agent_session`` carry a server default of
 keeps reading and writing existing tables unchanged.
 
 Revision ID: c4e7a2d91b05
-Revises: 7afda51e6af7
+Revises: b7d2f4a81c63
 Create Date: 2026-12-03 12:00:00.000000
 """
 
@@ -20,7 +20,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "c4e7a2d91b05"
-down_revision: str | None = "7afda51e6af7"
+down_revision: str | None = "b7d2f4a81c63"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
