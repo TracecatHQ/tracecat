@@ -37,8 +37,15 @@ _RECONCILE_LOCK_KEY = 0x7472_6163_7475_6E6C
 
 
 TUNNELS_REQUIRE_KUBERNETES = (
-    "Tunnels require Tracecat on Kubernetes with tunnel gateways enabled "
+    "Pangolin tunnels require Tracecat on Kubernetes with tunnel gateways enabled "
     "(TRACECAT__TUNNEL_GATEWAY_BACKEND=kubernetes)"
+)
+TUNNELS_REQUIRE_SERVER = (
+    "Native tunnels require the tunnel server "
+    "(TRACECAT__TUNNEL_GATEWAY_BACKEND=server and TRACECAT__TUNNEL_PUBLIC_HOST)"
+)
+TUNNELS_UNAVAILABLE = (
+    "Tunnels require a tunnel gateway backend (TRACECAT__TUNNEL_GATEWAY_BACKEND)"
 )
 
 
@@ -55,6 +62,17 @@ def require_kubernetes_gateways() -> None:
         raise TunnelGatewayUnavailableError(TUNNELS_REQUIRE_KUBERNETES)
 
 
+def tunnel_server_enabled() -> bool:
+    """Whether the tunnel server serves native tunnels in this deployment."""
+    return gateway_backend() is TunnelGatewayBackend.SERVER
+
+
+def require_tunnel_server() -> None:
+    """Native tunnels need the server backend and a host for agents to dial."""
+    if not tunnel_server_enabled() or not config.TRACECAT__TUNNEL_PUBLIC_HOST:
+        raise TunnelGatewayUnavailableError(TUNNELS_REQUIRE_SERVER)
+
+
 def _decrypt(value: bytes) -> str:
     return decrypt_value(value, key=get_db_encryption_key()).decode("utf-8")
 
@@ -62,8 +80,17 @@ def _decrypt(value: bytes) -> str:
 def gateway_spec(
     tunnel: WorkspaceTunnel, *, entitled: bool = True
 ) -> GatewaySpec | None:
-    """Return the gateway spec for a tunnel, or ``None`` if it has no gateway key."""
-    if tunnel.encrypted_gateway_key is None:
+    """Return the gateway spec for a tunnel, or ``None`` if it has no gateway.
+
+    Only Pangolin tunnels with a gateway key have one; native tunnels use the
+    shared tunnel server.
+    """
+    if (
+        tunnel.encrypted_gateway_key is None
+        or tunnel.endpoint is None
+        or tunnel.client_id is None
+        or tunnel.encrypted_client_secret is None
+    ):
         return None
     return GatewaySpec(
         tunnel_id=tunnel.id,

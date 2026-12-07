@@ -386,11 +386,17 @@ async def test_managed_status_cross_workspace_is_404(
 async def test_tunnels_without_gateway_backend_are_unavailable(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert (await client.get("/tunnels/availability")).json() == {"available": True}
+    assert (await client.get("/tunnels/availability")).json() == {
+        "available": True,
+        "provider": "pangolin",
+    }
     tunnel_id = (await client.post("/tunnels", json=CREATE_BODY)).json()["id"]
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_BACKEND", "none")
 
-    assert (await client.get("/tunnels/availability")).json() == {"available": False}
+    assert (await client.get("/tunnels/availability")).json() == {
+        "available": False,
+        "provider": None,
+    }
     created = await client.post("/tunnels", json={**CREATE_BODY, "name": "another"})
     assert created.status_code == 422
     assert "Kubernetes" in created.json()["detail"]

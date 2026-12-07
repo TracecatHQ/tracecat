@@ -390,7 +390,7 @@ async def test_tunnels_require_kubernetes_gateway_backend(
         await service.create_tunnel(_params("another"))
     with pytest.raises(TunnelGatewayUnavailableError, match="Kubernetes"):
         await service.issue_gateway_key(tunnel)
-    with pytest.raises(TunnelRouteError, match="Kubernetes"):
+    with pytest.raises(TunnelRouteError, match="tunnel gateway backend"):
         await resolve_tunnel_route(
             workspace_id=tunnel.workspace_id,
             organization_id=service.organization_id,

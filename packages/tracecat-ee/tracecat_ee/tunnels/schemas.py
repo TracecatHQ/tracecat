@@ -7,7 +7,7 @@ import re
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AnyHttpUrl,
@@ -38,6 +38,8 @@ _HOSTNAME_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
 class TunnelProvider(StrEnum):
     PANGOLIN = "pangolin"
+    NATIVE = "native"
+    """A site agent dials Tracecat's tunnel server; no third-party service."""
 
 
 class TunnelTarget(BaseModel):
@@ -128,7 +130,7 @@ class TunnelCreate(BaseModel):
 
     name: TunnelName
     description: str | None = Field(default=None, max_length=1000)
-    provider: TunnelProvider = TunnelProvider.PANGOLIN
+    provider: Literal[TunnelProvider.PANGOLIN] = TunnelProvider.PANGOLIN
     endpoint: AnyHttpUrl = Field(
         ...,
         description="Base URL of the Pangolin server, either Pangolin Cloud or self-hosted.",
@@ -202,8 +204,12 @@ class TunnelRead(BaseModel):
     name: str
     description: str | None
     provider: TunnelProvider
-    endpoint: str
-    client_id: str
+    endpoint: str | None = Field(
+        description="Pangolin server URL. Native tunnels have none."
+    )
+    client_id: str | None = Field(
+        description="Pangolin machine client ID. Native tunnels have none."
+    )
     allowed_targets: list[TunnelTarget]
     enabled: bool
     has_gateway_key: bool
@@ -248,7 +254,14 @@ class TunnelAvailabilityRead(BaseModel):
 
     available: bool = Field(
         ...,
-        description="False when Tracecat runs without the Kubernetes gateway backend, e.g. on Docker Compose or Fargate.",
+        description="False when Tracecat runs without a tunnel gateway backend.",
+    )
+    provider: TunnelProvider | None = Field(
+        default=None,
+        description=(
+            "Provider of tunnels created here: `pangolin` with the Kubernetes "
+            "gateway backend, `native` with the tunnel server backend."
+        ),
     )
 
 
@@ -284,6 +297,38 @@ class ManagedTunnelCreate(BaseModel):
     @classmethod
     def validate_allowed_targets(cls, value: list[TunnelTarget]) -> list[TunnelTarget]:
         return _validate_targets(value)
+
+
+class NativeTunnelCreate(ManagedTunnelCreate):
+    """Create a native tunnel. A site agent connects it to Tracecat's tunnel server."""
+
+
+class NativeTunnelEnrollment(BaseModel):
+    """A one-time enrollment code and the commands that install a site agent with it.
+
+    Only returned once, when the code is issued. Only a hash of the code is stored.
+    """
+
+    tunnel_id: uuid.UUID
+    enroll_code: str
+    enroll_code_expires_at: datetime
+    server: str = Field(description="Tunnel server address agents dial, host:port.")
+    ca_sha256: str = Field(
+        description="SHA-256 of the tunnel CA certificate. Agents pin the CA by it."
+    )
+    docker_install_command: str | None = Field(
+        description="None when no agent image is configured."
+    )
+    linux_install_command: str | None = Field(
+        description="None until the tunnel server has reported its install script hash."
+    )
+
+
+class NativeTunnelCreated(BaseModel):
+    """A new native tunnel and its one-time enrollment."""
+
+    tunnel: TunnelRead
+    enrollment: NativeTunnelEnrollment
 
 
 class ManagedTunnelCreated(BaseModel):

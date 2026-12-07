@@ -45,6 +45,7 @@ from tracecat_ee.tunnels.gateways import (
 )
 from tracecat_ee.tunnels.router import gateway_router as tunnel_gateway_router
 from tracecat_ee.tunnels.router import router as tunnels_router
+from tracecat_ee.tunnels.server_router import router as tunnel_server_router
 from tracecat_ee.workflow_run_views.router import router as workflow_run_views_router
 
 from tracecat import config
@@ -879,6 +880,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, variables_router)
     _include_workspace_scoped_router(app, tunnels_router)
     app.include_router(tunnel_gateway_router)
+    app.include_router(tunnel_server_router)
     _include_workspace_scoped_router(app, schedules_router)
     _include_workspace_scoped_router(app, tags_router)
     app.include_router(users_router)

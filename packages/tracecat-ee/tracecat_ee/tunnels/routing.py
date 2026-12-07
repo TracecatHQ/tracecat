@@ -12,7 +12,7 @@ from urllib.parse import quote
 from sqlalchemy import select
 
 from tracecat import config
-from tracecat.auth.secrets import get_db_encryption_key
+from tracecat.auth.secrets import get_db_encryption_key, get_service_key
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import WorkspaceTunnel
 from tracecat.dsl.enums import PlatformAction
@@ -22,8 +22,18 @@ from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.secrets.encryption import decrypt_value
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
-from tracecat_ee.tunnels.gateways import TUNNELS_REQUIRE_KUBERNETES, kubernetes_enabled
-from tracecat_ee.tunnels.tokens import TUNNEL_TOKEN_MAX_TTL_SECONDS, mint_tunnel_token
+from tracecat_ee.tunnels.gateways import (
+    TUNNELS_REQUIRE_KUBERNETES,
+    TUNNELS_REQUIRE_SERVER,
+    TUNNELS_UNAVAILABLE,
+)
+from tracecat_ee.tunnels.k8s import TunnelGatewayBackend, gateway_backend
+from tracecat_ee.tunnels.schemas import TunnelProvider
+from tracecat_ee.tunnels.tokens import (
+    TUNNEL_TOKEN_MAX_TTL_SECONDS,
+    derive_proxy_token_key,
+    mint_tunnel_token,
+)
 
 PROXY_USERNAME = "tracecat"
 
@@ -60,8 +70,10 @@ class TunnelRoute:
 class TunnelTarget:
     """A tunnel that passed its checks, ready to mint proxy tokens for.
 
-    Holds the gateway key, so one lookup can serve several actions that each
-    mint their own short-lived token.
+    Holds the token signing key, so one lookup can serve several actions that
+    each mint their own short-lived token. That is the tunnel's own gateway key
+    for Pangolin tunnels, and the key derived from the service key for native
+    tunnels.
     """
 
     tunnel_id: uuid.UUID
@@ -69,7 +81,8 @@ class TunnelTarget:
     workspace_id: WorkspaceID
     gateway_ip: str
     gateway_port: int
-    gateway_key: str = field(repr=False)
+    gateway_key: str | bytes = field(repr=False)
+    native: bool = False
 
 
 def gateway_host(tunnel_id: uuid.UUID) -> str:
@@ -135,8 +148,9 @@ async def resolve_tunnel_target(
     """
     if (name is None) == (tunnel_id is None):
         raise ValueError("Pass exactly one of name or tunnel_id")
-    if not kubernetes_enabled():
-        raise TunnelRouteError(TUNNELS_REQUIRE_KUBERNETES)
+    backend = gateway_backend()
+    if backend is TunnelGatewayBackend.NONE:
+        raise TunnelRouteError(TUNNELS_UNAVAILABLE)
     async with get_async_session_bypass_rls_context_manager() as session:
         if not await is_org_entitled(session, organization_id, Entitlement.TUNNELS):
             raise TunnelRouteError("Tunnels are not available on your current plan")
@@ -158,12 +172,22 @@ async def resolve_tunnel_target(
         name = tunnel.name
         if not tunnel.enabled:
             raise TunnelRouteError(f"Tunnel {name!r} is disabled")
-        if tunnel.encrypted_gateway_key is None:
-            raise TunnelRouteError(f"Tunnel {name!r} has no gateway key")
         tunnel_id = tunnel.id
-        gateway_key = decrypt_value(
-            tunnel.encrypted_gateway_key, key=get_db_encryption_key()
-        ).decode("utf-8")
+        native = tunnel.provider == TunnelProvider.NATIVE.value
+        gateway_key: str | bytes
+        if native:
+            # Every native tunnel goes through the one tunnel server.
+            if backend is not TunnelGatewayBackend.SERVER:
+                raise TunnelRouteError(TUNNELS_REQUIRE_SERVER)
+            gateway_key = derive_proxy_token_key(get_service_key())
+        else:
+            if backend is not TunnelGatewayBackend.KUBERNETES:
+                raise TunnelRouteError(TUNNELS_REQUIRE_KUBERNETES)
+            if tunnel.encrypted_gateway_key is None:
+                raise TunnelRouteError(f"Tunnel {name!r} has no gateway key")
+            gateway_key = decrypt_value(
+                tunnel.encrypted_gateway_key, key=get_db_encryption_key()
+            ).decode("utf-8")
 
     port = config.TRACECAT__TUNNEL_GATEWAY_PORT
     ip = await _resolve_gateway_ip(gateway_host(tunnel_id), port)
@@ -174,6 +198,7 @@ async def resolve_tunnel_target(
         gateway_ip=ip,
         gateway_port=port,
         gateway_key=gateway_key,
+        native=native,
     )
 
 
@@ -192,6 +217,7 @@ def mint_tunnel_route(
         subject=subject,
         action_ref=action_ref,
         ttl_seconds=ttl_seconds,
+        legacy_claims=not target.native,
     )
     ip, port = target.gateway_ip, target.gateway_port
     return TunnelRoute(
