@@ -129,6 +129,8 @@ interface ExpressionEditorProps extends ExpressionInputProps {
   }
   /** Wrap long lines for prose instead of scrolling sideways. */
   wrap?: boolean
+  /** Accessible name when no label element is tied to the editor. */
+  ariaLabel?: string
 }
 
 // The editor itself, with no dependency on the workflow builder.
@@ -141,6 +143,7 @@ function ExpressionEditor({
   defaultHeight = "input",
   completion,
   wrap = false,
+  ariaLabel,
 }: ExpressionEditorProps) {
   const { resolvedTheme } = useTheme()
   const codeMirrorTheme = resolvedTheme === "dark" ? "dark" : "light"
@@ -285,10 +288,13 @@ function ExpressionEditor({
       templatePillTheme,
       editorVisualTheme,
       ...(wrap ? [EditorView.lineWrapping, PROSE_THEME] : []),
+      ...(ariaLabel
+        ? [EditorView.contentAttributes.of({ "aria-label": ariaLabel })]
+        : []),
     ]
 
     return baseExtensions.concat([createCoreKeymap()])
-  }, [workspaceId, completion, placeholderText, defaultHeight, wrap])
+  }, [workspaceId, completion, placeholderText, defaultHeight, wrap, ariaLabel])
 
   const handleChange = useCallback(
     (val: string) => {
@@ -310,6 +316,7 @@ function ExpressionEditor({
           onChange={handleChange}
           editable={!disabled}
           basicSetup={false} // We're handling setup manually
+          indentWithTab={!wrap} // Tab leaves a prose field
           className={EDITOR_STYLE}
         />
       </div>
@@ -343,7 +350,7 @@ export function ExpressionInput(props: ExpressionInputProps) {
  * complete workflow actions.
  */
 export function ExpressionTextArea(
-  props: Omit<ExpressionInputProps, "defaultHeight">
+  props: Omit<ExpressionInputProps, "defaultHeight"> & { ariaLabel?: string }
 ) {
   return (
     <ExpressionErrorBoundary

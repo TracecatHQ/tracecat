@@ -116,6 +116,7 @@ export function ResponseActionAgentFields({
         <ExpressionTextArea
           value={value.prompt}
           placeholder={placeholder}
+          ariaLabel="Prompt"
           onChange={(prompt) => onChange({ ...value, prompt })}
         />
       </div>
