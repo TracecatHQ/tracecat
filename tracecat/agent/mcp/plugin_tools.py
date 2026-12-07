@@ -20,8 +20,13 @@ from tracecat.agent.common.types import MCPToolDefinition
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
+    PEER_INTERNAL_TOOL_NAMES,
+    PEER_LIST_PEERS_TOOL,
+    PEER_SEND_MESSAGE_TOOL,
     InternalToolHandler,
+    get_peer_internal_tool_definitions,
 )
+from tracecat.agent.peers.roster import AgentPeerRosterService
 from tracecat.auth.types import Role
 from tracecat.logger import logger
 
@@ -247,11 +252,57 @@ def plugin_internal_tool_definitions() -> dict[str, MCPToolDefinition]:
     return {name: tool.definition for name, tool in plugin_internal_tools().items()}
 
 
+_PEER_TOOL_TITLES = {
+    PEER_LIST_PEERS_TOOL: "List peers",
+    PEER_SEND_MESSAGE_TOOL: "Send peer message",
+}
+
+
+def _peer_tools() -> tuple[PluginInternalTool, ...]:
+    definitions = get_peer_internal_tool_definitions()
+    return tuple(
+        PluginInternalTool(
+            definition=definitions[name],
+            handler=INTERNAL_TOOL_HANDLERS[name],
+            requires_approval=False,
+            title=_PEER_TOOL_TITLES[name],
+        )
+        for name in PEER_INTERNAL_TOOL_NAMES
+    )
+
+
+async def _peer_grant(
+    role: Role, session_id: uuid.UUID
+) -> tuple[PluginInternalTool, ...]:
+    """The peer messaging tools, for a session in a peer group.
+
+    A failed lookup grants none, so the turn runs without peer messaging
+    instead of failing.
+    """
+    if role.workspace_id is None:
+        return ()
+    try:
+        async with AgentPeerRosterService.with_session(role=role) as roster:
+            group_id = await asyncio.wait_for(
+                roster.group_of(session_id), timeout=PLUGIN_GRANT_TIMEOUT_SECONDS
+            )
+    except Exception as e:
+        logger.warning(
+            "Failed to look up the session's peer group; omitting peer tools",
+            session_id=str(session_id),
+            error_type=type(e).__name__,
+        )
+        return ()
+    return _peer_tools() if group_id is not None else ()
+
+
 async def session_plugin_grant(role: Role, session_id: uuid.UUID) -> SessionPluginGrant:
     """Every plugin's answer for a session's turn, one call per plugin.
 
     A plugin that fails to answer grants no tools and supersedes every namespace
     it declares, so the turn neither fails nor falls back to the registry tools.
+    The built-in peer messaging tools join the grant while the session is in a
+    peer group.
     """
     loaded = _loaded_plugins()
     tools: list[PluginInternalTool] = []
@@ -284,6 +335,7 @@ async def session_plugin_grant(role: Role, session_id: uuid.UUID) -> SessionPlug
             )
         tools.extend(loaded.tools[name] for name in names & loaded_plugin.tool_names)
         namespaces.update(superseded)
+    tools.extend(await _peer_grant(role, session_id))
     return SessionPluginGrant(
         tools=tuple(sorted(tools, key=lambda tool: tool.name)),
         superseded_namespaces=frozenset(namespaces),

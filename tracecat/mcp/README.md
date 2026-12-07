@@ -390,6 +390,18 @@ Notes:
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
 
+### Agent peer groups
+
+A peer group lets its root agent sessions list each other and send each other messages. Agents in a group get two gateway tools, `internal.peers.list_peers` and `internal.peers.send_message`, on their next turn. A message to an idle peer starts a turn; a message to a busy peer is queued behind its running turn, or steered into it when `interrupt` is set. Each group has loop budgets within a rolling hour: `max_hops` (default 6) limits how long one agent-to-agent message chain may grow, and `max_turns` (default 30) limits how many peer messages the group delivers.
+
+- `list_agent_peer_groups(workspace_id, limit=..., cursor=None)` lists the workspace's peer groups, newest first
+- `create_agent_peer_group(workspace_id, name, description=None, max_hops=6, max_turns=30)` creates an empty group; needs `agent:create`
+- `list_agent_peer_group_members(workspace_id, group_id, limit=..., cursor=None)` lists a group's sessions, oldest member first
+- `add_agent_peer_group_member(workspace_id, group_id, session_id)` adds a root session you can act on; needs `agent:execute`. A session is in at most one group
+- `remove_agent_peer_group_member(workspace_id, group_id, session_id)` removes a session you can act on; needs `agent:execute`
+
+There is no MCP tool that deletes a peer group; use the REST API (`DELETE /agent-peer-groups/{group_id}`).
+
 ## Case type tools
 
 A case type sets which custom fields a case has, the tables it always shows, and the tasks and task groups it is created with. A case with no type is the built-in `default` type: every custom field, no tasks.

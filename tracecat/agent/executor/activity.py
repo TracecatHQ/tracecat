@@ -77,6 +77,7 @@ from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
+    PEER_INTERNAL_TOOL_NAMES,
 )
 from tracecat.agent.mcp.stdio_probe_types import (
     StdioMCPProbeInput,
@@ -665,12 +666,16 @@ class SandboxedAgentExecutor:
             llm_gateway_auth_token=self.input.llm_gateway_auth_token,
             allowed_actions=self.input.allowed_actions,
             subagents=self.input.subagents,
-            # Plugin tools are root-only; named without loading plugins so a broken one fails closed.
+            # Plugin and peer tools are root-only; plugin tools are named without
+            # loading plugins so a broken one fails closed.
             root_only_actions=sorted(
                 name
                 for name in self.input.allowed_actions or {}
                 if name.startswith(INTERNAL_TOOL_PREFIX)
-                and name not in INTERNAL_TOOL_HANDLERS
+                and (
+                    name not in INTERNAL_TOOL_HANDLERS
+                    or name in PEER_INTERNAL_TOOL_NAMES
+                )
             ),
             sdk_session_id=self.input.sdk_session_id,
             sdk_session_data=self.input.sdk_session_data,

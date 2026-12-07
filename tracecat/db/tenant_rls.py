@@ -125,6 +125,9 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_type",
     "case_type_version",
     "case_task_run",
+    "agent_peer_group",
+    "agent_peer_group_member",
+    "agent_peer_message",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (

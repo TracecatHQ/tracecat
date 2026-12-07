@@ -86,6 +86,16 @@ from tracecat.agent.authoring_context import (
 )
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
+from tracecat.agent.peers.constants import (
+    DEFAULT_PEER_MAX_HOPS,
+    DEFAULT_PEER_MAX_TURNS,
+)
+from tracecat.agent.peers.schemas import (
+    AgentPeerGroupCreate,
+    AgentPeerGroupMemberRead,
+    AgentPeerGroupRead,
+)
+from tracecat.agent.peers.service import AgentPeerGroupService
 from tracecat.agent.preset.approvers import AgentPresetApproverService
 from tracecat.agent.preset.schemas import (
     AgentPresetApproverRead,
@@ -8682,6 +8692,203 @@ async def update_agent_session_view(
             return await svc.update_view(view_id, params)
     except Exception as e:
         raise _saved_view_tool_error(e, "update agent session view") from e
+
+
+def _peer_group_tool_error(e: Exception, action: str) -> ToolError:
+    """Map a peer group service error to a tool error the caller can act on."""
+    match e:
+        case ToolError():
+            return e
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            TracecatNotFoundError()
+            | TracecatAuthorizationError()
+            | TracecatConflictError()
+            | TracecatValidationError()
+            | PaginationError()
+            | ValidationError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error_type=type(e).__name__)
+            return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def list_agent_peer_groups(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> Page[AgentPeerGroupRead]:
+    """List the workspace's agent peer groups, newest first.
+
+    A peer group lets its root agent sessions find each other and send each
+    other messages. Each group has loop budgets: ``max_hops`` limits how long a
+    message chain between agents may grow, and ``max_turns`` limits how many
+    peer messages the group delivers, both within a rolling hour.
+
+    Args:
+        workspace_id: The workspace ID.
+        limit: Maximum groups per page.
+        cursor: Cursor for the next page.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with AgentPeerGroupService.with_session(role=role) as svc:
+            page = await svc.list_groups(
+                PageParams(
+                    limit=_normalize_limit(
+                        limit,
+                        default=config.TRACECAT__LIMIT_DEFAULT,
+                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                    ),
+                    cursor=cursor,
+                )
+            )
+            return Page(
+                items=[AgentPeerGroupRead.model_validate(g) for g in page.items],
+                next_cursor=page.next_cursor,
+                prev_cursor=page.prev_cursor,
+            )
+    except Exception as e:
+        raise _peer_group_tool_error(e, "list agent peer groups") from None
+
+
+@mcp.tool()
+async def create_agent_peer_group(
+    workspace_id: uuid.UUID,
+    name: str,
+    description: str | None = None,
+    max_hops: int = DEFAULT_PEER_MAX_HOPS,
+    max_turns: int = DEFAULT_PEER_MAX_TURNS,
+) -> AgentPeerGroupRead:
+    """Create an empty agent peer group. Needs ``agent:create``.
+
+    Add sessions with add_agent_peer_group_member; agents in the group then get
+    tools to list their peers and send them messages.
+
+    Args:
+        workspace_id: The workspace ID.
+        name: The group's name, unique in the workspace.
+        description: What the group is for.
+        max_hops: Most agent-to-agent hops one message chain may take within
+            an hour (1-50).
+        max_turns: Most peer messages the group may deliver within an hour
+            (1-1000).
+
+    Returns the group, including its ``id``.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:create")
+        params = AgentPeerGroupCreate(
+            name=name,
+            description=description,
+            max_hops=max_hops,
+            max_turns=max_turns,
+        )
+        async with AgentPeerGroupService.with_session(role=role) as svc:
+            group = await svc.create_group(params)
+            return AgentPeerGroupRead.model_validate(group)
+    except Exception as e:
+        raise _peer_group_tool_error(e, "create agent peer group") from None
+
+
+@mcp.tool()
+async def list_agent_peer_group_members(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> Page[AgentPeerGroupMemberRead]:
+    """List the agent sessions in a peer group, oldest member first.
+
+    Args:
+        workspace_id: The workspace ID.
+        group_id: The peer group's ID.
+        limit: Maximum members per page.
+        cursor: Cursor for the next page.
+
+    Returns a page of members with ``session_id``, ``title`` and ``created_at``.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with AgentPeerGroupService.with_session(role=role) as svc:
+            return await svc.list_members(
+                group_id,
+                PageParams(
+                    limit=_normalize_limit(
+                        limit,
+                        default=config.TRACECAT__LIMIT_DEFAULT,
+                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                    ),
+                    cursor=cursor,
+                ),
+            )
+    except Exception as e:
+        raise _peer_group_tool_error(e, "list agent peer group members") from None
+
+
+@mcp.tool()
+async def add_agent_peer_group_member(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+) -> AgentPeerGroupMemberRead:
+    """Add a root agent session you can act on to a peer group.
+
+    Needs ``agent:execute``. A session is in at most one group, and subagent
+    sessions cannot join. Adding a session to its own group again is a no-op.
+    The session's next turn gets the peer messaging tools.
+
+    Args:
+        workspace_id: The workspace ID.
+        group_id: The peer group's ID.
+        session_id: The agent session's ID.
+
+    Returns the membership.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:execute")
+        async with AgentPeerGroupService.with_session(role=role) as svc:
+            return await svc.add_member(group_id, session_id)
+    except Exception as e:
+        raise _peer_group_tool_error(e, "add agent peer group member") from None
+
+
+@mcp.tool()
+async def remove_agent_peer_group_member(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+) -> MCPMessageResponse:
+    """Remove an agent session you can act on from a peer group.
+
+    Needs ``agent:execute``. The session stays; it can no longer message the
+    group, and the group can no longer message it. Add it back with
+    add_agent_peer_group_member.
+
+    Args:
+        workspace_id: The workspace ID.
+        group_id: The peer group's ID.
+        session_id: The agent session's ID.
+
+    Returns a confirmation message.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:execute")
+        async with AgentPeerGroupService.with_session(role=role) as svc:
+            await svc.remove_member(group_id, session_id)
+        return MCPMessageResponse(
+            message=f"Session {session_id} removed from peer group {group_id}"
+        )
+    except Exception as e:
+        raise _peer_group_tool_error(e, "remove agent peer group member") from None
 
 
 @mcp.tool()
