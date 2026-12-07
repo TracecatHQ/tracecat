@@ -34,6 +34,7 @@ from tracecat.agent.catalog.schemas import (
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     AgentCatalogTokenRates,
+    CatalogModelFacts,
     ModelKey,
     ModelLifecycle,
     ModelReplacement,
@@ -83,6 +84,27 @@ class PlatformCatalogEntry:
     model_provider: str
     model_name: str
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def _visible_to_organization(org_id: UUID) -> sa.ColumnElement[bool]:
+    """Match platform rows and rows owned by ``org_id``."""
+    return sa.or_(
+        AgentCatalog.organization_id == org_id,
+        AgentCatalog.organization_id.is_(None),
+    )
+
+
+def _selected_model_row(
+    catalog_id: UUID | None, model_provider: str, model_name: str
+) -> sa.ColumnElement[bool]:
+    """Match a selection's catalog row, else the platform row for its model."""
+    if catalog_id is not None:
+        return AgentCatalog.id == catalog_id
+    return and_(
+        AgentCatalog.organization_id.is_(None),
+        AgentCatalog.model_provider == model_provider,
+        AgentCatalog.model_name == model_name,
+    )
 
 
 def _safe_hostname(base_url: str | None) -> str | None:
@@ -169,18 +191,29 @@ class AgentCatalogService(BaseService):
             TracecatNotFoundError: No matching row.
         """
         stmt = select(AgentCatalog).where(
-            and_(
-                AgentCatalog.id == catalog_id,
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
-            )
+            and_(AgentCatalog.id == catalog_id, _visible_to_organization(org_id))
         )
         row = (await self.session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise TracecatNotFoundError(f"Catalog entry {catalog_id} not found")
         return row
+
+    async def get_selected_model_facts(
+        self,
+        *,
+        org_id: UUID,
+        catalog_id: UUID | None,
+        model_provider: str,
+        model_name: str,
+    ) -> CatalogModelFacts:
+        """Return the facts of the selection's row visible to ``org_id``."""
+        metadata = await self.session.scalar(
+            select(AgentCatalog.model_metadata).where(
+                _selected_model_row(catalog_id, model_provider, model_name),
+                _visible_to_organization(org_id),
+            )
+        )
+        return CatalogModelFacts.from_metadata(metadata)
 
     async def is_catalog_id_enabled(
         self,
@@ -202,10 +235,7 @@ class AgentCatalogService(BaseService):
             exists().where(
                 AgentCatalog.id == catalog_id,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                _visible_to_organization(org_id),
             )
         )
         return bool(await self.session.scalar(stmt))
@@ -236,10 +266,7 @@ class AgentCatalogService(BaseService):
             .where(
                 AgentCatalog.id.in_(catalog_ids),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                _visible_to_organization(org_id),
             )
             .order_by(AgentCatalog.id.asc())
         )
@@ -291,10 +318,7 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_name,
                 ).in_(models),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                _visible_to_organization(org_id),
             )
             .order_by(
                 AgentCatalog.model_provider.asc(),
@@ -392,10 +416,7 @@ class AgentCatalogService(BaseService):
                 AgentCatalog.model_provider == model_provider,
                 AgentCatalog.model_name == model_name,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                _visible_to_organization(org_id),
             )
             # Org-owned rows win over platform rows (NULL org). ``id`` is the
             # tiebreaker so the choice is stable across calls/replays.
@@ -523,15 +544,6 @@ class AgentCatalogService(BaseService):
         catalog_id: UUID | None,
     ) -> tuple[ModelKey, ModelLifecycle] | None:
         """Return the platform model's identity and lifecycle, if it has one."""
-        row_filter = (
-            AgentCatalog.id == catalog_id
-            if catalog_id is not None
-            else and_(
-                AgentCatalog.organization_id.is_(None),
-                AgentCatalog.model_provider == model_provider,
-                AgentCatalog.model_name == model_name,
-            )
-        )
         row = (
             await self.session.execute(
                 select(
@@ -539,7 +551,7 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_provider,
                     AgentCatalog.model_name,
                     AgentCatalog.model_metadata,
-                ).where(row_filter)
+                ).where(_selected_model_row(catalog_id, model_provider, model_name))
             )
         ).one_or_none()
         if row is None:
@@ -568,12 +580,7 @@ class AgentCatalogService(BaseService):
         """List catalog entries with filtering and cursor pagination."""
         conditions: list[Any] = []
         if org_id is not None:
-            conditions.append(
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                )
-            )
+            conditions.append(_visible_to_organization(org_id))
         return await self._list_catalog(
             conditions=conditions,
             provider_filter=provider_filter,

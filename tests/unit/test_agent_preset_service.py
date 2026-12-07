@@ -18,6 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from tests.database import TEST_DB_CONFIG
 from tests.support.managed_resources import mark_managed
 from tracecat import config
+from tracecat.agent.catalog.model_lookup import (
+    MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    ModelContextWindowTooSmallError,
+)
 from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     ChannelType,
@@ -746,6 +750,87 @@ class TestAgentPresetService:
         assert preset.catalog_id == catalog.id
         assert preset.model_name == catalog.model_name
         assert preset.model_provider == catalog.model_provider
+
+    async def test_presets_reject_a_model_below_the_minimum_context_window(
+        self,
+        session: AsyncSession,
+        svc_organization: Organization,
+        agent_preset_service: AgentPresetService,
+        agent_preset_create_params: AgentPresetCreate,
+    ) -> None:
+        small = AgentCatalog(
+            organization_id=None,
+            custom_provider_id=None,
+            model_provider="openai",
+            model_name="synthetic-small-window",
+            model_metadata={"max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS - 1},
+        )
+        session.add(small)
+        await session.flush()
+        session.add(
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=small.id,
+            )
+        )
+        await session.commit()
+
+        with pytest.raises(ModelContextWindowTooSmallError, match="synthetic-small"):
+            await agent_preset_service.create_preset(
+                agent_preset_create_params.model_copy(update={"catalog_id": small.id})
+            )
+        preset = await agent_preset_service.create_preset(agent_preset_create_params)
+        with pytest.raises(ModelContextWindowTooSmallError, match="synthetic-small"):
+            await agent_preset_service.update_preset(
+                preset, AgentPresetUpdate(catalog_id=small.id)
+            )
+        # Legacy configs name the platform row by provider and model.
+        with pytest.raises(ModelContextWindowTooSmallError, match="synthetic-small"):
+            await agent_preset_service.update_preset(
+                preset,
+                AgentPresetUpdate(
+                    model_provider="openai", model_name="synthetic-small-window"
+                ),
+            )
+
+    async def test_presets_on_a_small_window_model_still_save_other_fields(
+        self,
+        session: AsyncSession,
+        svc_organization: Organization,
+        agent_preset_service: AgentPresetService,
+        agent_preset_create_params: AgentPresetCreate,
+    ) -> None:
+        catalog = AgentCatalog(
+            organization_id=None,
+            custom_provider_id=None,
+            model_provider="openai",
+            model_name="synthetic-shrinking-window",
+            model_metadata={},
+        )
+        session.add(catalog)
+        await session.flush()
+        session.add(
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=catalog.id,
+            )
+        )
+        await session.commit()
+        preset = await agent_preset_service.create_preset(
+            agent_preset_create_params.model_copy(update={"catalog_id": catalog.id})
+        )
+        catalog.model_metadata = {
+            "max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS - 1
+        }
+        await session.commit()
+
+        updated = await agent_preset_service.update_preset(
+            preset, AgentPresetUpdate(description="Still runs on its model.")
+        )
+
+        assert updated.description == "Still runs on its model."
 
     async def test_build_version_read_includes_catalog_id(
         self,

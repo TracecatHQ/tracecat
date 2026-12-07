@@ -35,6 +35,7 @@ import tracecat.agent.sandbox.nsjail as nsjail_module
 import tracecat.agent.sandbox.shim_entrypoint as shim_entrypoint
 import tracecat.sandbox.networking as sandbox_networking
 from tracecat import config as app_config
+from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.protocol import RuntimeInitPayload
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -2153,8 +2154,9 @@ async def _run_executor_with_fake_broker(
     async def fake_create_llm_socket_proxy(
         self: SandboxedAgentExecutor,
         socket_path: Path,
+        init_payload: RuntimeInitPayload,
     ) -> _FakeProxy:
-        del self
+        del self, init_payload
         created_socket_paths.append(socket_path)
         return fake_proxy
 
@@ -2212,8 +2214,9 @@ async def _run_activity_with_fake_loopback_runtime(
     async def fake_create_llm_socket_proxy(
         self: SandboxedAgentExecutor,
         socket_path: Path,
+        init_payload: RuntimeInitPayload,
     ) -> _FakeProxy:
-        del self, socket_path
+        del self, socket_path, init_payload
         return fake_proxy
 
     async def fake_initialize_stream_sink(self: LoopbackHandler) -> _InMemoryStreamSink:
@@ -3304,6 +3307,114 @@ async def test_executor_skips_artifact_working_set_without_scoped_role(
     assert await executor._load_artifact_working_set() is None
 
 
+def _sized_executor(*, organization_id: uuid.UUID | None) -> SandboxedAgentExecutor:
+    executor_input = _make_passthrough_executor_input(
+        enable_internet_access=False
+    ).model_copy(
+        update={
+            "role": Role(
+                type="service",
+                service_id="tracecat-agent-executor",
+                organization_id=organization_id,
+            ),
+            "subagents": [
+                SandboxSubagentConfig(
+                    alias="analyst",
+                    description="Use for enrichment analysis.",
+                    prompt="Analyze enrichment data.",
+                    config=SandboxAgentConfig(
+                        model_name="synthetic-child", model_provider="openai"
+                    ),
+                    mcp_auth_token="child-mcp-token",
+                )
+            ],
+        }
+    )
+    return SandboxedAgentExecutor(input=executor_input)
+
+
+@pytest.mark.anyio
+async def test_executor_copies_catalog_token_limits_into_runtime_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    facts_by_model = {
+        "customer-alias": CatalogModelFacts(
+            max_input_tokens=40_000, max_output_tokens=8_192
+        ),
+        "synthetic-child": CatalogModelFacts(max_input_tokens=400_000),
+    }
+
+    async def load_selected_model_facts(
+        organization_id: uuid.UUID, selections: list[SandboxAgentConfig]
+    ) -> list[CatalogModelFacts]:
+        del organization_id
+        return [facts_by_model[selection.model_name] for selection in selections]
+
+    monkeypatch.setattr(
+        executor_activity, "load_selected_model_facts", load_selected_model_facts
+    )
+    executor = _sized_executor(organization_id=uuid.uuid4())
+
+    payload = await executor._with_catalog_model_facts(
+        executor._build_runtime_init_payload()
+    )
+
+    assert (payload.config.max_input_tokens, payload.config.max_output_tokens) == (
+        40_000,
+        8_192,
+    )
+    child = payload.subagents[0].config
+    assert (child.max_input_tokens, child.max_output_tokens) == (400_000, None)
+    # The activity input that Temporal recorded is left as it was.
+    assert executor.input.subagents[0].config.max_input_tokens is None
+
+
+@pytest.mark.anyio
+async def test_executor_rejects_a_subagent_model_below_the_minimum_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    facts_by_model = {
+        "customer-alias": CatalogModelFacts(max_input_tokens=400_000),
+        "synthetic-child": CatalogModelFacts(max_input_tokens=32_768),
+    }
+
+    async def load_selected_model_facts(
+        organization_id: uuid.UUID, selections: list[SandboxAgentConfig]
+    ) -> list[CatalogModelFacts]:
+        del organization_id
+        return [facts_by_model[selection.model_name] for selection in selections]
+
+    monkeypatch.setattr(
+        executor_activity, "load_selected_model_facts", load_selected_model_facts
+    )
+    executor = _sized_executor(organization_id=uuid.uuid4())
+
+    result = await executor.run()
+
+    # The durable workflow shows the classification's message, not `error`.
+    assert result.success is False
+    assert result.classification is not None
+    assert result.classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert result.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert result.classification.message == (
+        "Model synthetic-child has a context window of 32,768 tokens; agents need"
+        " at least 40,000. Choose a model with a larger window."
+    )
+
+
+@pytest.mark.anyio
+async def test_executor_skips_catalog_facts_without_an_organization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookup = AsyncMock()
+    monkeypatch.setattr(executor_activity, "load_selected_model_facts", lookup)
+    executor = _sized_executor(organization_id=None)
+    payload = executor._build_runtime_init_payload()
+
+    assert await executor._with_catalog_model_facts(payload) is payload
+    lookup.assert_not_awaited()
+
+
 @pytest.mark.anyio
 async def test_executor_keeps_direct_passthrough_available_for_root_with_subagents(
     monkeypatch: pytest.MonkeyPatch,
@@ -3325,7 +3436,9 @@ async def test_executor_keeps_direct_passthrough_available_for_root_with_subagen
     ).model_copy(update={"subagents": [subagent]})
     executor = SandboxedAgentExecutor(input=executor_input)
 
-    proxy = await executor._create_llm_socket_proxy(tmp_path / LLM_SOCKET_NAME)
+    proxy = await executor._create_llm_socket_proxy(
+        tmp_path / LLM_SOCKET_NAME, executor._build_runtime_init_payload()
+    )
 
     assert proxy.routing_plan.managed_route.base_url == (
         app_config.TRACECAT__LITELLM_BASE_URL.rstrip("/")
@@ -3365,7 +3478,9 @@ async def test_executor_routes_passthrough_subagent_by_its_own_model_config(
     ).model_copy(update={"subagents": [subagent]})
     executor = SandboxedAgentExecutor(input=executor_input)
 
-    proxy = await executor._create_llm_socket_proxy(tmp_path / LLM_SOCKET_NAME)
+    proxy = await executor._create_llm_socket_proxy(
+        tmp_path / LLM_SOCKET_NAME, executor._build_runtime_init_payload()
+    )
 
     # The subagent's own passthrough config adds a second direct route keyed by
     # the scoped model string that the runtime sends for that subagent.

@@ -72,4 +72,5 @@ async def materialize_routing_plan(
             )
             for route_key, route in plan.direct_routes.items()
         },
+        max_input_tokens_by_model=plan.max_input_tokens_by_model,
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import signal
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
@@ -28,6 +29,9 @@ from tracecat.runtime.errors import (
 )
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.temporal.errors import iter_error_chain
+
+if TYPE_CHECKING:
+    from tracecat.agent.catalog.model_lookup import ModelContextWindowTooSmallError
 
 # Exit codes (``128 + signal``) that mean the jailed agent runtime hit one of
 # its nsjail rlimits. SIGABRT is included here, unlike the core sandbox: the
@@ -60,6 +64,21 @@ def invalid_agent_configuration(
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
         message="Agent configuration is invalid",
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
+        cause=error,
+    )
+
+
+def agent_model_context_window_too_small(
+    error: ModelContextWindowTooSmallError,
+) -> RuntimeErrorClassification:
+    """Classify an agent whose model's catalog window is below its runtime's minimum.
+
+    The message names the model, its window and the minimum, all catalog facts.
+    """
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        message=str(error),
         retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
     )
@@ -524,6 +543,26 @@ def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
         message="LLM budget exhausted; check the configured budget or billing limits",
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
+    )
+
+
+def agent_llm_context_window_exceeded(
+    *, model: str | None, max_input_tokens: int | None
+) -> RuntimeErrorClassification:
+    """Classify a request whose prompt exceeds the model's context window.
+
+    The conversation, not the provider, decides the size, so a retry fails the
+    same way. The message names the model's window when its catalog row has one.
+    """
+    target = f"model {model}" if model is not None else "the model"
+    limit = f" of {max_input_tokens:,} tokens" if max_input_tokens is not None else ""
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
+        message=(
+            f"The prompt exceeds the context window{limit} for {target}; "
+            "start a new session or reduce the input"
+        ),
         retry_disposition=RetryDisposition.NON_RETRYABLE,
     )
 
