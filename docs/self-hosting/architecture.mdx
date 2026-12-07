@@ -10,7 +10,7 @@ Tracecat is a stateless app tier, five Temporal worker pools, and four stateful 
 - See [Docker Compose](/self-hosting/docker-compose#services-and-networking), [Kubernetes](/self-hosting/kubernetes), or [AWS ECS Fargate](/self-hosting/aws-fargate) for deployment-specific configuration.
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph edge["Ingress"]
     browser["Browser"]
     webhooks["Webhooks and triggers"]
