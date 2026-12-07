@@ -193,8 +193,17 @@ export function ResponseActionEditorDrawer({
   canManage,
   onClose,
 }: ResponseActionEditorDrawerProps) {
-  const [editing, setEditing] = useState<Editing | null>(null)
-  const closeEditor = () => setEditing(null)
+  // The part being edited, tied to its response action so it does not carry
+  // over when the drawer closes or shows another one.
+  const [editor, setEditor] = useState<{ id: string; part: Editing } | null>(
+    null
+  )
+  const editing =
+    responseAction && editor?.id === responseAction.id ? editor.part : null
+  const setEditing = (part: Editing) => {
+    if (responseAction) setEditor({ id: responseAction.id, part })
+  }
+  const closeEditor = () => setEditor(null)
 
   return (
     <>

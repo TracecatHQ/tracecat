@@ -104,6 +104,20 @@ describe("ResponseActionEditorDrawer", () => {
     expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull()
   })
 
+  it("drops the open editor when the drawer closes", () => {
+    const { rerender } = renderDrawer(AGENT)
+    fireEvent.click(screen.getByRole("button", { name: "Edit check" }))
+    const props = { canManage: true, onClose: jest.fn() }
+    rerender(<ResponseActionEditorDrawer responseAction={null} {...props} />)
+    rerender(
+      <ResponseActionEditorDrawer
+        responseAction={{ ...AGENT, id: "ra-2" }}
+        {...props}
+      />
+    )
+    expect(screen.queryByText("check dialog")).toBeNull()
+  })
+
   it("renders nothing while closed", () => {
     renderDrawer(null)
     expect(screen.queryByText("Run")).toBeNull()
