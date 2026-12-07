@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -19,6 +20,24 @@ class ResponseActionRunTarget:
     registry_lock: RegistryLock | None
     title: str
     alias: str | None
+
+
+@dataclass(slots=True)
+class RunRevertState:
+    """How a run relates to reverts."""
+
+    has_revert: bool = False
+    """Whether its response action has a revert that applies to it."""
+    is_check: bool = False
+    """Whether it checks a run."""
+    revert_started_at: datetime.datetime | None = None
+    """When a revert of it was started, even if that run is not known yet."""
+    reverted_by: str | None = None
+    """The run that reverts it."""
+    reverts: str | None = None
+    """The run it reverts."""
+    reverts_run_id: str | None = None
+    """The Temporal run ID of the run it reverts, which a reset changes."""
 
 
 @dataclass(frozen=True, slots=True)

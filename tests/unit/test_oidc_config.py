@@ -79,8 +79,16 @@ def test_config_ignores_removed_google_oauth_auth_type(
     with monkeypatch.context() as env:
         env.setenv("TRACECAT__AUTH_TYPES", "basic,google_oauth")
         env.delenv("OIDC_ISSUER", raising=False)
-        with caplog.at_level(logging.WARNING):
-            importlib.reload(config)
+        # Capture on the config logger itself, so an earlier test that raised a
+        # parent logger's level or stopped propagation can't hide the warning.
+        config_logger = logging.getLogger(config.__name__)
+        env.setattr(config_logger, "disabled", False)
+        config_logger.addHandler(caplog.handler)
+        try:
+            with caplog.at_level(logging.WARNING, logger=config.__name__):
+                importlib.reload(config)
+        finally:
+            config_logger.removeHandler(caplog.handler)
 
         assert config.TRACECAT__AUTH_TYPES == {AuthType.BASIC}
         assert "Ignoring removed auth type 'google_oauth'" in caplog.text

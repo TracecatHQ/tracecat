@@ -138,7 +138,6 @@ from tracecat.agent.types import OutputType
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.case_types.schemas import (
@@ -183,13 +182,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
-from tracecat.cases.event_schemas import (
-    AssigneeChangedEventRead,
-    CaseEventRead,
-    CommentDeletedEventRead,
-    CommentReplyDeletedEventRead,
-    TaskAssigneeChangedEventRead,
-)
+from tracecat.cases.event_schemas import CaseEventsWithUsers
 from tracecat.cases.schemas import (
     DEFAULT_CASE_TYPE,
     CaseBatchResponse,
@@ -340,17 +333,21 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
+from tracecat.response_actions.check_runs import start_check_run
 from tracecat.response_actions.defend import list_defend_techniques as list_defend
 from tracecat.response_actions.enums import (
     DefendTactic,
     ResponseActionKind,
     ResponseActionSortBy,
 )
+from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     DefendCatalogRead,
+    ResponseActionCall,
     ResponseActionClassification,
     ResponseActionCreate,
     ResponseActionRead,
+    ResponseActionRunCreate,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
@@ -1597,13 +1594,6 @@ class CaseCreatedResponse(BaseModel):
     message: str
     id: uuid.UUID
     short_id: str
-
-
-class CaseEventsResponse(BaseModel):
-    """Case activity events plus referenced users."""
-
-    events: list[CaseEventRead] = Field(default_factory=list)
-    users: list[UserRead] = Field(default_factory=list)
 
 
 class AgentPresetListItem(BaseModel):
@@ -9773,7 +9763,7 @@ async def run_case_task(
 async def list_case_events(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-) -> CaseEventsResponse:
+) -> CaseEventsWithUsers:
     """List activity events for a case. Events are system-generated audit
     entries that track every change to a case — status changes, priority
     changes, assignee changes, comments, tasks, tags, field changes, etc.
@@ -9782,62 +9772,31 @@ async def list_case_events(
         workspace_id: The workspace ID.
         case_id: Case UUID.
 
+    Each event has an ``actor`` saying who made it (``user``, ``agent``,
+    ``service_account`` or ``system``; older events read as ``user`` when they
+    recorded a user, otherwise ``unknown``) and how
+    (``via``: ``workflow``, ``mcp`` or null for directly); see the ``actor``
+    field descriptions. Needs ``case:read``.
+
     Returns JSON with ``events`` (array of event objects) and ``users``
-    (array of user objects referenced by events).
+    (array of user objects referenced by events, including user actors and
+    the people agents acted for).
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
                 raise ToolError(f"Case {case_id!r} not found")
-            db_events = await svc.events.list_events(case)
-            user_ids: set[uuid.UUID] = set()
-            events: list[CaseEventRead] = []
-            for db_evt in db_events:
-                evt = CaseEventRead.model_validate(
-                    {
-                        "type": db_evt.type,
-                        "user_id": db_evt.user_id,
-                        "created_at": db_evt.created_at,
-                        **db_evt.data,
-                    }
-                )
-                root_evt = evt.root
-                if isinstance(root_evt, AssigneeChangedEventRead):
-                    if root_evt.old is not None:
-                        user_ids.add(root_evt.old)
-                    if root_evt.new is not None:
-                        user_ids.add(root_evt.new)
-                if isinstance(root_evt, TaskAssigneeChangedEventRead):
-                    if root_evt.old is not None:
-                        user_ids.add(root_evt.old)
-                    if root_evt.new is not None:
-                        user_ids.add(root_evt.new)
-                if (
-                    isinstance(
-                        root_evt, CommentDeletedEventRead | CommentReplyDeletedEventRead
-                    )
-                    and root_evt.author_id is not None
-                ):
-                    user_ids.add(root_evt.author_id)
-                if root_evt.user_id is not None:
-                    user_ids.add(root_evt.user_id)
-                events.append(evt)
-
-            users: list[UserRead] = []
-            if user_ids:
-                user_models = await search_users(session=svc.session, user_ids=user_ids)
-                users = [
-                    UserRead.model_validate(u, from_attributes=True)
-                    for u in user_models
-                ]
-
-            return CaseEventsResponse(events=events, users=users)
+            return await svc.events.list_events_with_users(case)
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -10104,6 +10063,7 @@ async def list_response_actions(
     kind: Literal["workflow", "action"] | None = None,
     defend_technique: str | None = None,
     defend_tactic: DefendTactic | None = None,
+    revertible: bool | None = None,
     sort_by: Literal["name", "created_at", "updated_at"] = "name",
     descending: bool = False,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
@@ -10120,6 +10080,8 @@ async def list_response_actions(
         defend_technique: Optional MITRE D3FEND technique ID such as
             ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
         defend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
+        revertible: Optional filter. True lists the response actions that have
+            a revert workflow or action, false the ones that have none.
         sort_by: Sort field. Default: name.
         descending: Sort descending. Default: false.
         limit: Page size.
@@ -10128,7 +10090,8 @@ async def list_response_actions(
     Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
     ``workflow_id`` or ``action_name``, default ``args``, ``classification``
     (``defend`` techniques, each with ``id``, ``name``, ``tactic`` and ``url``),
-    and ``task_count``.
+    ``revert`` and ``check`` (each the ``workflow_id`` or ``action_name`` it
+    calls with its ``args``, or null), ``revertible`` and ``task_count``.
     """
 
     try:
@@ -10149,6 +10112,7 @@ async def list_response_actions(
                 if defend_technique
                 else None,
                 defend_tactic=defend_tactic,
+                revertible=revertible,
                 sort_by=ResponseActionSortBy(sort_by),
                 descending=descending,
             )
@@ -10173,6 +10137,8 @@ async def create_response_action(
     description: str | None = None,
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
+    revert: ResponseActionCall | None = None,
+    check: ResponseActionCall | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -10204,6 +10170,18 @@ async def create_response_action(
             the response action by, such as ``isolate_host``. Lowercase
             letters, digits and underscores, starting with a letter. Defaults
             to one built from the workflow's alias or the title.
+        revert: Optional workflow or registry action that undoes a run of
+            this one: exactly one of ``workflow_id`` or ``action_name``, plus
+            ``args``. The args may read the run being reverted:
+            ``${{ RUN.inputs.<field> }}`` is what it was started with and
+            ``${{ RUN.result.<field> }}`` what it returned. For an action
+            they are its arguments; for a workflow its trigger inputs, which
+            default to the reverted run's inputs.
+        check: Optional workflow or registry action that checks a run of
+            this one before it starts, such as one that looks the target up:
+            exactly one of ``workflow_id`` or ``action_name``, plus ``args``.
+            The args may read the inputs the run would start with from
+            ``${{ TRIGGER.<field> }}``.
 
     Returns JSON with the created response action.
     """
@@ -10220,6 +10198,8 @@ async def create_response_action(
             description=description,
             classification=classification,
             ref=ref,
+            revert=revert,
+            check=check,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -10249,9 +10229,13 @@ async def update_response_action(
     description: str | None = None,
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
+    revert: ResponseActionCall | None = None,
+    check: ResponseActionCall | None = None,
+    remove_revert: bool = False,
+    remove_check: bool = False,
 ) -> ResponseActionRead:
     """Update a response action's ref, title, description, default arguments,
-    icon or security framework classification.
+    icon, security framework classification, revert or check.
 
     Fields left out keep their current value. Changing the ref fails while a
     case type or case task uses the response action.
@@ -10278,11 +10262,28 @@ async def update_response_action(
             list to clear it. Omit to keep the current classification.
         ref: New slug that case types, case tasks and other tools name the
             response action by. Omit to keep the current ref.
+        revert: Workflow or registry action that undoes a run of this one:
+            exactly one of ``workflow_id`` or ``action_name``, plus ``args``
+            that may read ``${{ RUN.inputs.<field> }}`` and
+            ``${{ RUN.result.<field> }}``. Replaces the current one as a
+            whole. Omit to keep the current one.
+        check: Workflow or registry action that checks a run of this one
+            before it starts: exactly one of ``workflow_id`` or
+            ``action_name``, plus ``args`` that may read
+            ``${{ TRIGGER.<field> }}``. Replaces the current one as a whole.
+            Omit to keep the current one.
+        remove_revert: True removes the revert. Not allowed with ``revert``.
+        remove_check: True removes the check. Not allowed with
+            ``check``.
 
     Returns JSON with the updated response action.
     """
 
     try:
+        if (remove_revert and revert is not None) or (
+            remove_check and check is not None
+        ):
+            raise ToolError("Set a revert or check, or remove it, not both")
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
             update: dict[str, Any] = {}
@@ -10300,6 +10301,10 @@ async def update_response_action(
                 update["classification"] = classification
             if ref is not None:
                 update["ref"] = ref
+            if revert is not None or remove_revert:
+                update["revert"] = revert
+            if check is not None or remove_check:
+                update["check"] = check
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
@@ -10316,6 +10321,113 @@ async def update_response_action(
     except Exception as e:
         logger.error("Failed to update response action", error_type=type(e).__name__)
         raise ToolError(f"Failed to update response action: {e}") from None
+
+
+@mcp.tool()
+async def check_response_action_run(
+    workspace_id: uuid.UUID,
+    response_action_id: uuid.UUID | str,
+    inputs: dict[str, Any] | None = None,
+    case_task_id: uuid.UUID | None = None,
+) -> WorkflowRunStartedResponse:
+    """Check a run of a response action by running its check.
+
+    The check is the workflow or action the response action names as its
+    ``check``, such as a check that the target exists. It gets the inputs
+    the run would start with and the run itself is not started. Read what
+    the check found from its execution. A check is advisory: a later run
+    is not bound to what it saw.
+
+    Args:
+        workspace_id: The workspace ID.
+        response_action_id: Ref or ID of the response action, from
+            ``list_response_actions``. It must have a ``check``.
+        inputs: Inputs the run would start with.
+        case_task_id: Optional case task the run would be for. Its saved
+            inputs apply and the check is listed under it.
+
+    Returns JSON with the workflow ID and execution ID of the check run.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:execute")
+        async with ResponseActionsService.with_session(role=role) as svc:
+            executions = await WorkflowExecutionsService.connect(role=role)
+            response = await start_check_run(
+                svc,
+                executions,
+                response_action_id,
+                ResponseActionRunCreate(inputs=inputs, case_task_id=case_task_id),
+            )
+            return WorkflowRunStartedResponse(
+                workflow_id=WorkflowUUID.new(response["wf_id"]),
+                execution_id=response["wf_exec_id"],
+                message=response["message"],
+            )
+    except ToolError:
+        raise
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to check response action run", error_type=type(e).__name__)
+        raise ToolError(f"Failed to check response action run: {e}") from None
+
+
+@mcp.tool()
+async def revert_response_action_run(
+    workspace_id: uuid.UUID,
+    execution_id: str,
+) -> WorkflowRunStartedResponse:
+    """Revert a completed run of a response action by running its revert.
+
+    The revert is the workflow or action the response action names as its
+    ``revert``. Its ``args`` read the run: ``RUN.inputs`` is what the run was
+    started with and ``RUN.result`` is what it returned. A revert workflow
+    without args starts with the run's inputs. A run started from a case task is reverted on that
+    task. A run can be reverted once; a revert that failed can be retried.
+
+    Args:
+        workspace_id: The workspace ID.
+        execution_id: Execution ID of the run to revert, from
+            ``list_workflow_executions`` or ``run_case_task``. Its response
+            action must have a revert (``revertible`` in
+            ``list_response_actions``), and the run must not itself be a
+            revert or a check.
+
+    Returns JSON with the workflow ID and execution ID of the revert run.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:execute")
+        async with ResponseActionsService.with_session(role=role) as svc:
+            executions = await WorkflowExecutionsService.connect(role=role)
+            response = await start_revert_run(svc, executions, execution_id)
+            return WorkflowRunStartedResponse(
+                workflow_id=WorkflowUUID.new(response["wf_id"]),
+                execution_id=response["wf_exec_id"],
+                message=response["message"],
+            )
+    except ToolError:
+        raise
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error(
+            "Failed to revert response action run", error_type=type(e).__name__
+        )
+        raise ToolError(f"Failed to revert response action run: {e}") from None
 
 
 @mcp.tool()

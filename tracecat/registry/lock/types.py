@@ -1,6 +1,9 @@
 """Types for registry version locks."""
 
-from typing import Self
+import asyncio
+from collections.abc import Hashable, Mapping
+from dataclasses import dataclass
+from typing import Any, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -46,3 +49,61 @@ class RegistryLock(BaseModel):
             )
 
         return self
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateStep:
+    ref: str
+    action: str
+
+
+@dataclass(frozen=True, slots=True)
+class LockIndex:
+    """What lock resolution needs from one immutable registry version.
+
+    A parsed platform manifest takes ~60 MB, so the cache keeps this compact
+    index instead of the manifest.
+    """
+
+    fingerprint: str | None
+    """None when the manifest can't be fingerprinted; see fingerprint_error."""
+    fingerprint_error: str | None
+    """Why fingerprinting failed, e.g. an integer default beyond 64 bits.
+
+    Only versions the lock considers (platform, plus org when the custom
+    registry entitlement is on) are fingerprinted, as before. The error is
+    raised there, so an excluded org registry can't break resolution.
+    """
+    action_names: frozenset[str]
+    template_steps: Mapping[str, tuple[TemplateStep, ...]]
+    invalid_implementations: Mapping[str, dict[str, Any]]
+    """Raw implementations that fail validation, keyed by action name.
+
+    Kept as the manifest stores them (an untyped dict) so resolving one of
+    these actions raises the original validation error, while actions nobody
+    uses don't break lock resolution for the whole registry.
+    """
+
+    def require_fingerprint(self) -> str:
+        """Return the fingerprint, or raise the error that prevented it."""
+        if self.fingerprint is None:
+            raise TypeError(self.fingerprint_error)
+        return self.fingerprint
+
+
+@dataclass(frozen=True, slots=True)
+class LockRow:
+    origin: str
+    version: str
+    index: LockIndex
+
+
+@dataclass(slots=True)
+class KeyLock:
+    lock: asyncio.Lock
+    # Holders and waiters, plus one for a running build.
+    users: int = 0
+    build: asyncio.Task[LockIndex] | None = None
+
+
+type KeyLockKey = tuple[asyncio.AbstractEventLoop, Hashable]

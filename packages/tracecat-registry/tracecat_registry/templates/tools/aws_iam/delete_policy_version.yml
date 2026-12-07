@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Delete policy version
+  description: >-
+    Delete a version of a managed IAM policy. The default version cannot be deleted.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/delete_policy_version.html
+  namespace: tools.aws_iam
+  name: delete_policy_version
+  expects:
+    PolicyArn:
+      type: str
+      description: >-
+        The Amazon Resource Name (ARN) of the IAM policy from which you want to delete a version.
+    VersionId:
+      type: str
+      description: The policy version to delete.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: delete_policy_version
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: delete_policy_version
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          PolicyArn: ${{ inputs.PolicyArn }}
+          VersionId: ${{ inputs.VersionId }}
+  returns: ${{ steps.delete_policy_version.result }}

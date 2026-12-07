@@ -23,6 +23,7 @@ from temporalio.client import (
     Client,
     WorkflowExecution,
     WorkflowExecutionDescription,
+    WorkflowExecutionStatus,
     WorkflowFailureError,
     WorkflowHandle,
     WorkflowHistoryEventFilterType,
@@ -1036,6 +1037,56 @@ class WorkflowExecutionsService:
             event.set_mask_output(fixed.mask_output)
             events.append(event)
         return events
+
+    async def get_run_inputs_and_result(
+        self, wf_exec_id: WorkflowExecutionID, *, with_result: bool = True
+    ) -> tuple[Any, Any]:
+        """The trigger inputs a completed run started with and what it returned.
+
+        Args:
+            wf_exec_id: The run to read.
+            with_result: Whether to read what it returned, or leave it ``None``.
+
+        Raises:
+            WorkflowExecutionNotFoundError: If the run is not in this workspace.
+            ValueError: If the run has not completed, or its history or stored
+                result can no longer be read.
+        """
+        execution = await self.require_execution(wf_exec_id)
+        if execution.status is not WorkflowExecutionStatus.COMPLETED:
+            raise ValueError("Only a completed run has inputs and a result to read.")
+        handle = self.handle(wf_exec_id)
+        inputs: Any = None
+        async for event in handle.fetch_history_events():
+            if event.event_type is EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
+                attrs = event.workflow_execution_started_event_attributes
+                run_args_data = await extract_first(attrs.input)
+                if is_unreadable_temporal_payload(run_args_data):
+                    raise ValueError("The run's inputs cannot be read.")
+                inputs = await _resolve_trigger_context(
+                    DSLRunArgs(**run_args_data).trigger_inputs
+                )
+            break
+        result: Any = None
+        if not with_result:
+            return inputs, result
+        async for event in handle.fetch_history_events(
+            event_filter_type=WorkflowHistoryEventFilterType.CLOSE_EVENT
+        ):
+            if (
+                event.event_type
+                is not EventType.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED
+            ):
+                continue
+            # Load a result kept in object storage, not its reference
+            if (stored := await get_stored_result(event)) is not None:
+                try:
+                    result = await retrieve_stored_object(stored)
+                except FileNotFoundError as e:
+                    raise ValueError("The run's result can no longer be read.") from e
+            else:
+                result = await get_result(event)
+        return inputs, result
 
     async def get_rerun_source(self, wf_exec_id: WorkflowExecutionID) -> RerunSource:
         """Collect the trigger inputs and reusable action results of a past run.

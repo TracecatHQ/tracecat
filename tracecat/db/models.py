@@ -42,6 +42,7 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     cast,
+    desc,
     exists,
     func,
     literal,
@@ -87,6 +88,7 @@ from tracecat.cases.enums import (
     CaseVersionField,
     CaseViewVisibility,
 )
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.forms.enums import FormStatus
 from tracecat.identifiers import (
     OrganizationID,
@@ -4341,6 +4343,15 @@ class CaseEvent(WorkspaceModel):
         nullable=True,
         doc="The ID of the user who made the event. If null, the event is system generated.",
     )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "The change set (who, on whose behalf, through what) this event "
+            "belongs to. Null for events recorded before change sets existed. "
+            "No foreign key, so writing an event costs no extra index lookup."
+        ),
+    )
     case_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
         ForeignKey("case.id", ondelete="CASCADE"),
@@ -4348,6 +4359,90 @@ class CaseEvent(WorkspaceModel):
     )
 
     case: Mapped[Case] = relationship("Case", back_populates="events")
+
+
+class ChangeSet(WorkspaceModel):
+    """The receipt for the changes one transaction made: who made them and why.
+
+    Each change line (a case event, later a table row change) points at one
+    change set. Rows are only ever inserted, never updated.
+    """
+
+    __tablename__ = "change_set"
+    __table_args__ = (
+        CheckConstraint(
+            "actor_type IN ('user', 'agent', 'service_account', 'system')",
+            name="actor_type",
+        ),
+        CheckConstraint("via IN ('workflow', 'mcp')", name="via"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    actor_type: Mapped[ChangeActorType] = mapped_column(
+        String,
+        nullable=False,
+        doc="Who made the changes: user, agent, service_account or system.",
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "The actor's ID: user, agent session or service account. Null for "
+            "system and for agents with no Tracecat session (MCP clients). No "
+            "foreign key, so it outlives a deleted session or account."
+        ),
+    )
+    on_behalf_of_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="For an agent, the person whose authority it acted under, if any.",
+    )
+    via: Mapped[ChangeVia | None] = mapped_column(
+        String,
+        nullable=True,
+        doc="How the actor made the changes: workflow, mcp, or null for directly.",
+    )
+    wf_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Workflow whose action made the changes, for changes made via a workflow.",
+    )
+    wf_exec_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        doc=(
+            "Execution of the run behind the changes: the run that made them via "
+            "a workflow, or the run that started an agent's session."
+        ),
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Agent preset of that session when the change was made.",
+    )
+    agent_preset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Agent preset version of that session when the change was made.",
+    )
+    tool_call_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        doc="The agent's tool call that made the change, if known.",
+    )
+    trigger_chain: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc="IDs of the triggers that led to the change, oldest first.",
+    )
 
 
 class CaseTriggerOutbox(WorkspaceModel):
@@ -4499,6 +4594,14 @@ class ResponseAction(WorkspaceModel):
             " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
             name="kind_target",
         ),
+        CheckConstraint(
+            "revert_workflow_id IS NULL OR revert_action_name IS NULL",
+            name="revert_target",
+        ),
+        CheckConstraint(
+            "check_workflow_id IS NULL OR check_action_name IS NULL",
+            name="check_target",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4553,7 +4656,105 @@ class ResponseAction(WorkspaceModel):
         ),
     )
 
-    workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+    revert_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="The workflow that undoes a run of this one, when it is a workflow.",
+    )
+    revert_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The registry action that undoes a run of this one, when it is an action.",
+    )
+    revert_args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True, doc="Arguments that workflow or action is called with."
+    )
+    check_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="The workflow that checks a run of this one before it starts, when it is a workflow.",
+    )
+    check_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The registry action that checks a run of this one before it starts, when it is an action.",
+    )
+    check_args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True, doc="Arguments that workflow or action is called with."
+    )
+
+    workflow: Mapped[Workflow | None] = relationship(
+        "Workflow", lazy="selectin", foreign_keys=[workflow_id]
+    )
+
+
+class ResponseActionRevert(WorkspaceModel):
+    """One attempt to revert a run of a response action.
+
+    Unique on the reverted run and attempt, so only one attempt starts at a
+    time. The highest attempt is the run's current revert.
+    """
+
+    __tablename__ = "response_action_revert"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "wf_exec_id",
+            "run_id",
+            "attempt",
+            name="uq_response_action_revert_run_attempt",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(
+        String, nullable=False, doc="The run that is reverted."
+    )
+    run_id: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        doc="Its Temporal run ID. A reset gives the run a new one.",
+    )
+    attempt: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        doc="1 for the first revert of the run, then one more per retry.",
+    )
+    revert_wf_exec_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        index=True,
+        doc="The run that reverts it. Null until that run has started.",
+    )
+
+
+class ResponseActionCheck(WorkspaceModel):
+    """A run that checks a run of a response action."""
+
+    __tablename__ = "response_action_check"
+    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(
+        String, nullable=False, doc="The check run."
+    )
 
 
 class CaseTask(WorkspaceModel):
@@ -5187,6 +5388,14 @@ class AgentSessionHistory(WorkspaceModel):
             "ix_agent_session_history_author_id",
             "author_id",
             postgresql_where=text("author_id IS NOT NULL"),
+        ),
+        # Serves the agent runtime's checkpoint read (newest index row per
+        # session) and older-checkpoint cleanup on write.
+        Index(
+            "ix_agent_session_history_checkpoint",
+            "session_id",
+            desc("surrogate_id"),
+            postgresql_where=text("content ? 'v' AND content->>'t' = 'index'"),
         ),
     )
 

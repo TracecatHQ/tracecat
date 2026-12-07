@@ -1,0 +1,75 @@
+type: action
+definition:
+  title: List model invocation jobs
+  description: List the batch inference jobs in the account and Region.
+  display_group: Amazon Bedrock
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock/client/list_model_invocation_jobs.html
+  namespace: tools.amazon_bedrock
+  name: list_model_invocation_jobs
+  expects:
+    statusEquals:
+      type: str | None
+      description: >-
+        Specify a status to filter for batch inference jobs whose statuses match the string
+        you specify.
+      default: null
+    nameContains:
+      type: str | None
+      description: >-
+        Specify a string to filter for batch inference jobs whose names contain the string.
+      default: null
+    sortBy:
+      type: str | None
+      description: An attribute by which to sort the results.
+      default: null
+    sortOrder:
+      type: str | None
+      description: >-
+        Specifies whether to sort the results by ascending or descending order.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        The maximum number of results to return. If there are more results than the number
+        that you specify, a nextToken value is returned.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        If there were more results than the value you specified in the maxResults field in
+        a previous ListModelInvocationJobs request, the response would have returned a nextToken
+        value. To see the next batch of results, send the nextToken value in another request.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_model_invocation_jobs
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: bedrock
+        method_name: list_model_invocation_jobs
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          statusEquals: ${{ inputs.statusEquals }}
+          nameContains: ${{ inputs.nameContains }}
+          sortBy: ${{ inputs.sortBy }}
+          sortOrder: ${{ inputs.sortOrder }}
+          maxResults: ${{ inputs.maxResults }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_model_invocation_jobs.result }}

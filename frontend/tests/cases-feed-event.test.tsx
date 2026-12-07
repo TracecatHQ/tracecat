@@ -45,6 +45,10 @@ function buildCommentCreatedEvent(): CommentCreatedEventRead {
     created_at: "2026-03-08T00:00:00Z",
     user_id: "user-1",
     wf_exec_id: null,
+    actor: {
+      actor_type: "user",
+      actor_id: "user-1",
+    },
   }
 }
 
@@ -57,6 +61,10 @@ function buildReplyUpdatedEvent(): CommentReplyUpdatedEventRead {
     created_at: "2026-03-08T00:00:00Z",
     user_id: "user-1",
     wf_exec_id: null,
+    actor: {
+      actor_type: "user",
+      actor_id: "user-1",
+    },
   }
 }
 
@@ -70,6 +78,10 @@ function buildReplyDeletedEvent(): CommentReplyDeletedEventRead {
     created_at: "2026-03-08T00:00:00Z",
     user_id: "user-1",
     wf_exec_id: null,
+    actor: {
+      actor_type: "user",
+      actor_id: "user-1",
+    },
   }
 }
 

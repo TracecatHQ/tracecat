@@ -54,8 +54,15 @@ class S3ObjectStorage(ObjectStorage):
         data: Any,
     ) -> StoredObject:
         """Store data, externalizing if over threshold."""
-        # Serialize to JSON
-        serialized = serialize_object(data)
+        return await self.store_serialized(key, data, serialize_object(data))
+
+    async def store_serialized(
+        self,
+        key: str,
+        data: Any,
+        serialized: bytes,
+    ) -> StoredObject:
+        """Store data using pre-serialized JSON bytes, externalizing if over threshold."""
         size_bytes = len(serialized)
 
         # Keep inline if under threshold

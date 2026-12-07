@@ -2,13 +2,16 @@
 
 import {
   CaseSensitiveIcon,
+  CheckIcon,
   ClockPlusIcon,
   ListChecksIcon,
   PencilLineIcon,
   ShapesIcon,
   ShieldIcon,
   SquareFunctionIcon,
+  Undo2Icon,
   WorkflowIcon,
+  XIcon,
 } from "lucide-react"
 import { useState } from "react"
 import type {
@@ -33,6 +36,10 @@ import {
   DEFEND_TACTIC_ICONS,
   DEFEND_TACTICS,
 } from "@/components/response-actions/defend-techniques"
+import {
+  ResponseActionCallDialog,
+  type ResponseActionCallKind,
+} from "@/components/response-actions/response-action-call-dialog"
 import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
@@ -64,6 +71,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 type KindFilter = "all" | "workflow" | "action"
 type TacticFilter = "all" | DefendTactic
+type RevertibleFilter = "all" | "true" | "false"
 
 const RESPONSE_ACTION_SORT_OPTIONS: Array<
   ListSortFieldOption<ResponseActionSortBy>
@@ -81,6 +89,8 @@ export function ResponseActionsDashboard() {
   const [debouncedSearch] = useDebounce(searchQuery, 300)
   const [kindFilter, setKindFilter] = useState<KindFilter>("all")
   const [tacticFilter, setTacticFilter] = useState<TacticFilter>("all")
+  const [revertibleFilter, setRevertibleFilter] =
+    useState<RevertibleFilter>("all")
   const [sort, setSort] = useState<ListSortValue<ResponseActionSortBy>>({
     field: "name",
     direction: "asc",
@@ -93,6 +103,10 @@ export function ResponseActionsDashboard() {
   )
   const [editingDetails, setEditingDetails] =
     useState<ResponseActionRead | null>(null)
+  const [editingCall, setEditingCall] = useState<{
+    responseAction: ResponseActionRead
+    kind: ResponseActionCallKind
+  } | null>(null)
   const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
     null
   )
@@ -108,6 +122,8 @@ export function ResponseActionsDashboard() {
     search: debouncedSearch.trim(),
     kind: kindFilter === "all" ? undefined : kindFilter,
     defendTactic: tacticFilter === "all" ? undefined : tacticFilter,
+    revertible:
+      revertibleFilter === "all" ? undefined : revertibleFilter === "true",
     sortBy: sort.field,
     descending: sort.direction === "desc",
   })
@@ -143,6 +159,19 @@ export function ResponseActionsDashboard() {
       ],
       widthClassName: "w-[150px]",
     },
+    {
+      key: "revertible",
+      value: revertibleFilter,
+      onValueChange: (value) => setRevertibleFilter(value as RevertibleFilter),
+      placeholder: "Revertible",
+      allValue: "all",
+      options: [
+        { value: "all", label: "All", icon: Undo2Icon },
+        { value: "true", label: "Revertible", icon: CheckIcon },
+        { value: "false", label: "Not revertible", icon: XIcon },
+      ],
+      widthClassName: "w-[150px]",
+    },
   ]
 
   function confirmDelete(responseAction: ResponseActionRead) {
@@ -154,12 +183,14 @@ export function ResponseActionsDashboard() {
         })
       },
       onError: (deleteError: ApiError) => {
+        let description = deleteError.message
+        if (deleteError.status === 409) {
+          description =
+            "Case tasks still use it. Detach it from those tasks first."
+        }
         toast({
           title: "Could not remove response action",
-          description:
-            deleteError.status === 409
-              ? "Case tasks still use it. Detach it from those tasks first."
-              : deleteError.message,
+          description,
           variant: "destructive",
         })
       },
@@ -177,7 +208,8 @@ export function ResponseActionsDashboard() {
   const hasFilters =
     debouncedSearch.trim() !== "" ||
     kindFilter !== "all" ||
-    tacticFilter !== "all"
+    tacticFilter !== "all" ||
+    revertibleFilter !== "all"
 
   let countLabel = "response actions"
   if (hasNextPage) {
@@ -233,6 +265,9 @@ export function ResponseActionsDashboard() {
             onSortChange={setSort}
             onDelete={setPendingDelete}
             onEditInputs={setEditingInputs}
+            onEditCall={(responseAction, kind) =>
+              setEditingCall({ responseAction, kind })
+            }
             onEditIcon={setEditingIcon}
             onEditDetails={setEditingDetails}
             hasNextPage={hasNextPage}
@@ -254,6 +289,14 @@ export function ResponseActionsDashboard() {
           key={editingDetails.id}
           responseAction={editingDetails}
           onClose={() => setEditingDetails(null)}
+        />
+      ) : null}
+      {editingCall ? (
+        <ResponseActionCallDialog
+          key={`${editingCall.responseAction.id}:${editingCall.kind}`}
+          responseAction={editingCall.responseAction}
+          kind={editingCall.kind}
+          onClose={() => setEditingCall(null)}
         />
       ) : null}
       {editingInputs ? (

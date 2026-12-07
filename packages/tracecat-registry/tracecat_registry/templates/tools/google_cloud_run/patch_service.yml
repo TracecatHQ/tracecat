@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Patch service
+  description: >-
+    Update a Cloud Run service, for example to restrict ingress, change its service account,
+    or shift traffic.
+  display_group: Google Cloud Run
+  doc_url: https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/patch
+  namespace: tools.google_cloud_run
+  name: patch_service
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Identifier. The fully qualified name of this Service. In CreateServiceRequest, this
+        field is ignored, and instead composed from CreateServiceRequest.parent and CreateServiceRequest.service_id.
+    updateMask:
+      type: str | None
+      description: Optional. The list of fields to be updated.
+      default: null
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `GoogleCloudRunV2Service` request body. Only the fields you include are
+        sent. Documented fields include: `ingress`, `invokerIamDisabled`, `defaultUriDisabled`,
+        `scaling`, `template`, `traffic`, `labels`, `annotations`, `binaryAuthorization`,
+        `etag`.
+  steps:
+    - ref: patch_service
+      action: tools.google_api.call_api
+      args:
+        service_name: run
+        version: v2
+        resource: projects.locations.services
+        method_name: patch
+        params:
+          name: ${{ inputs.name }}
+          updateMask: ${{ inputs.updateMask }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.patch_service.result }}

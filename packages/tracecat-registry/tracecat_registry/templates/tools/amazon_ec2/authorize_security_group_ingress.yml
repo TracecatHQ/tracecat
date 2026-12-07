@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Authorize security group ingress
+  description: Add inbound (ingress) rules to a security group.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/authorize_security_group_ingress.html
+  namespace: tools.amazon_ec2
+  name: authorize_security_group_ingress
+  expects:
+    GroupId:
+      type: str | None
+      description: The ID of the security group.
+      default: null
+    IpPermissions:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The permissions for the security group rules. Fields: `IpProtocol`, `FromPort`, `ToPort`,
+        `UserIdGroupPairs`, `IpRanges`, `Ipv6Ranges`, `PrefixListIds`.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: authorize_security_group_ingress
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: authorize_security_group_ingress
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          GroupId: ${{ inputs.GroupId }}
+          IpPermissions: ${{ inputs.IpPermissions }}
+  returns: ${{ steps.authorize_security_group_ingress.result }}

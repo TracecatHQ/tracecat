@@ -36,6 +36,13 @@ class ExecuteRegistryToolWorkflowPatch(StrEnum):
 
 
 @unique
+class WorkspaceSyncLifecycleWorkflowPatch(StrEnum):
+    """Stable patch IDs recorded in WorkspaceSyncLifecycleWorkflow histories."""
+
+    WAIT_FOR_ACTIVATION_TRANSITION = "workspace-sync-wait-for-activation-transition-v1"
+
+
+@unique
 class DurableAgentWorkflowPatch(StrEnum):
     """Stable patch IDs recorded in durable agent workflow histories.
 

@@ -10,8 +10,10 @@ from dataclasses import dataclass
 from typing import Any, Never, cast
 
 import dateparser
+import orjson
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from temporalio import activity
+from temporalio.common import RawValue
 from temporalio.exceptions import ApplicationError, is_cancelled_exception
 from tracecat_ee.agent.schemas import AgentActionArgs, PresetAgentActionArgs
 from tracecat_registry import secrets as registry_secrets
@@ -36,7 +38,10 @@ from tracecat.dsl.common import (
     ResolvedSubflowBatch,
     ResolvedSubflowConfig,
 )
-from tracecat.dsl.compiler import compile_dsl_dependencies
+from tracecat.dsl.compiler import (
+    clear_dsl_dependency_plan_cache as clear_dsl_dependency_plan_cache,
+)
+from tracecat.dsl.compiler import compile_dsl_dependencies_payload
 from tracecat.dsl.enums import StreamErrorHandlingStrategy
 from tracecat.dsl.error_transport import is_classified_action_error_payload
 from tracecat.dsl.schemas import (
@@ -83,6 +88,8 @@ from tracecat.runtime.errors import (
 )
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.storage.backends.inline import InlineObjectStorage
+from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.collection import (
     COLLECTION_IO_MAX_CONCURRENCY,
     COLLECTION_IO_YIELD_EVERY,
@@ -100,7 +107,10 @@ from tracecat.storage.object import (
     get_object_storage,
     retrieve_stored_object,
 )
-from tracecat.storage.utils import is_retryable_storage_transport_error
+from tracecat.storage.utils import (
+    is_retryable_storage_transport_error,
+    serialize_object,
+)
 from tracecat.temporal.errors import (
     activity_error_boundary,
     build_error_transport_detail,
@@ -113,6 +123,20 @@ from tracecat.validation.schemas import ValidationDetail
 
 _RUN_SYNC_POLL_INTERVAL_SECONDS = 0.5
 _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS = 30.0
+
+
+def _strict_json_equal(left: Any, right: Any) -> bool:
+    """Compare JSON-like values strictly without bool/int/float coercion."""
+    if left is right:
+        return True
+    if left != right:
+        return False
+    try:
+        return orjson.dumps(left, option=orjson.OPT_SORT_KEYS) == orjson.dumps(
+            right, option=orjson.OPT_SORT_KEYS
+        )
+    except TypeError:
+        return False
 
 
 class _CollectionItemStageError(Exception):
@@ -915,13 +939,26 @@ class DSLActivities:
 
     @staticmethod
     @activity.defn
-    async def compile_dsl_dependencies_activity(
-        dsl: DSLInput,
+    def compile_dsl_dependencies_activity(
+        dsl: RawValue,
     ) -> DSLDependencyPlan | None:
-        """Compile optional dependencies, falling back to legacy context selection."""
+        """Compile optional dependencies off the event loop with bounded TTL caching.
+
+        Invariant: ``DSLDependencyPlan`` is a pure function of the serialized
+        ``DSLInput`` payload bytes (with no tenant- or workspace-dependent data),
+        and this internal activity is scheduled only by ``DSLWorkflow`` with an
+        already-validated ``self.dsl``.
+        """
         try:
-            return compile_dsl_dependencies(dsl)
+            encoding = dsl.payload.metadata.get("encoding")
+            if encoding not in (None, b"json/plain"):
+                raise ValueError(
+                    f"Unsupported payload encoding for dependency compilation: {encoding!r}"
+                )
+            return compile_dsl_dependencies_payload(dsl.payload.data)
         except Exception as error:
+            if is_cancelled_exception(error):
+                raise
             # Dependency selection is an optimization. Leave expression validation
             # to normal evaluation and do not log potentially sensitive operands.
             logger.warning(
@@ -1311,8 +1348,15 @@ class DSLActivities:
 
         value = {}
         if inputs.trigger_inputs is not None:
-            with activity_error_boundary(_materialization_error_classification):
-                value = run_sync(storage.retrieve(inputs.trigger_inputs))
+            # Exact-type check keeps MagicMock and custom ObjectStorage test doubles off the fast path.
+            if isinstance(inputs.trigger_inputs, InlineObject) and type(storage) in (
+                InlineObjectStorage,
+                S3ObjectStorage,
+            ):
+                value = inputs.trigger_inputs.data
+            else:
+                with activity_error_boundary(_materialization_error_classification):
+                    value = run_sync(storage.retrieve(inputs.trigger_inputs))
         try:
             normalized = normalize_trigger_inputs(inputs.input_schema, value)
         except ValidationError as e:
@@ -1355,7 +1399,21 @@ class DSLActivities:
                 fallback_classification=classification,
                 include_implicit_context=False,
             )
+        if isinstance(inputs.trigger_inputs, ExternalObject) and _strict_json_equal(
+            normalized, value
+        ):
+            return inputs.trigger_inputs
         with activity_error_boundary(_trigger_input_persistence_error_classification):
+            # Exact-type checks keep MagicMock and custom ObjectStorage test doubles off the fast path.
+            if type(storage) is InlineObjectStorage:
+                return InlineObject(data=normalized)
+            if type(storage) is S3ObjectStorage:
+                serialized = serialize_object(normalized)
+                if len(serialized) <= storage.threshold_bytes:
+                    return InlineObject(data=normalized)
+                return run_sync(
+                    storage.store_serialized(inputs.key, normalized, serialized)
+                )
             return run_sync(storage.store(inputs.key, normalized))
 
     @staticmethod

@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: List node pools
+  description: List the node pools for a GKE cluster.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools/list
+  namespace: tools.google_kubernetes_engine
+  name: list_node_pools
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        The parent (project, location, cluster name) where the node pools will be listed.
+        Specified in the format `projects/*/locations/*/clusters/*`.
+  steps:
+    - ref: list_node_pools
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters.nodePools
+        method_name: list
+        params:
+          parent: ${{ inputs.parent }}
+  returns: ${{ steps.list_node_pools.result }}

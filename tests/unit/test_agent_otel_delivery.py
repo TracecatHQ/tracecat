@@ -703,7 +703,9 @@ async def test_attempt_is_cut_at_its_deadline_while_the_collector_stays_busy(
         started = time.monotonic()
         # HTTPX's own 10-second timeouts would never end these attempts.
         await asyncio.wait_for(pool.drain(), timeout=5)
-        assert time.monotonic() - started >= 0.4
+        # Two 0.2 s attempts each ran to their deadline. Event-loop timers can fire
+        # slightly early against time.monotonic() (CI saw 0.39996 s), so allow 20 ms.
+        assert time.monotonic() - started >= 0.38
         assert connections == [1, 2]
     warning.assert_called_once()
     assert warning.call_args.kwargs["error_type"] == "TimeoutError"

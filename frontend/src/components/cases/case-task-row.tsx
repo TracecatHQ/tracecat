@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  CircleCheck,
   CircleDot,
   CircleSlash,
   CircleUserRound,
@@ -8,6 +9,7 @@ import {
   Pencil,
   SignalHigh,
   Trash2,
+  Undo2,
   User,
   Workflow,
 } from "lucide-react"
@@ -36,11 +38,10 @@ import {
   PRIORITY_MENU_ITEMS,
   STATUS_MENU_ITEMS,
   sortMembersByEmail,
-  TASK_HOVER_REVEAL_CLASS,
   TASK_ICON_TRIGGER_CLASS,
-  TASK_PILL_CLASS,
   toAssigneeDisplay,
 } from "@/components/cases/case-task-fields"
+import { CaseTaskRunConfirmDialog } from "@/components/cases/case-task-run-confirm-dialog"
 import {
   CASE_TASK_STATUS_VALUES,
   CASE_TASK_STATUSES,
@@ -96,9 +97,15 @@ export interface CaseTaskRowProps {
 }
 
 /**
- * One task, as a single dense line: the status glyph, the title, and a
- * right-aligned metadata cluster of the run pill, priority, and the assignee
- * avatar. Every glyph in the row is its own live picker, so a status or
+ * The run chip: a borderless 20px line of the response action's icon and
+ * title, thinner than the composer's bordered pills. It fills on hover.
+ */
+const TASK_RESPONSE_CHIP_CLASS =
+  "flex h-5 max-w-56 shrink-0 items-center gap-1 rounded px-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
+
+/**
+ * One task, as a single dense line: the priority and status glyphs, the
+ * title, and a right-aligned cluster of the run chip and the assignee avatar. Every glyph in the row is its own live picker, so a status or
  * assignee change costs one click and never opens the composer. Clicking the
  * title opens {@link CaseTaskDetailsDrawer} with the description, the response
  * action, and the task's runs. There is no `⋯`: right-click is the row's menu,
@@ -188,6 +195,7 @@ function CaseTaskReadRow({
 }: CaseTaskReadRowProps) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const [runDialogOpen, setRunDialogOpen] = useState(false)
+  const [runConfirmOpen, setRunConfirmOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
 
   const { updateTask } = useUpdateCaseTask({
@@ -330,6 +338,14 @@ function CaseTaskReadRow({
       setRunDialogOpen(true)
       return
     }
+    // An action has no trigger dialog, so confirm before it starts.
+    setRunConfirmOpen(true)
+  }
+
+  function startActionRun() {
+    if (!resolvedResponseAction) {
+      return
+    }
     runResponseAction.mutate(
       { responseActionId: resolvedResponseAction.id, caseTaskId: task.id },
       {
@@ -370,74 +386,9 @@ function CaseTaskReadRow({
             )}
           >
             <div className="flex h-11 items-center gap-2">
-              <CaseTaskFieldMenu
-                items={STATUS_MENU_ITEMS}
-                value={status}
-                onSelect={(value) => {
-                  if (isCaseTaskStatus(value)) {
-                    patchStatus(value)
-                  }
-                }}
-                ariaLabel="Change status"
-                tooltip={statusDefinition.label}
-              >
-                <button
-                  type="button"
-                  aria-label={`Change status: ${statusDefinition.label}`}
-                  className={TASK_ICON_TRIGGER_CLASS}
-                >
-                  <CaseTaskStatusIcon status={status} className="size-4" />
-                </button>
-              </CaseTaskFieldMenu>
-              {/* The title is the row's way into the details drawer. It
-                  fills the line and truncates rather than wrapping, so the
-                  row stays one line at any width. */}
-              <button
-                type="button"
-                aria-label={`View task details: ${task.title}`}
-                onClick={() => setDetailsOpen(true)}
-                className="flex h-full min-w-0 flex-1 items-center rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span className="min-w-0 truncate text-sm font-medium leading-6 text-foreground">
-                  {task.title}
-                </span>
-              </button>
-              {/* Metadata cluster, right-aligned: the run pill, then priority
-                  and the assignee. The pill is the only variable-width
-                  control, so it sits inside; the two fixed 24px glyphs hold
-                  the right edge and line up as columns down the list. */}
-              <div className="flex shrink-0 items-center gap-1.5 pl-2">
-                {/* The workflow pill is the run button, and it disappears
-                    entirely when no workflow is set. Picking a workflow lives
-                    in the composer and the context menu. */}
-                {resolvedResponseAction && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
-                        disabled={runResponseAction.isPending}
-                        onClick={handleRun}
-                        className={cn(
-                          TASK_PILL_CLASS,
-                          "max-w-48 text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        <ResponseActionIcon
-                          responseAction={resolvedResponseAction}
-                          className="size-4 rounded-sm p-px"
-                          iconClassName="size-3.5"
-                        />
-                        <span className="truncate">
-                          {resolvedResponseAction.title}
-                        </span>
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" className="text-xs">
-                      {runLabel}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
+              {/* Priority leads, then status: both are fixed 24px glyphs,
+                  so they line up as columns down the list. */}
+              <div className="flex shrink-0 items-center">
                 <CaseTaskFieldMenu
                   items={PRIORITY_MENU_ITEMS}
                   value={priority}
@@ -454,21 +405,99 @@ function CaseTaskReadRow({
                   <button
                     type="button"
                     aria-label={`Set priority: ${priorityDefinition.label}`}
-                    className={cn(
-                      TASK_ICON_TRIGGER_CLASS,
-                      !showPriority && TASK_HOVER_REVEAL_CLASS
-                    )}
+                    className={TASK_ICON_TRIGGER_CLASS}
                   >
                     <PriorityIcon
                       className={cn(
                         "size-4",
                         showPriority
                           ? priorityIconTone(priority)
-                          : "text-muted-foreground"
+                          : "text-muted-foreground/50"
                       )}
                     />
                   </button>
                 </CaseTaskFieldMenu>
+                <CaseTaskFieldMenu
+                  items={STATUS_MENU_ITEMS}
+                  value={status}
+                  onSelect={(value) => {
+                    if (isCaseTaskStatus(value)) {
+                      patchStatus(value)
+                    }
+                  }}
+                  ariaLabel="Change status"
+                  tooltip={statusDefinition.label}
+                >
+                  <button
+                    type="button"
+                    aria-label={`Change status: ${statusDefinition.label}`}
+                    className={TASK_ICON_TRIGGER_CLASS}
+                  >
+                    <CaseTaskStatusIcon status={status} className="size-4" />
+                  </button>
+                </CaseTaskFieldMenu>
+              </div>
+              {/* The title is the row's way into the details drawer. It
+                  fills the line and truncates rather than wrapping, so the
+                  row stays one line at any width. */}
+              <button
+                type="button"
+                aria-label={`View task details: ${task.title}`}
+                onClick={() => setDetailsOpen(true)}
+                className="flex h-full min-w-0 flex-1 items-center rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <span className="min-w-0 truncate text-sm font-medium leading-6 text-foreground">
+                  {task.title}
+                </span>
+              </button>
+              {/* Metadata cluster, right-aligned: the run chip, then the
+                  assignee. The pill is the only variable-width
+                  control, so it sits inside; the two fixed 24px glyphs hold
+                  the right edge and line up as columns down the list. */}
+              <div className="flex shrink-0 items-center gap-1.5 pl-2">
+                {/* The workflow pill is the run button, and it disappears
+                    entirely when no workflow is set. Picking a workflow lives
+                    in the composer and the context menu. */}
+                {resolvedResponseAction && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
+                        aria-disabled={runResponseAction.isPending}
+                        onClick={
+                          runResponseAction.isPending ? undefined : handleRun
+                        }
+                        className={TASK_RESPONSE_CHIP_CLASS}
+                      >
+                        <ResponseActionIcon
+                          responseAction={resolvedResponseAction}
+                          className="size-3.5 rounded-sm"
+                          iconClassName="size-3.5"
+                          fallback={<Workflow className="size-3.5 shrink-0" />}
+                        />
+                        <span className="truncate">
+                          {resolvedResponseAction.title}
+                        </span>
+                        {resolvedResponseAction.check ? (
+                          <CircleCheck
+                            aria-label="Has a check target"
+                            className="size-3 shrink-0 opacity-60"
+                          />
+                        ) : null}
+                        {resolvedResponseAction.revertible ? (
+                          <Undo2
+                            aria-label="Revertible"
+                            className="size-3 shrink-0 opacity-60"
+                          />
+                        ) : null}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="text-xs">
+                      {runLabel}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
                 <CaseTaskFieldPicker
                   items={assigneeItems}
                   value={assigneeId}
@@ -645,6 +674,16 @@ function CaseTaskReadRow({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      {resolvedResponseAction ? (
+        <CaseTaskRunConfirmDialog
+          open={runConfirmOpen}
+          onOpenChange={setRunConfirmOpen}
+          title="Run this action?"
+          description={`"${resolvedResponseAction.title}" starts as soon as you confirm.`}
+          confirmLabel="Run"
+          onConfirm={startActionRun}
+        />
+      ) : null}
       <CaseTaskDetailsDrawer
         task={task}
         status={status}

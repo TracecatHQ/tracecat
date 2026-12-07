@@ -2183,8 +2183,8 @@ class TestTimeoutResolution:
         finally:
             event.remove(Engine, "before_cursor_execute", record)
 
-        # RLS set_config twice, then the workspace SELECT; later calls reuse it.
-        assert first == 3
+        # RLS set_config once, then the workspace SELECT; later calls reuse it.
+        assert first == 2
         assert len(statements) == first
 
 

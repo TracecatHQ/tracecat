@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: Patch firewall
+  description: >-
+    Update the specified firewall rule with the data included in the request, using patch
+    semantics.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/firewalls/patch
+  namespace: tools.google_compute_engine
+  name: patch_firewall
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    firewall:
+      type: str
+      description: Name of the firewall rule to patch.
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `Firewall` request body. Only the fields you include are sent. Documented
+        fields include: `allowed`, `denied`, `sourceRanges`, `destinationRanges`, `sourceTags`,
+        `targetTags`, `sourceServiceAccounts`, `targetServiceAccounts`, `priority`, `description`,
+        `disabled`, `logConfig`.
+  steps:
+    - ref: patch_firewall
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: firewalls
+        method_name: patch
+        params:
+          project: ${{ inputs.project }}
+          firewall: ${{ inputs.firewall }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.patch_firewall.result }}

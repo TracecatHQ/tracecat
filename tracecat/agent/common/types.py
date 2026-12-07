@@ -166,6 +166,15 @@ def is_http_mcp_server(config: MCPServerConfig) -> TypeGuard[MCPHttpServerConfig
     return config.get("type", "http") == "http"
 
 
+@dataclass(frozen=True, slots=True)
+class SessionLine:
+    """One raw Claude Code JSONL session line, as the runtime read it."""
+
+    line: str
+    internal: bool = False
+    """True for rows hidden from the chat timeline."""
+
+
 @dataclass(kw_only=True, slots=True)
 class MCPToolDefinition:
     """Tool definition for MCP proxy server.

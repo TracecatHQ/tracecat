@@ -1,0 +1,79 @@
+type: action
+definition:
+  title: Lookup events
+  description: >-
+    Look up management events or CloudTrail Insights events captured by CloudTrail in the
+    last 90 days.
+  display_group: AWS CloudTrail
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/cloudtrail/client/lookup_events.html
+  namespace: tools.aws_cloudtrail
+  name: lookup_events
+  expects:
+    LookupAttributes:
+      type: list[dict[str, Any]] | None
+      description: >-
+        Contains a list of lookup attributes. Currently the list can contain only one item.
+        Fields: `AttributeKey`, `AttributeValue`.
+      default: null
+    StartTime:
+      type: datetime | None
+      description: >-
+        Specifies that only events that occur after or at the specified time are returned.
+        If the specified start time is after the specified end time, an error is returned.
+      default: null
+    EndTime:
+      type: datetime | None
+      description: >-
+        Specifies that only events that occur before or at the specified time are returned.
+        If the specified end time is before the specified start time, an error is returned.
+      default: null
+    EventCategory:
+      type: str | None
+      description: >-
+        Specifies the event category. If you do not specify an event category, events of the
+        category are not returned in the response.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        The number of events to return. Possible values are 1 through 50.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The token to use to get the next page of results after a previous API call. This token
+        must be passed in with the same parameters that were specified in the original call.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: lookup_events
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: cloudtrail
+        method_name: lookup_events
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          LookupAttributes: ${{ inputs.LookupAttributes }}
+          StartTime: ${{ inputs.StartTime }}
+          EndTime: ${{ inputs.EndTime }}
+          EventCategory: ${{ inputs.EventCategory }}
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.lookup_events.result }}
