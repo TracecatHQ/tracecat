@@ -42,6 +42,12 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        sa.Column(
+            "seq",
+            sa.BigInteger(),
+            sa.Identity(always=True),
+            nullable=False,
+        ),
         sa.CheckConstraint(
             "type IN ('table_created', 'table_updated', 'table_deleted', "
             "'column_created', 'column_updated', 'column_deleted')",
@@ -56,17 +62,20 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_table_schema_event")),
     )
     op.create_index(
-        "ix_table_schema_event_table_id_created_at",
+        "ix_table_schema_event_workspace_table_seq",
         "table_schema_event",
-        ["table_id", "created_at"],
+        ["workspace_id", "table_id", "seq"],
         unique=False,
     )
     op.execute(enable_workspace_table_rls("table_schema_event"))
 
 
 def downgrade() -> None:
+    # Destructive: deletes every table's schema history, which no later
+    # upgrade can bring back. Back up the database first; restoring that
+    # backup is the only way to recover the history.
     op.execute(disable_workspace_table_rls("table_schema_event"))
     op.drop_index(
-        "ix_table_schema_event_table_id_created_at", table_name="table_schema_event"
+        "ix_table_schema_event_workspace_table_seq", table_name="table_schema_event"
     )
     op.drop_table("table_schema_event")

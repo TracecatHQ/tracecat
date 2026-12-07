@@ -252,6 +252,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Destructive: deletes every table's row history, which no later
+    # upgrade can bring back. Back up the database first; restoring that
+    # backup is the only way to recover the history.
     op.execute(
         "DROP FUNCTION IF EXISTS "
         "public.maintain_table_row_change_partitions(integer, integer)"

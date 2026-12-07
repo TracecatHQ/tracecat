@@ -114,6 +114,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Destructive: deletes every case change line, the events of deleted
+    # cases and the events of the new types, which no later upgrade can bring
+    # back. Back up the database first; restoring that backup is the only way
+    # to recover the history.
     # The previous app version cannot parse the new event types, and the
     # foreign key cannot come back while events of deleted cases remain.
     values = ", ".join(f"'{value}'" for value in _NEW_EVENT_TYPES)

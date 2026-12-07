@@ -589,6 +589,23 @@ class BaseTablesService(BaseWorkspaceService):
         sanitized_table_name = self._sanitize_identifier(table_name)
         return f'"{schema_name}"."{sanitized_table_name}"'
 
+    async def lock_for_delete(self, table: Table) -> None:
+        """Take the lock deleting a table needs, before any other lock it takes.
+
+        ``DROP TABLE`` needs ACCESS EXCLUSIVE on the table. Taking it first
+        keeps the order a case row link uses (the table, then its metadata
+        row), so the two can't deadlock.
+
+        Args:
+            table: The table about to be deleted.
+        """
+        conn = await self.session.connection()
+        await conn.execute(
+            sa.text(
+                f"LOCK TABLE {self._full_table_name(table.name)} IN ACCESS EXCLUSIVE MODE"
+            )
+        )
+
     def _workspace_tenant_default_sql(self) -> sa.TextClause:
         """Build the server default expression for the tenant column."""
         return sa.text(f"'{self.ws_uuid}'::uuid")

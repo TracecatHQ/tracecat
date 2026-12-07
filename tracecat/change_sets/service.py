@@ -224,9 +224,18 @@ class ChangeSetService(BaseWorkspaceService):
 
     async def _resolve_agent(self, agent: AgentActor) -> ChangeSet:
         agent_session = await self.session.scalar(
-            select(AgentSession).where(
+            select(AgentSession)
+            .where(
                 AgentSession.workspace_id == self.workspace_id,
                 AgentSession.id == agent.session_id,
+            )
+            .options(
+                load_only(
+                    AgentSession.agent_preset_id,
+                    AgentSession.agent_preset_version_id,
+                    AgentSession.source_wf_exec_id,
+                    AgentSession.trigger_chain,
+                )
             )
         )
         change_set = _resolve_actor(

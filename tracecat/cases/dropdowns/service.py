@@ -277,10 +277,13 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
         ]
         labels: dict[uuid.UUID, str] = {}
         if cleared:
+            # Share-locked, so a concurrent rename either lands first and is
+            # recorded, or waits until this delete commits.
             rows = await self.session.execute(
-                select(CaseDropdownOption.id, CaseDropdownOption.label).where(
-                    CaseDropdownOption.id.in_({old for _, old in cleared})
-                )
+                select(CaseDropdownOption.id, CaseDropdownOption.label)
+                .where(CaseDropdownOption.id.in_({old for _, old in cleared}))
+                .order_by(CaseDropdownOption.id)
+                .with_for_update(read=True)
             )
             labels = dict(rows.tuples().all())
         await CaseEventsService(

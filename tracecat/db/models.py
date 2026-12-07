@@ -3181,7 +3181,11 @@ class Table(WorkspaceModel):
         nullable=False,
         default=True,
         server_default=text("true"),
-        doc="Whether row writes record their changes in table_row_change.",
+        doc=(
+            "The table's row history setting. Row writes record their changes "
+            "in table_row_change only while this is on and the deployment-wide "
+            "TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is on too."
+        ),
     )
 
     columns: Mapped[list[TableColumn]] = relationship(
@@ -3267,7 +3271,13 @@ class TableSchemaEvent(Base):
             + ")",
             name="type",
         ),
-        Index("ix_table_schema_event_table_id_created_at", "table_id", "created_at"),
+        # Leads with workspace_id, so a workspace delete's cascade uses it.
+        Index(
+            "ix_table_schema_event_workspace_table_seq",
+            "workspace_id",
+            "table_id",
+            "seq",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
@@ -3293,6 +3303,15 @@ class TableSchemaEvent(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        nullable=False,
+        doc=(
+            "Write order. Events list by it, since two events can share a "
+            "timestamp and a wall clock can step back."
+        ),
     )
 
 

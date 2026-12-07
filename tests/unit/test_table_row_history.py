@@ -390,7 +390,9 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
     partition_db: AsyncSession,
 ) -> None:
     session = partition_db
-    now = datetime.now(UTC)
+    # The database clock, which the partition function uses, so the expected
+    # months can't drift at a month boundary.
+    now = (await session.scalar(sa.text("SELECT now()"))).astimezone(UTC)
     # An expired month, and rows the default partition caught.
     await session.execute(
         sa.text(
@@ -400,11 +402,14 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
         )
     )
     later = datetime(now.year + 1, now.month, 15, tzinfo=UTC)
+    # Beyond every partition this test creates, so it stays in the default
+    # partition, which the workspace delete must also reach.
+    beyond = datetime(now.year + 3, now.month, 15, tzinfo=UTC)
     workspace_id = uuid.uuid4()
     await session.execute(
         sa.text("INSERT INTO workspace (id) VALUES (:id)"), {"id": workspace_id}
     )
-    for created_at in (datetime(1999, 6, 1, tzinfo=UTC), later):
+    for created_at in (datetime(1999, 6, 1, tzinfo=UTC), later, beyond):
         session.add(
             TableRowChange(
                 workspace_id=workspace_id,
@@ -441,10 +446,16 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
     assert f"table_row_change_p{later:%Y%m}" in partitions
     placed = (
         await session.execute(
-            sa.text("SELECT tableoid::regclass::text, created_at FROM table_row_change")
+            sa.text(
+                "SELECT tableoid::regclass::text, created_at FROM table_row_change "
+                "ORDER BY created_at"
+            )
         )
     ).all()
-    assert placed == [(f"table_row_change_p{later:%Y%m}", later)]
+    assert placed == [
+        (f"table_row_change_p{later:%Y%m}", later),
+        ("table_row_change_default", beyond),
+    ]
     # New partitions get the workspace policy, so they can't be read around it.
     secured = (
         await session.execute(

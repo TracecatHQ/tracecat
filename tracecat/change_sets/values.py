@@ -43,23 +43,33 @@ def json_equal(a: Any, b: Any) -> bool:
     Like ``==``, except that a boolean never equals a number, at any depth:
     Python treats ``True == 1``, which JSON (and JSONB) keep apart. Numbers
     still compare by value, so ``1``, ``1.0`` and ``Decimal("1")`` are equal,
-    as they are in JSONB, and a string enum equals its value.
+    as they are in JSONB; a string enum equals its value; and a tuple equals
+    the list with the same items, as both are JSON arrays. Walks the values
+    with a loop, not recursion, so any depth works.
 
     Args:
         a: A value.
         b: Another value.
     """
-    if isinstance(a, bool) or isinstance(b, bool):
-        return isinstance(a, bool) and isinstance(b, bool) and a == b
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(json_equal(a[key], b[key]) for key in a)
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(
-            json_equal(x, y) for x, y in zip(a, b, strict=True)
-        )
-    if isinstance(a, dict | list) or isinstance(b, dict | list):
-        return False
-    return a == b
+    pending: list[tuple[Any, Any]] = [(a, b)]
+    while pending:
+        x, y = pending.pop()
+        if isinstance(x, bool) or isinstance(y, bool):
+            if not (isinstance(x, bool) and isinstance(y, bool) and x == y):
+                return False
+        elif isinstance(x, dict) and isinstance(y, dict):
+            if x.keys() != y.keys():
+                return False
+            pending.extend((x[key], y[key]) for key in x)
+        elif isinstance(x, list | tuple) and isinstance(y, list | tuple):
+            if len(x) != len(y):
+                return False
+            pending.extend(zip(x, y, strict=True))
+        elif isinstance(x, dict | list | tuple) or isinstance(y, dict | list | tuple):
+            return False
+        elif x != y:
+            return False
+    return True
 
 
 def cap_jsonable(value: Any) -> Any:
@@ -129,9 +139,47 @@ def _encode(value: Any) -> bytes:
     except TypeError:
         # orjson rejects integers outside 64 bits, which JSONB accepts, and
         # values nested deeper than 255 levels.
+        pass
+    try:
         return json.dumps(
             value, sort_keys=True, separators=(",", ":"), default=str
         ).encode()
+    except RecursionError:
+        # Nested near Python's recursion limit: encode with a loop instead.
+        return _encode_iteratively(value)
+
+
+def _encode_iteratively(value: Any) -> bytes:
+    """Compact JSON with sorted keys, built without recursion; other types as text."""
+    parts: list[str] = []
+    # Each entry is a value to write, or a literal piece of text.
+    pending: list[tuple[bool, Any]] = [(False, value)]
+    while pending:
+        is_text, item = pending.pop()
+        if is_text:
+            parts.append(item)
+        elif isinstance(item, dict):
+            entries = sorted(item.items(), key=lambda entry: str(entry[0]))
+            pending.append((True, "}"))
+            for index in range(len(entries) - 1, -1, -1):
+                key, child = entries[index]
+                pending.append((False, child))
+                pending.append((True, json.dumps(str(key)) + ":"))
+                if index:
+                    pending.append((True, ","))
+            pending.append((True, "{"))
+        elif isinstance(item, list | tuple):
+            pending.append((True, "]"))
+            for index in range(len(item) - 1, -1, -1):
+                pending.append((False, item[index]))
+                if index:
+                    pending.append((True, ","))
+            pending.append((True, "["))
+        elif item is None or isinstance(item, bool | int | float | str):
+            parts.append(json.dumps(item))
+        else:
+            parts.append(json.dumps(str(item)))
+    return "".join(parts).encode()
 
 
 def _stub(encoded: bytes) -> TruncatedValue:

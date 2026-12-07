@@ -127,7 +127,7 @@ class TableSchemaEventsService(BaseWorkspaceService):
             self.session,
             statement,
             page=page,
-            order_by=(TableSchemaEvent.created_at.desc(), TableSchemaEvent.id.desc()),
+            order_by=(TableSchemaEvent.seq.desc(),),
             row_factory=with_change_set(TableSchemaEvent),
         )
         actors = await self.change_sets.named_actors(

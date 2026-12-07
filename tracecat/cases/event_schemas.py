@@ -19,7 +19,11 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
 from tracecat.change_sets.schemas import ChangeSetRead
-from tracecat.change_sets.values import TruncatedValue, stub_if_unserializable
+from tracecat.change_sets.values import (
+    TruncatedValue,
+    cap_value,
+    stub_if_unserializable,
+)
 from tracecat.core.json_patch import JsonPatchOperation
 from tracecat.core.schemas import Schema
 from tracecat.identifiers.workflow import AnyWorkflowID
@@ -213,8 +217,13 @@ class FieldDiff(Schema):
     @field_validator("old", "new")
     @classmethod
     def _servable(cls, value: Any) -> Any:
-        """Stub a value nested too deeply to serialize, so the event can be stored."""
-        return stub_if_unserializable(value)
+        """Stub a value too large, or nested too deeply to serialize.
+
+        The event keeps the values whole, like its change lines, so it gets
+        the same 64 KB cap and the same stub for a value Pydantic can't
+        serialize.
+        """
+        return cap_value(stub_if_unserializable(value))
 
 
 class FieldsChangedEvent(CaseEventBase):

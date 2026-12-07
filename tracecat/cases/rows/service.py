@@ -50,6 +50,8 @@ from tracecat.tables.service import TablesService
 MAX_LINKED_ROWS_PER_TABLE = 250
 MAX_TABLES_PER_CASE = 10
 MAX_LINKED_ROWS_PER_CASE = 2_500
+# Links read and recorded at a time when a table is deleted.
+_LINK_BATCH_SIZE = 1_000
 
 
 class CaseTableRowsService(BaseWorkspaceService):
@@ -628,36 +630,56 @@ class CaseTableRowsService(BaseWorkspaceService):
 
         Call in the same transaction, right before deleting the table: the
         delete cascades the links away, so the cases would otherwise lose the
-        rows with no trace. Locks the table first, so no link is added between
-        reading the links and the delete. Does not commit.
+        rows with no trace. Does not commit.
+
+        Locks the table itself, then its metadata row, the order a row link
+        uses, so this can't deadlock with one. Holding them means no link is
+        added before the delete, and the name is read after any rename that
+        committed while this waited. Links are read and recorded in batches.
         """
-        await self.session.execute(
-            select(Table.id)
+        await self.tables.lock_for_delete(table)
+        locked = await self.session.scalar(
+            select(Table)
             .where(Table.workspace_id == self.workspace_id, Table.id == table.id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        links = await self.session.execute(
-            select(CaseTableRow.case_id, CaseTableRow.row_id)
-            .where(
-                CaseTableRow.workspace_id == self.workspace_id,
-                CaseTableRow.table_id == table.id,
-            )
-            .order_by(CaseTableRow.case_id, CaseTableRow.row_id)
-            # Waits for a concurrent unlink, then skips the link it removed,
-            # so each link's removal is recorded once.
-            .with_for_update()
-        )
-        await CaseEventsService(self.session, self.role).record_removed_values(
-            [
-                (
-                    case_id,
-                    TableRowUnlinkedEvent(
-                        table_id=table.id, table_name=table.name, row_id=row_id
-                    ),
+        if locked is None:
+            return
+        events = CaseEventsService(self.session, self.role)
+        after: tuple[uuid.UUID, uuid.UUID] | None = None
+        while True:
+            statement = (
+                select(CaseTableRow.case_id, CaseTableRow.row_id)
+                .where(
+                    CaseTableRow.workspace_id == self.workspace_id,
+                    CaseTableRow.table_id == locked.id,
                 )
-                for case_id, row_id in links.tuples()
-            ]
-        )
+                .order_by(CaseTableRow.case_id, CaseTableRow.row_id)
+                .limit(_LINK_BATCH_SIZE)
+                # Waits for a concurrent unlink, then skips the link it
+                # removed, so each link's removal is recorded once.
+                .with_for_update()
+            )
+            if after is not None:
+                statement = statement.where(
+                    sa.tuple_(CaseTableRow.case_id, CaseTableRow.row_id) > after
+                )
+            links = list((await self.session.execute(statement)).tuples())
+            if not links:
+                return
+            await events.record_removed_values(
+                [
+                    (
+                        case_id,
+                        TableRowUnlinkedEvent(
+                            table_id=locked.id, table_name=locked.name, row_id=row_id
+                        ),
+                    )
+                    for case_id, row_id in links
+                ]
+            )
+            after = links[-1]
 
     async def unlink_rows(
         self,

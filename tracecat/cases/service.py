@@ -284,9 +284,15 @@ def _payload_changed_event(old: Any, new: Any) -> PayloadChangedEvent:
 
     A patch too deeply nested for its model to validate is stored as a
     truncation stub, like one that is too large: storing it whole would make
-    the event unreadable. The payload change line keeps both whole payloads.
+    the event unreadable. A payload nested so deeply that diffing it reaches
+    Python's recursion limit gets a stub of the new payload instead, as its
+    patch can't be built. The payload change line keeps both payloads, as
+    far as they can be stored.
     """
-    patch = json_patch(old, new)
+    try:
+        patch = json_patch(old, new)
+    except RecursionError:
+        return PayloadChangedEvent(patch=truncation_stub(new), old=old, new=new)
     try:
         return PayloadChangedEvent(patch=cap_value(patch), old=old, new=new)
     except ValidationError:
@@ -1926,6 +1932,10 @@ class CasesService(BaseWorkspaceService):
         await self.session.commit()
 
 
+# Field values read and recorded at a time when a field is deleted.
+_REMOVED_VALUES_BATCH_SIZE = 1_000
+
+
 class CaseFieldsService(CustomFieldsService):
     """Service that manages workspace-scoped case fields.
 
@@ -2312,22 +2322,33 @@ class CaseFieldsService(CustomFieldsService):
             sa.column(field_id),
             schema=self.schema_name,
         )
-        rows = await self.session.execute(
-            select(values.c.case_id, values.c[field_id]).where(
-                values.c[field_id].is_not(None)
+        events = CaseEventsService(self.session, self.role)
+        # In batches, so a field set on many cases never loads every value.
+        after: uuid.UUID | None = None
+        while True:
+            statement = (
+                select(values.c.case_id, values.c[field_id])
+                .where(values.c[field_id].is_not(None))
+                .order_by(values.c.case_id)
+                .limit(_REMOVED_VALUES_BATCH_SIZE)
             )
-        )
-        await CaseEventsService(self.session, self.role).record_removed_values(
-            [
-                (
-                    case_id,
-                    FieldsChangedEvent(
-                        changes=[FieldDiff(field=field_id, old=value, new=None)]
-                    ),
-                )
-                for case_id, value in rows.tuples()
-            ]
-        )
+            if after is not None:
+                statement = statement.where(values.c.case_id > after)
+            rows = list((await self.session.execute(statement)).tuples())
+            if not rows:
+                return
+            await events.record_removed_values(
+                [
+                    (
+                        case_id,
+                        FieldsChangedEvent(
+                            changes=[FieldDiff(field=field_id, old=value, new=None)]
+                        ),
+                    )
+                    for case_id, value in rows
+                ]
+            )
+            after = rows[-1][0]
 
     async def ensure_workspace_row(self, case_id: uuid.UUID) -> uuid.UUID:
         """Ensure a workspace data row exists for the given case.

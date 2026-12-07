@@ -489,10 +489,11 @@ Notes:
 
 ## Table tools
 
-- `list_tables(workspace_id, limit=20, cursor=None)`
+- `list_tables(workspace_id, limit=20, cursor=None)`: needs `table:read`.
 - `create_table(workspace_id, name, columns_json=None)`
-- `get_table(workspace_id, table_id)`
-- `update_table(workspace_id, table_id, name=None, audit_enabled=None)`
+- `get_table(workspace_id, table_id)`: needs `table:read`.
+- `update_table(workspace_id, table_id, name=None, audit_enabled=None)`: needs
+  `table:update`, including to turn row history on or off.
 - `list_table_schema_events(workspace_id, table_id, limit=20, cursor=None)`: schema
   changes, newest first, each with its `actor`, plus the `users` the actors
   name. Types are `table_created`, `table_updated`, `table_deleted`,
@@ -529,7 +530,9 @@ Notes:
 ### Table row history notes
 
 - Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors, where `via` is `workflow`, `mcp`, or null for a direct change), plus the `users` those actors name. It needs `table:read`.
-- An update records only the columns that changed; a write that changed nothing records nothing. Values over 64 KB read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
+- An insert has `old` null and `new` the whole row; a delete has `old` the whole row and `new` null. An update records only the columns that changed, in both; its `old` is null when another write changed the row at the same moment and the previous values couldn't be read. A write that changed nothing records nothing.
+- Values over 64 KB, or nested too deeply to serialize, read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
+- `actor` is null for a change with no recorded change set, and its `actor_type` is `unknown` when the change set no longer says who.
 - Changes are recorded only while both the operator's `TRACECAT__TABLE_ROW_AUDIT_ENABLED` switch and the table's `audit_enabled` setting are on. `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept.
 - Dropping a column deletes its current values; values already in row history stay there until retention removes them.
 - History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default). It is stored in monthly partitions and a month is dropped only once all of it is past retention, so up to one extra month can be kept.

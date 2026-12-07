@@ -26,12 +26,14 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.event_schemas import (
     AssigneeChangedEventRead,
+    CaseDeletedEventRead,
     CaseEventRead,
     CaseEventsWithUsers,
     CaseEventVariant,
     CaseViewedEvent,
     CommentDeletedEventRead,
     CommentReplyDeletedEventRead,
+    CreatedEventRead,
     TaskAssigneeChangedEventRead,
 )
 from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_triggers
@@ -259,7 +261,7 @@ class CaseEventsService(BaseWorkspaceService):
     async def record_removed_values(
         self, items: Sequence[tuple[uuid.UUID, CaseEventVariant]]
     ) -> None:
-        """Record the values a tag, dropdown or custom field definition delete removes.
+        """Record the values a delete elsewhere removes from cases.
 
         One event per affected case, with its change lines, in the request's
         change set, without committing. Rows are written in chunks so a
@@ -277,6 +279,8 @@ class CaseEventsService(BaseWorkspaceService):
             return
         change_set_id = await self.change_sets.current_id()
         sync_durations = await self._has_duration_definitions()
+        # A table delete can remove several rows from one case: sync it once.
+        queued: set[tuple[uuid.UUID, str]] = set()
         for chunk in itertools.batched(items, _BULK_CHUNK_SIZE):
             written: list[CaseEvent | CaseEventChange] = []
             for case_id, event in chunk:
@@ -288,7 +292,8 @@ class CaseEventsService(BaseWorkspaceService):
                 )
                 written.append(db_event)
                 written.extend(self._new_lines(db_event, event))
-                if sync_durations:
+                if sync_durations and (case_id, event.type.value) not in queued:
+                    queued.add((case_id, event.type.value))
                     self._enqueue_duration_sync(case_id, event.type.value)
             self.session.add_all(written)
             await self.session.flush()
@@ -426,6 +431,11 @@ def _referenced_user_ids(evt: CaseEventRead) -> set[uuid.UUID]:
             | CommentReplyDeletedEventRead(author_id=author_id)
         ) if author_id is not None:
             user_ids.add(author_id)
+        case (
+            CreatedEventRead(snapshot=snapshot)
+            | CaseDeletedEventRead(snapshot=snapshot)
+        ) if snapshot is not None and snapshot.assignee_id is not None:
+            user_ids.add(snapshot.assignee_id)
         case _:
             pass
     if evt.root.user_id is not None:
