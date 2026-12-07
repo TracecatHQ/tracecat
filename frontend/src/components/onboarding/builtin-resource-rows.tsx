@@ -18,10 +18,13 @@ import type {
 } from "@/client"
 import { getIcon, getIconSource } from "@/components/icons"
 import {
-  agentMissingConnections,
+  agentReadiness,
+  type BuiltinReadiness,
   connectionById,
-  formatScheduleCadence,
+  skillReadiness,
   vendorInitials,
+  workflowPrimarySchedule,
+  workflowReadiness,
 } from "@/components/onboarding/setup-tracecat-model"
 import { Button } from "@/components/ui/button"
 import {
@@ -104,6 +107,57 @@ function StatePill({ on, label }: { on: boolean; label: string }) {
     >
       {label}
     </span>
+  )
+}
+
+/**
+ * Readiness pill, schedule state, hint and connect action for one built-in
+ * resource. Shared by the Resources page rows and the per-type pages.
+ */
+export function ReadinessParts({
+  readiness,
+  onConnect,
+}: {
+  readiness: BuiltinReadiness
+  onConnect?: (connectionId: string) => void
+}) {
+  const { connect } = readiness
+  return (
+    <>
+      <StatePill on={readiness.on} label={readiness.label} />
+      {readiness.schedule && (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px]",
+            readiness.schedule !== "Schedule offline"
+              ? "border-emerald-700/60 bg-emerald-950/60 text-emerald-400"
+              : "text-muted-foreground"
+          )}
+        >
+          <ClockIcon className="size-2.5" />
+          {readiness.schedule}
+        </span>
+      )}
+      {readiness.reason && (
+        <span className="text-[11px] text-muted-foreground">
+          {readiness.reason}
+        </span>
+      )}
+      {connect && onConnect && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 px-2.5 text-xs"
+          aria-label={`Connect ${connect.connectionName}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            onConnect(connect.connectionId)
+          }}
+        >
+          {connect.label}
+        </Button>
+      )}
+    </>
   )
 }
 
@@ -239,26 +293,10 @@ export function SkillRow({
           {connection && (
             <VendorChip connection={connection} muted={!skill.active} />
           )}
-          <StatePill
-            on={skill.active}
-            label={skill.active ? "Active" : "Inactive"}
+          <ReadinessParts
+            readiness={skillReadiness(bundle, skill, !!onConnect)}
+            onConnect={onConnect}
           />
-          {!skill.active && connection && !onConnect && (
-            <span className="text-[11px] text-muted-foreground">
-              Connect {connection.name}
-            </span>
-          )}
-          {!skill.active && connection && onConnect && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              aria-label={`Connect ${connection.name}`}
-              onClick={() => onConnect(connection.id)}
-            >
-              Connect
-            </Button>
-          )}
         </>
       }
       menu={
@@ -272,31 +310,6 @@ export function SkillRow({
       }
     />
   )
-}
-
-function formatCategoryTarget(categoryName: string): string {
-  if (categoryName === "SIEM") return "a SIEM"
-  if (categoryName === "EDR") return "an EDR"
-  return categoryName
-}
-
-function agentNotReadyReason(
-  agent: AgentStatusRead,
-  missingSlotNames: string[],
-  hasConnectButton: boolean
-): string | null {
-  if (agent.ready) return null
-  if (!agent.installed) return "Not installed"
-  const parts: string[] = []
-  if (agent.needs_model) {
-    parts.push("Needs a model")
-  }
-  // The Connect button names the first missing slot itself.
-  if (missingSlotNames.length > 0 && !hasConnectButton) {
-    const targets = missingSlotNames.map(formatCategoryTarget).join(" and ")
-    parts.push(`Connect ${targets}`)
-  }
-  return parts.length > 0 ? parts.join(" · ") : null
 }
 
 /** Render a single built-in agent row with active vendors, readiness pill, and optional connect CTA. */
@@ -328,12 +341,6 @@ export function AgentRow({
     .map((slug) => bundle.skills.find((s) => s.slug === slug)?.connection)
     .map((id) => (id ? connectionById(bundle, id) : undefined))
     .filter((c): c is ConnectionRead => c !== undefined)
-  const missing = agentMissingConnections(bundle, agent)
-  const missingSlotNames = agent.slots
-    .filter((slot) => (agent.missing_slots ?? []).includes(slot.category))
-    .map((slot) => slot.category_name)
-  const canConnect = !agent.ready && missing.length > 0 && onConnect
-  const reason = agentNotReadyReason(agent, missingSlotNames, !!canConnect)
   return (
     <RowShell
       icon={<MousePointerClickIcon className="size-3" />}
@@ -350,24 +357,10 @@ export function AgentRow({
               muted={false}
             />
           ))}
-          <StatePill
-            on={agent.ready}
-            label={agent.ready ? "Ready" : "Not ready"}
+          <ReadinessParts
+            readiness={agentReadiness(bundle, agent, !!onConnect)}
+            onConnect={onConnect}
           />
-          {!agent.ready && reason && (
-            <span className="text-[11px] text-muted-foreground">{reason}</span>
-          )}
-          {canConnect && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              aria-label={`Connect ${missing[0].name}`}
-              onClick={() => onConnect(missing[0].id)}
-            >
-              Connect {missingSlotNames[0] ?? missing[0].name}
-            </Button>
-          )}
         </>
       }
       menu={
@@ -381,21 +374,6 @@ export function AgentRow({
       }
     />
   )
-}
-
-function workflowNotReadyReason(
-  bundle: ContentPackRead,
-  workflow: WorkflowStatusRead
-): string | null {
-  if (workflow.ready) return null
-  if (workflow.installed === false) return "Not installed"
-  const missingNames = (workflow.missing_connections ?? []).map(
-    (id) => connectionById(bundle, id)?.name ?? id
-  )
-  if (missingNames.length > 0) {
-    return `Connect ${missingNames.join(" and ")}`
-  }
-  return null
 }
 
 /** Render a single built-in workflow row with readiness, schedule toggle, and detach menu. */
@@ -432,17 +410,9 @@ export function WorkflowRow({
   const requiredConnections = (workflow.requires ?? [])
     .map((id) => connectionById(bundle, id))
     .filter((c): c is ConnectionRead => c !== undefined)
-  const missingConnections = (workflow.missing_connections ?? [])
-    .map((id) => connectionById(bundle, id))
-    .filter((c): c is ConnectionRead => c !== undefined)
   const isReady = workflow.ready === true
-  const reason = workflowNotReadyReason(bundle, workflow)
   const isOnline = workflow.online === true
-  // Pause the schedule that is actually running, not just the oldest one.
-  const primarySchedule = isOnline
-    ? (workflow.schedules?.find((s) => s.status === "online") ??
-      workflow.schedules?.[0])
-    : workflow.schedules?.[0]
+  const primarySchedule = workflowPrimarySchedule(workflow)
   const writesTables = workflow.writes_tables ?? []
   const descriptionParts = [
     workflow.description,
@@ -465,40 +435,10 @@ export function WorkflowRow({
               muted={!isReady}
             />
           ))}
-          <StatePill on={isReady} label={isReady ? "Ready" : "Not ready"} />
-          {isReady && primarySchedule && (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px]",
-                isOnline
-                  ? "border-emerald-700/60 bg-emerald-950/60 text-emerald-400"
-                  : "text-muted-foreground"
-              )}
-            >
-              <ClockIcon className="size-2.5" />
-              {isOnline
-                ? formatScheduleCadence(primarySchedule)
-                : "Schedule offline"}
-            </span>
-          )}
-          {!isReady &&
-            reason &&
-            !(missingConnections.length > 0 && onConnect) && (
-              <span className="text-[11px] text-muted-foreground">
-                {reason}
-              </span>
-            )}
-          {!isReady && missingConnections.length > 0 && onConnect && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              aria-label={`Connect ${missingConnections[0].name}`}
-              onClick={() => onConnect(missingConnections[0].id)}
-            >
-              Connect
-            </Button>
-          )}
+          <ReadinessParts
+            readiness={workflowReadiness(bundle, workflow, !!onConnect)}
+            onConnect={onConnect}
+          />
           {isReady && primarySchedule && onToggleSchedule && (
             <Button
               size="sm"

@@ -7,12 +7,16 @@ import {
   affectedOnlineWorkflows,
   affectedOnlineWorkflowsForOAuthProvider,
   affectedOnlineWorkflowsForSecret,
+  agentReadiness,
+  builtinReadinessFor,
   builtinSecretGap,
   contentPackCounts,
   formatScheduleCadence,
   pickPreferredDefaultModel,
   pluralize,
+  skillReadiness,
   turnsOn,
+  workflowReadiness,
 } from "@/components/onboarding/setup-tracecat-model"
 
 const OKTA: ConnectionRead = {
@@ -343,5 +347,68 @@ describe("builtinSecretGap", () => {
     expect(builtinSecretGap(pack({ status: "connected" }), "okta")).toBeNull()
     expect(builtinSecretGap(pack({}), "splunk")).toBeNull()
     expect(builtinSecretGap(undefined, "okta")).toBeNull()
+  })
+})
+
+describe("built-in readiness", () => {
+  it("matches the Resources page labels for skills and agents", () => {
+    const pack = makeBundle({ installed: true, needsModel: false })
+
+    expect(skillReadiness(pack, pack.skills[0], true)).toMatchObject({
+      on: false,
+      label: "Inactive",
+      reason: null,
+      connect: { connectionId: "okta", label: "Connect" },
+    })
+    expect(skillReadiness(pack, pack.skills[0], false)).toMatchObject({
+      reason: "Connect Okta",
+      connect: null,
+    })
+    expect(agentReadiness(pack, pack.agents[0], true)).toMatchObject({
+      on: false,
+      label: "Not ready",
+      reason: null,
+      connect: { connectionId: "okta", label: "Connect Identity" },
+    })
+    expect(agentReadiness(pack, pack.agents[0], false).reason).toBe(
+      "Connect Identity"
+    )
+  })
+
+  it("reports a ready workflow's schedule state", () => {
+    const pack = makeBundle({ installed: true, needsModel: false })
+    const workflow = {
+      alias: "tc_inventory_okta",
+      title: "Okta inventory",
+      description: "",
+      installed: true,
+      active: true,
+      ready: true,
+      requires: ["okta"],
+      missing_connections: [],
+      schedules: [
+        { id: "sch-1", status: "offline" as const, every_seconds: 3600 },
+      ],
+      online: false,
+    }
+    expect(workflowReadiness(pack, workflow, true)).toMatchObject({
+      on: true,
+      label: "Ready",
+      schedule: "Schedule offline",
+      connect: null,
+    })
+  })
+
+  it("finds readiness by local id and ignores other resources", () => {
+    const pack = makeBundle({ installed: true, needsModel: false })
+
+    expect(builtinReadinessFor(pack, "agent_preset", "id-1", true)?.label).toBe(
+      "Not ready"
+    )
+    expect(builtinReadinessFor(pack, "skill", "skill-1", true)?.label).toBe(
+      "Inactive"
+    )
+    expect(builtinReadinessFor(pack, "skill", "my-own-skill", true)).toBeNull()
+    expect(builtinReadinessFor(undefined, "skill", "skill-1", true)).toBeNull()
   })
 })

@@ -293,3 +293,190 @@ export function builtinSecretGap(
   }
   return null
 }
+
+/** The connection a not-ready built-in resource should connect next. */
+export type BuiltinConnectTarget = {
+  connectionId: string
+  connectionName: string
+  /** Button text, e.g. "Connect" or "Connect SIEM". */
+  label: string
+}
+
+/** Readiness of one built-in resource, as the Resources page shows it. */
+export type BuiltinReadiness = {
+  on: boolean
+  /** "Active"/"Inactive" for skills, "Ready"/"Not ready" for agents and workflows. */
+  label: string
+  /** Hint shown next to the pill; already omits what the connect action says. */
+  reason: string | null
+  connect: BuiltinConnectTarget | null
+  /** Workflow schedule pill text when the workflow is ready, else null. */
+  schedule: string | null
+}
+
+/** Readiness of a built-in skill. */
+export function skillReadiness(
+  pack: ContentPackRead,
+  skill: SkillStatusRead,
+  canConnect: boolean
+): BuiltinReadiness {
+  const connection = connectionById(pack, skill.connection)
+  const connect =
+    !skill.active && connection && canConnect
+      ? {
+          connectionId: connection.id,
+          connectionName: connection.name,
+          label: "Connect",
+        }
+      : null
+  let reason: string | null = null
+  if (!skill.active && connection && !connect) {
+    reason = `Connect ${connection.name}`
+  }
+  return {
+    on: skill.active,
+    label: skill.active ? "Active" : "Inactive",
+    reason,
+    connect,
+    schedule: null,
+  }
+}
+
+function formatCategoryTarget(categoryName: string): string {
+  if (categoryName === "SIEM") return "a SIEM"
+  if (categoryName === "EDR") return "an EDR"
+  return categoryName
+}
+
+/** Readiness of a built-in agent; the connect label names the missing slot. */
+export function agentReadiness(
+  pack: ContentPackRead,
+  agent: AgentStatusRead,
+  canConnect: boolean
+): BuiltinReadiness {
+  const missing = agentMissingConnections(pack, agent)
+  const missingSlotNames = agent.slots
+    .filter((slot) => (agent.missing_slots ?? []).includes(slot.category))
+    .map((slot) => slot.category_name)
+  const connect =
+    !agent.ready && missing.length > 0 && canConnect
+      ? {
+          connectionId: missing[0].id,
+          connectionName: missing[0].name,
+          label: `Connect ${missingSlotNames[0] ?? missing[0].name}`,
+        }
+      : null
+  const parts: string[] = []
+  if (!agent.ready && !agent.installed) {
+    parts.push("Not installed")
+  } else if (!agent.ready) {
+    if (agent.needs_model) parts.push("Needs a model")
+    // The connect action names the first missing slot itself.
+    if (missingSlotNames.length > 0 && !connect) {
+      const targets = missingSlotNames.map(formatCategoryTarget).join(" and ")
+      parts.push(`Connect ${targets}`)
+    }
+  }
+  return {
+    on: agent.ready,
+    label: agent.ready ? "Ready" : "Not ready",
+    reason: parts.length > 0 ? parts.join(" · ") : null,
+    connect,
+    schedule: null,
+  }
+}
+
+/** The schedule a workflow's pause/enable control acts on: the running one first. */
+export function workflowPrimarySchedule(
+  workflow: WorkflowStatusRead
+): WorkflowScheduleStatusRead | undefined {
+  if (workflow.online === true) {
+    const running = workflow.schedules?.find((s) => s.status === "online")
+    if (running) return running
+  }
+  return workflow.schedules?.[0]
+}
+
+/** Readiness of a built-in workflow, including its schedule state when ready. */
+export function workflowReadiness(
+  pack: ContentPackRead,
+  workflow: WorkflowStatusRead,
+  canConnect: boolean
+): BuiltinReadiness {
+  const isReady = workflow.ready === true
+  const missing = (workflow.missing_connections ?? [])
+    .map((id) => connectionById(pack, id))
+    .filter((c): c is ConnectionRead => c !== undefined)
+  const connect =
+    !isReady && missing.length > 0 && canConnect
+      ? {
+          connectionId: missing[0].id,
+          connectionName: missing[0].name,
+          label: "Connect",
+        }
+      : null
+  let reason: string | null = null
+  if (!isReady && workflow.installed === false) {
+    reason = "Not installed"
+  } else if (!isReady && !connect) {
+    const names = (workflow.missing_connections ?? []).map(
+      (id) => connectionById(pack, id)?.name ?? id
+    )
+    if (names.length > 0) reason = `Connect ${names.join(" and ")}`
+  }
+  const primary = workflowPrimarySchedule(workflow)
+  let schedule: string | null = null
+  if (isReady && primary) {
+    schedule =
+      workflow.online === true
+        ? formatScheduleCadence(primary)
+        : "Schedule offline"
+  }
+  return {
+    on: isReady,
+    label: isReady ? "Ready" : "Not ready",
+    reason,
+    connect,
+    schedule,
+  }
+}
+
+/** Resource types the per-type pages show built-in readiness for. */
+export type BuiltinReadinessType = "skill" | "agent_preset" | "workflow"
+
+function slugForLocalId(
+  ids: { [key: string]: string } | null | undefined,
+  localId: string
+): string | undefined {
+  return Object.entries(ids ?? {}).find(([, id]) => id === localId)?.[0]
+}
+
+/**
+ * Readiness of the built-in resource with this local id, or null for
+ * resources the content pack did not install (including detached copies).
+ */
+export function builtinReadinessFor(
+  pack: ContentPackRead | undefined,
+  resourceType: BuiltinReadinessType,
+  localId: string,
+  canConnect: boolean
+): BuiltinReadiness | null {
+  if (!pack) return null
+  switch (resourceType) {
+    case "skill": {
+      const slug = slugForLocalId(pack.install.skill_ids, localId)
+      const skill = pack.skills.find((s) => s.slug === slug)
+      return skill ? skillReadiness(pack, skill, canConnect) : null
+    }
+    case "agent_preset": {
+      const slug = slugForLocalId(pack.install.agent_ids, localId)
+      const agent = pack.agents.find((a) => a.slug === slug)
+      return agent ? agentReadiness(pack, agent, canConnect) : null
+    }
+    case "workflow": {
+      const alias = slugForLocalId(pack.install.workflow_ids, localId)
+      const workflow = pack.workflows?.find((w) => w.alias === alias)
+      return workflow ? workflowReadiness(pack, workflow, canConnect) : null
+    }
+  }
+}

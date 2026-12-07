@@ -48,6 +48,7 @@ import {
 } from "@/components/dashboard/workflows-header"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
+import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
 import { RowTimestamps } from "@/components/timestamps"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -814,6 +815,7 @@ function WorkflowsListRow({
               />
             </div>
           </button>
+          <BuiltinReadinessBadge resourceType="workflow" id={item.id} />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">

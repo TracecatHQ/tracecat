@@ -32,6 +32,7 @@ import {
 import { FolderNotEmptyDialog } from "@/components/folder-not-empty-dialog"
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
+import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
 import { DeleteSkillDialog } from "@/components/skills/delete-skill-dialog"
 import {
   DEFAULT_SKILL_SORT,
@@ -842,6 +843,7 @@ function SkillCatalogRow({
               />
             </div>
           </button>
+          <BuiltinReadinessBadge resourceType="skill" id={item.id} />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">

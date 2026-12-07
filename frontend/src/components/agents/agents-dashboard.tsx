@@ -85,6 +85,7 @@ import { JsonViewWithControls } from "@/components/json-viewer"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
+import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
 import { RowTimestamps } from "@/components/timestamps"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -1883,6 +1884,7 @@ function AgentCatalogRow({
               </div>
             </div>
           </button>
+          <BuiltinReadinessBadge resourceType="agent_preset" id={item.id} />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">

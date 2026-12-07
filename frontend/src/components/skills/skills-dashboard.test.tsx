@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
+import type { ContentPackRead } from "@/client"
 import { SkillsDashboard } from "@/components/skills/skills-dashboard"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
@@ -8,6 +9,13 @@ const mockUseSkills = jest.fn()
 const mockUseSkillDirectoryItems = jest.fn()
 const mockUseSkillTagCatalog = jest.fn()
 const mockUseAgentPresets = jest.fn()
+const mockRouterReplace = jest.fn()
+const mockContentPack: { current: ContentPackRead | undefined } = {
+  current: undefined,
+}
+const mockAppInfo: { current: { ee_multi_tenant: boolean } | undefined } = {
+  current: undefined,
+}
 
 // No resource is managed by Tracecat in these tests.
 jest.mock("@/hooks/use-managed-resources", () => ({
@@ -21,8 +29,19 @@ jest.mock("@/hooks/use-managed-resources", () => ({
   }),
 }))
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: mockRouterReplace }),
+  usePathname: () => "/workspaces/workspace-1/skills",
   useSearchParams: () => mockSearchParams.current,
+}))
+
+jest.mock("@/hooks/use-content-pack", () => ({
+  ...jest.requireActual("@/hooks/use-content-pack"),
+  useContentPack: () => ({ contentPack: mockContentPack.current }),
+}))
+
+jest.mock("@/lib/hooks", () => ({
+  ...jest.requireActual("@/lib/hooks"),
+  useAppInfo: () => ({ appInfo: mockAppInfo.current }),
 }))
 
 jest.mock("@/providers/workspace-id", () => ({
@@ -109,6 +128,9 @@ function lastOptions(mock: jest.Mock): { enabled?: boolean } | undefined {
 
 describe("SkillsDashboard entitlement split", () => {
   beforeEach(() => {
+    mockContentPack.current = undefined
+    mockAppInfo.current = undefined
+    mockRouterReplace.mockReset()
     mockHasEntitlement.mockReset()
     mockHasEntitlement.mockReturnValue(false)
     mockSearchParams.current = new URLSearchParams()
@@ -231,5 +253,49 @@ describe("SkillsDashboard entitlement split", () => {
     expect(lastOptions(mockUseSkills)?.enabled).toBe(true)
     expect(lastOptions(mockUseSkillDirectoryItems)?.enabled).toBe(false)
     expect(screen.getByText("Example skill")).toBeInTheDocument()
+  })
+
+  it("shows built-in readiness and opens Getting started at the missing connection", () => {
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = {
+      connections: [
+        {
+          id: "okta",
+          name: "Okta",
+          category: "identity",
+          namespace: "tools.okta",
+          status: "not_connected",
+          auth: [],
+        },
+      ],
+      skills: [
+        {
+          slug: "example-skill",
+          description: "",
+          category: "identity",
+          connection: "okta",
+          tools: [],
+          active: false,
+        },
+      ],
+      agents: [],
+      workflows: [],
+      install: { installed: true, skill_ids: { "example-skill": "skill-1" } },
+    } as unknown as ContentPackRead
+
+    renderDashboard()
+
+    expect(screen.getByText("Inactive")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Connect Okta" }))
+    expect(mockRouterReplace).toHaveBeenCalledWith(
+      expect.stringContaining("setup=tools&connect=okta"),
+      { scroll: false }
+    )
+  })
+
+  it("shows no readiness on multi-tenant deployments", () => {
+    mockAppInfo.current = { ee_multi_tenant: true }
+    renderDashboard()
+    expect(screen.queryByText("Inactive")).not.toBeInTheDocument()
   })
 })
