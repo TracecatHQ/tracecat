@@ -5824,6 +5824,9 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
     records = _Records()
     fastmcp_logger = logging.getLogger("fastmcp")
     fastmcp_logger.addHandler(records)
+    # An earlier test may have raised FastMCP's log level; record every level.
+    previous_level = fastmcp_logger.level
+    fastmcp_logger.setLevel(logging.DEBUG)
     try:
         async with Client(server) as client:
             await client.call_tool("refuse", {}, raise_on_error=False)
@@ -5836,6 +5839,7 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
             other_fastmcp_error = list(records.records)
     finally:
         fastmcp_logger.removeHandler(records)
+        fastmcp_logger.setLevel(previous_level)
 
     assert refusal, "the refusal was not logged at all"
     assert max(record.levelno for record in refusal) == logging.WARNING
