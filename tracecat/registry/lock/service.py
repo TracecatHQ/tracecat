@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from collections import OrderedDict, deque
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import Text, cast, select
 
 from tracecat.db.models import (
@@ -20,9 +23,11 @@ from tracecat.dsl.enums import PlatformAction
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
     EntitlementRequired,
+    RegistryError,
     RegistryLockActionNotFoundError,
     RegistryLockAmbiguousActionError,
     RegistryLockInvalidDataError,
+    TracecatValidationError,
 )
 from tracecat.identifiers import OrganizationID
 from tracecat.registry.actions.schemas import RegistryActionImplValidator
@@ -37,6 +42,11 @@ from tracecat.tiers.enums import Entitlement
 
 PLATFORM_LOCK_INDEX_CACHE_SIZE = 4
 ORG_LOCK_INDEX_CACHE_SIZE = 32
+RESOLVE_ATTEMPTS = 3
+
+
+class _RegistryVersionReplaced(RegistryError):
+    """A selected registry version row was deleted before its manifest was read."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +66,13 @@ class _LockIndex:
     fingerprint: str
     action_names: frozenset[str]
     template_steps: Mapping[str, tuple[_TemplateStep, ...]]
+    invalid_implementations: Mapping[str, dict[str, Any]]
+    """Raw implementations that fail validation, keyed by action name.
+
+    Kept as the manifest stores them (an untyped dict) so resolving one of
+    these actions raises the original validation error, while actions nobody
+    uses don't break lock resolution for the whole registry.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,25 +83,34 @@ class _LockRow:
 
 
 class _LockIndexCache[K: Hashable]:
-    """Bounded LRU of lock indexes keyed by immutable registry version row ID."""
+    """Bounded LRU of lock indexes keyed by immutable registry version row ID.
+
+    Sound because a version's manifest is written once, when the row is
+    created; a new manifest always gets a new row ID.
+    """
 
     def __init__(self, *, maxsize: int) -> None:
         self._maxsize = maxsize
         self._entries: OrderedDict[K, _LockIndex] = OrderedDict()
+        # Read on the event loop, written from index-build threads.
+        self._lock = threading.Lock()
 
     def get(self, key: K) -> _LockIndex | None:
-        if (entry := self._entries.get(key)) is not None:
-            self._entries.move_to_end(key)
-        return entry
+        with self._lock:
+            if (entry := self._entries.get(key)) is not None:
+                self._entries.move_to_end(key)
+            return entry
 
     def put(self, key: K, entry: _LockIndex) -> None:
-        self._entries[key] = entry
-        self._entries.move_to_end(key)
-        while len(self._entries) > self._maxsize:
-            self._entries.popitem(last=False)
+        with self._lock:
+            self._entries[key] = entry
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
 
     def clear(self) -> None:
-        self._entries.clear()
+        with self._lock:
+            self._entries.clear()
 
 
 _platform_lock_indexes: _LockIndexCache[uuid.UUID] = _LockIndexCache(
@@ -100,10 +126,15 @@ def _build_lock_index(manifest_json: str) -> _LockIndex:
     """Parse a manifest and keep only what lock resolution reads (CPU-bound)."""
     manifest = parse_registry_manifest_json(manifest_json)
     template_steps: dict[str, tuple[_TemplateStep, ...]] = {}
+    invalid_implementations: dict[str, dict[str, Any]] = {}
     for action_name, manifest_action in manifest.actions.items():
-        impl = RegistryActionImplValidator.validate_python(
-            manifest_action.implementation
-        )
+        try:
+            impl = RegistryActionImplValidator.validate_python(
+                manifest_action.implementation
+            )
+        except (ValidationError, TracecatValidationError):
+            invalid_implementations[action_name] = manifest_action.implementation
+            continue
         if impl.type == "template":
             template_steps[action_name] = tuple(
                 _TemplateStep(ref=step.ref, action=step.action)
@@ -113,7 +144,26 @@ def _build_lock_index(manifest_json: str) -> _LockIndex:
         fingerprint=registry_manifest_fingerprint(manifest),
         action_names=frozenset(manifest.actions),
         template_steps=template_steps,
+        invalid_implementations=invalid_implementations,
     )
+
+
+# One build at a time per process: a build holds a whole parsed manifest
+# (~60 MB for the platform registry), and callers that missed on the same
+# version find the finished index here instead of building their own.
+_index_build_lock = threading.Lock()
+
+
+def _load_lock_index[K: Hashable](
+    cache: _LockIndexCache[K], key: K, manifest_json: str
+) -> _LockIndex:
+    """Build and cache the index for one version (runs in a worker thread)."""
+    with _index_build_lock:
+        if (index := cache.get(key)) is not None:
+            return index
+        index = _build_lock_index(manifest_json)
+        cache.put(key, index)
+        return index
 
 
 class RegistryLockService(BaseOrgService):
@@ -152,7 +202,21 @@ class RegistryLockService(BaseOrgService):
         Raises:
             RegistryLockInvalidDataError: If an action is missing, ambiguous, or
                 unsupported in a template.
+            RegistryError: If registry versions keep being replaced mid-resolution.
         """
+        for _ in range(RESOLVE_ATTEMPTS - 1):
+            try:
+                return await self._resolve_lock_once(action_names)
+            except _RegistryVersionReplaced:
+                # Version IDs and manifests are read in separate statements; a
+                # sync or delete in between removes the row. Re-read the IDs.
+                self.logger.info(
+                    "Registry version replaced during lock resolution; retrying"
+                )
+        return await self._resolve_lock_once(action_names)
+
+    async def _resolve_lock_once(self, action_names: set[str]) -> RegistryLock:
+        """Resolve the lock from the registry versions current right now."""
         # Query platform registries via current_version_id.
         platform_statement = (
             select(
@@ -292,8 +356,15 @@ class RegistryLockService(BaseOrgService):
             resolved_origin = matching_origins[0]
             actions[action_name] = resolved_origin
 
+            resolved_index = origin_indexes[resolved_origin]
+            if (
+                invalid := resolved_index.invalid_implementations.get(action_name)
+            ) is not None:
+                # Raises the same validation error as validating it here directly.
+                RegistryActionImplValidator.validate_python(invalid)
+
             # If this is a template action, add its step actions to the queue
-            steps = origin_indexes[resolved_origin].template_steps.get(action_name, ())
+            steps = resolved_index.template_steps.get(action_name, ())
             for step in steps:
                 if not PlatformAction.is_template_step_supported(step.action):
                     raise RegistryLockInvalidDataError(
@@ -340,10 +411,14 @@ class RegistryLockService(BaseOrgService):
         statement = select(cast(PlatformRegistryVersion.manifest, Text)).where(
             PlatformRegistryVersion.id == version_id
         )
-        manifest_json = (await self.session.execute(statement)).scalar_one()
-        index = await asyncio.to_thread(_build_lock_index, manifest_json)
-        _platform_lock_indexes.put(version_id, index)
-        return index
+        manifest_json = (await self.session.execute(statement)).scalar_one_or_none()
+        if manifest_json is None:
+            raise _RegistryVersionReplaced(
+                f"Platform registry version {version_id} no longer exists"
+            )
+        return await asyncio.to_thread(
+            _load_lock_index, _platform_lock_indexes, version_id, manifest_json
+        )
 
     async def _get_org_lock_index(self, version_id: uuid.UUID) -> _LockIndex:
         """Return the lock index for this org's version, loading it on a miss."""
@@ -354,7 +429,11 @@ class RegistryLockService(BaseOrgService):
             RegistryVersion.id == version_id,
             RegistryVersion.organization_id == self.organization_id,
         )
-        manifest_json = (await self.session.execute(statement)).scalar_one()
-        index = await asyncio.to_thread(_build_lock_index, manifest_json)
-        _org_lock_indexes.put(key, index)
-        return index
+        manifest_json = (await self.session.execute(statement)).scalar_one_or_none()
+        if manifest_json is None:
+            raise _RegistryVersionReplaced(
+                f"Registry version {version_id} no longer exists"
+            )
+        return await asyncio.to_thread(
+            _load_lock_index, _org_lock_indexes, key, manifest_json
+        )

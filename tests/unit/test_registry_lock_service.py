@@ -9,14 +9,16 @@ This test suite validates:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
 
+import orjson
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -30,12 +32,15 @@ from tracecat.dsl.enums import PlatformAction
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
     EntitlementRequired,
+    RegistryError,
     RegistryLockAmbiguousActionError,
     RegistryLockInvalidDataError,
+    TracecatValidationError,
 )
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock import service as lock_service_module
 from tracecat.registry.lock.service import RegistryLockService
+from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.versions.schemas import (
     RegistryVersionManifest,
     registry_manifest_fingerprint,
@@ -697,5 +702,97 @@ async def test_org_lock_index_is_never_served_to_another_org(
     org_b_role = svc_role.model_copy(update={"organization_id": uuid.uuid4()})
     org_b_service = RegistryLockService(session, role=org_b_role)
     # A miss for org B goes to the database, scoped to org B, and finds nothing.
-    with pytest.raises(NoResultFound):
+    with pytest.raises(RegistryError, match="no longer exists"):
         await org_b_service._get_org_lock_index(org_a_version.id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("break_action", "expected_error"),
+    [
+        pytest.param(
+            lambda action: action.update(implementation={"type": "unknown"}),
+            ValidationError,
+            id="schema-invalid",
+        ),
+        pytest.param(
+            lambda action: action["implementation"]["template_action"][
+                "definition"
+            ].update(steps=[]),
+            TracecatValidationError,
+            id="template-without-steps",
+        ),
+    ],
+)
+async def test_invalid_implementation_only_fails_locks_that_use_it(
+    svc_role: Role,
+    session: AsyncSession,
+    break_action: Callable[[dict[str, Any]], None],
+    expected_error: type[Exception],
+) -> None:
+    """An unusable action doesn't break lock resolution for the rest of its registry."""
+    manifest = _make_template_manifest(
+        template_action="org.broken", step_action="org.good"
+    )
+    manifest["actions"].update(_make_manifest(["org.good"])["actions"])
+    break_action(manifest["actions"]["org.broken"])
+    await _add_org_version(session, svc_role, "org_origin", "1.0.0", manifest)
+    await session.commit()
+    service = RegistryLockService(session, role=svc_role)
+
+    lock = await service.resolve_lock_with_bindings({"org.good"})
+    assert lock.actions["org.good"] == "org_origin"
+
+    with pytest.raises(expected_error):
+        await service.resolve_lock_with_bindings({"org.broken"})
+
+
+@pytest.mark.anyio
+async def test_resolve_lock_retries_when_a_version_is_replaced(
+    svc_role: Role,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A version deleted between reading its ID and its manifest re-reads the IDs."""
+    service = RegistryLockService(session, role=svc_role)
+    resolve_once = service._resolve_lock_once
+    calls = 0
+
+    async def replaced_once(action_names: set[str]) -> RegistryLock:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # The real miss path for a version row that no longer exists.
+            await service._get_platform_lock_index(uuid.uuid4())
+        return await resolve_once(action_names)
+
+    monkeypatch.setattr(service, "_resolve_lock_once", replaced_once)
+    lock = await service.resolve_lock_with_bindings({"core.transform.reshape"})
+
+    assert calls == 2
+    assert lock.actions["core.transform.reshape"] == DEFAULT_REGISTRY_ORIGIN
+
+
+@pytest.mark.anyio
+async def test_concurrent_misses_build_each_version_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Callers that miss on the same version together parse its manifest once."""
+    builds = _count_lock_index_builds(monkeypatch)
+    manifest_json = orjson.dumps(_make_manifest(["platform.action"])).decode()
+    version_id = uuid.uuid4()
+
+    indexes = await asyncio.gather(
+        *(
+            asyncio.to_thread(
+                lock_service_module._load_lock_index,
+                lock_service_module._platform_lock_indexes,
+                version_id,
+                manifest_json,
+            )
+            for _ in range(8)
+        )
+    )
+
+    assert len(builds) == 1
+    assert all(index is indexes[0] for index in indexes)
