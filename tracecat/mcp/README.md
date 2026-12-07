@@ -544,7 +544,6 @@ Notes:
 - An insert has `old` null and `new` the whole row; a delete has `old` the whole row and `new` null. An update records only the columns that changed, in both; its `old` is null when another write changed the row at the same moment and the previous values couldn't be read. A write that changed nothing records nothing.
 - Values over 64 KB, or nested too deeply to serialize, read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
 - `actor` is null for a change with no recorded change set, and its `actor_type` is `unknown` when the change set no longer says who.
-- A change an agent made, or one made via a workflow, has `overridden_by`: the first person who later changed one of its columns (or deleted the row) directly. See `list_overrides`.
 - A change an agent made, or one made via a workflow, has `overridden_by`: the first person whose direct change was the next change to one of its columns (a delete changes every column). That person's change has `is_override` true. See `list_overrides`.
 - Changes are recorded only while both the operator's `TRACECAT__TABLE_ROW_AUDIT_ENABLED` switch and the table's `audit_enabled` setting are on. `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept.
 - Dropping a column deletes its current values; values already in row history stay there until retention removes them.
