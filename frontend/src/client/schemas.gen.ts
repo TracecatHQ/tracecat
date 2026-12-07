@@ -2949,6 +2949,170 @@ export const $AgentOutput = {
   title: "AgentOutput",
 } as const
 
+export const $AgentPeerGroupCreate = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    max_hops: {
+      type: "integer",
+      maximum: 50,
+      minimum: 2,
+      title: "Max Hops",
+      description:
+        "Hop limit for one agent-to-agent reply chain in the budget window: a message whose hop count reaches it is refused. A message's hop count is one more than the highest hop its sender received, so max_turns alone bounds an agent that sends without receiving.",
+      default: 6,
+    },
+    max_turns: {
+      type: "integer",
+      maximum: 1000,
+      minimum: 1,
+      title: "Max Turns",
+      description:
+        "Most peer messages the group may deliver in the budget window.",
+      default: 30,
+    },
+  },
+  type: "object",
+  required: ["name"],
+  title: "AgentPeerGroupCreate",
+  description: "A new peer group and its loop budgets.",
+} as const
+
+export const $AgentPeerGroupMemberCreate = {
+  properties: {
+    session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Session Id",
+    },
+  },
+  type: "object",
+  required: ["session_id"],
+  title: "AgentPeerGroupMemberCreate",
+  description: "A root agent session to add to a peer group.",
+} as const
+
+export const $AgentPeerGroupMemberRead = {
+  properties: {
+    group_id: {
+      type: "string",
+      format: "uuid",
+      title: "Group Id",
+    },
+    session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Session Id",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+      description:
+        "The session's title; null unless you may act on the session.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["group_id", "session_id", "created_at"],
+  title: "AgentPeerGroupMemberRead",
+  description: "A session in a peer group.",
+} as const
+
+export const $AgentPeerGroupRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    max_hops: {
+      type: "integer",
+      title: "Max Hops",
+    },
+    max_turns: {
+      type: "integer",
+      title: "Max Turns",
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "name",
+    "description",
+    "max_hops",
+    "max_turns",
+    "created_by",
+    "created_at",
+    "updated_at",
+  ],
+  title: "AgentPeerGroupRead",
+  description: "A peer group.",
+} as const
+
 export const $AgentPendingMessageRead = {
   properties: {
     id: {
@@ -33555,6 +33719,84 @@ export const $PackageResourceEntry = {
 export const $PackageResourceStatus = {
   type: "string",
   enum: ["explicit", "implied", "excluded"],
+} as const
+
+export const $Page_AgentPeerGroupMemberRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentPeerGroupMemberRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[AgentPeerGroupMemberRead]",
+} as const
+
+export const $Page_AgentPeerGroupRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentPeerGroupRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[AgentPeerGroupRead]",
 } as const
 
 export const $Page_CaseTypeReadMinimal_ = {

@@ -44,6 +44,7 @@ from tracecat.agent.common.stream_types import (
     ToolCallContent,
     UnifiedStreamEvent,
 )
+from tracecat.agent.peers.schemas import AgentPeerGroupMemberRead, AgentPeerGroupRead
 from tracecat.agent.preset.schemas import (
     AgentPresetApproverRead,
     AgentPresetApproverRef,
@@ -102,6 +103,7 @@ from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
     EntitlementRequired,
     ScopeDeniedError,
+    TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -122,7 +124,7 @@ from tracecat.mcp.middleware import (
     MCPRateLimitingMiddleware,
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
-from tracecat.pagination import CursorPaginatedResponse, PageParams
+from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.service import TablesService
 from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
@@ -12799,6 +12801,135 @@ async def test_create_and_update_agent_session_view(
         await _tool(mcp_server.create_agent_session_view)(
             workspace_id=workspace_id, name="Bad", query={"unknown": 1}
         )
+
+
+def _peer_group_read() -> AgentPeerGroupRead:
+    now = datetime.now(UTC)
+    return AgentPeerGroupRead(
+        id=uuid.uuid4(),
+        name="triage",
+        description=None,
+        max_hops=4,
+        max_turns=20,
+        created_by=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@pytest.mark.anyio
+async def test_agent_peer_group_tools_call_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group = _peer_group_read()
+    member = AgentPeerGroupMemberRead(
+        group_id=group.id,
+        session_id=uuid.uuid4(),
+        title="Responder",
+        created_at=datetime.now(UTC),
+    )
+    service = SimpleNamespace(
+        create_group=AsyncMock(return_value=group),
+        list_groups=AsyncMock(return_value=Page(items=[group])),
+        list_members=AsyncMock(return_value=Page(items=[member])),
+        add_member=AsyncMock(return_value=member),
+        remove_member=AsyncMock(),
+    )
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentPeerGroupService",
+        service,
+        frozenset({"agent:read", "agent:create", "agent:execute"}),
+    )
+
+    created = await _tool(mcp_server.create_agent_peer_group)(
+        workspace_id=workspace_id, name="triage", max_hops=4, max_turns=20
+    )
+    assert created.id == group.id
+    (params,) = service.create_group.await_args.args
+    assert (params.name, params.max_hops, params.max_turns) == ("triage", 4, 20)
+
+    listed = await _tool(mcp_server.list_agent_peer_groups)(workspace_id=workspace_id)
+    assert [item.id for item in listed.items] == [group.id]
+
+    members = await _tool(mcp_server.list_agent_peer_group_members)(
+        workspace_id=workspace_id, group_id=group.id
+    )
+    assert members.items == [member]
+
+    added = await _tool(mcp_server.add_agent_peer_group_member)(
+        workspace_id=workspace_id, group_id=group.id, session_id=member.session_id
+    )
+    assert added == member
+    service.add_member.assert_awaited_once_with(group.id, member.session_id)
+
+    removed = await _tool(mcp_server.remove_agent_peer_group_member)(
+        workspace_id=workspace_id, group_id=group.id, session_id=member.session_id
+    )
+    assert str(member.session_id) in removed.message
+    service.remove_member.assert_awaited_once_with(group.id, member.session_id)
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_agent_peer_group)(
+            workspace_id=workspace_id, name="bad", max_hops=0
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "kwargs", "scope"),
+    [
+        ("list_agent_peer_groups", {}, "agent:read"),
+        ("create_agent_peer_group", {"name": "x"}, "agent:create"),
+        (
+            "add_agent_peer_group_member",
+            {"group_id": uuid.uuid4(), "session_id": uuid.uuid4()},
+            "agent:execute",
+        ),
+        (
+            "remove_agent_peer_group_member",
+            {"group_id": uuid.uuid4(), "session_id": uuid.uuid4()},
+            "agent:execute",
+        ),
+    ],
+)
+async def test_agent_peer_group_tools_require_their_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    kwargs: dict[str, Any],
+    scope: str,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch, "AgentPeerGroupService", SimpleNamespace(), frozenset()
+    )
+    with pytest.raises(ToolError, match=scope):
+        await _tool(getattr(mcp_server, tool_name))(workspace_id=workspace_id, **kwargs)
+
+
+@pytest.mark.anyio
+async def test_agent_peer_group_member_tool_reports_service_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentPeerGroupService",
+        SimpleNamespace(
+            add_member=AsyncMock(
+                side_effect=TracecatConflictError(
+                    "Session is already in another peer group"
+                )
+            )
+        ),
+        frozenset({"agent:execute"}),
+    )
+    with pytest.raises(ToolError, match="another peer group"):
+        await _tool(mcp_server.add_agent_peer_group_member)(
+            workspace_id=workspace_id, group_id=uuid.uuid4(), session_id=uuid.uuid4()
+        )
+
+
+def test_mcp_server_has_no_delete_peer_group_tool() -> None:
+    assert not hasattr(mcp_server, "delete_agent_peer_group")
 
 
 @pytest.mark.anyio

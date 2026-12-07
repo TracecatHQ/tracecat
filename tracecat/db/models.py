@@ -5388,6 +5388,108 @@ class CaseAgentSessionInteraction(WorkspaceModel):
     )
 
 
+class AgentPeerGroup(WorkspaceModel):
+    """An explicit group of root agent sessions that may message each other."""
+
+    __tablename__ = "agent_peer_group"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name"),
+        # Composite FK target: a membership never crosses workspaces.
+        UniqueConstraint("id", "workspace_id"),
+        CheckConstraint("max_hops >= 2", name="max_hops_min"),
+        CheckConstraint("max_turns >= 1", name="max_turns_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, unique=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    max_hops: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        doc="Hop count at which a peer message chain is refused in the budget window",
+    )
+    max_turns: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        doc="Most peer messages the group may deliver in the budget window",
+    )
+
+
+class AgentPeerGroupMember(TimestampMixin, Base):
+    """A root session's membership in a peer group; one group per session."""
+
+    __tablename__ = "agent_peer_group_member"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["group_id", "workspace_id"],
+            ["agent_peer_group.id", "agent_peer_group.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_agent_peer_group_member_group_created", "group_id", "created_at"),
+    )
+
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID,
+        ForeignKey("workspace.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+
+class AgentPeerMessage(Base):
+    """One peer message a group delivered; the ledger its budgets count."""
+
+    __tablename__ = "agent_peer_message"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["group_id", "workspace_id"],
+            ["agent_peer_group.id", "agent_peer_group.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["from_session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["to_session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("hop_count >= 1", name="hop_count_positive"),
+        Index("ix_agent_peer_message_group_created", "group_id", "created_at"),
+        Index("ix_agent_peer_message_to_created", "to_session_id", "created_at"),
+        Index("ix_agent_peer_message_from_session_id", "from_session_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID,
+        ForeignKey("workspace.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    from_session_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    to_session_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    hop_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class AgentSessionHistory(WorkspaceModel):
     """Harness-agnostic history storage for agent sessions.
 

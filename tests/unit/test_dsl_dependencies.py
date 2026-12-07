@@ -1,21 +1,35 @@
+import inspect
 from asyncio import CancelledError, to_thread
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, get_type_hints
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from temporalio.exceptions import ApplicationError
+from temporalio.api.common.v1 import Payload
+from temporalio.common import RawValue
+from temporalio.exceptions import (
+    ApplicationError,
+)
+from temporalio.exceptions import (
+    CancelledError as TemporalCancelledError,
+)
 
 from tracecat.auth.types import Role
 from tracecat.dsl._converter import PydanticORJSONPayloadConverter
 from tracecat.dsl.action import (
     DSLActivities,
     EvaluateTemplatedObjectActivityInput,
+    clear_dsl_dependency_plan_cache,
     materialize_context,
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
-from tracecat.dsl.compiler import compile_dsl_dependencies
+from tracecat.dsl.compiler import (
+    DSLDependencyPlanCache,
+    compile_dsl_dependencies,
+    compile_dsl_dependencies_from_mapping,
+)
 from tracecat.dsl.scheduler import DSLScheduler
 from tracecat.dsl.schemas import (
     ROOT_STREAM,
@@ -53,6 +67,12 @@ def context() -> ExecutionContext:
         TRIGGER=InlineObject(data={"value": 5}),
         VARS={"label": "summary"},
     )
+
+
+def _to_raw_dsl(dsl: DSLInput) -> RawValue:
+    payload = PydanticORJSONPayloadConverter().to_payload(dsl)
+    assert payload is not None
+    return RawValue(payload)
 
 
 def make_dsl(returns: Any) -> DSLInput:
@@ -106,34 +126,187 @@ def test_compile_return_dependencies(returns: Any, expected_refs: list[str]) -> 
         "${{ ACTIONS.first.result + }}",
     ],
 )
-@pytest.mark.anyio
-async def test_compile_activity_falls_back_for_unsupported_references(
+def test_compile_activity_falls_back_for_unsupported_references(
     returns: str,
 ) -> None:
+    clear_dsl_dependency_plan_cache()
     assert (
-        await DSLActivities.compile_dsl_dependencies_activity(make_dsl(returns)) is None
+        DSLActivities.compile_dsl_dependencies_activity(_to_raw_dsl(make_dsl(returns)))
+        is None
     )
 
 
-@pytest.mark.anyio
-async def test_compile_activity_fails_open_on_unexpected_compiler_error() -> None:
+def test_compile_activity_fails_open_on_unexpected_compiler_error() -> None:
+    clear_dsl_dependency_plan_cache()
+    raw_dsl = _to_raw_dsl(make_dsl(None))
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=RuntimeError("synthetic compiler failure"),
     ):
-        plan = await DSLActivities.compile_dsl_dependencies_activity(make_dsl(None))
+        plan = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
     assert plan is None
 
 
-@pytest.mark.anyio
-async def test_compile_activity_preserves_cancellation() -> None:
+@pytest.mark.parametrize("cancel_exc", [CancelledError, TemporalCancelledError])
+def test_compile_activity_preserves_cancellation(
+    cancel_exc: type[BaseException],
+) -> None:
+    clear_dsl_dependency_plan_cache()
+    raw_dsl = _to_raw_dsl(make_dsl(None))
     with (
         patch(
-            "tracecat.dsl.action.compile_dsl_dependencies", side_effect=CancelledError
+            "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+            side_effect=cancel_exc,
         ),
-        pytest.raises(CancelledError),
+        pytest.raises(cancel_exc),
     ):
-        await DSLActivities.compile_dsl_dependencies_activity(make_dsl(None))
+        DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
+
+
+def test_compile_activity_is_sync_with_exact_raw_value_annotation() -> None:
+    fn = DSLActivities.compile_dsl_dependencies_activity
+    assert not inspect.iscoroutinefunction(fn)
+    hints = get_type_hints(fn)
+    assert hints["dsl"] is RawValue
+
+
+def test_compile_activity_caches_across_threads_and_isolates_copies() -> None:
+    clear_dsl_dependency_plan_cache()
+    raw_dsl = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}"))
+    calls = 0
+
+    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
+        nonlocal calls
+        calls += 1
+        return compile_dsl_dependencies_from_mapping(raw)
+
+    with patch(
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+        side_effect=_counting_compile,
+    ):
+        first = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
+        assert first is not None
+        assert calls == 1
+
+        # Mutating a returned plan must not corrupt subsequent cached results.
+        first.returns.append("mutated")
+        first.actions["first"].append("mutated")
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [
+                pool.submit(DSLActivities.compile_dsl_dependencies_activity, raw_dsl)
+                for _ in range(12)
+            ]
+            results = [future.result() for future in futures]
+
+    assert calls == 1
+    for plan in results:
+        assert plan is not None
+        assert plan.returns == ["first"]
+        assert plan.actions["first"] == []
+
+
+def test_compile_activity_does_not_poison_cache_on_error() -> None:
+    clear_dsl_dependency_plan_cache()
+    raw_dsl = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}"))
+    with patch(
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+        side_effect=RuntimeError("transient compiler error"),
+    ):
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is None
+
+    recovered = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
+    assert recovered is not None
+    assert recovered.returns == ["second"]
+
+
+def test_dependency_plan_cache_evicts_oldest_entries() -> None:
+    cache = DSLDependencyPlanCache(maxsize=2, ttl=3600.0)
+    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
+    raw_b = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}")).payload.data
+    raw_c = _to_raw_dsl(make_dsl("${{ ACTIONS.unused.result }}")).payload.data
+
+    calls = 0
+
+    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
+        nonlocal calls
+        calls += 1
+        return compile_dsl_dependencies_from_mapping(raw)
+
+    with patch(
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+        side_effect=_counting_compile,
+    ):
+        assert cache.compile_payload(raw_a).returns == ["first"]
+        assert cache.compile_payload(raw_b).returns == ["second"]
+        assert calls == 2
+        assert len(cache) == 2
+        # Inserting raw_c exceeds maxsize=2 and evicts oldest entry (raw_a).
+        assert cache.compile_payload(raw_c).returns == ["unused"]
+        assert calls == 3
+        assert len(cache) == 2
+        assert cache.compile_payload(raw_b).returns == ["second"]
+        assert calls == 3
+        assert cache.compile_payload(raw_a).returns == ["first"]
+        assert calls == 4
+
+
+def test_dependency_plan_cache_skips_oversized_payloads() -> None:
+    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
+    cache = DSLDependencyPlanCache(max_payload_bytes=len(raw_a) - 1)
+    calls = 0
+
+    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
+        nonlocal calls
+        calls += 1
+        return compile_dsl_dependencies_from_mapping(raw)
+
+    with patch(
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+        side_effect=_counting_compile,
+    ):
+        assert cache.compile_payload(raw_a).returns == ["first"]
+        assert cache.compile_payload(raw_a).returns == ["first"]
+    assert calls == 2
+    assert len(cache) == 0
+
+
+def test_dependency_plan_cache_expires_entries_after_ttl() -> None:
+    raw_bytes = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
+    clock = [100.0]
+    cache = DSLDependencyPlanCache(ttl=60.0, timer=lambda: clock[0])
+
+    calls = 0
+
+    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
+        nonlocal calls
+        calls += 1
+        return compile_dsl_dependencies_from_mapping(raw)
+
+    with patch(
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+        side_effect=_counting_compile,
+    ):
+        assert cache.compile_payload(raw_bytes).returns == ["first"]
+        clock[0] = 159.0
+        assert cache.compile_payload(raw_bytes).returns == ["first"]
+        assert calls == 1
+        # Past TTL -> recomputes and refreshes entry.
+        clock[0] = 161.0
+        assert cache.compile_payload(raw_bytes).returns == ["first"]
+        assert calls == 2
+
+
+def test_compile_activity_falls_back_on_unsupported_encoding_or_malformed_json() -> (
+    None
+):
+    clear_dsl_dependency_plan_cache()
+    bad_encoding = RawValue(Payload(metadata={"encoding": b"binary/zstd"}, data=b"{}"))
+    assert DSLActivities.compile_dsl_dependencies_activity(bad_encoding) is None
+    malformed = RawValue(
+        Payload(metadata={"encoding": b"json/plain"}, data=b"{not-json")
+    )
+    assert DSLActivities.compile_dsl_dependencies_activity(malformed) is None
 
 
 @pytest.mark.anyio
@@ -142,7 +315,9 @@ async def test_compiler_fallback_does_not_suppress_invalid_return(
 ) -> None:
     expression = "${{ ACTIONS.first.result + }}"
     assert (
-        await DSLActivities.compile_dsl_dependencies_activity(make_dsl(expression))
+        DSLActivities.compile_dsl_dependencies_activity(
+            _to_raw_dsl(make_dsl(expression))
+        )
         is None
     )
     with pytest.raises(ApplicationError) as exc:
@@ -213,8 +388,8 @@ async def test_handle_return_does_not_send_unreferenced_inline_results() -> None
         actions=[ActionStatement(ref="summary", action="core.transform.reshape")],
         returns="${{ ACTIONS.summary.result }}",
     )
-    workflow.dependency_plan = await DSLActivities.compile_dsl_dependencies_activity(
-        workflow.dsl
+    workflow.dependency_plan = DSLActivities.compile_dsl_dependencies_activity(
+        _to_raw_dsl(workflow.dsl)
     )
     workflow.context = ExecutionContext(
         ACTIONS={
@@ -279,7 +454,7 @@ async def test_compilation_is_patch_gated(enabled: bool, failed: bool) -> None:
         assert execute.call_args.args == (
             DSLActivities.compile_dsl_dependencies_activity,
         )
-        assert execute.call_args.kwargs["arg"] is workflow.dsl
+        assert execute.call_args.kwargs["args"] == [workflow.dsl]
     else:
         assert workflow.dependency_plan is None
         execute.assert_not_awaited()
@@ -374,12 +549,13 @@ async def test_compiler_fallback_preserves_legacy_action_context(
     task = dsl.actions[-1]
     task.args = {"value": expression}
     scheduler = object.__new__(DSLScheduler)
+    clear_dsl_dependency_plan_cache()
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=RuntimeError("synthetic compiler failure"),
     ):
-        scheduler.dependency_plan = (
-            await DSLActivities.compile_dsl_dependencies_activity(dsl)
+        scheduler.dependency_plan = DSLActivities.compile_dsl_dependencies_activity(
+            _to_raw_dsl(dsl)
         )
     assert scheduler.dependency_plan is None
     scheduler.logger = get_workflow_logger()

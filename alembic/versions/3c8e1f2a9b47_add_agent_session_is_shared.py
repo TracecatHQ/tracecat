@@ -9,7 +9,7 @@ fork, which stays theirs.
 for audit; private ones stay private.
 
 Revision ID: 3c8e1f2a9b47
-Revises: fa7518f68ce4
+Revises: cd0178e4cec9
 Create Date: 2026-12-07 12:00:00.000000
 """
 
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "3c8e1f2a9b47"
-down_revision: str | None = "fa7518f68ce4"
+down_revision: str | None = "cd0178e4cec9"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
