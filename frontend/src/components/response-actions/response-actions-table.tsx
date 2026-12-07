@@ -10,7 +10,6 @@ import {
   DefendTacticBadges,
   DefendTechniqueBadges,
 } from "@/components/response-actions/defend-techniques"
-import type { ResponseActionCallKind } from "@/components/response-actions/response-action-call-dialog"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { CreatedAtTimestamp, UpdatedAtTimestamp } from "@/components/timestamps"
@@ -82,14 +81,8 @@ export interface ResponseActionsTableProps {
   sort: ListSortValue<ResponseActionSortBy>
   onSortChange: (value: ListSortValue<ResponseActionSortBy>) => void
   onDelete: (responseAction: ResponseActionRead) => void
-  onEditInputs: (responseAction: ResponseActionRead) => void
-  onEditAgent: (responseAction: ResponseActionRead) => void
-  onEditCall: (
-    responseAction: ResponseActionRead,
-    kind: ResponseActionCallKind
-  ) => void
-  onEditIcon: (responseAction: ResponseActionRead) => void
-  onEditDetails: (responseAction: ResponseActionRead) => void
+  /** Open the response action's editor drawer. */
+  onEdit: (responseAction: ResponseActionRead) => void
   hasNextPage?: boolean
   isFetchingNextPage?: boolean
   onLoadMore?: () => void
@@ -107,11 +100,7 @@ export function ResponseActionsTable({
   sort,
   onSortChange,
   onDelete,
-  onEditInputs,
-  onEditAgent,
-  onEditCall,
-  onEditIcon,
-  onEditDetails,
+  onEdit,
   hasNextPage = false,
   isFetchingNextPage = false,
   onLoadMore,
@@ -172,11 +161,7 @@ export function ResponseActionsTable({
               workspaceId={workspaceId}
               canManage={canManage}
               onDelete={onDelete}
-              onEditInputs={onEditInputs}
-              onEditAgent={onEditAgent}
-              onEditCall={onEditCall}
-              onEditIcon={onEditIcon}
-              onEditDetails={onEditDetails}
+              onEdit={onEdit}
             />
           ))}
           {hasNextPage ? (
@@ -252,24 +237,14 @@ function ResponseActionTableRow({
   workspaceId,
   canManage,
   onDelete,
-  onEditInputs,
-  onEditAgent,
-  onEditCall,
-  onEditIcon,
-  onEditDetails,
+  onEdit,
 }: {
   responseAction: ResponseActionRead
   workspaceId: string
   canManage: boolean
   onDelete: (responseAction: ResponseActionRead) => void
-  onEditInputs: (responseAction: ResponseActionRead) => void
-  onEditAgent: (responseAction: ResponseActionRead) => void
-  onEditCall: (
-    responseAction: ResponseActionRead,
-    kind: ResponseActionCallKind
-  ) => void
-  onEditIcon: (responseAction: ResponseActionRead) => void
-  onEditDetails: (responseAction: ResponseActionRead) => void
+  /** Open the response action's editor drawer. */
+  onEdit: (responseAction: ResponseActionRead) => void
 }) {
   const isWorkflow = responseAction.kind === "workflow"
   const isAgent = responseAction.kind === "agent"
@@ -286,7 +261,8 @@ function ResponseActionTableRow({
   return (
     <div
       role="row"
-      className="grid min-h-11 items-center border-b border-border/50 px-3 py-1.5 transition-colors hover:bg-muted/50"
+      onClick={() => onEdit(responseAction)}
+      className="grid min-h-11 cursor-pointer items-center border-b border-border/50 px-3 py-1.5 transition-colors hover:bg-muted/50"
       style={{ gridTemplateColumns: GRID_TEMPLATE_COLUMNS }}
     >
       <div role="gridcell" className="flex min-w-0 items-center gap-2.5 pr-3">
@@ -360,7 +336,11 @@ function ResponseActionTableRow({
       <div role="gridcell" className="min-w-0 pr-3">
         <CreatedAtTimestamp createdAt={responseAction.created_at} />
       </div>
-      <div role="gridcell" className="flex justify-end">
+      <div
+        role="gridcell"
+        className="flex justify-end"
+        onClick={(event) => event.stopPropagation()}
+      >
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" className="size-7 p-0">
@@ -378,16 +358,9 @@ function ResponseActionTableRow({
                 </Link>
               </DropdownMenuItem>
             ) : null}
-            {canManage ? (
-              <DropdownMenuItem onSelect={() => onEditDetails(responseAction)}>
-                Edit details
-              </DropdownMenuItem>
-            ) : null}
-            {canManage && isWorkflow ? (
-              <DropdownMenuItem onSelect={() => onEditIcon(responseAction)}>
-                Edit icon
-              </DropdownMenuItem>
-            ) : null}
+            <DropdownMenuItem onSelect={() => onEdit(responseAction)}>
+              {canManage ? "Edit" : "View"}
+            </DropdownMenuItem>
             {isAgent && responseAction.agent_preset_id ? (
               <DropdownMenuItem asChild>
                 <Link
@@ -395,30 +368,6 @@ function ResponseActionTableRow({
                 >
                   Open agent
                 </Link>
-              </DropdownMenuItem>
-            ) : null}
-            {canManage && isAgent ? (
-              <DropdownMenuItem onSelect={() => onEditAgent(responseAction)}>
-                Edit agent
-              </DropdownMenuItem>
-            ) : null}
-            {canManage && !isAgent ? (
-              <DropdownMenuItem onSelect={() => onEditInputs(responseAction)}>
-                Edit inputs
-              </DropdownMenuItem>
-            ) : null}
-            {canManage ? (
-              <DropdownMenuItem
-                onSelect={() => onEditCall(responseAction, "check")}
-              >
-                Edit check
-              </DropdownMenuItem>
-            ) : null}
-            {canManage ? (
-              <DropdownMenuItem
-                onSelect={() => onEditCall(responseAction, "revert")}
-              >
-                Edit revert
               </DropdownMenuItem>
             ) : null}
             {canManage ? (

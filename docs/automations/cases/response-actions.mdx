@@ -12,7 +12,10 @@ Case tasks and `/` commands in comments list response actions only, so analysts 
 
 1. Open `Response` in the workspace sidebar.
 2. Select `New response action`.
-3. Pick a workflow, switch to actions and pick a Python UDF or YAML template, or switch to agents and pick an agent.
+3. Select `Workflow`, `Action`, or `Agent`.
+4. Pick a workflow, pick a Python UDF or YAML template, or pick an agent and enter its prompt.
+
+The response action opens in its editor, where you set its details, run, check, and revert. Select a row in the list to open the editor again.
 
 ![New response action dialog](/img/cases/response-actions-new.png)
 
@@ -23,11 +26,11 @@ The table shows each response action's type, D3FEND tactics and techniques, whet
 
 An agent response action runs an [agent](/agents/ai-preset-agent) with a prompt. The agent keeps its own instructions, skills, tools, and tool approvals.
 
-1. Select `New response action`, then `Agents`.
+1. Select `New response action`, then `Agent`.
 2. Pick the agent and enter the prompt.
 3. Select `Add`.
 
-Open the row menu and select `Edit agent` to change the agent or the prompt.
+Select the response action, then the row under `Run`, to change the agent or the prompt.
 The prompt reads the inputs the run starts with through `TRIGGER` and `FN` expressions, such as `${{ TRIGGER.case_id }}`.
 
 ```yaml
@@ -47,7 +50,7 @@ Tracecat keeps an agent while a response action uses it, so pick another agent o
 
 A response action uses the title and description of its workflow or action until you set your own.
 
-1. Open the row menu and select `Edit details`.
+1. Select the response action, then `Edit details`.
 2. Enter a title and a description.
 3. Select `Save`.
 
@@ -58,7 +61,7 @@ Clear a field to use the workflow's or action's own value again.
 Each response action has a ref, such as `isolate_endpoint`. Case types, Git sync files, the API, and MCP tools name the response action by its ref or its ID.
 Tracecat builds the ref from the workflow alias or the title when you add the response action.
 
-1. Open the row menu and select `Edit details`.
+1. Select the response action, then `Edit details`.
 2. Enter a ref with lowercase letters, digits, and underscores, starting with a letter.
 3. Select `Save`.
 
@@ -68,7 +71,7 @@ You can change the ref only while no case type and no case task uses the respons
 
 Tag a response action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).
 
-1. Open the row menu and select `Edit details`.
+1. Select the response action, then `Edit details`.
 2. Select `Add technique` and pick techniques. The picker groups them by tactic and indents each under its parent technique.
 3. Select `Save`.
 
@@ -91,7 +94,7 @@ A pull keeps IDs that this version's catalog does not list, such as IDs added in
 
 A revert is the workflow, action, or agent that undoes a run of a response action, such as a workflow that releases the host `Isolate endpoint` isolated.
 
-1. Open the row menu of the response action and select `Edit revert`.
+1. Select the response action, then `Add revert` or the row under `Revert`.
 2. Under `Runs`, select `Workflow`, `Action`, or `Agent`, then pick the workflow, enter the action name, or pick the agent.
 3. Enter the inputs as YAML, or the prompt of an agent.
 4. Select `Save`.
@@ -145,7 +148,7 @@ A revert run that reads a field the run lacks does not start.
 
 A check is the workflow, action, or agent that checks a run before you start it, such as a lookup that confirms the target exists.
 
-1. Open the row menu of the response action and select `Edit check`.
+1. Select the response action, then `Add check` or the row under `Check`.
 2. Under `Runs`, select `Workflow`, `Action`, or `Agent`, then pick the workflow, enter the action name, or pick the agent.
 3. Enter the inputs as YAML, or the prompt of an agent.
 4. Select `Save`.
@@ -176,7 +179,7 @@ A check does not start the run, and the run does not depend on it.
 
 A response action runs with the inputs you save on it.
 
-1. Open the row menu and select `Edit inputs`.
+1. Select the response action, then the row under `Run`.
 2. Enter the inputs as YAML.
 3. Select `Save`.
 
@@ -202,7 +205,7 @@ See [Task triggers](/automations/triggers/task-triggers) for the payload.
 A workflow shows a custom icon on the response actions list, the task action picker, and the run button of a task.
 An action always shows its own icon.
 
-1. Open the row menu of a workflow and select `Edit icon`.
+1. Select a workflow response action, then `Edit icon`.
 2. Pick an icon under `Icons` and enter an optional hex color such as `#ef4444`, or pick an integration logo under `Logos`.
 3. Select `Save`.
 

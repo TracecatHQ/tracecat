@@ -30,6 +30,9 @@ import {
 const RESPONSE_ACTIONS_PAGE_SIZE = 50
 const RESPONSE_ACTIONS_PICKER_PAGE_SIZE = 200
 
+/** Query parameter naming the response action open in the editor drawer. */
+export const RESPONSE_ACTION_EDIT_PARAM = "edit"
+
 /** Query key prefix shared by every response action query in a workspace. */
 export function responseActionsQueryKey(workspaceId: string) {
   return ["response-actions", workspaceId] as const

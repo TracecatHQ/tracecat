@@ -9,6 +9,7 @@ import {
   WorkflowIcon,
   ZapIcon,
 } from "lucide-react"
+import { useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 import type { ApiError, ResponseActionCreate } from "@/client"
 import { getIcon } from "@/components/icons"
@@ -38,6 +39,7 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/use-toast"
 import {
+  RESPONSE_ACTION_EDIT_PARAM,
   useAllResponseActions,
   useResponseActionMutations,
 } from "@/hooks/use-response-actions"
@@ -138,6 +140,7 @@ export function CreateResponseActionDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const workspaceId = useWorkspaceId()
+  const router = useRouter()
   const [kind, setKind] = useState<CandidateKind | null>(null)
   const [search, setSearch] = useState("")
   const { workflows } = useWorkflowManager()
@@ -217,9 +220,13 @@ export function CreateResponseActionDialog({
 
   function create(request: ResponseActionCreate, description: string) {
     createResponseAction.mutate(request, {
-      onSuccess: () => {
+      onSuccess: (created) => {
         toast({ title: "Response action added", description })
         onOpenChange(false)
+        // Open the new response action so its check and revert can be set.
+        router.push(
+          `/workspaces/${workspaceId}/response-actions?${RESPONSE_ACTION_EDIT_PARAM}=${created.id}`
+        )
       },
       onError: (error) => {
         toast({
