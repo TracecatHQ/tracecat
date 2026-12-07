@@ -231,35 +231,37 @@ async def _record_handler_failure(
 ) -> tuple[WorkflowHandle[Any, Any], WorkflowFailureError]:
     task_queue = f"dsl-handler-replay-{uuid.uuid4()}"
     run_args = _handler_failure_run_args()
-    async with (
-        Worker(
-            client=temporal_client,
-            task_queue=task_queue,
-            activities=[
-                _disable_workflow_concurrency_limits,
-                _unlimited_run_limits,
-                DSLActivities.compile_dsl_dependencies_activity,
-                _legacy_missing_error_handler,
-            ],
-            workflows=[workflow_class],
-            workflow_runner=new_sandbox_runner(),
-            interceptors=[RuntimeErrorAttributionInterceptor()],
-        ),
-        Worker(
-            client=temporal_client,
-            task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-            activities=[_classified_action_failure_activity],
-        ),
-    ):
-        handle = await temporal_client.start_workflow(
-            "DSLWorkflow",
-            run_args,
-            id=generate_exec_id(run_args.wf_id),
-            task_queue=task_queue,
-            execution_timeout=timedelta(seconds=30),
-        )
-        with pytest.raises(WorkflowFailureError) as exc_info:
-            await handle.result()
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        async with (
+            Worker(
+                client=temporal_client,
+                task_queue=task_queue,
+                activities=[
+                    _disable_workflow_concurrency_limits,
+                    _unlimited_run_limits,
+                    DSLActivities.compile_dsl_dependencies_activity,
+                    _legacy_missing_error_handler,
+                ],
+                workflows=[workflow_class],
+                workflow_runner=new_sandbox_runner(),
+                interceptors=[RuntimeErrorAttributionInterceptor()],
+                activity_executor=executor,
+            ),
+            Worker(
+                client=temporal_client,
+                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                activities=[_classified_action_failure_activity],
+            ),
+        ):
+            handle = await temporal_client.start_workflow(
+                "DSLWorkflow",
+                run_args,
+                id=generate_exec_id(run_args.wf_id),
+                task_queue=task_queue,
+                execution_timeout=timedelta(seconds=30),
+            )
+            with pytest.raises(WorkflowFailureError) as exc_info:
+                await handle.result()
     return handle, exc_info.value
 
 
@@ -356,28 +358,30 @@ async def test_dsl_workflow_replays_legacy_subflow_failure_history(
             "_upsert_terminal_error_owner",
             staticmethod(_ignore_terminal_error_owner),
         )
-        async with Worker(
-            client=temporal_client,
-            task_queue=task_queue,
-            activities=[
-                _disable_workflow_concurrency_limits,
-                _unlimited_run_limits,
-                DSLActivities.compile_dsl_dependencies_activity,
-                _legacy_prepare_subflow_activity,
-                WorkflowsManagementService.get_error_handler_workflow_id,
-            ],
-            workflows=[DSLWorkflow],
-            workflow_runner=new_sandbox_runner(),
-        ):
-            handle = await temporal_client.start_workflow(
-                DSLWorkflow.run,
-                run_args,
-                id=generate_exec_id(wf_id),
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            async with Worker(
+                client=temporal_client,
                 task_queue=task_queue,
-                execution_timeout=timedelta(seconds=30),
-            )
-            with pytest.raises(WorkflowFailureError) as exc_info:
-                await handle.result()
+                activities=[
+                    _disable_workflow_concurrency_limits,
+                    _unlimited_run_limits,
+                    DSLActivities.compile_dsl_dependencies_activity,
+                    _legacy_prepare_subflow_activity,
+                    WorkflowsManagementService.get_error_handler_workflow_id,
+                ],
+                workflows=[DSLWorkflow],
+                workflow_runner=new_sandbox_runner(),
+                activity_executor=executor,
+            ):
+                handle = await temporal_client.start_workflow(
+                    DSLWorkflow.run,
+                    run_args,
+                    id=generate_exec_id(wf_id),
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=30),
+                )
+                with pytest.raises(WorkflowFailureError) as exc_info:
+                    await handle.result()
 
     history = await handle.fetch_history()
     assert extract_error_classification(exc_info.value) is None
@@ -943,3 +947,105 @@ async def test_dsl_workflow_scatter_user_expression_error_fails_on_first_attempt
         in scatter_scheduled_ids
     ]
     assert started_attempts == [1]
+
+
+@pytest.mark.anyio
+async def test_dsl_workflow_replays_10s_normalize_timeout_history_under_60s_timeout(
+    replay_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Histories recorded with 10s normalize timeout replay cleanly under 60s timeout."""
+    temporal_client = replay_env.client
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
+    )
+    monkeypatch.setattr(object_module, "_object_storage", None)
+
+    activities = [
+        _disable_workflow_concurrency_limits,
+        _unlimited_run_limits,
+        DSLActivities.compile_dsl_dependencies_activity,
+        DSLActivities.normalize_trigger_inputs_activity,
+        DSLActivities.evaluate_single_expression_activity,
+        DSLActivities.evaluate_templated_object_activity,
+        DSLActivities.handle_scatter_input_activity,
+        DSLActivities.finalize_gather_activity,
+        DSLActivities.noop_gather_action_activity,
+        DSLActivities.resolve_return_expression_activity,
+    ]
+
+    async def _run_once() -> Any:
+        task_queue = f"dsl-normalize-timeout-replay-{uuid.uuid4()}"
+        run_args = _idempotent_retry_replay_run_args()
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            async with (
+                Worker(
+                    client=temporal_client,
+                    task_queue=task_queue,
+                    activities=activities,
+                    workflows=[DSLWorkflow],
+                    workflow_runner=new_sandbox_runner(),
+                    interceptors=[RuntimeErrorAttributionInterceptor()],
+                    activity_executor=executor,
+                ),
+                Worker(
+                    client=temporal_client,
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    activities=[_stub_noop_action_activity],
+                ),
+            ):
+                handle = await temporal_client.start_workflow(
+                    DSLWorkflow.run,
+                    run_args,
+                    id=generate_exec_id(run_args.wf_id),
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=60),
+                )
+                await handle.result()
+                return await handle.fetch_history()
+
+    real_execute_activity = workflow_module.workflow.execute_activity
+
+    def _legacy_10s_execute_activity(
+        activity_fn: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        if activity_fn is DSLActivities.normalize_trigger_inputs_activity:
+            kwargs = {**kwargs, "start_to_close_timeout": timedelta(seconds=10)}
+        return real_execute_activity(activity_fn, *args, **kwargs)
+
+    with monkeypatch.context() as legacy_timeout:
+        legacy_timeout.setattr(
+            workflow_module.workflow,
+            "execute_activity",
+            _legacy_10s_execute_activity,
+        )
+        legacy_history = await _run_once()
+
+    legacy_normalize = next(
+        ev.activity_task_scheduled_event_attributes
+        for ev in legacy_history.events
+        if ev.HasField("activity_task_scheduled_event_attributes")
+        and ev.activity_task_scheduled_event_attributes.activity_type.name
+        == "normalize_trigger_inputs_activity"
+    )
+    assert legacy_normalize.start_to_close_timeout.ToTimedelta() == timedelta(
+        seconds=10
+    )
+
+    replay_result = await Replayer(
+        workflows=[DSLWorkflow],
+        workflow_runner=new_sandbox_runner(),
+        data_converter=temporal_client.data_converter,
+        interceptors=[RuntimeErrorAttributionInterceptor()],
+    ).replay_workflow(legacy_history, raise_on_replay_failure=False)
+    assert replay_result.replay_failure is None
+
+    fresh_history = await _run_once()
+    fresh_normalize = next(
+        ev.activity_task_scheduled_event_attributes
+        for ev in fresh_history.events
+        if ev.HasField("activity_task_scheduled_event_attributes")
+        and ev.activity_task_scheduled_event_attributes.activity_type.name
+        == "normalize_trigger_inputs_activity"
+    )
+    assert fresh_normalize.start_to_close_timeout.ToTimedelta() == timedelta(seconds=60)
