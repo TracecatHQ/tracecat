@@ -23,7 +23,7 @@ import pytest
 from tracecat.agent.common.protocol import RuntimeEventEnvelope, RuntimeInitPayload
 from tracecat.agent.common.socket_io import SocketStreamWriter, read_message
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
-from tracecat.agent.common.types import SandboxAgentConfig
+from tracecat.agent.common.types import SandboxAgentConfig, SessionLine
 from tracecat.agent.runtime.claude_code.runtime import ClaudeAgentRuntime
 
 
@@ -173,7 +173,7 @@ class TestRuntimeSocketCommunication:
                     part_id=0,
                 )
             ),
-            socket_writer.send_session_line("sdk-session", "{}"),
+            socket_writer.send_session_lines("sdk-session", [SessionLine(line="{}")]),
             socket_writer.send_done(),
         )
 

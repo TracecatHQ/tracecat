@@ -122,10 +122,11 @@ from tracecat.agent.sandbox.otel_relay import (
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
-from tracecat.agent.skill.builtin import (
-    PLATFORM_SKILL_PLUGIN_DIR,
+from tracecat.agent.skill.builtin import PLATFORM_SKILL_PLUGIN_DIR
+from tracecat.agent.skill.builtin.staging import (
+    cached_platform_skill_plugin,
+    stage_platform_skill_plugin,
 )
-from tracecat.agent.skill.builtin.staging import stage_platform_skill_plugin
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
 from tracecat.auth.types import Role
@@ -542,6 +543,7 @@ class SandboxedAgentExecutor:
 
     # Internal state
     _job_dir: Path | None = field(default=None, init=False, repr=False)
+    _platform_plugin_dir: Path | None = field(default=None, init=False, repr=False)
     _llm_proxy: LLMSocketProxy | None = field(default=None, init=False, repr=False)
     _otel_receiver: OtelSocketReceiver | None = field(
         default=None, init=False, repr=False
@@ -919,6 +921,7 @@ class SandboxedAgentExecutor:
             enable_internet_access=init_payload.config.enable_internet_access,
             artifact_working_set=artifact_working_set,
             skills_dir=self._skills_dir(),
+            platform_plugin_dir=self._platform_plugin_dir,
             hydrate_work_dir=self._hydrate_agent_filesystem
             if _agent_fs_persistence_enabled()
             else None,
@@ -1188,7 +1191,7 @@ class SandboxedAgentExecutor:
             socket_dir.mkdir(mode=0o700)
             skills_dir = job_dir / "home" / ".claude" / "skills"
             skills_dir.mkdir(parents=True, exist_ok=True)
-            await self._stage_builtin_skills(job_dir / PLATFORM_SKILL_PLUGIN_DIR)
+            self._platform_plugin_dir = await self._stage_builtin_skills(job_dir)
             await self._stage_resolved_skills(skills_dir)
 
             # Note: The MCP socket directory is mounted directly into NSJail at /mcp-sockets
@@ -1273,17 +1276,33 @@ class SandboxedAgentExecutor:
                     dirs_exist_ok=True,
                 )
 
-    async def _stage_builtin_skills(self, plugin_dir: Path) -> None:
-        """Stage platform guidance outside the workspace skill directory."""
+    async def _stage_builtin_skills(self, job_dir: Path) -> Path | None:
+        """Return the platform plugin for this run's skills, outside workspace skills.
+
+        Under nsjail, runs on this worker that select the same platform skills
+        share one copy, mounted read-only. Without a jail the runtime can write
+        the worker's files, so a shared copy could carry one run's edits into
+        other workspaces' runs: each run gets its own copy in its job directory.
+        """
         config = self.input.config
         if not config.builtin_skills:
-            return
+            return None
+        vendored_root = Path(app_config.TRACECAT__COPILOT_SKILLS_DIR)
+        if TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
+            return await asyncio.to_thread(
+                cached_platform_skill_plugin,
+                asset_names=config.builtin_skills,
+                vendored_root=vendored_root,
+                cache_root=Path(TRACECAT__AGENT_SKILL_CACHE_DIR),
+            )
+        plugin_dir = job_dir / PLATFORM_SKILL_PLUGIN_DIR
         await asyncio.to_thread(
             stage_platform_skill_plugin,
-            asset_names=config.builtin_skills or [],
-            vendored_root=Path(app_config.TRACECAT__COPILOT_SKILLS_DIR),
+            asset_names=config.builtin_skills,
+            vendored_root=vendored_root,
             plugin_root=plugin_dir,
         )
+        return plugin_dir if plugin_dir.is_dir() else None
 
     async def _ensure_cached_skill_dir(
         self,
