@@ -1,123 +1,254 @@
 ---
 title: Architecture
-description: "Architecture overview for self-hosted Tracecat: services, networking, authentication boundaries, and dependencies between API, executor, worker, LiteLLM, and frontend."
+description: "Deployment-agnostic architecture of self-hosted Tracecat: core services, how they talk through Temporal task queues, what Tracecat builds on top of Temporal, Kubernetes autoscaling with KEDA, and the production footguns of running Temporal directly."
+keywords: ["architecture", "Temporal", "task queues", "KEDA", "nsjail", "registry lock", "self-hosting"]
 ---
 
-## Services
+This page describes Tracecat independent of how you deploy it.
+For deployment-specific services, ports, and networks, see [Docker Compose](/self-hosting/docker-compose#services-and-networking), [Kubernetes](/self-hosting/kubernetes), or [AWS ECS Fargate](/self-hosting/aws-fargate).
 
-Use PostgreSQL 15 or newer for the Tracecat application database. The bundled
-Docker Compose database uses PostgreSQL 16.
+```mermaid
+flowchart LR
+  subgraph edge["Ingress"]
+    browser["Browser"]
+    webhooks["Webhooks and triggers"]
+    ide["IDE and MCP clients"]
+  end
 
-The Docker Compose stack runs 18 containers. Only `caddy` is exposed externally; all other ports are internal to the Docker network.
+  subgraph app["Stateless app tier"]
+    ui["ui"]
+    api["api"]
+    mcp["mcp"]
+  end
 
-| Service | Port | Description |
-| :------ | :--- | :---------- |
-| `caddy` | 80 (configurable) | Reverse proxy and TLS termination |
-| `api` | 8000 | REST API and webhook receiver |
-| `ui` | 3000 | Next.js frontend |
-| `worker` | — | Workflow orchestrator |
-| `background-worker` | — | Case triggers, Git sync, semantic-search indexing, and platform background tasks |
-| `executor` | — | Action executor with optional sandbox |
-| `agent-worker` | — | AI agent orchestrator |
-| `agent-executor` | — | AI agent action executor |
-| `litellm` | 4000 | Managed LiteLLM gateway for AI model requests |
-| `mcp` | 8099 | MCP server for IDE integrations |
-| `postgres_db` | 5432 | Application database (PostgreSQL 16) |
-| `temporal` | 7233 | Workflow engine |
-| `temporal_postgres_db` | 5432 | Temporal database (PostgreSQL 13) |
-| `temporal_ui` | 8081 (not exposed) | Temporal web UI |
-| `minio` | 9000, 9001 | S3-compatible object storage |
-| `minio-init` | — | One-shot MinIO data-volume ownership initialization |
-| `redis` | 6379 | Cache and message broker |
-| `migrations` | — | One-shot database migration runner |
+  subgraph temporal["Temporal"]
+    tq1["tracecat-task-queue"]
+    tq2["shared-action-queue"]
+    tq3["shared-agent-queue"]
+    tq4["shared-agent-executor-queue"]
+    tq5["shared-background-queue"]
+  end
 
-## Networking
+  subgraph workers["Workers"]
+    worker["worker<br/>workflow orchestration"]
+    executor["executor<br/>action runs in sandbox"]
+    agentWorker["agent-worker<br/>agent orchestration"]
+    agentExecutor["agent-executor<br/>agent turns in sandbox"]
+    bg["background-worker<br/>Git sync, case triggers, indexing"]
+  end
 
-### Caddy routing
+  subgraph data["Stateful dependencies"]
+    pg["PostgreSQL"]
+    redis["Redis"]
+    s3["S3-compatible storage"]
+    litellm["LiteLLM gateway"]
+  end
 
-Caddy is the single entry point for all external traffic. It forwards requests based on path:
+  browser --> ui --> api
+  webhooks --> api
+  ide --> mcp
+  mcp --> pg
+  api -->|start workflows| tq1
+  api --> tq5
+  tq1 --> worker
+  worker -->|schedule actions| tq2 --> executor
+  worker -->|agent actions| tq3 --> agentWorker
+  agentWorker -->|LLM turns| tq4 --> agentExecutor
+  agentWorker -->|tool calls| tq2
+  tq5 --> bg
+  agentExecutor --> litellm
+  api --> pg
+  workers --> pg
+  workers --> redis
+  workers --> s3
+```
 
-| Path | Destination | Purpose |
-| :--- | :---------- | :------ |
-| `/api*` | `api:8000` | REST API |
-| `/mcp*` | `mcp:8099` | MCP server |
-| `/.well-known/oauth-*`, `/authorize*`, `/token`, `/register`, `/consent*`, `/auth/callback*` | `mcp:8099` | MCP OAuth flow |
-| `/s3/*` | `minio:9000` | Presigned URL proxy |
-| `/*` | `ui:3000` | Frontend (default) |
+## Key services
 
-### Data flow
+| Service | Role | State |
+| :------ | :--- | :---- |
+| `ui` | Next.js frontend. Calls the API from the browser and from server-side rendering. | Stateless |
+| `api` | REST API, webhook receiver, auth, and Temporal client that starts and signals workflows. | Stateless |
+| `mcp` | Tracecat MCP server for IDEs and external agents, with its own OAuth flow. Enforces the same scopes as the API. | Stateless |
+| `worker` | Runs workflow definitions as Temporal workflows. Schedules every action onto the executor queue. | Stateless |
+| `executor` | Runs actions, custom integrations, and registry syncs, each in a fresh subprocess or nsjail sandbox. | Stateless, local registry cache |
+| `agent-worker` | Runs durable agent sessions as Temporal workflows: turns, tool calls, and approvals. | Stateless |
+| `agent-executor` | Runs each agent turn in an nsjail sandbox, with model calls routed through LiteLLM. | Stateless |
+| `background-worker` | Runs case triggers, workspace Git sync, registry and semantic-search indexing, and platform jobs. | Stateless |
+| `litellm` | Internal LLM gateway. Injects provider credentials outside the agent sandbox. | Stateless |
+| `migrations` | One-shot Alembic migration job. Runs before the app tier starts. | One-shot |
+| Temporal server | Durable execution engine: task queues, timers, retries, and event history. | Temporal database |
+| PostgreSQL | Application database with row-level tenant isolation. PostgreSQL 15 or newer. | Persistent |
+| Redis | Cache, rate limits, per-organization admission leases, and live event streams. | Ephemeral |
+| S3-compatible storage | Registry tarballs, externalized action results, attachments, and agent artifacts. | Persistent |
 
-The browser connects to Caddy, which proxies to the API or UI. The UI server also calls the API directly via `INTERNAL_API_URL` for server-side rendering.
+## How services interact
 
-External systems send webhooks to `/api/webhooks/...`, which Caddy forwards to the API service.
+- Every external request enters through a reverse proxy or ingress that routes `/api` to `api`, `/mcp` and the MCP OAuth paths to `mcp`, and everything else to `ui`.
+- `api` is the only service that writes workflow definitions and starts runs. Webhooks, schedules, case triggers, and the UI all end in a Temporal `start_workflow` call.
+- Services never call each other's workers directly. All background work flows through five Temporal task queues:
 
-The API submits workflow runs to the Temporal server on port 7233. Workers pull tasks from Temporal's task queue and dispatch actions to executors. Executors run individual action steps, optionally inside an nsjail sandbox.
+| Task queue | Polled by | Work |
+| :--------- | :-------- | :--- |
+| `tracecat-task-queue` | `worker` | Workflow orchestration and short platform activities |
+| `shared-action-queue` | `executor` | Action runs, agent tool calls, and registry syncs |
+| `shared-agent-queue` | `agent-worker` | Durable agent session workflows |
+| `shared-agent-executor-queue` | `agent-executor` | Sandboxed agent turns |
+| `shared-background-queue` | `background-worker` | Case triggers, Git sync, indexing |
 
-Case triggers, Git sync, and semantic-search indexing require `background-worker`, which polls `shared-background-queue` by default. Set `TRACECAT__BACKGROUND_QUEUE` to the same value on the API and background worker when overriding it.
+- The worker resolves each action's inputs, then dispatches `execute_action_activity` to the executor queue with a start-to-close timeout of the action timeout plus a platform margin, and a 60 second heartbeat timeout.
+- Executors fetch secrets, variables, and registry artifacts at run time, so workflow history only holds references and encrypted payloads.
+- Agent actions start a child workflow on the agent queue. The agent worker sends model turns to the agent executor and tool calls back to the executor queue, so tools run under the same sandbox and registry lock as workflow actions.
+- Model requests from `agent-executor` go to `litellm`, which resolves the provider, injects credentials, and forwards upstream. Custom providers in passthrough mode bypass the gateway.
+- `api` and `background-worker` must use the same `TRACECAT__BACKGROUND_QUEUE` value if you override it.
+- Results above 128 KiB move to object storage. Temporal history keeps a small scoped reference.
+- `api`, `mcp`, and every worker connect to PostgreSQL and Temporal. `ui` only talks to `api`.
 
-Agent workers and agent executors follow the same Temporal-based pattern for AI agent workflows.
+## What Tracecat builds on top of Temporal
 
-### LiteLLM request path
+Temporal gives you durable workflows, task queues, timers, and retries.
+It does not give you a security automation platform.
+If you build on Temporal directly, you own every item below.
 
-The `litellm` container runs Tracecat's managed LiteLLM gateway on port 4000. It is an internal service, not a public API endpoint. When an agent workflow reaches a model call, `agent-executor` sends the request to `http://litellm:4000` by default. The LiteLLM gateway validates the request, resolves the selected model provider, injects the provider credentials, and forwards the request upstream. This keeps provider credentials out of the sandboxed agent process while giving all managed model requests one internal routing point. Custom provider configurations can bypass the managed gateway when passthrough mode is enabled. Otherwise, root agents and subagents use the internal LiteLLM gateway.
+### Workflow engine
 
-### Docker networks
+- A YAML workflow definition (DSL) and compiler that turns a graph of actions into a deterministic Temporal workflow.
+- A scheduler for fan-out, fan-in, `run_if`, `for_each`, loops, subflows, and error handlers, with a cap on pending tasks per run.
+- An expression engine (`${{ ... }}`, `FN.*`) evaluated in activities, never on the workflow thread, so heavy templates cannot trip the deadlock detector.
+- Stable patch IDs for every workflow code change, so in-flight runs replay on new workers without nondeterminism errors.
+- Error classification and attribution across workflow, activity, and child workflow boundaries, so the UI shows which action failed and why.
+- Run views, event timelines, and reruns built from Temporal history, not the Temporal Web UI.
 
-Four networks isolate traffic between service groups:
+### Registry, versioning, and locking
 
-| Network | Scope | Services |
-| :------ | :---- | :------- |
-| `core` | default | caddy, api, ui, worker, background-worker, executor, agent-worker, agent-executor, litellm, mcp, redis, minio, temporal, temporal_ui, migrations |
-| `core-db` | internal | api, worker, background-worker, executor, agent-worker, agent-executor, litellm, mcp, migrations, postgres_db |
-| `temporal` | default | temporal, temporal_ui, worker, background-worker, executor, agent-worker, agent-executor, mcp |
-| `temporal-db` | internal | temporal, temporal_postgres_db |
+- A registry of built-in actions plus custom Python and YAML integrations synced from your Git repository.
+- Each sync clones the repository, installs dependencies in an nsjail sandbox, discovers actions with network access denied, and builds a `uv` tarball pinned to the commit.
+- Executors pull tarballs from object storage and cache them locally, so a node never installs packages at run time.
+- A registry lock on every published workflow version: repository origin to pinned version, and action name to origin. Runs resolve actions through the lock, not through whatever is installed on the executor.
+- Roll back custom integrations to any synced commit without redeploying workers.
+- Builtin registry manifests prebuilt into the image and fingerprinted, so executors know when their bundled package matches the lock.
 
-Networks marked `internal` cannot reach the internet, preventing direct external access to databases.
+### Sandboxing
 
-## OIDC
+- A fresh subprocess per action, so actions never share import state, globals, or leaked file descriptors.
+- nsjail sandboxes for custom Python, custom integrations, agent-generated code, and local `stdio` MCP servers: user, PID, mount, IPC, and network namespaces, seccomp, cgroup memory and CPU limits, and wall-time limits.
+- A read-only runtime filesystem with scoped mounts per run.
+- Credentials resolved at run time and attached by trusted services outside the sandbox. The sandbox receives short-lived scoped JWTs.
+- See [Security architecture](/security/architecture) for the full isolation model.
 
-Set `TRACECAT__AUTH_TYPES=oidc` in your `.env` file and configure these variables:
+### Queues, concurrency, and tenancy
 
-- `OIDC_ISSUER` — your identity provider's issuer URL
-- `OIDC_CLIENT_ID` — client ID from your identity provider
-- `OIDC_CLIENT_SECRET` — client secret from your identity provider
+- Separate task queues and worker pools for orchestration, short actions, long-running agent turns, and background jobs.
+- Per-organization fairness keys on every workflow, so one tenant's burst does not starve the others.
+- Per-organization admission control with Redis leases, so a tenant at its concurrency limit waits instead of overloading shared workers.
+- Graceful worker drain: readiness files, signal handling that keeps embedded servers up until activities finish, and termination grace periods sized to the action timeout.
+- Heartbeating executors that offload CPU-heavy result masking to threads, so a large result cannot delay heartbeats for other activities on the same worker.
 
-Set the callback URI in your identity provider to `<your-domain>/auth/oauth/callback`.
+### Data and payloads
 
-See [OIDC configuration](/authentication/oidc) for provider-specific setup instructions.
+- A payload codec that compresses large payloads and encrypts payloads with a rotatable keyring.
+- Automatic externalization of large results to object storage, so runs stay under Temporal's 2 MB blob limit and history size limits.
+- Secret masking in action results before they reach history or logs.
+- Row-level security on PostgreSQL, checked on the login role when workers start.
 
-## SAML
+### Product surface
 
-Set `TRACECAT__AUTH_TYPES=saml` in your `.env` file and configure `SAML_IDP_METADATA_URL` with your identity provider's metadata URL.
+- A UI for authoring, running, and debugging workflows. The Temporal Web UI is an operator console, not an end-user product.
+- Cases, tables, forms, agents, approvals, and MCP, all wired into the same durable runtime.
+- RBAC, SSO, SCIM, audit logs, and workspace Git sync for workflows, agents, skills, tables, and case fields.
 
-Supported identity providers: Okta, Microsoft Entra ID, Authentik, and Keycloak.
+## Kubernetes and KEDA
 
-See [SAML configuration](/authentication/saml) for provider-specific setup instructions.
+The [Helm chart](/self-hosting/kubernetes) runs each service as its own Deployment and scales the queue-backed workers with [KEDA's Temporal scaler](https://keda.sh/docs/2.17/scalers/temporal/).
+
+- KEDA polls Temporal task queue backlog, not CPU or memory. CPU lags queue depth for I/O-bound actions and overreacts for CPU-bound ones.
+- `worker`, `executor`, and `agent-executor` each get a `ScaledObject` bound to their own queue, so an agent backlog never scales action executors and vice versa.
+- `targetQueueSize` (default `5`) sets backlog per replica. `activationTargetQueueSize` (default `0`) sets when a scaled-down Deployment wakes up.
+- Keep `minReplicas` at 1 or more for the worker. Scaling the worker to zero stalls every run, including timers and approvals.
+- Size `maxReplicas` against PostgreSQL connections, not just cluster capacity. Every executor replica opens its own connection pool.
+- The executor's termination grace period (630 seconds by default) covers twice the default action timeout plus cleanup. Shorter grace periods kill in-flight actions on every scale-down and Spot node drain.
+- Put a transaction-mode pooler such as PgDog in front of PostgreSQL when executor replicas grow. The chart can deploy PgDog for you.
+- Give Temporal and its database a dedicated node, or use Temporal Cloud. See [Scaling](/self-hosting/scaling) for sizing.
+
+## Enterprise agent runtime
+
+Enterprise deployments can run agent sessions in dedicated microVM sandboxes instead of nsjail processes, for stronger per-session isolation.
+[Contact us](https://cal.com/team/tracecat) for details.
+
+## Footguns of running Temporal directly
+
+### Deadlocks and blocked workers
+
+- The Python SDK fails a workflow task when workflow code does not yield for 2 seconds ([TMPRL1101](https://github.com/temporalio/rules/blob/main/rules/TMPRL1101.md), [forum](https://community.temporal.io/t/is-there-a-way-to-increase-the-workflow-deadlock-detection-timeout-from-the-default-2-seconds-in-python-sdk/18256)). A regex, JSONPath, or large template evaluated in workflow code is enough to trigger it.
+- Blocking calls inside an `async def` activity block the event loop for every activity on that worker, which misses heartbeats and causes retries across unrelated runs ([sync vs async activities](https://docs.temporal.io/develop/python/python-sdk-sync-vs-async), [forum](https://community.temporal.io/t/python-activity-worker-in-parallel/9403)).
+- Sync activities run in a thread pool that competes for the GIL. CPU-heavy transforms starve I/O-bound API calls on the same worker. Separate them by queue or size the pool deliberately.
+- Long-running activities on the same worker as workflow tasks cause `WorkflowTaskTimedOut` ([forum](https://community.temporal.io/t/understanding-workers-with-long-running-activities-and-avoiding-workflowtasktimedout-on-starttoclose/12019)). Agent turns that run for minutes need their own queue and workers, apart from sub-second actions.
+- `max_concurrent_activities` is not throughput. More slots on the same cores add contention, not capacity ([forum](https://community.temporal.io/t/difference-between-limiting-max-concurrent-activity-execution-size-and-limiting-number-of-workers/4689), [worker performance](https://docs.temporal.io/develop/worker-performance)).
+
+### Determinism and deployments
+
+- Any change to workflow code can break replay of running workflows with nondeterminism errors ([workflow definition constraints](https://docs.temporal.io/workflow-definition), [versioning](https://docs.temporal.io/develop/python/versioning)). Every change needs a patch or a [worker versioning](https://docs.temporal.io/worker-versioning) strategy, forever.
+- The Python workflow sandbox reloads modules per run and breaks some libraries, such as Pydantic models with `datetime` fields ([Python sandbox](https://docs.temporal.io/develop/python/python-sdk-sandbox)). You maintain passthrough lists by hand.
+- Custom integration code and its dependencies must be versioned and pinned per workflow version. Otherwise a `pip install` or a Git push on the executor silently changes what a running workflow does.
+- Git sync needs reproducible builds, a sandboxed installer, artifact storage, cache eviction, and rollback. Temporal provides none of it.
+
+### Database and persistence
+
+- Temporal and your application each need PostgreSQL connections per service and per replica. Autoscaled workers exhaust `max_connections` long before they exhaust CPU ([forum: connection churn](https://community.temporal.io/t/postgres-connection-churn/9612), [forum: persistence max connections](https://community.temporal.io/t/how-to-measure-if-persistence-max-conn-limits-are-getting-breached-leading-to-blocked-requests-on-connections/12471)).
+- `numHistoryShards` is fixed when the cluster is created. Too few shards cap throughput and drive database CPU ([forum](https://community.temporal.io/t/high-db-cpu-utilization-with-sub-optimal-number-of-history-shards/9835), [defaults](https://docs.temporal.io/self-hosted-guide/defaults)).
+- Visibility needs its own store and tuning for search at scale ([visibility](https://docs.temporal.io/self-hosted-guide/visibility)).
+- Retention deletes history, and your run logs with it. See [Temporal retention](/self-hosting/temporal-retention).
+- Temporal server upgrades step one minor version at a time ([upgrade server](https://docs.temporal.io/self-hosted-guide/upgrade-server)).
+
+### Payloads and history
+
+- Payloads over 2 MB fail the workflow task ([blob size limit](https://docs.temporal.io/troubleshooting/blob-size-limit-error), [forum](https://community.temporal.io/t/best-practice-to-handle-large-workflow-activity-payload-blob-size-limit-2mb/9814)). Security alerts and API responses routinely exceed it.
+- Event history caps at 51,200 events per execution ([event history limits](https://docs.temporal.io/workflow-execution/event)). Large `for_each` loops need continue-as-new or child workflows ([continue-as-new](https://docs.temporal.io/workflow-execution/continue-as-new)).
+- Temporal stores payloads in plaintext unless you write a codec ([payload codec](https://docs.temporal.io/payload-codec), [data encryption](https://docs.temporal.io/production-deployment/data-encryption)). Secrets in action inputs end up in history and in the Temporal Web UI.
+
+### Multi-tenancy and scaling
+
+- One shared task queue lets one tenant's burst starve everyone. You need fairness keys ([priority and fairness](https://docs.temporal.io/develop/task-queue-priority-fairness)) and your own admission control.
+- Autoscaling on CPU misses I/O-bound backlogs. Scale on queue backlog and schedule-to-start latency ([task queues](https://docs.temporal.io/task-queue), [SDK metrics](https://docs.temporal.io/references/sdk-metrics)).
+- Scale-down and node drains kill in-flight activities unless workers drain gracefully and heartbeat timeouts are tuned ([detecting activity failures](https://docs.temporal.io/encyclopedia/detecting-activity-failures)).
+- See the [production checklist](https://docs.temporal.io/self-hosted-guide/production-checklist) for the rest.
 
 ## FAQ
 
 <AccordionGroup>
-  <Accordion title="Can I use an external PostgreSQL or Redis?">
-    Yes. Update `TRACECAT__DB_URI` to point to your managed PostgreSQL 15 or newer instance and `REDIS_URL` for Redis. For Temporal, update the Temporal PostgreSQL credentials in your `.env` file.
-
-    Tracecat uses the single database user in `TRACECAT__DB_URI` by default. To give the services, the migrations and people separate roles, set them up as the database admin with `tracecat db roles upgrade`, then point the migrations at `migrator` and the services at `app`. Once the roles are set up, the migrations container refuses any login but `migrator`. See [Database roles](/self-hosting/database-roles).
-
-    See [Security](/self-hosting/security) for production credential recommendations.
+  <Accordion title="Why not just use Temporal and the Temporal Web UI?">
+    Temporal is the durable execution engine. You would still build the DSL and compiler, expression engine, registry and version locks, Git sync, sandboxes, credential broker, payload encryption and externalization, per-tenant fairness and admission, queue topology, autoscaling, and an end-user UI. The Temporal Web UI shows raw event histories and payloads; it has no workflow builder, cases, approvals, or RBAC for security teams.
   </Accordion>
 
-  <Accordion title="How do I enable production TLS?">
-    Caddy auto-provisions TLS certificates from Let's Encrypt when `BASE_DOMAIN` is set to a real domain. Set `PUBLIC_APP_URL` to use `https://` and expose ports 80 and 443 on the Caddy container.
-
-    See [TLS and certificates](/self-hosting/tls) for step-by-step instructions.
+  <Accordion title="Can I point Tracecat at my existing Temporal cluster or Temporal Cloud?">
+    Yes. Set `TEMPORAL__CLUSTER_URL`, `TEMPORAL__CLUSTER_NAMESPACE`, and `TEMPORAL__API_KEY` for Temporal Cloud. Use a dedicated namespace so Tracecat's queues, retention, and fairness settings do not collide with other applications.
   </Accordion>
 
-  <Accordion title="Can I use any S3-compatible bucket?">
-    Yes. Tracecat has been tested with Amazon S3, MinIO, SeaweedFS, and RustFS.
+  <Accordion title="Why are there five task queues instead of one?">
+    Each queue has a different workload shape. Workflow tasks must respond in seconds, actions run up to their timeout, agent turns run for minutes, and background jobs are bursty. Mixing them on one queue lets the slowest workload block the fastest, and makes queue-based autoscaling meaningless.
   </Accordion>
 
-  <Accordion title="How do I connect Tracecat MCP from my IDE?">
-    Point your IDE's MCP configuration to `<PUBLIC_APP_URL>/mcp`. Authentication uses a built-in OIDC provider — your agent will be redirected to sign in through the browser on first connection.
+  <Accordion title="Why does each action run in a separate subprocess?">
+    Custom integrations import arbitrary packages at pinned versions. A shared process would leak imports, globals, and memory across runs and tenants, and one crashing action would take down every activity on the worker.
+  </Accordion>
 
-    See [Tracecat MCP](/automations/tracecat-mcp#setup) for IDE-specific setup instructions.
+  <Accordion title="What happens to running workflows when I upgrade Tracecat?">
+    Workers drain in-flight activities before exiting. Workflow code changes ship behind Temporal patches, so running workflows replay on the new workers. Published workflows keep their registry lock, so they run the same action versions after the upgrade.
+  </Accordion>
+
+  <Accordion title="Where does Tracecat store state?">
+    PostgreSQL holds application data. The Temporal database holds workflow histories. Object storage holds registry tarballs, large results, and attachments. Redis holds caches, leases, and streams, and you can rebuild it from scratch.
+  </Accordion>
+
+  <Accordion title="How many PostgreSQL connections do I need?">
+    Budget each service's pool times its replica count, plus headroom for migrations. See [Scaling](/self-hosting/scaling) for executor sizing and when to add a pooler.
   </Accordion>
 </AccordionGroup>
+
+## Related pages
+
+- See [Security architecture](/security/architecture) for the threat model, sandbox boundaries, and credential handling.
+- See [Scaling](/self-hosting/scaling) to size executors, PostgreSQL, and Temporal for a target throughput.
+- See [Kubernetes](/self-hosting/kubernetes) for Helm values, KEDA autoscaling, and resource defaults.
+- See [Custom registry](/custom-actions/custom-registry) for syncing and pinning custom integrations.
+- See [Workspace Git sync](/gitops/workspace-git-sync) for versioning workspace configuration in Git.
