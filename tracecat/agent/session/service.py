@@ -196,6 +196,7 @@ from tracecat.db.models import (
     Approval,
     Case,
     Chat,
+    Organization,
     User,
     Workflow,
 )
@@ -3035,23 +3036,52 @@ class AgentSessionService(BaseWorkspaceService):
 
         The turn acts as ``run_as_user_id``, with their scopes and access as
         they are now rather than when the message was queued, and with the
-        session's agent config built for them. ``run_id`` is also its stream ID.
+        session's agent config built for them. It passes the gates a new
+        message's turn passes, apart from those the running turn already holds.
+        ``run_id`` is also its stream ID.
 
         Raises:
             TracecatNotFoundError: If no session exists with this ID.
-            TracecatAuthorizationError: If the person no longer holds
-                ``agent:execute`` here or may no longer act on the session.
+            TracecatAuthorizationError: If the turn may not start: the person
+                or organization is inactive, the person no longer holds
+                ``agent:execute`` here or may no longer act on the session, the
+                session is a subagent's, or the organization lost an entitlement
+                the session needs.
         """
         agent_session = await self.get_session(session_id)
         if agent_session is None:
             raise TracecatNotFoundError(f"Agent session {session_id} not found")
-        if self.role.organization_id is None:
+        organization_id = self.role.organization_id
+        if organization_id is None:
             raise TracecatAuthorizationError("A queued turn needs an organization")
+        if agent_session.spawned_by_session_id is not None:
+            # Only the parent's runtime executes a spawned child.
+            raise TracecatAuthorizationError(
+                f"Session {session_id} is a subagent's; a queued turn can't start there"
+            )
+        user = await self.session.get(User, run_as_user_id)
+        organization_active = await self.session.scalar(
+            select(Organization.is_active).where(Organization.id == organization_id)
+        )
+        active = user is not None and user.is_active and bool(organization_active)
+        if not active:
+            raise TracecatAuthorizationError(
+                "The person this message runs as, or their organization, is inactive"
+            )
+        if await missing_backend_entitlement(
+            self.session,
+            organization_id,
+            agent_session.backend_id,
+            entity_type=AgentSessionEntity(agent_session.entity_type),
+        ):
+            raise TracecatAuthorizationError(
+                f"The organization is no longer entitled to session {session_id}'s agent backend"
+            )
         # Live, not cached: a role changed since the message was queued applies.
         scopes = await query_effective_scopes(
             self.session,
             run_as_user_id,
-            self.role.organization_id,
+            organization_id,
             self.workspace_id,
         )
         acting = AgentSessionService(
@@ -3060,7 +3090,7 @@ class AgentSessionService(BaseWorkspaceService):
                 type="user",
                 user_id=run_as_user_id,
                 workspace_id=self.workspace_id,
-                organization_id=self.role.organization_id,
+                organization_id=organization_id,
                 service_id=self.role.service_id,
                 scopes=scopes,
             ),
@@ -3071,6 +3101,12 @@ class AgentSessionService(BaseWorkspaceService):
         ):
             raise TracecatAuthorizationError(
                 f"The person this message runs as can no longer act on session {session_id}"
+            )
+        if agent_session.id in await acting.get_workspace_chat_session_ids(
+            [agent_session.id]
+        ) and not await is_workspace_chat_entitled(self.session, acting.role):
+            raise TracecatAuthorizationError(
+                f"Session {session_id} needs Workspace Chat, which isn't available"
             )
         mention_prompt = await artifact_mention_prompt(acting.role, agent_session)
         async with acting._build_agent_config(agent_session) as config:

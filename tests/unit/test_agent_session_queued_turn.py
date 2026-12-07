@@ -18,6 +18,7 @@ from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession, User
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
+from tracecat.tiers.enums import Entitlement
 
 pytestmark = pytest.mark.anyio
 
@@ -80,6 +81,7 @@ async def _session(
     role: Role,
     entity: AgentSessionEntity,
     created_by: uuid.UUID | None,
+    spawned_by: uuid.UUID | None = None,
 ) -> AgentSession:
     agent_session = AgentSession(
         id=uuid.uuid4(),
@@ -89,6 +91,7 @@ async def _session(
         entity_id=uuid.uuid4(),
         created_by=created_by,
         backend_id="oss",
+        spawned_by_session_id=spawned_by,
     )
     session.add(agent_session)
     await session.commit()
@@ -218,3 +221,78 @@ async def test_a_sender_who_may_not_act_on_the_session_is_refused(
             hop_count=1,
         ):
             pytest.fail("A refused sender's turn must not be built")
+
+
+async def _refused(
+    service: AgentSessionService, session_id: uuid.UUID, user_id: UserID
+) -> None:
+    with pytest.raises(TracecatAuthorizationError):
+        async with service.queued_turn_context(
+            session_id,
+            run_as_user_id=user_id,
+            run_id=uuid.uuid4(),
+            prompt="hello",
+            origin=UserMessageOrigin.TRACECAT,
+            author_id=None,
+            from_session_id=uuid.uuid4(),
+            hop_count=1,
+        ):
+            pytest.fail("A refused turn must not be built")
+
+
+async def test_an_inactive_sender_is_refused(
+    session: AsyncSession, svc_role: Role, live_scopes: LiveScopes
+) -> None:
+    sender = _user("sender")
+    sender.is_active = False
+    session.add(sender)
+    await session.flush()
+    agent_session = await _session(
+        session, svc_role, AgentSessionEntity.AGENT_PRESET, sender.id
+    )
+    live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+
+    await _refused(
+        AgentSessionService(session, role=svc_role), agent_session.id, sender.id
+    )
+
+
+async def test_a_queued_turn_never_starts_in_a_subagent_session(
+    session: AsyncSession, svc_role: Role, live_scopes: LiveScopes
+) -> None:
+    sender = _user("sender")
+    session.add(sender)
+    await session.flush()
+    parent = await _session(
+        session, svc_role, AgentSessionEntity.AGENT_PRESET, sender.id
+    )
+    child = await _session(
+        session, svc_role, AgentSessionEntity.AGENT_PRESET, sender.id, parent.id
+    )
+    live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+
+    await _refused(AgentSessionService(session, role=svc_role), child.id, sender.id)
+
+
+async def test_a_backend_the_organization_lost_refuses_the_queued_turn(
+    session: AsyncSession,
+    svc_role: Role,
+    live_scopes: LiveScopes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sender = _user("sender")
+    session.add(sender)
+    await session.flush()
+    agent_session = await _session(
+        session, svc_role, AgentSessionEntity.AGENT_PRESET, sender.id
+    )
+    live_scopes.by_user[sender.id] = frozenset({"agent:read", "agent:execute"})
+
+    async def missing(*args: object, **kwargs: object) -> Entitlement:
+        return Entitlement.WORKSPACE_CHAT
+
+    monkeypatch.setattr(session_service, "missing_backend_entitlement", missing)
+
+    await _refused(
+        AgentSessionService(session, role=svc_role), agent_session.id, sender.id
+    )
