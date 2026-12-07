@@ -5,7 +5,6 @@ from slugify import slugify
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import NoResultFound
-from sqlalchemy.orm import raiseload
 
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.event_schemas import TagAddedEvent, TagRemovedEvent
@@ -274,27 +273,28 @@ class CaseTagsService(BaseWorkspaceService):
             resource_type=SyncResourceType.CASE_TAG,
             local_id=tag.id,
         )
-        cases = await self.session.scalars(
-            select(Case)
-            .options(raiseload("*"))
-            .join(CaseTagLink, CaseTagLink.case_id == Case.id)
-            .where(Case.workspace_id == self.workspace_id, CaseTagLink.tag_id == tag.id)
+        # Lock the tag, then its links, before reading them: a concurrent link
+        # waits for this delete, and a concurrent unlink finishes first and
+        # drops out of the list, so each removal is recorded once.
+        await self.session.execute(
+            select(CaseTag.id).where(CaseTag.id == tag.id).with_for_update()
         )
-        run_ctx = ctx_run.get()
-        await CaseEventsService(session=self.session, role=self.role).create_events(
+        case_ids = await self.session.scalars(
+            select(CaseTagLink.case_id)
+            .where(CaseTagLink.tag_id == tag.id)
+            .order_by(CaseTagLink.case_id)
+            .with_for_update()
+        )
+        await CaseEventsService(
+            session=self.session, role=self.role
+        ).record_removed_values(
             [
                 (
-                    case,
-                    TagRemovedEvent(
-                        tag_id=tag.id,
-                        tag_ref=tag.ref,
-                        tag_name=tag.name,
-                        wf_exec_id=run_ctx.wf_exec_id if run_ctx else None,
-                    ),
+                    case_id,
+                    TagRemovedEvent(tag_id=tag.id, tag_ref=tag.ref, tag_name=tag.name),
                 )
-                for case in cases
-            ],
-            publish_case_triggers=False,
+                for case_id in case_ids
+            ]
         )
         await self.session.delete(tag)
         await self.session.commit()

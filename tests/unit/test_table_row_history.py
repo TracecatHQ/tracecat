@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -197,6 +198,13 @@ async def test_row_writes_record_their_changes_and_actor(
         line.id for line in page.items
     ]
 
+    # Dropping a column deletes its current values, not the ones history holds.
+    score = next(column for column in table.columns if column.name == "score")
+    await tables.delete_column(score)
+    kept = await _history(session, role, table.id, row_id)
+    assert [line.id for line in kept.items] == [line.id for line in page.items]
+    assert kept.items[0].old is not None and kept.items[0].old["score"] == 2
+
     # A deleted table's history is still readable by ID.
     await tables.delete_table(table)
     after = await _history(session, role, table.id, row_id)
@@ -257,6 +265,28 @@ async def test_batch_writes_record_one_line_per_changed_row(
     ]
     # Each write is its own transaction, so its own change set.
     assert len({line.change_set_id for line in lines} - {None}) == 4
+
+
+async def test_wide_batch_upserts_stay_within_the_bind_parameter_limit(
+    session: AsyncSession, tables: TablesService
+) -> None:
+    # 1,000 rows of 40 values bind 40,000 parameters, over asyncpg's 32,767;
+    # history adds each row's key again to find its old row.
+    names = [f"c{i}" for i in range(39)]
+    table = await tables.create_table(
+        TableCreate(
+            name=f"wide_{uuid.uuid4().hex[:6]}",
+            columns=[
+                TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
+                *(TableColumnCreate(name=name, type=SqlType.TEXT) for name in names),
+            ],
+        )
+    )
+    rows = [{"key": str(i), **dict.fromkeys(names, "v")} for i in range(1000)]
+
+    assert await tables.batch_insert_rows(table, rows, upsert=True) == 1000
+
+    assert len(await _lines(session, table.id)) == 1000
 
 
 async def test_large_values_are_stored_as_a_stub(
@@ -329,6 +359,8 @@ async def partition_db() -> AsyncIterator[AsyncSession]:
     )
     try:
         with setup.begin() as conn:
+            # Just enough of ``workspace`` for the history's foreign key.
+            conn.execute(sa.text("CREATE TABLE workspace (id uuid PRIMARY KEY)"))
             TableRowChange.metadata.tables[TableRowChange.__tablename__].create(conn)
             conn.execute(sa.text(migration.DEFAULT_PARTITION_SQL))
             conn.execute(sa.text(migration.PARTITION_FUNCTION_SQL))
@@ -357,10 +389,14 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
         )
     )
     later = datetime(now.year + 1, now.month, 15, tzinfo=UTC)
+    workspace_id = uuid.uuid4()
+    await session.execute(
+        sa.text("INSERT INTO workspace (id) VALUES (:id)"), {"id": workspace_id}
+    )
     for created_at in (datetime(1999, 6, 1, tzinfo=UTC), later):
         session.add(
             TableRowChange(
-                workspace_id=uuid.uuid4(),
+                workspace_id=workspace_id,
                 table_id=uuid.uuid4(),
                 row_id=uuid.uuid4(),
                 operation=RowChangeOperation.INSERT,
@@ -410,3 +446,25 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
         )
     ).one()
     assert tuple(secured) == (True, 1)
+
+    # Deleting the workspace deletes its history, in every partition.
+    await session.execute(
+        sa.text("DELETE FROM workspace WHERE id = :id"), {"id": workspace_id}
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TableRowChange))
+        == 0
+    )
+
+
+@pytest.mark.parametrize(
+    ("months_ahead", "retention_days"), [(-1, 365), (25, 365), (3, 0), (3, -30)]
+)
+async def test_partition_maintenance_rejects_unsafe_arguments(
+    partition_db: AsyncSession, months_ahead: int, retention_days: int
+) -> None:
+    with pytest.raises(DBAPIError, match="must be"):
+        await partition_db.execute(
+            sa.text("SELECT public.maintain_table_row_change_partitions(:m, :d)"),
+            {"m": months_ahead, "d": retention_days},
+        )

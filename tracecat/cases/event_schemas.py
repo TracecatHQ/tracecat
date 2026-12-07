@@ -18,9 +18,9 @@ from tracecat.cases.enums import (
     CaseVerdict,
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
-from tracecat.change_sets.json_patch import JsonPatchOperation
 from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.change_sets.values import TruncatedValue
+from tracecat.core.json_patch import JsonPatchOperation
 from tracecat.core.schemas import Schema
 from tracecat.identifiers.workflow import AnyWorkflowID
 
@@ -247,12 +247,10 @@ class CommentCreatedEvent(CaseCommentEventBase):
 
 class CommentUpdatedEvent(CaseCommentEventBase):
     type: Literal[CaseEventType.COMMENT_UPDATED] = CaseEventType.COMMENT_UPDATED
-    old_content: str | None = Field(
-        default=None, description="The text before the edit."
-    )
-    new_content: str | None = Field(
-        default=None, description="The text after the edit."
-    )
+    # The text before and after the edit go to the comment's change line
+    # only, not the event, like the text of a created or deleted comment.
+    old_content: str | None = Field(default=None, exclude=True)
+    new_content: str | None = Field(default=None, exclude=True)
 
 
 class CommentDeletedEvent(CaseCommentEventBase):
@@ -273,12 +271,10 @@ class CommentReplyUpdatedEvent(CaseCommentEventBase):
     type: Literal[CaseEventType.COMMENT_REPLY_UPDATED] = (
         CaseEventType.COMMENT_REPLY_UPDATED
     )
-    old_content: str | None = Field(
-        default=None, description="The text before the edit."
-    )
-    new_content: str | None = Field(
-        default=None, description="The text after the edit."
-    )
+    # The text before and after the edit go to the comment's change line
+    # only, not the event, like the text of a created or deleted comment.
+    old_content: str | None = Field(default=None, exclude=True)
+    new_content: str | None = Field(default=None, exclude=True)
 
 
 class CommentReplyDeletedEvent(CaseCommentEventBase):

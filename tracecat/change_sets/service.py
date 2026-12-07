@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import uuid
 import weakref
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import SessionTransaction, load_only
 
 from tracecat.agent.session.types import is_session_owner
+from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
@@ -34,6 +35,7 @@ from tracecat.db.models import (
     AgentSession,
     ChangeSet,
     ServiceAccount,
+    User,
     Workflow,
 )
 from tracecat.service import BaseWorkspaceService
@@ -42,8 +44,8 @@ from tracecat.triggers.chain_context import current_trigger_chain
 _CACHE_KEY = "tracecat.change_sets"
 """``Session.info`` key: change set IDs per open transaction or savepoint."""
 
-type _CacheKey = tuple[uuid.UUID, bool, uuid.UUID | None]
-"""Workspace, system flag and named agent session of a cached change set."""
+type _CacheKey = tuple[uuid.UUID, bool, uuid.UUID | None, uuid.UUID | None]
+"""Workspace, system flag, and named agent session and the person it acted for."""
 
 type _Cache = weakref.WeakKeyDictionary[SessionTransaction, dict[_CacheKey, uuid.UUID]]
 
@@ -120,15 +122,10 @@ def _uuid_or_none(value: str) -> uuid.UUID | None:
         return None
 
 
-def read_change_set(
+def _read_change_set(
     change_set: ChangeSet, names: dict[uuid.UUID, str]
 ) -> ChangeSetRead:
-    """A change set as the API returns it, with the names the viewer may see.
-
-    Args:
-        change_set: The stored change set.
-        names: Display names by ID, from ``ChangeSetService.display_names``.
-    """
+    """A change set as the API returns it, with the names the viewer may see."""
     actor = ChangeSetRead.model_validate(change_set)
     # Only agents, service accounts and workflows have names here.
     if change_set.actor_id is not None:
@@ -136,6 +133,34 @@ def read_change_set(
     if change_set.wf_id is not None:
         actor.wf_title = names.get(change_set.wf_id)
     return actor
+
+
+def actor_user_ids(actor: ChangeSetRead) -> set[uuid.UUID]:
+    """The people an actor names: the user who acted, and whom an agent acted for."""
+    user_ids: set[uuid.UUID] = set()
+    if actor.actor_type == ChangeActorType.USER and actor.actor_id is not None:
+        user_ids.add(actor.actor_id)
+    if actor.on_behalf_of_user_id is not None:
+        user_ids.add(actor.on_behalf_of_user_id)
+    return user_ids
+
+
+def with_change_set[T](
+    model: type[T],
+) -> Callable[[tuple[object, ...]], tuple[T, ChangeSet | None]]:
+    """A ``paginate`` row factory for ``select(model, ChangeSet)`` rows.
+
+    The change set is null when the line has none, or it was not found.
+    """
+
+    def row(values: tuple[object, ...]) -> tuple[T, ChangeSet | None]:
+        match values:
+            case (item, ChangeSet() | None as change_set) if isinstance(item, model):
+                return item, change_set
+            case _:
+                raise TypeError(f"Expected a {model.__name__} and its change set")
+
+    return row
 
 
 class ChangeSetService(BaseWorkspaceService):
@@ -164,7 +189,13 @@ class ChangeSetService(BaseWorkspaceService):
         cache: _Cache = sync_session.info.setdefault(
             _CACHE_KEY, weakref.WeakKeyDictionary()
         )
-        key = (self.workspace_id, system, agent.session_id if agent else None)
+        # A named agent takes precedence over ``system``, so ``system`` is
+        # left out of its key.
+        key: _CacheKey = (
+            (self.workspace_id, False, agent.session_id, agent.on_behalf_of_user_id)
+            if agent is not None
+            else (self.workspace_id, system, None, None)
+        )
         if sync_session.get_transaction() is None:
             # Begin now (no I/O) so the change set is cached on the transaction
             # the caller's flush would otherwise start lazily.
@@ -258,6 +289,50 @@ class ChangeSetService(BaseWorkspaceService):
             )
         )
         return change_set
+
+    async def read_actors(
+        self, change_sets: Sequence[ChangeSet]
+    ) -> tuple[dict[uuid.UUID, ChangeSetRead], list[UserRead]]:
+        """The actors of some change sets, and the people they name.
+
+        Each history API (case events, table rows, table schemas) returns its
+        lines' actors this way.
+
+        Returns:
+            Each change set as the API returns it, by change set ID, with the
+            names the viewer may see; and the users who acted or whom an agent
+            acted for.
+        """
+        actors = await self.named_actors(change_sets)
+        user_ids: set[uuid.UUID] = set()
+        for actor in actors.values():
+            user_ids |= actor_user_ids(actor)
+        return actors, await self.users(user_ids)
+
+    async def named_actors(
+        self, change_sets: Sequence[ChangeSet]
+    ) -> dict[uuid.UUID, ChangeSetRead]:
+        """Each change set as the API returns it, by ID, with the names the viewer may see."""
+        names = await self.display_names(change_sets)
+        return {
+            change_set.id: _read_change_set(change_set, names)
+            for change_set in change_sets
+        }
+
+    async def users(self, user_ids: Iterable[uuid.UUID]) -> list[UserRead]:
+        """Load users by ID, in one query; unknown IDs are left out.
+
+        Any viewer of a history sees the people it names, as on the case feed.
+        """
+        ids = set(user_ids)
+        if not ids:
+            return []
+        # Same query as auth.users.search_users, which can't be imported here
+        # without a cycle (auth.users -> organization -> cases.service).
+        users = await self.session.scalars(
+            select(User).where(User.__table__.c.id.in_(ids))
+        )
+        return [UserRead.model_validate(user, from_attributes=True) for user in users]
 
     async def display_names(
         self, change_sets: Iterable[ChangeSet]

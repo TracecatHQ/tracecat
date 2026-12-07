@@ -14,14 +14,13 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.core.json_patch import JsonPatchOperation
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement, DSLConfig
 from tracecat.triggers.schemas import LockedTriggerCount, TriggerKindCount, TriggerRead
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig
 
 T = TypeVar("T")
-type JsonPrimitive = None | bool | int | float | str
-type JsonValue = JsonPrimitive | list[JsonValue] | dict[str, JsonValue]
 
 
 def normalize_layout_position_alias(value: Any) -> Any:
@@ -243,31 +242,6 @@ class WorkflowEditDocument(BaseModel):
     def reject_unknown_nested_fields(cls, value: Any) -> Any:
         _StrictWorkflowEditDocument.model_validate(value)
         return value
-
-
-class JsonPatchOperation(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    op: Literal["add", "remove", "replace", "move", "copy", "test"]
-    path: str
-    from_: str | None = Field(default=None, alias="from")
-    value: JsonValue | None = None
-
-    @model_validator(mode="after")
-    def validate_operation_shape(self) -> JsonPatchOperation:
-        has_value = "value" in self.model_fields_set
-        match self.op:
-            case "add" | "replace" | "test":
-                if not has_value:
-                    raise ValueError(
-                        f"Patch operation {self.op!r} requires field 'value'"
-                    )
-            case "move" | "copy":
-                if self.from_ is None:
-                    raise ValueError(
-                        f"Patch operation {self.op!r} requires field 'from'"
-                    )
-        return self
 
 
 class WorkflowEditRequest(BaseModel):

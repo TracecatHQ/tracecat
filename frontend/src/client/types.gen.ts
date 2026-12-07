@@ -5788,14 +5788,6 @@ export type CommentReplyUpdatedEventRead = {
   thread_root_id: string
   type?: "comment_reply_updated"
   /**
-   * The text before the edit.
-   */
-  old_content?: string | null
-  /**
-   * The text after the edit.
-   */
-  new_content?: string | null
-  /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
@@ -5821,14 +5813,6 @@ export type CommentUpdatedEventRead = {
   parent_id?: string | null
   thread_root_id: string
   type?: "comment_updated"
-  /**
-   * The text before the edit.
-   */
-  old_content?: string | null
-  /**
-   * The text after the edit.
-   */
-  new_content?: string | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -6699,30 +6683,6 @@ export type CursorPaginatedResponse_TableFolderRead_ = {
 
 export type CursorPaginatedResponse_TableRowRead_ = {
   items: Array<TableRowRead>
-  /**
-   * Cursor for next page
-   */
-  next_cursor?: string | null
-  /**
-   * Cursor for previous page
-   */
-  prev_cursor?: string | null
-  /**
-   * Whether more items exist
-   */
-  has_more?: boolean
-  /**
-   * Whether previous items exist
-   */
-  has_previous?: boolean
-  /**
-   * Estimated total count from table statistics
-   */
-  total_estimate?: number | null
-}
-
-export type CursorPaginatedResponse_TableSchemaEventRead_ = {
-  items: Array<TableSchemaEventRead>
   /**
    * Cursor for next page
    */
@@ -9278,15 +9238,28 @@ export type IssuedServiceAccountApiKey = {
 export type JoinStrategy = "any" | "all"
 
 /**
- * One JSON Patch operation. ``value`` is absent for ``remove``.
+ * One JSON Patch operation.
+ *
+ * Used for workflow edits (MCP and the internal API) and for the payload
+ * changes case events record.
  */
 export type JsonPatchOperation = {
-  op: "add" | "remove" | "replace"
+  op: "add" | "remove" | "replace" | "move" | "copy" | "test"
   path: string
-  value?: unknown
+  from?: string | null
+  value?: JsonPatchValue | null
 }
 
-export type op = "add" | "remove" | "replace"
+export type op = "add" | "remove" | "replace" | "move" | "copy" | "test"
+
+export type JsonPatchScalar = boolean | number | string | null
+
+export type JsonPatchValue =
+  | JsonPatchScalar
+  | Array<JsonPatchValue>
+  | {
+      [key: string]: JsonPatchValue
+    }
 
 export type JsonValue = unknown
 
@@ -13086,6 +13059,8 @@ export type ScimPatchOperation = {
   value?: unknown
 }
 
+export type op2 = "add" | "remove" | "replace"
+
 /**
  * A counted list of people; ``items`` is a preview unless ``full`` was asked.
  */
@@ -14811,7 +14786,7 @@ export type TableRead = {
   name: string
   columns: Array<TableColumnRead>
   /**
-   * Whether row writes are recorded in the row history.
+   * The table's row history setting: whether its row writes are recorded. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
    */
   audit_enabled?: boolean
 }
@@ -15019,7 +14994,7 @@ export type TableSchemaEventRead = {
   id: string
   type: TableSchemaEventType
   /**
-   * What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. Column changes have `column_id` and `column_name`. Renames and other changes have `old` and `new`, holding only the settings that changed. Column definitions match `TableColumnRead`. Row values are never recorded.
+   * What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. `table_updated` and `column_updated` have `old` and `new`, holding only the settings that changed (a rename is a `name` change, a retype a `type` change, and a unique index change an `is_index` change); `column_updated` also has `column_id` and `column_name`. Column definitions match `TableColumnRead`. Row values are never recorded.
    */
   data: {
     [key: string]: unknown
@@ -15039,14 +15014,42 @@ export type TableSchemaEventRead = {
  */
 export type TableSchemaEventType =
   | "table_created"
-  | "table_renamed"
   | "table_updated"
   | "table_deleted"
   | "column_created"
-  | "column_renamed"
-  | "column_type_changed"
   | "column_updated"
   | "column_deleted"
+
+/**
+ * A page of a table's schema history, newest first, with the people it names.
+ */
+export type TableSchemaEventsRead = {
+  items: Array<TableSchemaEventRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
+}
 
 /**
  * Persisted selection with truthful readiness; never includes credentials.
@@ -15198,7 +15201,7 @@ export type TableUpdate = {
    */
   name?: string | null
   /**
-   * Record every row insert, update and delete in the row history. Turning it off stops new history lines; existing ones are kept.
+   * The table's row history setting: record every row insert, update and delete. Turning it off stops new history lines; existing ones are kept. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
    */
   audit_enabled?: boolean | null
 }
@@ -23469,14 +23472,19 @@ export type TablesGetTableCsvData = {
 export type TablesGetTableCsvResponse = unknown
 
 export type TablesListTableSchemaEventsData = {
+  /**
+   * Cursor for pagination
+   */
   cursor?: string | null
+  /**
+   * Maximum items per page
+   */
   limit?: number
   tableId: string
   workspaceId: string
 }
 
-export type TablesListTableSchemaEventsResponse =
-  CursorPaginatedResponse_TableSchemaEventRead_
+export type TablesListTableSchemaEventsResponse = TableSchemaEventsRead
 
 export type TablesMoveTableData = {
   requestBody: TableMoveToFolder
@@ -33646,7 +33654,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: CursorPaginatedResponse_TableSchemaEventRead_
+        200: TableSchemaEventsRead
         /**
          * Validation Error
          */

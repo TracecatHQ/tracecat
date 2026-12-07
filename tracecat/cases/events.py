@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -10,7 +11,6 @@ from functools import partial
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.cases.agent_sessions.service import (
     CaseAgentSessionInteractionService,
@@ -19,6 +19,7 @@ from tracecat.cases.change_lines import change_lines
 from tracecat.cases.durations.materialization import sync_case_duration
 from tracecat.cases.durations.sync_queue import (
     enqueue_case_duration_sync_after_commit,
+    enqueue_workspace_case_duration_backfill_after_commit,
 )
 from tracecat.cases.enums import (
     CaseAgentSessionInteractionOperation,
@@ -38,12 +39,16 @@ from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_tr
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
-from tracecat.change_sets.service import ChangeSetService, read_change_set
+from tracecat.change_sets.service import ChangeSetService, actor_user_ids
 from tracecat.change_sets.types import AgentActor
-from tracecat.db.models import Case, CaseEvent, CaseEventChange, ChangeSet, User
+from tracecat.contexts import ctx_run
+from tracecat.db.models import Case, CaseEvent, CaseEventChange, ChangeSet
+from tracecat.exceptions import TracecatNotFoundError
 from tracecat.service import BaseWorkspaceService
 
 CASE_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
+_BULK_CHUNK_SIZE = 1000
+"""Events written per flush when a definition delete records many cases."""
 _CHILD_MUTATION_EVENTS = frozenset(
     {
         CaseEventType.ATTACHMENT_CREATED,
@@ -85,13 +90,22 @@ class CaseEventsService(BaseWorkspaceService):
         result = await self.session.execute(statement)
         return result.scalars().all()
 
-    async def list_events_with_users(self, case: Case) -> CaseEventsWithUsers:
+    async def list_events_with_users(self, case_id: uuid.UUID) -> CaseEventsWithUsers:
         """List a case's events with their actors and the users they mention.
+
+        Reads by ID, so a deleted case's events, which end with its case
+        deleted event, stay readable.
+
+        Args:
+            case_id: The case, live or deleted.
 
         Returns:
             The events, newest first, each with an ``actor``, and every user
             they mention (actors, people they ran on behalf of, assignees,
             comment authors).
+
+        Raises:
+            TracecatNotFoundError: The case does not exist and has no events.
         """
         statement = (
             select(CaseEvent, ChangeSet)
@@ -102,18 +116,24 @@ class CaseEventsService(BaseWorkspaceService):
             )
             .where(
                 CaseEvent.workspace_id == self.workspace_id,
-                CaseEvent.case_id == case.id,
+                CaseEvent.case_id == case_id,
             )
             .order_by(CaseEvent.created_at.desc(), CaseEvent.surrogate_id.desc())
         )
         rows = (await self.session.execute(statement)).tuples().all()
-        names = await self.change_sets.display_names(
-            change_set for _, change_set in rows if change_set is not None
+        if not rows and not await self._case_exists(case_id):
+            raise TracecatNotFoundError(f"Case with ID {case_id} not found")
+        actors = await self.change_sets.named_actors(
+            [change_set for _, change_set in rows if change_set is not None]
         )
         user_ids: set[uuid.UUID] = set()
         events: list[CaseEventRead] = []
         for db_evt, change_set in rows:
-            actor = _event_actor(db_evt, change_set, names)
+            actor = (
+                actors[change_set.id]
+                if change_set is not None
+                else _legacy_event_actor(db_evt)
+            )
             evt = CaseEventRead.model_validate(
                 {
                     "type": db_evt.type,
@@ -123,25 +143,19 @@ class CaseEventsService(BaseWorkspaceService):
                     **db_evt.data,
                 }
             )
-            user_ids.update(_referenced_user_ids(evt))
-            if actor.actor_type == ChangeActorType.USER and actor.actor_id:
-                user_ids.add(actor.actor_id)
-            if actor.on_behalf_of_user_id is not None:
-                user_ids.add(actor.on_behalf_of_user_id)
+            user_ids |= _referenced_user_ids(evt) | actor_user_ids(actor)
             events.append(evt)
-        # Same query as auth.users.search_users, which can't be imported here
-        # without a cycle (auth.users -> organization -> cases.service).
-        users = (
-            await self.session.scalars(
-                select(User).where(User.__table__.c.id.in_(user_ids))
-            )
-            if user_ids
-            else []
-        )
         return CaseEventsWithUsers(
-            events=events,
-            users=[UserRead.model_validate(u, from_attributes=True) for u in users],
+            events=events, users=await self.change_sets.users(user_ids)
         )
+
+    async def _case_exists(self, case_id: uuid.UUID) -> bool:
+        case = await self.session.scalar(
+            select(Case.id).where(
+                Case.workspace_id == self.workspace_id, Case.id == case_id
+            )
+        )
+        return case is not None
 
     async def create_event(
         self,
@@ -168,7 +182,7 @@ class CaseEventsService(BaseWorkspaceService):
             system=system_generated, agent=agent
         )
         db_event = self._new_event(
-            case,
+            case.id,
             event,
             change_set_id=change_set_id,
             user_id=None if system_generated else self.role.user_id,
@@ -214,10 +228,7 @@ class CaseEventsService(BaseWorkspaceService):
         return db_event
 
     async def create_events(
-        self,
-        items: Sequence[tuple[Case, CaseEventVariant]],
-        *,
-        publish_case_triggers: bool = True,
+        self, items: Sequence[tuple[Case, CaseEventVariant]]
     ) -> list[CaseEvent]:
         """Create non-committing activity records for many cases in one flush.
 
@@ -225,11 +236,6 @@ class CaseEventsService(BaseWorkspaceService):
         ``create_event``, checking trigger subscriptions once per event type
         and syncing each case once per event type. Agent session interactions
         are not recorded.
-
-        Args:
-            items: The events, each with its case.
-            publish_case_triggers: Add case trigger outbox rows. Off for side
-                effects of a configuration change, such as a deleted tag.
         """
         if not items:
             return []
@@ -237,14 +243,13 @@ class CaseEventsService(BaseWorkspaceService):
         db_events: list[CaseEvent] = []
         for case, event in items:
             db_event = self._new_event(
-                case, event, change_set_id=change_set_id, user_id=self.role.user_id
+                case.id, event, change_set_id=change_set_id, user_id=self.role.user_id
             )
             db_events.append(db_event)
             self.session.add(db_event)
             self.session.add_all(self._new_lines(db_event, event))
         await self.session.flush()
-        if publish_case_triggers:
-            await enqueue_case_triggers(self.session, events=db_events)
+        await enqueue_case_triggers(self.session, events=db_events)
 
         synced: set[tuple[uuid.UUID, str]] = set()
         for (case, _), db_event in zip(items, db_events, strict=True):
@@ -267,21 +272,67 @@ class CaseEventsService(BaseWorkspaceService):
             )
         return db_events
 
+    async def record_removed_values(
+        self, items: Sequence[tuple[uuid.UUID, CaseEventVariant]]
+    ) -> None:
+        """Record the values a tag, dropdown or custom field definition delete removes.
+
+        One event per affected case, with its change lines, in the request's
+        change set, without committing. Rows are written in chunks so a
+        definition used by many cases stays cheap. A definition delete is a
+        configuration change, not a change someone made to a case, so these
+        events start no case triggers, record no agent session interaction,
+        and sync no case's durations one by one. Instead, one workspace-wide
+        duration backfill runs after commit, since a duration may start or end
+        on such an event.
+
+        Args:
+            items: Each affected case's ID and its event.
+        """
+        if not items:
+            return
+        change_set_id = await self.change_sets.current_id()
+        for chunk in itertools.batched(items, _BULK_CHUNK_SIZE):
+            written: list[CaseEvent | CaseEventChange] = []
+            for case_id, event in chunk:
+                db_event = self._new_event(
+                    case_id,
+                    event,
+                    change_set_id=change_set_id,
+                    user_id=self.role.user_id,
+                )
+                written.append(db_event)
+                written.extend(self._new_lines(db_event, event))
+            self.session.add_all(written)
+            await self.session.flush()
+            # Not read again here: keep the session's identity map small.
+            for row in written:
+                self.session.expunge(row)
+        enqueue_workspace_case_duration_backfill_after_commit(
+            self.session,
+            workspace_id=self.workspace_id,
+            reason="duration_definition_updated",
+        )
+
     def _new_event(
         self,
-        case: Case,
+        case_id: uuid.UUID,
         event: CaseEventVariant,
         *,
         change_set_id: uuid.UUID,
         user_id: uuid.UUID | None,
     ) -> CaseEvent:
+        data = event.model_dump(exclude={"type"}, mode="json")
+        if event.wf_exec_id is None and (run_ctx := ctx_run.get()) is not None:
+            # An event made inside a workflow run names that run.
+            data["wf_exec_id"] = run_ctx.wf_exec_id
         return CaseEvent(
             # Set here, not at flush, so change lines can name the event.
             id=uuid.uuid4(),
             workspace_id=self.workspace_id,
-            case_id=case.id,
+            case_id=case_id,
             type=event.type,
-            data=event.model_dump(exclude={"type"}, mode="json"),
+            data=data,
             user_id=user_id,
             change_set_id=change_set_id,
         )
@@ -336,14 +387,8 @@ class CaseEventsService(BaseWorkspaceService):
         return await self.create_event(case=case, event=CaseViewedEvent())
 
 
-def _event_actor(
-    event: CaseEvent,
-    change_set: ChangeSet | None,
-    names: dict[uuid.UUID, str],
-) -> ChangeSetRead:
-    """The actor of an event, from its change set or, for older events, its user."""
-    if change_set is not None:
-        return read_change_set(change_set, names)
+def _legacy_event_actor(event: CaseEvent) -> ChangeSetRead:
+    """The actor of an event recorded before change sets, from its user."""
     # Older events recorded only the user and, for workflow actions, the run.
     wf_exec_id = (event.data or {}).get("wf_exec_id")
     return ChangeSetRead(

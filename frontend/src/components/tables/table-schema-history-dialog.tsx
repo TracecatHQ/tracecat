@@ -1,7 +1,8 @@
 "use client"
 
-import type { ChangeSetRead, TableSchemaEventRead } from "@/client"
-import { useScopeCheck } from "@/components/auth/scope-guard"
+import { useMemo } from "react"
+import type { TableSchemaEventRead } from "@/client"
+import { ChangeActor, usersById } from "@/components/audit/change-actor"
 import { Spinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,8 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useTableSchemaEvents } from "@/hooks/use-table-schema-events"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
-import { getDisplayName } from "@/lib/auth"
+import { formatChangeValue } from "@/lib/change-values"
 import { formatRelative } from "@/lib/time"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -37,34 +37,31 @@ export function TableSchemaHistoryDialog({
         <DialogHeader>
           <DialogTitle>Schema history</DialogTitle>
           <DialogDescription>
-            Changes to this table and its columns, newest first. Row values are
-            not kept here, so dropped columns cannot be restored from it.
+            Changes to this table and its columns, newest first. Dropping a
+            column deletes its current values; values already in row history
+            stay there until retention removes them.
           </DialogDescription>
         </DialogHeader>
-        <DialogBody>{open && <SchemaEventList tableId={tableId} />}</DialogBody>
+        <DialogBody>
+          {open && tableId && <SchemaEventList tableId={tableId} />}
+        </DialogBody>
       </DialogContent>
     </Dialog>
   )
 }
 
-function SchemaEventList({ tableId }: { tableId: string | undefined }) {
+function SchemaEventList({ tableId }: { tableId: string }) {
   const workspaceId = useWorkspaceId()
   const {
-    events,
+    items: events,
+    users,
     isLoading,
     error,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
-  } = useTableSchemaEvents(workspaceId, tableId)
-  // People's names need member read access; without it they show as "A user".
-  const canReadMembers = useScopeCheck("workspace:member:read")
-  const { members } = useWorkspaceMembers(workspaceId, {
-    enabled: canReadMembers === true,
-  })
-  const names = new Map(
-    (members ?? []).map((member) => [member.user_id, getDisplayName(member)])
-  )
+  } = useTableSchemaEvents({ workspaceId, tableId })
+  const userMap = useMemo(() => usersById(users), [users])
 
   if (isLoading) {
     return (
@@ -91,8 +88,9 @@ function SchemaEventList({ tableId }: { tableId: string | undefined }) {
         {events.map((event) => (
           <li key={event.id} className="flex flex-col gap-0.5 py-2 text-sm">
             <span>{describeEvent(event)}</span>
-            <span className="text-xs text-muted-foreground">
-              {describeActor(event.actor, names)} ·{" "}
+            <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+              <ChangeActor actor={event.actor} users={userMap} />
+              <span>·</span>
               <time
                 dateTime={event.created_at}
                 title={new Date(event.created_at).toLocaleString()}
@@ -122,83 +120,46 @@ function SchemaEventList({ tableId }: { tableId: string | undefined }) {
 function describeEvent(event: TableSchemaEventRead): string {
   const { data } = event
   const column = asRecord(data.column)
-  const columnName = asText(data.column_name)
-  const old = asRecord(data.old)
-  const next = asRecord(data.new)
   switch (event.type) {
     case "table_created": {
       const count = Array.isArray(data.columns) ? data.columns.length : 0
-      return `Created table ${asText(data.name)} with ${count} column${count === 1 ? "" : "s"}`
+      return `Created table ${formatChangeValue(data.name)} with ${count} column${count === 1 ? "" : "s"}`
     }
-    case "table_renamed":
-      return `Renamed table from ${asText(old.name)} to ${asText(next.name)}`
     case "table_updated":
-      return `Changed table settings: ${describeChanges(old, next)}`
+      return `Changed table: ${describeChanges(data)}`
     case "table_deleted":
-      return `Deleted table ${asText(data.name)}`
+      return `Deleted table ${formatChangeValue(data.name)}`
     case "column_created":
-      return `Added column ${asText(column.name)} (${asText(column.type)})`
-    case "column_renamed":
-      return `Renamed column ${asText(old.name)} to ${asText(next.name)}`
-    case "column_type_changed":
-      return `Changed column ${columnName} type from ${asText(old.type)} to ${asText(next.type)}`
+      return `Added column ${formatChangeValue(column.name)} (${formatChangeValue(column.type)})`
     case "column_updated":
-      return `Changed column ${columnName}: ${describeChanges(old, next)}`
+      return `Changed column ${formatChangeValue(data.column_name)}: ${describeChanges(data)}`
     case "column_deleted":
-      return `Deleted column ${asText(column.name)} (${asText(column.type)}) and its values`
+      return `Deleted column ${formatChangeValue(column.name)} (${formatChangeValue(column.type)})`
     default:
       return event.type
   }
 }
 
 const SETTING_LABELS: Record<string, string> = {
+  name: "name",
+  type: "type",
   nullable: "nullable",
   default: "default",
   options: "options",
   is_index: "unique index",
+  audit_enabled: "audit history",
 }
 
-function describeChanges(
-  old: Record<string, unknown>,
-  next: Record<string, unknown>
-): string {
+/** Each changed setting as "label old → new". */
+function describeChanges(data: TableSchemaEventRead["data"]): string {
+  const old = asRecord(data.old)
+  const next = asRecord(data.new)
   return Object.keys(next)
     .map(
       (key) =>
-        `${SETTING_LABELS[key] ?? key} ${formatValue(old[key])} → ${formatValue(next[key])}`
+        `${SETTING_LABELS[key] ?? key} ${formatChangeValue(old[key])} → ${formatChangeValue(next[key])}`
     )
     .join(", ")
-}
-
-/** Who made a change: a person, an agent, a service account or Tracecat. */
-function describeActor(
-  actor: ChangeSetRead | null | undefined,
-  names: Map<string, string>
-): string {
-  if (!actor) {
-    return "Unknown"
-  }
-  let who: string
-  switch (actor.actor_type) {
-    case "user":
-      who = (actor.actor_id && names.get(actor.actor_id)) || "A user"
-      break
-    case "agent":
-      who = actor.actor_name ?? (actor.via === "mcp" ? "MCP client" : "Agent")
-      break
-    case "service_account":
-      who = actor.actor_name ?? "Service account"
-      break
-    case "system":
-      who = "Tracecat"
-      break
-    default:
-      who = "Unknown"
-  }
-  if (actor.via === "workflow") {
-    return `${who} via ${actor.wf_title ?? "a workflow"}`
-  }
-  return who
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -206,18 +167,4 @@ function asRecord(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>
   }
   return {}
-}
-
-function asText(value: unknown): string {
-  return typeof value === "string" ? value : formatValue(value)
-}
-
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return "none"
-  }
-  if (typeof value === "string") {
-    return `"${value}"`
-  }
-  return JSON.stringify(value)
 }

@@ -130,10 +130,12 @@ from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
 from tracecat.tables.row_history import TableRowHistoryService
+from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
     TableRowChangeRead,
     TableRowHistoryRead,
     TableSchemaEventRead,
+    TableSchemaEventsRead,
 )
 from tracecat.tables.service import TablesService
 from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
@@ -5615,7 +5617,6 @@ async def test_list_case_events(monkeypatch):
     case_id = uuid.uuid4()
     user_id = uuid.uuid4()
     now = datetime.now(UTC)
-    case = SimpleNamespace(id=case_id)
 
     events = [
         CaseEventRead.model_validate(
@@ -5642,10 +5643,13 @@ async def test_list_case_events(monkeypatch):
         ),
     ]
 
-    async def _get_case(parsed_id, **kwargs):
-        return case
+    requested: list[uuid.UUID] = []
 
-    async def _list_events_with_users(c):
+    async def _list_events_with_users(requested_id: uuid.UUID) -> CaseEventsWithUsers:
+        # By ID, so a deleted case's events are read too.
+        requested.append(requested_id)
+        if requested_id != case_id:
+            raise TracecatNotFoundError(f"Case with ID {requested_id} not found")
         return CaseEventsWithUsers(
             events=events,
             users=[
@@ -5654,16 +5658,10 @@ async def test_list_case_events(monkeypatch):
         )
 
     events_svc = SimpleNamespace(list_events_with_users=_list_events_with_users)
-    cases_service = SimpleNamespace(
-        get_case=_get_case,
-        events=events_svc,
-        session=SimpleNamespace(),
-    )
-
     monkeypatch.setattr(
         mcp_server,
-        "CasesService",
-        SimpleNamespace(with_session=lambda role: _AsyncContext(cases_service)),
+        "CaseEventsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(events_svc)),
     )
 
     result = await _tool(mcp_server.list_case_events)(
@@ -5675,64 +5673,92 @@ async def test_list_case_events(monkeypatch):
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
 
+    # A case that never existed and has no events is not found.
+    missing = uuid.uuid4()
+    with pytest.raises(ToolError, match="not found"):
+        await _tool(mcp_server.list_case_events)(
+            workspace_id=str(uuid.uuid4()), case_id=str(missing)
+        )
+    assert requested == [case_id, missing]
+
 
 @pytest.mark.anyio
 async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None:
     table_id = uuid.uuid4()
+    user_id = uuid.uuid4()
     event = TableSchemaEventRead(
         id=uuid.uuid4(),
-        type=TableSchemaEventType.COLUMN_RENAMED,
+        type=TableSchemaEventType.COLUMN_UPDATED,
         data={"old": {"name": "ip"}, "new": {"name": "source_ip"}},
         created_at=datetime.now(UTC),
-        actor=ChangeSetRead(actor_type=ChangeActorType.USER, actor_id=uuid.uuid4()),
+        actor=ChangeSetRead(actor_type=ChangeActorType.USER, actor_id=user_id),
     )
     requests: list[tuple[uuid.UUID, PageParams]] = []
 
-    async def _list_events(
-        requested_table_id: uuid.UUID, page: PageParams
-    ) -> CursorPaginatedResponse[TableSchemaEventRead]:
-        requests.append((requested_table_id, page))
-        return CursorPaginatedResponse(items=[event], next_cursor="next", has_more=True)
+    class _SchemaEventsService:
+        async def list_events(
+            self, requested_table_id: uuid.UUID, page: PageParams
+        ) -> TableSchemaEventsRead:
+            requests.append((requested_table_id, page))
+            return TableSchemaEventsRead(
+                items=[event], next_cursor="next", has_more=True
+            )
 
-    tables_service = SimpleNamespace(
-        schema_events=SimpleNamespace(list_events=_list_events)
-    )
     monkeypatch.setattr(
-        mcp_server,
-        "TablesService",
-        SimpleNamespace(with_session=lambda role: _AsyncContext(tables_service)),
+        mcp_server.TableSchemaEventsService,
+        "with_session",
+        lambda role: _AsyncContext(_SchemaEventsService()),
     )
-    scopes: set[str] = set()
 
-    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
-        workspace_id = uuid.uuid4()
-        return workspace_id, Role(
-            type="service",
-            service_id="tracecat-mcp",
-            workspace_id=workspace_id,
-            organization_id=uuid.uuid4(),
-            scopes=frozenset(scopes),
-        )
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
 
-    # Same scope as reading the table.
-    with pytest.raises(ToolError, match="table:read"):
-        await _tool(mcp_server.list_table_schema_events)(
-            workspace_id=str(uuid.uuid4()), table_id=str(table_id)
-        )
-    assert requests == []
-
-    scopes.add("table:read")
     result = await _tool(mcp_server.list_table_schema_events)(
         workspace_id=str(uuid.uuid4()), table_id=str(table_id), limit=5
     )
     payload = _payload(result)
-    assert [item["type"] for item in payload["items"]] == ["column_renamed"]
+    assert [item["type"] for item in payload["items"]] == ["column_updated"]
     assert payload["items"][0]["actor"]["actor_type"] == "user"
     assert payload["next_cursor"] == "next"
     assert payload["has_more"] is True
+    assert payload["users"] == []
     assert requests == [(table_id, PageParams(limit=5))]
+
+
+@pytest.mark.anyio
+async def test_list_table_schema_events_needs_table_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:create"}),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableSchemaEventsService,
+        "with_session",
+        lambda role: _AsyncContext(TableSchemaEventsService(session, role)),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_table_schema_events)(
+            workspace_id=str(workspace_id), table_id=str(uuid.uuid4())
+        )
+    session.execute.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -13613,6 +13639,44 @@ async def test_update_table_sets_audit_enabled(
 
     assert captured["params"] == {"audit_enabled": False}
     assert result == {"id": str(table_id), "name": "alerts", "audit_enabled": False}
+
+
+@pytest.mark.anyio
+async def test_update_table_audit_enabled_needs_table_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:read"}),
+    )
+    table = SimpleNamespace(id=uuid.uuid4(), name="alerts", audit_enabled=True)
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    service = TablesService(session, role)
+    monkeypatch.setattr(service, "get_table", AsyncMock(return_value=table))
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService, "with_session", lambda role: _AsyncContext(service)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:update"):
+        await _tool(mcp_server.update_table)(
+            workspace_id=str(workspace_id),
+            table_id=str(table.id),
+            audit_enabled=False,
+        )
+    session.execute.assert_not_called()
+    assert table.audit_enabled is True
 
 
 @pytest.mark.anyio

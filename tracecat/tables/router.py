@@ -1,6 +1,6 @@
 import csv
 from io import StringIO
-from typing import Annotated, Any, Literal, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import orjson
@@ -27,7 +27,6 @@ from tracecat.exceptions import (
     TracecatConflictError,
     TracecatImportError,
     TracecatNotFoundError,
-    TracecatValidationError,
 )
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.logger import logger
@@ -43,6 +42,7 @@ from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.service import TableFolderService
 from tracecat.tables.importer import CSVImporter, normalize_csv_header
 from tracecat.tables.row_history import TableRowHistoryService
+from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
     InferredColumn,
     TableColumnCreate,
@@ -63,7 +63,7 @@ from tracecat.tables.schemas import (
     TableRowInsertBatchResponse,
     TableRowRead,
     TableRowUpdate,
-    TableSchemaEventRead,
+    TableSchemaEventsRead,
     TableUpdate,
 )
 from tracecat.tables.search.router import router as search_router
@@ -271,20 +271,30 @@ async def list_table_schema_events(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
     table_id: TableID,
-    page: Annotated[PageParams, Depends()],
-) -> CursorPaginatedResponse[TableSchemaEventRead]:
+    limit: int = Query(
+        config.TRACECAT__LIMIT_DEFAULT,
+        ge=config.TRACECAT__LIMIT_MIN,
+        le=config.TRACECAT__LIMIT_CURSOR_MAX,
+        description="Maximum items per page",
+    ),
+    cursor: str | None = Query(
+        None, max_length=8192, description="Cursor for pagination"
+    ),
+) -> TableSchemaEventsRead:
     """List a table's schema changes, newest first, with who made each.
 
-    Covers the table being created, renamed, changed or deleted, and its
-    columns being added, renamed, retyped, changed or dropped. Row values are
+    Covers the table and its columns being created, changed (including
+    renames, type changes and unique indexes) or deleted. Row values are
     never recorded. A deleted table's history stays readable by its ID.
     """
-    service = TablesService(session, role=role)
+    service = TableSchemaEventsService(session, role=role)
     try:
-        return await service.schema_events.list_events(table_id, page)
+        return await service.list_events(
+            table_id, PageParams(limit=limit, cursor=cursor)
+        )
     except PaginationError as e:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+            status_code=status.HTTP_400_BAD_REQUEST, detail=e.detail or str(e)
         ) from e
 
 
@@ -619,9 +629,9 @@ async def list_row_history(
         return await service.list_row_history(
             table_id, row_id, PageParams(limit=limit, cursor=cursor)
         )
-    except TracecatValidationError as e:
+    except PaginationError as e:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+            status_code=status.HTTP_400_BAD_REQUEST, detail=e.detail or str(e)
         ) from e
 
 

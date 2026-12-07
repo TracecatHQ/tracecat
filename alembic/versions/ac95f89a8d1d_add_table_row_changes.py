@@ -22,6 +22,11 @@ in ``public``, so each partition gets the same workspace policy as the parent.
 Without it, a query naming a partition directly would skip the parent's
 policy.
 
+``workspace_id`` references ``workspace`` with ON DELETE CASCADE, like the
+other change line tables, so deleting a workspace deletes its row history.
+The row lookup index leads with ``workspace_id`` so that cascade, and every
+read (all filter by workspace), can use it.
+
 The maintenance function is SECURITY DEFINER: creating or dropping a partition
 needs to own the parent, which the app role does not where roles are split.
 Only the owner keyring and the app role (granted by ``tracecat db roles``)
@@ -73,12 +78,20 @@ PARTITION_FUNCTION_SQL = f"""
         cutoff timestamptz;
         stale text;
     BEGIN
+        -- Guard the arguments: a bad retention would drop recent history.
+        IF months_ahead IS NULL OR months_ahead < 0 OR months_ahead > 24 THEN
+            RAISE EXCEPTION 'months_ahead must be between 0 and 24, got %', months_ahead;
+        END IF;
+        IF retention_days < 1 THEN
+            RAISE EXCEPTION 'retention_days must be at least 1, got %', retention_days;
+        END IF;
+
         -- One maintainer at a time; the next finds the work done.
         PERFORM pg_advisory_xact_lock(
             hashtextextended('tracecat.table_row_change_partitions', 0)
         );
 
-        FOR i IN 0..greatest(months_ahead, 0) LOOP
+        FOR i IN 0..months_ahead LOOP
             month_start := (this_month + make_interval(months => i))::date;
             partition_name := 'table_row_change_p' || to_char(month_start, 'YYYYMM');
             CONTINUE WHEN to_regclass('public.' || partition_name) IS NOT NULL;
@@ -119,7 +132,9 @@ PARTITION_FUNCTION_SQL = f"""
             RETURN;
         END IF;
         cutoff := now() - make_interval(days => retention_days);
-        -- Drop each month that ended before the cutoff.
+        -- Drop each month that ended before the cutoff. A busy partition is
+        -- skipped quickly and dropped on a later run.
+        PERFORM set_config('lock_timeout', '1s', true);
         FOR stale IN
             SELECT child.relname
             FROM pg_catalog.pg_inherits AS link
@@ -208,13 +223,19 @@ def upgrade() -> None:
             "operation IN ('insert', 'update', 'delete')",
             name=op.f("ck_table_row_change_operation"),
         ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            name=op.f("fk_table_row_change_workspace_id_workspace"),
+            ondelete="CASCADE",
+        ),
         sa.PrimaryKeyConstraint("id", "created_at", name=op.f("pk_table_row_change")),
         postgresql_partition_by="RANGE (created_at)",
     )
     op.create_index(
         "ix_table_row_change_row",
         "table_row_change",
-        ["table_id", "row_id", "created_at"],
+        ["workspace_id", "table_id", "row_id", "created_at"],
     )
     op.create_index(
         "ix_table_row_change_created_at_brin",

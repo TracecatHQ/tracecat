@@ -143,9 +143,9 @@ from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.cases.versions.schemas import CaseVersionRestoreRead
 from tracecat.cases.versions.service import CaseVersionsService
-from tracecat.change_sets.json_patch import json_patch
 from tracecat.change_sets.values import cap_value
 from tracecat.contexts import ctx_run
+from tracecat.core.json_patch import json_patch
 from tracecat.custom_fields import CustomFieldsService
 from tracecat.custom_fields.schemas import CustomFieldUpdate
 from tracecat.custom_fields.types import CustomFieldColumn
@@ -259,12 +259,12 @@ def _case_snapshot(
     fields: dict[str, Any],
     tags: list[str],
     dropdowns: dict[str, str | None],
-    numbered: bool,
+    case_number: int | None,
 ) -> CaseSnapshot:
-    """A case's fixed fields with the given custom fields, tags and dropdowns."""
+    """A case's fixed fields with the given number, custom fields, tags and dropdowns."""
     return CaseSnapshot(
         id=case.id,
-        case_number=case.case_number if numbered else None,
+        case_number=case_number,
         summary=case.summary,
         description=case.description,
         status=case.status,
@@ -840,7 +840,8 @@ class CasesService(BaseWorkspaceService):
                 ),
                 tags=[],
                 dropdowns={},
-                numbered=False,
+                # Numbered later in the transaction.
+                case_number=None,
             )
             await self.events.create_event(
                 case=case,
@@ -963,20 +964,24 @@ class CasesService(BaseWorkspaceService):
             fields={k: v for k, v in field_values.items() if k in allowed},
             tables={},
         )
-        await self.events.create_events(
-            [
+        events: list[tuple[Case, CaseEventVariant]] = []
+        for task in tasks:
+            title = render(task.title, values, markdown=False)
+            snapshot = CaseTaskSnapshot.model_validate(task).model_copy(
+                update={"title": title}
+            )
+            events.append(
                 (
                     case,
                     TaskCreatedEvent(
                         task_id=task.id,
-                        title=render(task.title, values, markdown=False),
-                        task=CaseTaskSnapshot.model_validate(task),
+                        title=title,
+                        task=snapshot,
                         wf_exec_id=wf_exec_id,
                     ),
                 )
-                for task in tasks
-            ]
-        )
+            )
+        await self.events.create_events(events)
 
     async def _missing_closure_fields(
         self, case: Case, pending_fields: dict[str, Any] | None
@@ -1341,7 +1346,14 @@ class CasesService(BaseWorkspaceService):
                 if old != value:
                     events.append(
                         PayloadChangedEvent(
-                            patch=cap_value(json_patch(old, value)),
+                            patch=cap_value(
+                                [
+                                    op.model_dump(
+                                        mode="json", by_alias=True, exclude_unset=True
+                                    )
+                                    for op in json_patch(old, value)
+                                ]
+                            ),
                             old=old,
                             new=value,
                             wf_exec_id=wf_exec_id,
@@ -1823,20 +1835,16 @@ class CasesService(BaseWorkspaceService):
                 fields=fields.get(case.id, {}),
                 tags=tags.get(case.id, []),
                 dropdowns=dropdowns.get(case.id, {}),
-                numbered=True,
+                case_number=case.case_number,
             )
             for case in cases
         }
 
     async def _record_case_deleted(self, case: Case, snapshot: CaseSnapshot) -> None:
         """Record a case's last event, which outlives the case."""
-        run_ctx = ctx_run.get()
         await self.events.create_event(
             case=case,
-            event=CaseDeletedEvent(
-                snapshot=snapshot,
-                wf_exec_id=run_ctx.wf_exec_id if run_ctx else None,
-            ),
+            event=CaseDeletedEvent(snapshot=snapshot),
             # Nothing is left for a triggered workflow or a duration to read.
             publish_case_trigger=False,
             sync_durations=False,
@@ -2275,28 +2283,20 @@ class CaseFieldsService(CustomFieldsService):
             schema=self.schema_name,
         )
         rows = await self.session.execute(
-            select(Case, values.c[field_id])
-            .options(raiseload("*"))
-            .join(values, values.c.case_id == Case.id)
-            .where(
-                Case.workspace_id == self.workspace_id,
-                values.c[field_id].is_not(None),
+            select(values.c.case_id, values.c[field_id]).where(
+                values.c[field_id].is_not(None)
             )
         )
-        run_ctx = ctx_run.get()
-        wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
-        await CaseEventsService(self.session, self.role).create_events(
+        await CaseEventsService(self.session, self.role).record_removed_values(
             [
                 (
-                    case,
+                    case_id,
                     FieldsChangedEvent(
-                        changes=[FieldDiff(field=field_id, old=value, new=None)],
-                        wf_exec_id=wf_exec_id,
+                        changes=[FieldDiff(field=field_id, old=value, new=None)]
                     ),
                 )
-                for case, value in rows.tuples()
-            ],
-            publish_case_triggers=False,
+                for case_id, value in rows.tuples()
+            ]
         )
 
     async def ensure_workspace_row(self, case_id: uuid.UUID) -> uuid.UUID:

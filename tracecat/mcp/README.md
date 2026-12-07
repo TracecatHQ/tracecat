@@ -349,7 +349,7 @@ once the chain reaches the maximum length (10).
 
 ## Case activity
 
-- `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`. `actor_type` is `user`, `agent` (a Tracecat agent session or an external MCP client), `service_account` or `system` for every change recorded since actors were tracked; older events read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`, with `via` `workflow` and `wf_exec_id` when they recorded a run. `via` says how the actor made the change: `workflow` (a workflow action running as the actor: its user, the service account that started it, or `system`), `mcp`, or null for directly. Each actor also has `actor_id` (the user, the service account, or for a Tracecat agent its session; omitted for `system` and for MCP clients, which have no session), `actor_name` (the agent's preset name or, for the session's owner, its session title, or the service account name; null without `agent:read` or service account read access), `on_behalf_of_user_id` (the person an agent acted for), and, where known, `wf_id`, `wf_title` (null without `workflow:read`), `wf_exec_id` (the run the change was made via, or for agents the run that started the session), `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes user actors and the people agents acted for. Events carry both sides of a change: `case_created` has a `snapshot` of the new case; `description_changed` and `case_updated` have `old`, `new` and the `version_id` they wrote (and `restored_from_version_id` for a restore); `payload_changed` has a JSON Patch (RFC 6902) `patch`; comment edits have `old_content` and `new_content`; `task_updated` lists title, description and action input `changes`; and `duration_changed` has the `old` and `new` duration record. Deleting a tag, dropdown or custom field definition records the removed value on each case that had it.
+- `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`. `actor_type` is `user`, `agent` (a Tracecat agent session or an external MCP client), `service_account` or `system` for every change recorded since actors were tracked; older events read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`, with `via` `workflow` and `wf_exec_id` when they recorded a run. `via` says how the actor made the change: `workflow` (a workflow action running as the actor: its user, the service account that started it, or `system`), `mcp`, or null for directly. Each actor also has `actor_id` (the user, the service account, or for a Tracecat agent its session; omitted for `system` and for MCP clients, which have no session), `actor_name` (the agent's preset name or, for the session's owner, its session title, or the service account name; null without `agent:read` or service account read access), `on_behalf_of_user_id` (the person an agent acted for), and, where known, `wf_id`, `wf_title` (null without `workflow:read`), `wf_exec_id` (the run the change was made via, or for agents the run that started the session), `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes user actors and the people agents acted for. Events carry both sides of a change: `case_created` has a `snapshot` of the new case; `description_changed` and `case_updated` have `old`, `new` and the `version_id` they wrote (and `restored_from_version_id` for a restore); `payload_changed` has a JSON Patch (RFC 6902) `patch`; `task_updated` lists title, description and action input `changes`; and `duration_changed` has the `old` and `new` duration record. Comment text is not in events. Deleting a tag, dropdown or custom field definition records the removed value on each case that had it. Events recorded before these fields existed may lack `snapshot` (older `case_created` events), `version_id` or `patch`, and a large `snapshot` payload or `patch` reads as a truncation stub (`{"truncated": true, "sha256": ..., "bytes": ...}`). A deleted case's events stay readable by its ID and end with a `case_deleted` event holding the case's last `snapshot`.
 - Changes made through this MCP server are recorded as an `agent` with no session, `via` `mcp`, on behalf of the signed-in user, because an AI client usually chose the values.
 
 ## Sub-case tools
@@ -492,12 +492,14 @@ Notes:
 - `list_tables(workspace_id, limit=20, cursor=None)`
 - `create_table(workspace_id, name, columns_json=None)`
 - `get_table(workspace_id, table_id)`
-- `update_table(workspace_id, table_id, name=None)`
-- `list_table_schema_events(workspace_id, table_id, limit=20, cursor=None)`: schema
-  changes (table and column creates, renames, type and setting changes,
-  deletes), newest first, each with its `actor`. Needs `table:read`. Works for
-  deleted tables; row values are never recorded.
 - `update_table(workspace_id, table_id, name=None, audit_enabled=None)`
+- `list_table_schema_events(workspace_id, table_id, limit=20, cursor=None)`: schema
+  changes, newest first, each with its `actor`, plus the `users` the actors
+  name. Types are `table_created`, `table_updated`, `table_deleted`,
+  `column_created`, `column_updated` and `column_deleted`; a rename, a type
+  change or a unique index change is an update with `old` and `new` values.
+  Needs `table:read`. Works for deleted tables. Row values are never recorded
+  here.
 - `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`
 - `create_table_folder(workspace_id, path, parents=False)`
 - `rename_table_folder(workspace_id, path, new_name)`
@@ -523,9 +525,11 @@ Notes:
 
 ### Table row history notes
 
-- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors), plus the `users` those actors name. It needs `table:read`.
+- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors, where `via` is `workflow`, `mcp`, or null for a direct change), plus the `users` those actors name. It needs `table:read`.
 - An update records only the columns that changed; a write that changed nothing records nothing. Values over 64 KB read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
-- `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept. History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default).
+- Changes are recorded only while both the operator's `TRACECAT__TABLE_ROW_AUDIT_ENABLED` switch and the table's `audit_enabled` setting are on. `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept.
+- Dropping a column deletes its current values; values already in row history stay there until retention removes them.
+- History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default). It is stored in monthly partitions and a month is dropped only once all of it is past retention, so up to one extra month can be kept.
 
 ### Skill file transfer notes
 

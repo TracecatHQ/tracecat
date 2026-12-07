@@ -102,8 +102,13 @@ def wrap_row_write(
             ``old`` null and ``new`` the non-null values it set.
 
     Returns:
-        The statement; it selects ``output`` from the written rows.
+        The statement; it selects ``output`` from the written rows. With
+        neither ``plan`` nor ``audit`` it does nothing else, and ``old_rows``
+        is not read.
     """
+    if plan is None and audit is None:
+        bare = write.cte(_WRITTEN)
+        return sa.select(*(bare.c[name] for name in output))
     if upsert:
         # A row the statement inserted has xmax 0; one it updated, its own xid.
         write = write.returning(sa.literal_column("xmax = 0").label(_INSERTED))

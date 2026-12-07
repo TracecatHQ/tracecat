@@ -9737,7 +9737,9 @@ export const casesDeleteComment = (
 
 /**
  * List Events With Users
- * List all users for a case.
+ * List a case's events, newest first, with the users they name.
+ *
+ * A deleted case's events stay readable by its ID.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId
@@ -17204,15 +17206,15 @@ export const tablesGetTableCsv = (
  * List Table Schema Events
  * List a table's schema changes, newest first, with who made each.
  *
- * Covers the table being created, renamed, changed or deleted, and its
- * columns being added, renamed, retyped, changed or dropped. Row values are
+ * Covers the table and its columns being created, changed (including
+ * renames, type changes and unique indexes) or deleted. Row values are
  * never recorded. A deleted table's history stays readable by its ID.
  * @param data The data for the request.
  * @param data.tableId
  * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_TableSchemaEventRead_ Successful Response
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @returns TableSchemaEventsRead Successful Response
  * @throws ApiError
  */
 export const tablesListTableSchemaEvents = (

@@ -52,7 +52,6 @@ from tracecat.cases.durations.sync_queue import (
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.event_schemas import CaseDurationSnapshot, DurationChangedEvent
 from tracecat.concurrency import cooperative_every
-from tracecat.contexts import ctx_run
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import Case, CaseDuration, CaseEvent
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
@@ -686,7 +685,6 @@ class CaseDurationService(BaseWorkspaceService):
         # duration materialization), so a module-level import would be a cycle.
         from tracecat.cases.events import CaseEventsService
 
-        run_ctx = ctx_run.get()
         await CaseEventsService(session=self.session, role=self.role).create_event(
             case=case,
             event=DurationChangedEvent(
@@ -694,7 +692,6 @@ class CaseDurationService(BaseWorkspaceService):
                 definition_name=definition_name,
                 old=old,
                 new=new,
-                wf_exec_id=run_ctx.wf_exec_id if run_ctx else None,
             ),
             # A recompute would overwrite the record edited by hand.
             sync_durations=False,

@@ -4592,9 +4592,10 @@ class TableRowChange(Base):
     ``{"truncated": true, "sha256": ..., "bytes": ...}``.
 
     Partitioned by month on ``created_at``: the migration creates the first
-    partitions and a daily background job adds and drops them. No foreign
-    keys: the history outlives its row, its table and its workspace until
-    retention drops it.
+    partitions and a daily background job adds and drops them. The only
+    foreign key is to the workspace, so deleting a workspace deletes its
+    history; the history outlives its row and its table until retention drops
+    it.
     """
 
     __tablename__ = "table_row_change"
@@ -4602,8 +4603,15 @@ class TableRowChange(Base):
         CheckConstraint(
             "operation IN ('insert', 'update', 'delete')", name="operation"
         ),
-        # A row's history, newest first.
-        Index("ix_table_row_change_row", "table_id", "row_id", "created_at"),
+        # A row's history, newest first. Leads with the workspace for its
+        # foreign key's cascade.
+        Index(
+            "ix_table_row_change_row",
+            "workspace_id",
+            "table_id",
+            "row_id",
+            "created_at",
+        ),
         Index(
             "ix_table_row_change_created_at_brin",
             "created_at",
@@ -4621,7 +4629,9 @@ class TableRowChange(Base):
         server_default=func.now(),
         doc="Start of the statement that made the change.",
     )
-    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
     table_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
     row_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
     operation: Mapped[RowChangeOperation] = mapped_column(String, nullable=False)

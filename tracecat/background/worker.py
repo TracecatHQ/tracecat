@@ -37,11 +37,7 @@ from tracecat.search.indexing_workflow import (
     index_search_collection,
 )
 from tracecat.storage.blob import close_storage_client_cache
-from tracecat.tables.row_change_partitions import (
-    TableRowChangePartitionsWorkflow,
-    maintain_table_row_change_partitions,
-    row_change_partitions_lifespan,
-)
+from tracecat.tables.row_change_partitions import row_change_partitions_lifespan
 from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 from tracecat.triggers.dispatcher import (
     TriggerEventDispatcher,
@@ -102,7 +98,6 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     TriggerEventDispatcher,
                     ManagedSnsReconciler,
                     ScheduleTriggerWorkflow,
-                    TableRowChangePartitionsWorkflow,
                 ],
                 workflow_runner=new_sandbox_runner(),
                 activities=[
@@ -126,14 +121,13 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     wait_for_managed_sns_work,
                     reconcile_managed_sns_batch,
                     start_schedule_targets,
-                    maintain_table_row_change_partitions,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
                 disable_eager_activity_execution=True,
                 graceful_shutdown_timeout=timedelta(seconds=30),
             ),
             search_schedule_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
-            row_change_partitions_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
+            row_change_partitions_lifespan(),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(
                 client, config.TRACECAT__BACKGROUND_QUEUE

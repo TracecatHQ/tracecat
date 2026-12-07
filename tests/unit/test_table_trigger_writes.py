@@ -236,7 +236,7 @@ async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
     table: Table,
     entitlement_checks: EntitlementChecks,
 ) -> None:
-    # Row history also wraps writes; with it off the write is the bare one.
+    # Row history also wraps writes; with it off the write reads no old rows.
     table = await tables.update_table(table, TableUpdate(audit_enabled=False))
     statements: list[str] = []
 
@@ -255,10 +255,13 @@ async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
 
     assert await _queued(session) == []
     assert entitlement_checks.calls == []
-    # No outbox write, no row lock, no envelope CTE and no chain lookup.
+    # No outbox write, no row lock, no old rows, no history and no chain
+    # lookup: the write is only wrapped to select what it returns.
     assert not [s for s in statements if "event_outbox" in s or "agent_session" in s]
     assert not [s for s in statements if "FOR UPDATE" in s and table.name in s]
-    assert not [s for s in statements if "__tc_written" in s or "__tc_old_rows" in s]
+    assert not [
+        s for s in statements if "__tc_old_rows" in s or "table_row_change" in s
+    ]
 
 
 @pytest.mark.parametrize(

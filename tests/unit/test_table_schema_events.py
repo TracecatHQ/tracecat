@@ -117,12 +117,15 @@ async def test_table_schema_changes_record_events(
         params = {"limit": 4, "cursor": body["next_cursor"]}
     events.reverse()
 
+    # One event per change: renames, type changes and unique indexes are
+    # column or table updates. An index records its own event, after the
+    # table or column it is created with.
     assert [(e["type"], e["data"].get("column_name")) for e in events] == [
         ("table_created", None),
-        ("table_renamed", None),
+        ("column_updated", "ip"),
+        ("table_updated", None),
         ("column_created", None),
-        ("column_renamed", "comment"),
-        ("column_type_changed", "comment"),
+        ("column_updated", "comment"),
         ("column_updated", "comment"),
         ("column_updated", "comment"),
         ("column_updated", "ip"),
@@ -131,29 +134,32 @@ async def test_table_schema_changes_record_events(
         ("table_deleted", None),
     ]
     data = [e["data"] for e in events]
-    created, renamed, column_created = data[0], data[1], data[2]
+    created, ip_indexed, renamed, column_created = data[:4]
     assert created["name"] == "alerts"
     assert [
         (c["name"], c["type"], c["default"], c["is_index"]) for c in created["columns"]
-    ] == [("ip", "TEXT", None, True), ("score", "INTEGER", "0", False)]
+    ] == [("ip", "TEXT", None, False), ("score", "INTEGER", "0", False)]
+    assert ip_indexed["column_id"] == str(
+        next(c.id for c in table.columns if c.name == "ip")
+    )
+    assert (ip_indexed["old"], ip_indexed["new"]) == (
+        {"is_index": False},
+        {"is_index": True},
+    )
     assert renamed == {"old": {"name": "alerts"}, "new": {"name": "alerts_v2"}}
     assert column_created["column"]["name"] == "note"
     assert column_created["column"]["id"] == str(note.id)
 
-    column_renamed, type_changed, options_changed, default_changed = data[3:7]
+    column_renamed, retyped, default_changed = data[4:7]
     assert column_renamed["column_id"] == str(note.id)
     assert (column_renamed["old"], column_renamed["new"]) == (
         {"name": "note"},
         {"name": "comment"},
     )
-    assert (type_changed["old"], type_changed["new"]) == (
-        {"type": "TEXT"},
-        {"type": "SELECT"},
-    )
     # Settings that did not change are left out.
-    assert (options_changed["old"], options_changed["new"]) == (
-        {"options": None},
-        {"options": ["benign", "malicious"]},
+    assert (retyped["old"], retyped["new"]) == (
+        {"type": "TEXT", "options": None},
+        {"type": "SELECT", "options": ["benign", "malicious"]},
     )
     assert (default_changed["old"], default_changed["new"]) == (
         {"default": None},
@@ -166,7 +172,10 @@ async def test_table_schema_changes_record_events(
         {"is_index": False},
     )
     assert indexed["column_id"] == str(note.id)
-    assert indexed["new"] == {"is_index": True}
+    assert (indexed["old"], indexed["new"]) == (
+        {"is_index": False},
+        {"is_index": True},
+    )
 
     # A dropped column keeps its definition; a deleted table its final schema.
     # Neither keeps values.

@@ -24,24 +24,19 @@ class TableSchemaEventType(StrEnum):
 
     TABLE_CREATED = "table_created"
     """``data``: ``name`` and ``columns`` (each column's definition)."""
-    TABLE_RENAMED = "table_renamed"
-    """``data``: ``old`` and ``new``, each ``{"name": ...}``."""
     TABLE_UPDATED = "table_updated"
-    """``data``: ``old`` and ``new`` values of the other settings that changed."""
+    """``data``: ``old`` and ``new`` values of the settings that changed
+    (``name``, ``audit_enabled``)."""
     TABLE_DELETED = "table_deleted"
-    """``data``: the final ``name`` and ``columns``. Rows are not kept."""
+    """``data``: the final ``name`` and ``columns``."""
     COLUMN_CREATED = "column_created"
     """``data``: ``column``, the new column's definition."""
-    COLUMN_RENAMED = "column_renamed"
-    """``data``: ``column_id``, ``column_name`` and ``old``/``new`` ``name``."""
-    COLUMN_TYPE_CHANGED = "column_type_changed"
-    """``data``: ``column_id``, ``column_name`` and ``old``/``new`` ``type``."""
     COLUMN_UPDATED = "column_updated"
     """``data``: ``column_id``, ``column_name`` and ``old``/``new`` values of the
-    other settings that changed (``nullable``, ``default``, ``options``,
-    ``is_index``)."""
+    settings that changed (``name``, ``type``, ``nullable``, ``default``,
+    ``options``, or ``is_index`` for the column's unique index)."""
     COLUMN_DELETED = "column_deleted"
-    """``data``: ``column``, the deleted column's definition. Values are not kept."""
+    """``data``: ``column``, the deleted column's definition."""
 
 
 class RowChangeOperation(StrEnum):

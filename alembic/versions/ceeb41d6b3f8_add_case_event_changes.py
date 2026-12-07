@@ -74,10 +74,18 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_case_event_change")),
     )
     # Values are JSON documents that compress well; lz4 is faster than pglz.
+    # It needs PostgreSQL built with lz4; elsewhere the default stays.
     op.execute(
-        "ALTER TABLE case_event_change "
-        "ALTER COLUMN old_value SET COMPRESSION lz4, "
-        "ALTER COLUMN new_value SET COMPRESSION lz4"
+        """
+        DO $$
+        BEGIN
+            EXECUTE 'ALTER TABLE public.case_event_change '
+                'ALTER COLUMN old_value SET COMPRESSION lz4, '
+                'ALTER COLUMN new_value SET COMPRESSION lz4';
+        EXCEPTION WHEN feature_not_supported OR syntax_error THEN
+            RAISE NOTICE 'lz4 is unavailable; case_event_change uses the default compression';
+        END $$;
+        """
     )
     op.create_index(
         "ix_case_event_change_case_field_created",

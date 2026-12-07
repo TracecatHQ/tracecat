@@ -51,6 +51,8 @@ from tracecat.cases.service import CaseCommentsService, CaseFieldsService, Cases
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.cases.versions.service import CaseVersionsService
 from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.service import ChangeSetService
+from tracecat.change_sets.types import AgentActor
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
@@ -61,6 +63,7 @@ from tracecat.db.models import (
     CaseEventChange,
     ChangeSet,
 )
+from tracecat.exceptions import TracecatNotFoundError
 from tracecat.pagination import PageParams
 from tracecat.tables.enums import SqlType
 from tracecat.tags.schemas import TagCreate
@@ -211,22 +214,29 @@ async def test_case_changes_write_old_and_new_values(
     restored = [e for e in events if e.type == CaseEventType.DESCRIPTION_CHANGED][-1]
     assert restored.data["restored_from_version_id"] == str(first_draft.id)
     assert restored.data["version_id"] is not None
-    assert by_type[CaseEventType.COMMENT_UPDATED].data["old_content"] == "Looks bad"
-    # Comment text and whole payloads go to the lines only.
+    # Comment text, before and after an edit too, and whole payloads go to
+    # the lines only.
     assert "content" not in by_type[CaseEventType.COMMENT_CREATED].data
+    assert "old_content" not in by_type[CaseEventType.COMMENT_UPDATED].data
+    assert "new_content" not in by_type[CaseEventType.COMMENT_UPDATED].data
     assert "old" not in by_type[CaseEventType.PAYLOAD_CHANGED].data
 
     # Every line carries its event's change set; the update shares one.
     rows = await session.execute(
-        sa.select(CaseEvent.type, CaseEventChange.change_set_id)
+        sa.select(
+            CaseEvent.type, CaseEvent.change_set_id, CaseEventChange.change_set_id
+        )
         .join(CaseEvent, CaseEvent.id == CaseEventChange.event_id)
         .where(CaseEventChange.case_id == case_id)
     )
-    pairs = rows.tuples().all()
-    assert all(change_set_id is not None for _, change_set_id in pairs)
+    triples = rows.tuples().all()
+    assert triples
+    for _, event_change_set_id, line_change_set_id in triples:
+        assert event_change_set_id is not None
+        assert line_change_set_id == event_change_set_id
     update_sets = {
         cs
-        for t, cs in pairs
+        for t, cs, _ in triples
         if t in (CaseEventType.STATUS_CHANGED, CaseEventType.PAYLOAD_CHANGED)
     }
     assert len(update_sets) == 1
@@ -318,11 +328,13 @@ async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> No
 
     deleted = await _events(session, one_id)
     assert deleted[-1].data["snapshot"]["summary"] == "One"
-    # The deleted case's events still read through the events API.
-    listed = await CaseEventsService(
-        session=session, role=svc_role
-    ).list_events_with_users(Case(id=one_id, workspace_id=svc_role.workspace_id))
+    # The deleted case's events still read through the events API, by ID.
+    events = CaseEventsService(session=session, role=svc_role)
+    listed = await events.list_events_with_users(one_id)
     assert listed.events[0].root.type == CaseEventType.CASE_DELETED
+    # An ID that never was a case, and has no events, is not found.
+    with pytest.raises(TracecatNotFoundError):
+        await events.list_events_with_users(uuid.uuid4())
 
 
 async def test_agent_reply_is_credited_to_the_agent(
@@ -402,3 +414,31 @@ async def test_agent_reply_is_credited_to_the_agent(
         None,
         "Nothing malicious",
     )
+
+
+async def test_agent_change_sets_are_kept_apart_by_whom_they_act_for(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    agent_session = AgentSession(
+        workspace_id=svc_role.workspace_id, entity_type="case", entity_id=uuid.uuid4()
+    )
+    session.add(agent_session)
+    await session.flush()
+    change_sets = ChangeSetService(session=session, role=svc_role)
+    first, second = uuid.uuid4(), uuid.uuid4()
+
+    for_first = await change_sets.current_id(
+        agent=AgentActor(session_id=agent_session.id, on_behalf_of_user_id=first)
+    )
+    for_second = await change_sets.current_id(
+        agent=AgentActor(session_id=agent_session.id, on_behalf_of_user_id=second)
+    )
+    # A named agent takes precedence over system, so system shares its key.
+    again = await change_sets.current_id(
+        system=True,
+        agent=AgentActor(session_id=agent_session.id, on_behalf_of_user_id=first),
+    )
+
+    assert for_first != for_second
+    assert again == for_first

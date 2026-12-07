@@ -255,7 +255,11 @@ class TableRead(Schema):
     columns: list[TableColumnRead]
     audit_enabled: bool = Field(
         default=True,
-        description="Whether row writes are recorded in the row history.",
+        description=(
+            "The table's row history setting: whether its row writes are "
+            "recorded. History is also off for every table while the "
+            "operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off."
+        ),
     )
 
 
@@ -313,8 +317,10 @@ class TableUpdate(BaseModel):
     audit_enabled: bool | None = Field(
         default=None,
         description=(
-            "Record every row insert, update and delete in the row history. "
-            "Turning it off stops new history lines; existing ones are kept."
+            "The table's row history setting: record every row insert, update "
+            "and delete. Turning it off stops new history lines; existing ones "
+            "are kept. History is also off for every table while the "
+            "operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off."
         ),
     )
 
@@ -337,9 +343,11 @@ class TableSchemaEventRead(Schema):
         description=(
             "What changed; the shape depends on `type`. `table_created` and "
             "`table_deleted` have `name` and `columns`. `column_created` and "
-            "`column_deleted` have `column`. Column changes have `column_id` "
-            "and `column_name`. Renames and other changes have `old` and "
-            "`new`, holding only the settings that changed. Column "
+            "`column_deleted` have `column`. `table_updated` and "
+            "`column_updated` have `old` and `new`, holding only the settings "
+            "that changed (a rename is a `name` change, a retype a `type` "
+            "change, and a unique index change an `is_index` change); "
+            "`column_updated` also has `column_id` and `column_name`. Column "
             "definitions match `TableColumnRead`. Row values are never "
             "recorded."
         ),
@@ -348,6 +356,15 @@ class TableSchemaEventRead(Schema):
     actor: ChangeSetRead | None = Field(
         default=None,
         description="Who made the change and how. Null if it was not recorded.",
+    )
+
+
+class TableSchemaEventsRead(CursorPaginatedResponse[TableSchemaEventRead]):
+    """A page of a table's schema history, newest first, with the people it names."""
+
+    users: list[UserRead] = Field(
+        default_factory=list,
+        description="The people the page's actors name, by user ID.",
     )
 
 

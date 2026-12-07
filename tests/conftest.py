@@ -65,6 +65,10 @@ from tracecat.db.models import (
     PlatformRegistryVersion,
     Workspace,
 )
+from tracecat.db.tenant_rls import (
+    disable_workspace_table_rls,
+    enable_workspace_table_rls,
+)
 from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
 from tracecat.dsl.client import get_temporal_client
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
@@ -142,7 +146,7 @@ TABLE_ROW_CHANGES_MIGRATION = _MIGRATIONS / "ac95f89a8d1d_add_table_row_changes.
 
 
 def _install_table_row_changes(conn: Any) -> None:
-    """Install the partitions and partition function of ``table_row_change``.
+    """Install the workspace policy, partitions and partition function of ``table_row_change``.
 
     ``create_all`` makes the partitioned parent; the SQL comes from the
     migration that defines the rest, as for the MCP token revoker below.
@@ -154,6 +158,10 @@ def _install_table_row_changes(conn: Any) -> None:
         raise RuntimeError(f"Unable to load {TABLE_ROW_CHANGES_MIGRATION}")
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
+    # The parent's policy, as the migration installs it; dropped first so a
+    # rerun against the same database still works.
+    conn.execute(text(disable_workspace_table_rls("table_row_change")))
+    conn.execute(text(enable_workspace_table_rls("table_row_change")))
     conn.execute(text(migration.DEFAULT_PARTITION_SQL))
     conn.execute(text(migration.PARTITION_FUNCTION_SQL))
     conn.execute(text(migration.PARTITION_FUNCTION_PRIVILEGES_SQL))

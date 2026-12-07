@@ -7,7 +7,7 @@ from slugify import slugify
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import raiseload, selectinload
+from sqlalchemy.orm import selectinload
 
 from tracecat.authz.controls import require_scope
 from tracecat.cases.dropdowns.schemas import (
@@ -220,58 +220,68 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
             resource_type=SyncResourceType.CASE_DROPDOWN,
             local_id=definition.id,
         )
-        await self._record_values_cleared(definition)
+        await self._record_values_cleared(definition.id)
         await self.session.delete(definition)
         await self.session.commit()
 
     async def _record_values_cleared(
-        self,
-        definition: CaseDropdownDefinition,
-        option_id: uuid.UUID | None = None,
+        self, definition_id: uuid.UUID, option_id: uuid.UUID | None = None
     ) -> None:
         """Record clearing the selections a definition (or one option) delete removes.
 
-        These events start no case triggers: removing a definition or option
-        is a configuration change, not a change someone made to the case.
+        Locks the definition, then the selections, before reading them. A
+        first selection waits for this delete (its insert checks the
+        definition), and a change to an existing selection finishes first and
+        is read as it ends up, so each cleared value is the one removed.
 
         Args:
-            definition: The dropdown whose values are going.
+            definition_id: The dropdown whose values are going.
             option_id: Only the cases with this option selected, when one
                 option is deleted.
         """
+        definition = (
+            await self.session.execute(
+                select(CaseDropdownDefinition.ref, CaseDropdownDefinition.name)
+                .where(
+                    CaseDropdownDefinition.id == definition_id,
+                    CaseDropdownDefinition.workspace_id == self.workspace_id,
+                )
+                .with_for_update()
+            )
+        ).one()
         statement = (
-            select(Case, CaseDropdownOption)
-            .options(raiseload("*"))
-            .join(CaseDropdownValue, CaseDropdownValue.case_id == Case.id)
+            select(
+                CaseDropdownValue.case_id,
+                CaseDropdownOption.id,
+                CaseDropdownOption.label,
+            )
             .join(
                 CaseDropdownOption,
                 CaseDropdownOption.id == CaseDropdownValue.option_id,
             )
-            .where(
-                Case.workspace_id == self.workspace_id,
-                CaseDropdownValue.definition_id == definition.id,
-            )
+            .where(CaseDropdownValue.definition_id == definition_id)
+            .order_by(CaseDropdownValue.case_id)
+            .with_for_update(of=CaseDropdownValue)
         )
         if option_id is not None:
             statement = statement.where(CaseDropdownValue.option_id == option_id)
         rows = await self.session.execute(statement)
-        run_ctx = ctx_run.get()
-        await CaseEventsService(session=self.session, role=self.role).create_events(
+        await CaseEventsService(
+            session=self.session, role=self.role
+        ).record_removed_values(
             [
                 (
-                    case,
+                    case_id,
                     DropdownValueChangedEvent(
-                        definition_id=str(definition.id),
+                        definition_id=str(definition_id),
                         definition_ref=definition.ref,
                         definition_name=definition.name,
-                        old_option_id=str(option.id),
-                        old_option_label=option.label,
-                        wf_exec_id=run_ctx.wf_exec_id if run_ctx else None,
+                        old_option_id=str(old_option_id),
+                        old_option_label=old_option_label,
                     ),
                 )
-                for case, option in rows.tuples()
-            ],
-            publish_case_triggers=False,
+                for case_id, old_option_id, old_option_label in rows.tuples()
+            ]
         )
 
     # --- Option CRUD ---
@@ -378,14 +388,7 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
             local_id=definition_id,
         )
         option = await self._get_option(definition_id, option_id)
-        definition = await self.session.scalar(
-            select(CaseDropdownDefinition).where(
-                CaseDropdownDefinition.id == definition_id,
-                CaseDropdownDefinition.workspace_id == self.workspace_id,
-            )
-        )
-        if definition is not None:
-            await self._record_values_cleared(definition, option.id)
+        await self._record_values_cleared(definition_id, option.id)
         await self.session.delete(option)
         await self.session.commit()
 

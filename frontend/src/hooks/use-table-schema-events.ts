@@ -1,52 +1,71 @@
 "use client"
 
 import {
+  type ApiError,
   type TableSchemaEventRead,
+  type TableSchemaEventsRead,
   tablesListTableSchemaEvents,
+  type UserRead,
 } from "@/client"
-import { retryHandler, type TracecatApiError } from "@/lib/errors"
+import { retryHandler } from "@/lib/errors"
 import { useInfiniteQuery } from "@/lib/query"
 
 const PAGE_SIZE = 50
+const EMPTY_ITEMS: readonly TableSchemaEventRead[] = []
+const EMPTY_USERS: readonly UserRead[] = []
 
 /** A table's schema history, newest first, with its load-more controls. */
 export interface TableSchemaEvents {
-  events: TableSchemaEventRead[]
+  items: readonly TableSchemaEventRead[]
+  users: readonly UserRead[]
   isLoading: boolean
-  error: TracecatApiError | null
+  error: ApiError | null
   hasNextPage: boolean
   isFetchingNextPage: boolean
   fetchNextPage: () => void
 }
 
 /**
- * Lists a table's schema changes (table and column creates, renames, type
- * and setting changes, deletes), newest first, one page at a time.
+ * Lists a table's schema changes (table and column creates, updates and
+ * deletes), newest first, one page at a time, with the people their actors
+ * name. Failures render inline, so they raise no toast.
  */
-export function useTableSchemaEvents(
-  workspaceId: string,
-  tableId: string | undefined,
-  { enabled = true }: { enabled?: boolean } = {}
-): TableSchemaEvents {
-  const query = useInfiniteQuery({
+export function useTableSchemaEvents({
+  workspaceId,
+  tableId,
+}: {
+  workspaceId: string
+  tableId: string
+}): TableSchemaEvents {
+  const query = useInfiniteQuery<
+    TableSchemaEventsRead,
+    ApiError,
+    { pages: TableSchemaEventsRead[] },
+    readonly unknown[],
+    string | null
+  >({
+    // Under ["tables", workspaceId], so table and column changes refresh it.
     queryKey: ["tables", workspaceId, tableId, "schema-events"],
-    queryFn: async ({ pageParam }) =>
-      await tablesListTableSchemaEvents({
+    queryFn: ({ pageParam }) =>
+      tablesListTableSchemaEvents({
         workspaceId,
-        tableId: tableId ?? "",
+        tableId,
         limit: PAGE_SIZE,
         cursor: pageParam,
       }),
-    initialPageParam: null as string | null,
+    initialPageParam: null,
     getNextPageParam: (page) =>
       page.has_more ? (page.next_cursor ?? undefined) : undefined,
-    enabled: enabled && Boolean(workspaceId && tableId),
+    enabled: Boolean(workspaceId && tableId),
     retry: retryHandler,
+    meta: { suppressErrorToast: true },
   })
+  const pages = query.data?.pages
   return {
-    events: query.data?.pages.flatMap((page) => page.items) ?? [],
+    items: pages?.flatMap((page) => page.items) ?? EMPTY_ITEMS,
+    users: pages?.flatMap((page) => page.users ?? []) ?? EMPTY_USERS,
     isLoading: query.isLoading,
-    error: query.error as TracecatApiError | null,
+    error: query.error,
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: () => void query.fetchNextPage(),

@@ -704,15 +704,15 @@
 </ResponseField>
 
 <ResponseField name="list_table_row_history" type="tool">
-  List a table row's recorded changes, newest first.
+  List a table row's recorded changes, newest first. Needs `table:read`.
 
-  Each change has `operation` (insert, update or delete), `old` and `new` values (the whole row for an insert or delete, only the changed columns for an update), `created_at`, and `actor`: who made it (user, agent, service account or system) and how (`via` workflow or MCP). `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while retention keeps their history. Tables with history turned off (`audit_enabled` false) record no new changes.
+  Each change has `operation` (insert, update or delete), `old` and `new` values (the whole row for an insert or delete, only the changed columns for an update; a value over 64 KB reads as a truncation stub), `created_at`, and `actor`: who made it (user, agent, service account or system) and how (`via`: workflow, MCP, or null for directly). `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while retention keeps their history; a dropped column's values stay in earlier changes until retention removes them. Changes are recorded only while both the table's `audit_enabled` setting and the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are on.
 </ResponseField>
 
 <ResponseField name="list_table_schema_events" type="tool">
-  List a table's schema changes, newest first, with who made each.
+  List a table's schema changes, newest first. Needs ``table:read``.
 
-  Each event has a ``type``: ``table_created``, ``table_renamed``, ``table_updated``, ``table_deleted``, ``column_created``, ``column_renamed``, ``column_type_changed``, ``column_updated`` (nullable, default, options or unique index) or ``column_deleted``. ``data`` holds the table or column definition, or the ``old`` and ``new`` values of what changed. Row values are never recorded, so a dropped column's values and a deleted table's rows cannot be read back. A deleted table's history stays readable by its ID. ``actor`` has the same shape as on case events (see ``list_case_events``). Needs ``table:read``.
+  Each event has a ``type``: ``table_created``, ``table_updated``, ``table_deleted``, ``column_created``, ``column_updated`` or ``column_deleted``. ``data`` holds the table or column definition, or the ``old`` and ``new`` values of the settings that changed: a rename is a ``name`` change, a type change a ``type`` change, and a unique index change an ``is_index`` change. Row values are never recorded here: dropping a column deletes its current values, and values already in row history (see ``list_table_row_history``) stay there until retention removes them. A deleted table's history stays readable by its ID. ``actor`` has the same shape as on case events (see ``list_case_events``), and ``users`` holds the people the actors name.
 </ResponseField>
 
 <ResponseField name="list_table_tree" type="tool">

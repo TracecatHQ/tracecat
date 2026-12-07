@@ -19532,30 +19532,6 @@ export const $CommentReplyUpdatedEventRead = {
       title: "Type",
       default: "comment_reply_updated",
     },
-    old_content: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Old Content",
-      description: "The text before the edit.",
-    },
-    new_content: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "New Content",
-      description: "The text after the edit.",
-    },
     user_id: {
       anyOf: [
         {
@@ -19628,30 +19604,6 @@ export const $CommentUpdatedEventRead = {
       const: "comment_updated",
       title: "Type",
       default: "comment_updated",
-    },
-    old_content: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Old Content",
-      description: "The text before the edit.",
-    },
-    new_content: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "New Content",
-      description: "The text after the edit.",
     },
     user_id: {
       anyOf: [
@@ -21993,69 +21945,6 @@ export const $CursorPaginatedResponse_TableRowRead_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[TableRowRead]",
-} as const
-
-export const $CursorPaginatedResponse_TableSchemaEventRead_ = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/TableSchemaEventRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-      description: "Cursor for next page",
-    },
-    prev_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Prev Cursor",
-      description: "Cursor for previous page",
-    },
-    has_more: {
-      type: "boolean",
-      title: "Has More",
-      description: "Whether more items exist",
-      default: false,
-    },
-    has_previous: {
-      type: "boolean",
-      title: "Has Previous",
-      description: "Whether previous items exist",
-      default: false,
-    },
-    total_estimate: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Total Estimate",
-      description: "Estimated total count from table statistics",
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "CursorPaginatedResponse[TableSchemaEventRead]",
 } as const
 
 export const $CursorPaginatedResponse_WorkflowReadMinimal_ = {
@@ -29207,21 +29096,83 @@ export const $JsonPatchOperation = {
   properties: {
     op: {
       type: "string",
-      enum: ["add", "remove", "replace"],
+      enum: ["add", "remove", "replace", "move", "copy", "test"],
       title: "Op",
     },
     path: {
       type: "string",
       title: "Path",
     },
+    from: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "From",
+    },
     value: {
-      title: "Value",
+      anyOf: [
+        {
+          $ref: "#/components/schemas/JsonPatchValue",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
   },
+  additionalProperties: false,
   type: "object",
   required: ["op", "path"],
   title: "JsonPatchOperation",
-  description: "One JSON Patch operation. ``value`` is absent for ``remove``.",
+  description: `One JSON Patch operation.
+
+Used for workflow edits (MCP and the internal API) and for the payload
+changes case events record.`,
+} as const
+
+export const $JsonPatchScalar = {
+  anyOf: [
+    {
+      type: "boolean",
+    },
+    {
+      type: "integer",
+    },
+    {
+      type: "number",
+    },
+    {
+      type: "string",
+    },
+    {
+      type: "null",
+    },
+  ],
+} as const
+
+export const $JsonPatchValue = {
+  anyOf: [
+    {
+      $ref: "#/components/schemas/JsonPatchScalar",
+    },
+    {
+      items: {
+        $ref: "#/components/schemas/JsonPatchValue",
+      },
+      type: "array",
+    },
+    {
+      additionalProperties: {
+        $ref: "#/components/schemas/JsonPatchValue",
+      },
+      type: "object",
+    },
+  ],
 } as const
 
 export const $JsonValue = {} as const
@@ -47198,7 +47149,8 @@ export const $TableRead = {
     audit_enabled: {
       type: "boolean",
       title: "Audit Enabled",
-      description: "Whether row writes are recorded in the row history.",
+      description:
+        "The table's row history setting: whether its row writes are recorded. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.",
       default: true,
     },
   },
@@ -47704,7 +47656,7 @@ export const $TableSchemaEventRead = {
       type: "object",
       title: "Data",
       description:
-        "What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. Column changes have `column_id` and `column_name`. Renames and other changes have `old` and `new`, holding only the settings that changed. Column definitions match `TableColumnRead`. Row values are never recorded.",
+        "What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. `table_updated` and `column_updated` have `old` and `new`, holding only the settings that changed (a rename is a `name` change, a retype a `type` change, and a unique index change an `is_index` change); `column_updated` also has `column_id` and `column_name`. Column definitions match `TableColumnRead`. Row values are never recorded.",
     },
     created_at: {
       type: "string",
@@ -47733,12 +47685,9 @@ export const $TableSchemaEventType = {
   type: "string",
   enum: [
     "table_created",
-    "table_renamed",
     "table_updated",
     "table_deleted",
     "column_created",
-    "column_renamed",
-    "column_type_changed",
     "column_updated",
     "column_deleted",
   ],
@@ -47747,6 +47696,79 @@ export const $TableSchemaEventType = {
 
 Stored as text with a CHECK constraint, so a new kind needs no enum
 migration, only a new constraint.`,
+} as const
+
+export const $TableSchemaEventsRead = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TableSchemaEventRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    users: {
+      items: {
+        $ref: "#/components/schemas/UserRead",
+      },
+      type: "array",
+      title: "Users",
+      description: "The people the page's actors name, by user ID.",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "TableSchemaEventsRead",
+  description:
+    "A page of a table's schema history, newest first, with the people it names.",
 } as const
 
 export const $TableSearchConfiguration = {
@@ -48211,7 +48233,7 @@ export const $TableUpdate = {
       ],
       title: "Audit Enabled",
       description:
-        "Record every row insert, update and delete in the row history. Turning it off stops new history lines; existing ones are kept.",
+        "The table's row history setting: record every row insert, update and delete. Turning it off stops new history lines; existing ones are kept. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.",
     },
   },
   type: "object",

@@ -43,9 +43,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "type IN ('table_created', 'table_renamed', 'table_updated', "
-            "'table_deleted', 'column_created', 'column_renamed', "
-            "'column_type_changed', 'column_updated', 'column_deleted')",
+            "type IN ('table_created', 'table_updated', 'table_deleted', "
+            "'column_created', 'column_updated', 'column_deleted')",
             name=op.f("ck_table_schema_event_type"),
         ),
         sa.ForeignKeyConstraint(

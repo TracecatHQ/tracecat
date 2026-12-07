@@ -193,6 +193,7 @@ from tracecat.cases.enums import (
     CaseViewVisibility,
 )
 from tracecat.cases.event_schemas import CaseEventsWithUsers
+from tracecat.cases.events import CaseEventsService
 from tracecat.cases.schemas import (
     DEFAULT_CASE_TYPE,
     CaseBatchResponse,
@@ -372,13 +373,14 @@ from tracecat.storage.object import (
 from tracecat.tables.enums import SqlType
 from tracecat.tables.folders.service import TableFolderService
 from tracecat.tables.row_history import TableRowHistoryService
+from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
     TableRowHistoryRead,
     TableRowInsert,
-    TableSchemaEventRead,
+    TableSchemaEventsRead,
     TableUpdate,
 )
 from tracecat.tables.service import TablesService
@@ -1432,7 +1434,10 @@ class TableSummaryResponse(BaseModel):
     id: uuid.UUID
     name: str
     audit_enabled: bool = Field(
-        description="Whether row writes are recorded in the row history."
+        description=(
+            "The table's row history setting. History is also off while the "
+            "operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off."
+        )
     )
 
 
@@ -10001,11 +10006,17 @@ async def list_case_events(
     of the new case, ``description_changed`` and ``case_updated`` (summary)
     have ``old``, ``new`` and the ``version_id`` they wrote (plus
     ``restored_from_version_id`` for a restore), ``payload_changed`` has a
-    JSON Patch (RFC 6902) ``patch``, comment edits have ``old_content`` and
-    ``new_content``, ``task_updated`` lists task title, description and
-    action input ``changes``, and ``duration_changed`` has the ``old`` and
-    ``new`` duration record. Deleting a tag, dropdown or custom field
-    definition records the removed value on each case that had it.
+    JSON Patch (RFC 6902) ``patch``, ``task_updated`` lists task title,
+    description and action input ``changes``, and ``duration_changed`` has
+    the ``old`` and ``new`` duration record. Comment text is not in events.
+    Deleting a tag, dropdown or custom field definition records the removed
+    value on each case that had it. Events recorded before these fields
+    existed may lack ``snapshot``, ``version_id`` or ``patch``, and a large
+    ``snapshot`` payload or ``patch`` reads as a truncation stub
+    (``{"truncated": true, "sha256": ..., "bytes": ...}``).
+
+    A deleted case's events stay readable by its ID; they end with a
+    ``case_deleted`` event holding the case's last ``snapshot``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including user actors and
@@ -10016,16 +10027,15 @@ async def list_case_events(
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
-        async with CasesService.with_session(role=role) as svc:
-            case = await svc.get_case(case_id)
-            if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
-            return await svc.events.list_events_with_users(case)
+        async with CaseEventsService.with_session(role=role) as svc:
+            return await svc.list_events_with_users(case_id)
     except ToolError:
         raise
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError as e:
+        raise ToolError(f"Case {case_id!r} not found") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -11648,9 +11658,11 @@ async def update_table(
         workspace_id: The workspace ID.
         table_id: The table ID.
         name: New table name. Omit to keep it.
-        audit_enabled: Record every row insert, update and delete in the row
-            history (see `list_table_row_history`). Turning it off stops new
-            history lines; existing ones are kept. Omit to keep it.
+        audit_enabled: The table's row history setting: record every row
+            insert, update and delete (see `list_table_row_history`). Turning
+            it off stops new history lines; existing ones are kept. History is
+            also off for every table while the operator's
+            TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off. Omit to keep it.
     """
 
     try:
@@ -11664,6 +11676,9 @@ async def update_table(
             return TableSummaryResponse(
                 id=updated.id, name=updated.name, audit_enabled=updated.audit_enabled
             )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -11679,15 +11694,18 @@ async def list_table_row_history(
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> TableRowHistoryRead:
-    """List a table row's recorded changes, newest first.
+    """List a table row's recorded changes, newest first. Needs `table:read`.
 
     Each change has `operation` (insert, update or delete), `old` and `new`
     values (the whole row for an insert or delete, only the changed columns
-    for an update), `created_at`, and `actor`: who made it (user, agent,
-    service account or system) and how (`via` workflow or MCP). `users` holds
-    the people the actors name. Works for deleted rows, and for rows of
-    deleted tables, while retention keeps their history. Tables with history
-    turned off (`audit_enabled` false) record no new changes.
+    for an update; a value over 64 KB reads as a truncation stub), `created_at`,
+    and `actor`: who made it (user, agent, service account or system) and how
+    (`via`: workflow, MCP, or null for directly). `users` holds the people the
+    actors name. Works for deleted rows, and for rows of deleted tables, while
+    retention keeps their history; a dropped column's values stay in earlier
+    changes until retention removes them. Changes are recorded only while both
+    the table's `audit_enabled` setting and the operator's
+    TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are on.
 
     Args:
         workspace_id: The workspace ID.
@@ -11730,33 +11748,32 @@ async def list_table_schema_events(
     table_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> MCPPaginatedResponse[TableSchemaEventRead]:
-    """List a table's schema changes, newest first, with who made each.
+) -> TableSchemaEventsRead:
+    """List a table's schema changes, newest first. Needs ``table:read``.
 
-    Each event has a ``type``: ``table_created``, ``table_renamed``,
-    ``table_updated``, ``table_deleted``, ``column_created``,
-    ``column_renamed``, ``column_type_changed``, ``column_updated`` (nullable,
-    default, options or unique index) or ``column_deleted``. ``data`` holds
-    the table or column definition, or the ``old`` and ``new`` values of what
-    changed. Row values are never recorded, so a dropped column's values and a
-    deleted table's rows cannot be read back. A deleted table's history stays
-    readable by its ID. ``actor`` has the same shape as on case events (see
-    ``list_case_events``). Needs ``table:read``.
+    Each event has a ``type``: ``table_created``, ``table_updated``,
+    ``table_deleted``, ``column_created``, ``column_updated`` or
+    ``column_deleted``. ``data`` holds the table or column definition, or the
+    ``old`` and ``new`` values of the settings that changed: a rename is a
+    ``name`` change, a type change a ``type`` change, and a unique index
+    change an ``is_index`` change. Row values are never recorded here:
+    dropping a column deletes its current values, and values already in row
+    history (see ``list_table_row_history``) stay there until retention
+    removes them. A deleted table's history stays readable by its ID.
+    ``actor`` has the same shape as on case events (see ``list_case_events``),
+    and ``users`` holds the people the actors name.
 
     Args:
         workspace_id: The workspace ID.
         table_id: The table ID, including that of a deleted table.
-        limit: Maximum number of events to return.
-        cursor: ``next_cursor`` from a previous page.
-
-    Returns JSON with ``items`` (id, type, data, created_at, actor) and the
-    cursor fields.
+        limit: Maximum events per page.
+        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
+            is true.
     """
 
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "table:read")
         page = PageParams(
             limit=_normalize_limit(
                 limit,
@@ -11765,21 +11782,14 @@ async def list_table_schema_events(
             ),
             cursor=cursor,
         )
-        async with TablesService.with_session(role=role) as svc:
-            events = await svc.schema_events.list_events(table_id, page)
-        return MCPPaginatedResponse(
-            items=events.items,
-            next_cursor=events.next_cursor,
-            prev_cursor=events.prev_cursor,
-            has_more=events.has_more,
-            has_previous=events.has_previous,
-        )
+        async with TableSchemaEventsService.with_session(role=role) as svc:
+            return await svc.list_events(table_id, page)
     except ToolError:
         raise
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except ValueError as e:
+    except (TracecatValidationError, ValueError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to list table schema events", error=str(e))
