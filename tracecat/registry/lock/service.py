@@ -190,19 +190,62 @@ def _build_lock_index(manifest_json: str) -> _LockIndex:
 
 # asyncio locks belong to one event loop, so both kinds are per running loop.
 # Callers that miss on the same version wait on its key lock, then find the
-# index in the cache instead of fetching and parsing the manifest again.
+# index in the cache, or join the running build, instead of fetching and
+# parsing the manifest again.
 @dataclass(slots=True)
 class _KeyLock:
     lock: asyncio.Lock
+    # Holders and waiters, plus one for a running build.
     users: int = 0
+    build: asyncio.Task[_LockIndex] | None = None
 
 
-_index_key_locks: dict[tuple[asyncio.AbstractEventLoop, Hashable], _KeyLock] = {}
+type _KeyLockKey = tuple[asyncio.AbstractEventLoop, Hashable]
+
+_index_key_locks: dict[_KeyLockKey, _KeyLock] = {}
 # One build at a time: a build holds a whole parsed manifest (~60 MB for the
 # platform registry).
 _index_build_locks: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, asyncio.Lock
 ] = weakref.WeakKeyDictionary()
+
+
+def _release_key_lock(lock_key: _KeyLockKey, key_lock: _KeyLock) -> None:
+    """Drop the key lock once nobody holds, waits on or builds under it."""
+    key_lock.users -= 1
+    if key_lock.users == 0:
+        del _index_key_locks[lock_key]
+
+
+async def _build_and_cache[K: Hashable](
+    cache: _LockIndexCache[K],
+    key: K,
+    manifest_json: str,
+    lock_key: _KeyLockKey,
+    key_lock: _KeyLock,
+) -> _LockIndex:
+    """Build an index under the build lock and cache it.
+
+    Runs as its own task, so cancelling a caller doesn't release the build lock
+    while the parse thread is still running.
+    """
+    build_lock = _index_build_locks.setdefault(
+        asyncio.get_running_loop(), asyncio.Lock()
+    )
+    try:
+        async with build_lock:
+            index = await asyncio.to_thread(_build_lock_index, manifest_json)
+        cache.put(key, index)
+        return index
+    finally:
+        key_lock.build = None
+        _release_key_lock(lock_key, key_lock)
+
+
+def _retrieve_build_error(task: asyncio.Task[_LockIndex]) -> None:
+    # Every caller may have been cancelled: don't log the error as unretrieved.
+    if not task.cancelled():
+        task.exception()
 
 
 async def _get_or_load_lock_index[K: Hashable](
@@ -214,27 +257,26 @@ async def _get_or_load_lock_index[K: Hashable](
     """Return the cached index for a version, fetching and building it once."""
     if (index := cache.get(key)) is not None:
         return index
-    loop = asyncio.get_running_loop()
-    lock_key = (loop, key)
+    lock_key = (asyncio.get_running_loop(), key)
     key_lock = _index_key_locks.setdefault(lock_key, _KeyLock(asyncio.Lock()))
     key_lock.users += 1
-    build_lock = _index_build_locks.setdefault(loop, asyncio.Lock())
     try:
         async with key_lock.lock:
             if (index := cache.get(key)) is not None:
                 return index
-            manifest_json = await fetch_manifest_json()
-            if manifest_json is None:
-                raise _RegistryVersionReplaced(missing_message)
-            async with build_lock:
-                index = await asyncio.to_thread(_build_lock_index, manifest_json)
-            cache.put(key, index)
-            return index
+            if key_lock.build is None:
+                manifest_json = await fetch_manifest_json()
+                if manifest_json is None:
+                    raise _RegistryVersionReplaced(missing_message)
+                key_lock.users += 1
+                key_lock.build = asyncio.create_task(
+                    _build_and_cache(cache, key, manifest_json, lock_key, key_lock)
+                )
+                key_lock.build.add_done_callback(_retrieve_build_error)
+            build = key_lock.build
+        return await asyncio.shield(build)
     finally:
-        # Drop the key lock once nobody holds or waits on it.
-        key_lock.users -= 1
-        if key_lock.users == 0:
-            del _index_key_locks[lock_key]
+        _release_key_lock(lock_key, key_lock)
 
 
 class RegistryLockService(BaseOrgService):

@@ -10,6 +10,7 @@ This test suite validates:
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -861,4 +862,50 @@ async def test_concurrent_cold_callers_fetch_and_build_once(
     assert len(builds) == 1
     assert len([sql for sql in statements if "manifest" in sql]) == 1
     assert all(index is indexes[0] for index in indexes)
+    assert not lock_service_module._index_key_locks
+
+
+@pytest.mark.anyio
+async def test_cancelled_cold_caller_does_not_start_a_second_build(
+    svc_role: Role,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later caller joins the build a cancelled caller started."""
+    version = await _add_platform_version(
+        session, "platform_registry", "1.0.0", _make_manifest(["platform.action"])
+    )
+    await session.commit()
+    started = threading.Event()
+    release = threading.Event()
+    builds: list[str] = []
+    build = lock_service_module._build_lock_index
+
+    def blocking_build(manifest_json: str) -> Any:
+        builds.append(manifest_json)
+        started.set()
+        assert release.wait(5)
+        return build(manifest_json)
+
+    monkeypatch.setattr(lock_service_module, "_build_lock_index", blocking_build)
+    statements = _record_statements(session, monkeypatch)
+
+    first = asyncio.create_task(
+        RegistryLockService(session, role=svc_role)._get_platform_lock_index(version.id)
+    )
+    assert await asyncio.to_thread(started.wait, 5)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    second = asyncio.create_task(
+        RegistryLockService(session, role=svc_role)._get_platform_lock_index(version.id)
+    )
+    await asyncio.sleep(0)
+    release.set()
+    index = await second
+
+    assert len(builds) == 1
+    assert len([sql for sql in statements if "manifest" in sql]) == 1
+    assert "platform.action" in index.action_names
     assert not lock_service_module._index_key_locks
