@@ -1433,3 +1433,67 @@ class TestActionRunner:
         assert result == {"v": 9}
         assert thread_ids["to_json"] != loop_thread_id
         assert thread_ids["loads"] != loop_thread_id
+
+    @pytest.mark.anyio
+    async def test_sandbox_cleanup_falls_back_synchronously_when_pool_shut_down(
+        self,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        delegated_cgroup: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """If the offload pool rejects scheduling during teardown, job_dir is still deleted."""
+        del delegated_cgroup
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        seen_job_dirs: list[Path] = []
+        real_run_blocking = action_runner.run_blocking_rejoin_on_cancel
+        calls = 0
+
+        async def fail_on_cleanup(op: Any, *, executor: Any = None) -> Any:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            return await real_run_blocking(op, executor=executor)
+
+        async def fake_execute_action(
+            _self: action_runner.NsjailExecutor,
+            job_dir: Path,
+            _config: action_runner.ActionSandboxConfig,
+        ) -> SandboxResult:
+            seen_job_dirs.append(job_dir)
+            return SandboxResult(success=True, output={"ok": True})
+
+        monkeypatch.setattr(
+            action_runner, "run_blocking_rejoin_on_cancel", fail_on_cleanup
+        )
+        monkeypatch.setattr(
+            action_runner.NsjailExecutor, "execute_action", fake_execute_action
+        )
+
+        resolved_context = ResolvedContext(
+            action_impl=ActionImplementation(
+                type="udf",
+                action_name="core.http_request",
+                module="tracecat_registry.core.http",
+                name="http_request",
+            ),
+            evaluated_args={"url": "https://example.com"},
+            workspace_id=str(mock_role.workspace_id),
+            workflow_id=str(mock_run_action_input.run_context.wf_id),
+            run_id=str(mock_run_action_input.run_context.wf_run_id),
+            executor_token="token",
+        )
+
+        result = await runner._execute_sandboxed(
+            input=mock_run_action_input,
+            role=mock_role,
+            registry_paths=[],
+            secret_projection=_empty_secret_projection(),
+            resolved_context=resolved_context,
+        )
+
+        assert result == {"ok": True}
+        assert len(seen_job_dirs) == 1
+        assert not seen_job_dirs[0].exists()

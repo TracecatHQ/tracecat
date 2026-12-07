@@ -297,24 +297,66 @@ def test_file_io_imports_without_posix_flags_and_fails_at_call_time(
     importlib.reload(file_io_module)
 
 
-def test_read_json_object_beneath_uses_orjson_fast_path(
+def test_read_json_object_beneath_uses_fast_parser_without_stdlib_fallback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Standard RFC-8259 payloads decode through orjson without touching stdlib json."""
-    (tmp_path / "result.json").write_text('{"success": true, "result": {"n": 42}}')
+    """Standard JSON, non-finite floats, and big ints decode on the Rust fast path."""
+    big_pos = 2**64 + 1
+    big_neg = -(2**63) - 1
+    (tmp_path / "result.json").write_text(
+        f'{{"success": true, "n": 42, "big_pos": {big_pos}, '
+        f'"big_neg": {big_neg}, "nan": NaN, "inf": Infinity, "ninf": -Infinity}}'
+    )
 
     def _forbid_stdlib_json(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("stdlib json.loads should not be called on fast path")
 
     monkeypatch.setattr(file_io_module.json, "loads", _forbid_stdlib_json)
 
-    assert file_io_module.read_json_object_beneath(
+    result = file_io_module.read_json_object_beneath(
         tmp_path, Path("result.json"), max_bytes=1024
-    ) == {
-        "success": True,
-        "result": {"n": 42},
-    }
+    )
+
+    assert result is not None
+    assert result["success"] is True
+    assert result["n"] == 42
+    assert type(result["big_pos"]) is int and result["big_pos"] == big_pos
+    assert type(result["big_neg"]) is int and result["big_neg"] == big_neg
+    assert isinstance(result["nan"], float) and math.isnan(result["nan"])
+    assert result["inf"] == math.inf
+    assert result["ninf"] == -math.inf
+
+
+@pytest.mark.parametrize(
+    "boundary_int",
+    [
+        pytest.param(-(2**63) - 1, id="int64-min-minus-1"),
+        pytest.param(-(2**63), id="int64-min"),
+        pytest.param(2**63 - 1, id="int64-max"),
+        pytest.param(2**64 - 1, id="uint64-max"),
+        pytest.param(2**64, id="uint64-max-plus-1"),
+        pytest.param(2**64 + 1, id="uint64-max-plus-2"),
+        pytest.param(10**400, id="huge-int-overflowing-f64"),
+    ],
+)
+def test_read_json_object_beneath_preserves_exact_large_integers(
+    tmp_path: Path,
+    boundary_int: int,
+) -> None:
+    """Integers across and beyond 64-bit bounds stay exact ints (never float-rounded)."""
+    raw = f'{{"v": {boundary_int}}}'.encode()
+    (tmp_path / "result.json").write_bytes(raw)
+
+    result = read_json_object_beneath(
+        tmp_path,
+        Path("result.json"),
+        max_bytes=max(1024, len(raw) + 16),
+    )
+
+    assert result is not None
+    assert type(result["v"]) is int
+    assert result["v"] == boundary_int
 
 
 @pytest.mark.parametrize(
@@ -336,11 +378,6 @@ def test_read_json_object_beneath_uses_orjson_fast_path(
             id="negative-infinity",
         ),
         pytest.param(
-            f'{{"v": {10**400}}}'.encode(),
-            lambda result: isinstance(result["v"], int) and result["v"] == 10**400,
-            id="huge-int-overflowing-f64",
-        ),
-        pytest.param(
             b'{"v": 1e400}',
             lambda result: result["v"] == math.inf,
             id="overflow-float",
@@ -356,18 +393,23 @@ def test_read_json_object_beneath_uses_orjson_fast_path(
             id="utf16-bom",
         ),
         pytest.param(
+            b'\xef\xbb\xbf{"v": 7}',
+            lambda result: result == {"v": 7},
+            id="utf8-bom",
+        ),
+        pytest.param(
             b'{"v": ' + b"[" * 1200 + b"1" + b"]" * 1200 + b"}",
             lambda result: isinstance(result["v"], list),
-            id="deep-nesting-over-orjson-limit",
+            id="deep-nesting-over-fast-parser-limit",
         ),
     ],
 )
-def test_read_json_object_beneath_falls_back_to_stdlib_for_orjson_rejections(
+def test_read_json_object_beneath_matches_stdlib_for_non_rfc_and_fallback_inputs(
     tmp_path: Path,
     raw: bytes,
     check: object,
 ) -> None:
-    """Payloads rejected by orjson but accepted by stdlib json decode identically."""
+    """Payloads handled by stdlib json decode identically via fast path or fallback."""
     (tmp_path / "result.json").write_bytes(raw)
 
     result = read_json_object_beneath(

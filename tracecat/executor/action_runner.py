@@ -456,12 +456,18 @@ class ActionRunner:
                 # Delete before tracing: input.json holds resolved secrets, so its
                 # removal must never depend on the telemetry path.
                 cleanup_started_ns = time.time_ns()
-                await run_blocking_rejoin_on_cancel(
-                    functools.partial(
-                        shutil.rmtree, job_dir_ref[0], ignore_errors=True
-                    ),
-                    executor=get_blocking_io_executor(),
-                )
+                target_job_dir = job_dir_ref[0]
+                try:
+                    await run_blocking_rejoin_on_cancel(
+                        functools.partial(
+                            shutil.rmtree, target_job_dir, ignore_errors=True
+                        ),
+                        executor=get_blocking_io_executor(),
+                    )
+                except RuntimeError:
+                    # Fallback if the offload pool is already shut down during
+                    # teardown so secret-bearing job_dir is still removed.
+                    shutil.rmtree(target_job_dir, ignore_errors=True)
                 record_platform_span(
                     "tracecat.action.sandbox.cleanup",
                     start_time_ns=cleanup_started_ns,

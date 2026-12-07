@@ -181,7 +181,11 @@ async def invoke_nsjail(
             "Sandbox host failed to prepare or launch nsjail"
         ) from error
     finally:
-        await run_blocking_rejoin_on_cancel(
-            _cleanup_invocation_files,
-            executor=blocking_executor,
-        )
+        try:
+            await run_blocking_rejoin_on_cancel(
+                _cleanup_invocation_files,
+                executor=blocking_executor,
+            )
+        except RuntimeError:
+            # Fallback if the offload pool is already shut down during teardown.
+            _cleanup_invocation_files()
