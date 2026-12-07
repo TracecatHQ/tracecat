@@ -1,7 +1,13 @@
 import type { ScopeRead } from "@/client"
 import {
+  ALL_ACTIONS_SCOPE_NAME,
   abbreviateName,
   abbreviateRoleName,
+  describePermissionLevel,
+  getActionAccessMode,
+  getActionScopeGroup,
+  getActionScopeKey,
+  getAllActionsScopeIds,
   getCategoryPermissionLevel,
   getCategoryScopes,
   getScopesForLevel,
@@ -206,4 +212,114 @@ describe("Git sync category", () => {
       ).toBe(level)
     }
   )
+})
+
+const toScope = (name: string): ScopeRead => ({
+  ...integrationReadScope,
+  id: name,
+  name,
+  resource: name.slice(0, name.lastIndexOf(":")),
+  action: name.slice(name.lastIndexOf(":") + 1),
+})
+
+describe("admin level", () => {
+  const workflowScopes = [
+    "workflow:read",
+    "workflow:create",
+    "workflow:update",
+    "workflow:delete",
+    "workflow:execute",
+    "workflow:terminate",
+  ].map(toScope)
+  const orgScopes = [
+    "org:read",
+    "org:update",
+    "org:owner:assign",
+    "org:scim:token",
+  ].map(toScope)
+
+  it("grants terminate and reads back as Admin", () => {
+    const { resources } = RESOURCE_CATEGORIES.workflows
+    const selected = getScopesForLevel(resources, workflowScopes, "admin")
+
+    expect(selected).toContain("workflow:terminate")
+    expect(
+      getCategoryPermissionLevel(resources, workflowScopes, new Set(selected))
+    ).toBe("admin")
+  })
+
+  it("leaves owner assignment and SCIM tokens out of organization Admin", () => {
+    const { resources } = RESOURCE_CATEGORIES.organization
+    const selected = getScopesForLevel(resources, orgScopes, "admin")
+
+    expect(selected).toEqual(["org:read", "org:update"])
+    expect(
+      getCategoryPermissionLevel(resources, orgScopes, new Set(selected))
+    ).toBe("admin")
+    expect(
+      getCategoryPermissionLevel(
+        resources,
+        orgScopes,
+        new Set(orgScopes.map((scope) => scope.id))
+      )
+    ).toBe("mixed")
+  })
+
+  it("describes what each level grants", () => {
+    const { resources } = RESOURCE_CATEGORIES.workflows
+    const describe = (level: "none" | "write" | "admin") =>
+      describePermissionLevel(resources, workflowScopes, level)
+
+    expect(describe("none")).toBe("No access")
+    expect(describe("write")).toBe("Read, create and update")
+    expect(describe("admin")).toBe("Read, create, update, delete and 2 more")
+  })
+})
+
+describe("action scopes", () => {
+  const toActionScope = (key: string): ScopeRead => ({
+    ...integrationReadScope,
+    id: key,
+    name: `action:${key}:execute`,
+    resource: "action",
+    action: "execute",
+    source_ref: key.includes("*") ? null : key,
+  })
+  const wildcard = toActionScope("*")
+  const okta = toActionScope("tools.okta.list_users")
+  const http = toActionScope("core.http_request")
+  const scopes = [wildcard, okta, http]
+
+  it("reads None, All, and Selected from the selection", () => {
+    expect(getActionAccessMode(scopes, new Set())).toBe("none")
+    expect(getActionAccessMode(scopes, new Set([wildcard.id]))).toBe("all")
+    expect(getActionAccessMode(scopes, new Set([okta.id]))).toBe("selected")
+  })
+
+  it("grants all actions through the wildcard when it is seeded", () => {
+    expect(wildcard.name).toBe(ALL_ACTIONS_SCOPE_NAME)
+    expect(getAllActionsScopeIds(scopes)).toEqual([wildcard.id])
+    expect(getAllActionsScopeIds([okta, http])).toEqual([okta.id, http.id])
+    expect(getActionAccessMode([okta, http], new Set([okta.id, http.id]))).toBe(
+      "all"
+    )
+  })
+
+  it("groups actions by integration", () => {
+    expect(getActionScopeGroup(okta)).toBe("tools.okta")
+    expect(getActionScopeGroup(http)).toBe("core")
+    expect(getActionScopeGroup(integrationReadScope)).toBeNull()
+  })
+
+  it("keys a seeded prefix wildcard by its pattern", () => {
+    const coreWildcard: ScopeRead = {
+      ...okta,
+      id: "core-wildcard",
+      name: "action:core.*:execute",
+      resource: "action:core",
+      source_ref: null,
+    }
+    expect(getActionScopeKey(coreWildcard)).toBe("core.*")
+    expect(getActionScopeGroup(coreWildcard)).toBe("core")
+  })
 })

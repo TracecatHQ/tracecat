@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Get guardrail
+  description: >-
+    Get details of a guardrail. If no version is specified, the DRAFT version is returned.
+  display_group: Amazon Bedrock
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock/client/get_guardrail.html
+  namespace: tools.amazon_bedrock
+  name: get_guardrail
+  expects:
+    guardrailIdentifier:
+      type: str
+      description: >-
+        The unique identifier of the guardrail for which to get details. This can be an ID
+        or the ARN.
+    guardrailVersion:
+      type: str | None
+      description: >-
+        The version of the guardrail for which to get details. If you don't specify a version,
+        the response returns details for the DRAFT version.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_guardrail
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: bedrock
+        method_name: get_guardrail
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          guardrailIdentifier: ${{ inputs.guardrailIdentifier }}
+          guardrailVersion: ${{ inputs.guardrailVersion }}
+  returns: ${{ steps.get_guardrail.result }}

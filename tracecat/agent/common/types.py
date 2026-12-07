@@ -166,6 +166,15 @@ def is_http_mcp_server(config: MCPServerConfig) -> TypeGuard[MCPHttpServerConfig
     return config.get("type", "http") == "http"
 
 
+@dataclass(frozen=True, slots=True)
+class SessionLine:
+    """One raw Claude Code JSONL session line, as the runtime read it."""
+
+    line: str
+    internal: bool = False
+    """True for rows hidden from the chat timeline."""
+
+
 @dataclass(kw_only=True, slots=True)
 class MCPToolDefinition:
     """Tool definition for MCP proxy server.
@@ -243,8 +252,6 @@ class SandboxAgentConfig(BaseModel):
     """Whether to enable extended thinking for the Claude Code CLI."""
     enable_internet_access: bool = False
     """Whether to enable internet access tools (WebSearch, WebFetch)."""
-    library_skills: list[str] | None = None
-    """Library skill slugs; the executor stages them before sandbox start."""
 
     @model_validator(mode="before")
     @classmethod
@@ -274,7 +281,6 @@ class SandboxAgentConfig(BaseModel):
             output_type=config.output_type,
             enable_thinking=config.enable_thinking,
             enable_internet_access=config.enable_internet_access,
-            library_skills=config.library_skills,
         )
 
 

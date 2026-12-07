@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
-from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import (
     EventOutbox,
     EventSource,
@@ -89,6 +88,11 @@ class HandlerContext:
     session: AsyncSession
     role: Role
     workspace_id: uuid.UUID
+    commit: bool = True
+    """Whether writes commit. Workspace sync passes ``False`` to write inside
+    its own transaction; then the helpers below flush instead and leave
+    rollback to the caller. Only the standalone kinds (``object_storage``,
+    ``table``) honour it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,19 +112,6 @@ class RunsQueryFilter:
     """The kind's runs need ``workflow:read`` (a schedule's own runs are
     workflow runs); agent runs are added for a caller with ``agent:read``."""
     allow_missing_search_attr: bool = True
-
-
-async def lock_trigger_config(session: AsyncSession, workspace_id: uuid.UUID) -> None:
-    """Serialize a workspace's trigger config writes until the transaction ends.
-
-    ``TriggersService`` takes it before every write that checks or changes a
-    trigger's targets; anything that acts on those targets outside it, such as
-    a schedule's action switch after commit, takes it too.
-    """
-    await pg_advisory_xact_lock(
-        session,
-        derive_lock_key_from_parts("tracecat.triggers.config", str(workspace_id)),
-    )
 
 
 class TriggerHandler(Protocol):
@@ -359,9 +350,10 @@ async def create_standalone_trigger(
         # The settings row's foreign key needs the header first.
         await ctx.session.flush()
         await write_config(ctx, trigger, params.config)
-        await ctx.session.commit()
+        await _commit_or_flush(ctx)
     except BaseException:
-        await ctx.session.rollback()
+        if ctx.commit:
+            await ctx.session.rollback()
         raise
     await ctx.session.refresh(trigger)
     return trigger
@@ -383,12 +375,21 @@ async def update_standalone_trigger(
             await write_config(ctx, trigger, params.config)
             # The header's timestamp covers its settings too.
             trigger.updated_at = func.now()
-        await ctx.session.commit()
+        await _commit_or_flush(ctx)
     except BaseException:
-        await ctx.session.rollback()
+        if ctx.commit:
+            await ctx.session.rollback()
         raise
     await ctx.session.refresh(trigger)
     return trigger
+
+
+async def _commit_or_flush(ctx: HandlerContext) -> None:
+    """Commit, or only flush when the caller owns the transaction."""
+    if ctx.commit:
+        await ctx.session.commit()
+    else:
+        await ctx.session.flush()
 
 
 async def delete_trigger_row(ctx: HandlerContext, trigger: Trigger) -> None:

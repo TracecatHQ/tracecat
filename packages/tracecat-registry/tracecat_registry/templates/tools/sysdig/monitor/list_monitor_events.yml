@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: List Monitor events
+  description: Retrieves the list of Sysdig Monitor events (alerts and custom events) matching the expressed search criteria. Calls GET /monitor/events/v1/events.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: list_monitor_events
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    from:
+      type: int | None
+      description: From, expressed in Unix nanoseconds timestamp. The difference between `from` and `to` cannot be greater than 30 days. If defined, `cursor` cannot be used.
+      default: null
+    to:
+      type: int | None
+      description: To, expressed in Unix nanoseconds timestamp. The difference between `from` and `to` cannot be greater than 30 days. If defined, `cursor` cannot be used.
+      default: null
+    cursor:
+      type: str | None
+      description: Cursor is a string used to retrieve paginated data. It acts as a pointer to a page of data. When a cursor is defined, the `from` and `to` parameters must not be used.
+      default: null
+    filter:
+      type: str | None
+      description: 'Query language expression for filtering results. Supported attributes are `id`, `type`, `source`, `severity`, and `labels.<scope label>`. Example: type = ''ALERT'' and severity in (3,4,5) and labels.kube_cluster_name = ''my-cluster'''
+      default: null
+    limit:
+      type: int | None
+      description: The number of items to return. Maximum 200.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/monitor/events/v1/events
+      method: GET
+      params:
+        from: ${{ inputs.from }}
+        to: ${{ inputs.to }}
+        cursor: ${{ inputs.cursor }}
+        filter: ${{ inputs.filter }}
+        limit: ${{ inputs.limit }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

@@ -25,6 +25,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Switch } from "@/components/ui/switch"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
+import { useReturnFocus } from "@/hooks/use-return-focus"
 import { useWorkflowTriggerInputs } from "@/hooks/use-workflow-trigger-inputs"
 import { useCreateManualWorkflowExecution } from "@/lib/hooks"
 import { useQuery } from "@/lib/query"
@@ -56,6 +57,7 @@ export function WorkflowTriggerDialog({
   onOpenChange,
 }: WorkflowTriggerDialogProps) {
   const workspaceId = useWorkspaceId()
+  const returnFocus = useReturnFocus()
 
   const { createExecution, createExecutionIsPending } =
     useCreateManualWorkflowExecution(workflowId || "")
@@ -191,7 +193,10 @@ export function WorkflowTriggerDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="flex max-h-[85vh] max-w-2xl flex-col overflow-hidden [overflow-wrap:anywhere]">
+      <AlertDialogContent
+        {...returnFocus}
+        className="flex max-h-[85vh] max-w-2xl flex-col overflow-hidden [overflow-wrap:anywhere]"
+      >
         <AlertDialogHeader>
           <AlertDialogTitle className="text-sm">
             {triggerSchema

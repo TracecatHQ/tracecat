@@ -37,7 +37,12 @@ from tracecat.registry.actions.schemas import (
     RegistryActionValidationErrorInfo,
 )
 from tracecat.registry.actions.service import validate_action_template
-from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
+from tracecat.registry.constants import (
+    DEFAULT_REGISTRY_ORIGIN,
+    RESOURCE_TOOL_NAMESPACE,
+    ReservedToolNamespace,
+    reserved_tool_namespace,
+)
 from tracecat.registry.repository import Repository
 from tracecat.registry.sync.schemas import (
     SyncResultError,
@@ -96,6 +101,26 @@ async def _serialize_loaded_repository(
 
     serialized_actions: list[RegistryActionCreate] = []
     for bound_action in repo.store.values():
+        # Only `resource` is reserved; custom registries may already use `internal`.
+        if (
+            reserved_tool_namespace(bound_action.action)
+            == ReservedToolNamespace.RESOURCE
+        ):
+            message = (
+                f"Action {bound_action.action!r} uses the reserved namespace "
+                f"{RESOURCE_TOOL_NAMESPACE!r}, skipped"
+            )
+            logger.error(message, action=bound_action.action)
+            validation_errors.setdefault(bound_action.action, []).append(
+                RegistryActionValidationErrorInfo(
+                    type=TemplateActionValidationErrorType.ACTION_NAME_CONFLICT,
+                    details=[message],
+                    is_template=bound_action.is_template,
+                    loc_primary=bound_action.action,
+                    loc_secondary=None,
+                )
+            )
+            continue
         try:
             create_dto = RegistryActionCreate.from_bound(bound_action, repository_id)
             serialized_actions.append(create_dto)

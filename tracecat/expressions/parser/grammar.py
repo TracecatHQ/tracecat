@@ -69,6 +69,7 @@ indexer: "[" expression "]"
         | env
         | local_vars
         | trigger
+        | run
         | function
         | template_action_inputs
         | template_action_steps
@@ -82,6 +83,7 @@ vars: "VARS" ATTRIBUTE_PATH
 env: "ENV" PARTIAL_JSONPATH_EXPR
 local_vars: "var" PARTIAL_JSONPATH_EXPR
 trigger: "TRIGGER" [PARTIAL_JSONPATH_EXPR]
+run: "RUN" PARTIAL_JSONPATH_EXPR
 function: "FN." FN_NAME_WITH_TRANSFORM "(" [arg_list] ")"
 local_vars_assignment: "var" ATTRIBUTE_PATH
 

@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import Workflow, WorkflowTag, WorkflowTagLink
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.enums import PlatformAction
@@ -26,7 +27,6 @@ from tracecat.registry.lock.service import RegistryLockService
 from tracecat.service import BaseWorkspaceService
 from tracecat.sync import PullDiagnostic, PullResult
 from tracecat.triggers.enums import TriggerStatus
-from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.validation.schemas import ValidationDetailListTA
 from tracecat.webhooks.service import (
     add_webhook_trigger,

@@ -66,9 +66,9 @@ export interface AddTaskRowProps {
 /**
  * Muted ghost row that swaps in place for {@link CaseTaskComposer}. Built to
  * the task row's geometry — same `h-11`, same inset, same 24px leading glyph
- * slot — so the plus sits exactly where a row's status icon does and the label
- * starts exactly where task titles do. Also the panel's only empty state:
- * there is no separate "No tasks" placeholder.
+ * slot — so the plus sits at the row's left edge, where a row's priority icon
+ * does. Also the panel's only empty state: there is no separate "No tasks"
+ * placeholder.
  */
 export function AddTaskRow({ onClick }: AddTaskRowProps) {
   return (
@@ -231,45 +231,9 @@ export function CaseTaskComposer({
       className={CASE_TASK_ROW_CLASS}
     >
       <div className="flex h-11 items-center gap-2">
-        {/* Status leads the composer exactly as it leads a row. */}
-        <CaseTaskFieldMenu
-          items={STATUS_MENU_ITEMS}
-          value={status}
-          onSelect={(value) => {
-            if (isCaseTaskStatus(value)) {
-              form.setValue("status", value)
-            }
-          }}
-          ariaLabel="Change status"
-          tooltip={statusDefinition.label}
-        >
-          <button
-            type="button"
-            aria-label={`Change status: ${statusDefinition.label}`}
-            className={TASK_ICON_TRIGGER_CLASS}
-          >
-            <CaseTaskStatusIcon status={status} className="size-4" />
-          </button>
-        </CaseTaskFieldMenu>
-        {/* Typographically identical to the read row's title span, so the
-            text does not shift or restyle when the field takes over. */}
-        <input
-          {...titleField}
-          ref={(node) => {
-            registerTitleRef(node)
-            titleRef.current = node
-          }}
-          placeholder="Task title"
-          aria-label="Task title"
-          className="min-w-0 flex-1 bg-transparent text-sm font-medium leading-6 text-foreground outline-none placeholder:text-muted-foreground/60"
-        />
-        {/* Shrinkable, not `shrink-0`: in a narrow panel — the chat artifact
-            at its minimum width — a rigid cluster pushes cancel and submit out
-            of an `overflow-hidden` container and the task can no longer be
-            saved by pointer. The title has a 0 flex basis, so it takes none of
-            the shrink and still collapses first; inside here only the workflow
-            pill gives, down to its icon. */}
-        <div className="flex min-w-0 items-center gap-1.5 pl-2">
+        {/* Priority, then status, lead the composer exactly as they lead a
+            row. */}
+        <div className="flex shrink-0 items-center">
           <CaseTaskFieldMenu
             items={PRIORITY_MENU_ITEMS}
             value={priority}
@@ -296,6 +260,45 @@ export function CaseTaskComposer({
               />
             </button>
           </CaseTaskFieldMenu>
+          <CaseTaskFieldMenu
+            items={STATUS_MENU_ITEMS}
+            value={status}
+            onSelect={(value) => {
+              if (isCaseTaskStatus(value)) {
+                form.setValue("status", value)
+              }
+            }}
+            ariaLabel="Change status"
+            tooltip={statusDefinition.label}
+          >
+            <button
+              type="button"
+              aria-label={`Change status: ${statusDefinition.label}`}
+              className={TASK_ICON_TRIGGER_CLASS}
+            >
+              <CaseTaskStatusIcon status={status} className="size-4" />
+            </button>
+          </CaseTaskFieldMenu>
+        </div>
+        {/* Typographically identical to the read row's title span, so the
+            text does not shift or restyle when the field takes over. */}
+        <input
+          {...titleField}
+          ref={(node) => {
+            registerTitleRef(node)
+            titleRef.current = node
+          }}
+          placeholder="Task title"
+          aria-label="Task title"
+          className="min-w-0 flex-1 bg-transparent text-sm font-medium leading-6 text-foreground outline-none placeholder:text-muted-foreground/60"
+        />
+        {/* Shrinkable, not `shrink-0`: in a narrow panel — the chat artifact
+            at its minimum width — a rigid cluster pushes cancel and submit out
+            of an `overflow-hidden` container and the task can no longer be
+            saved by pointer. The title has a 0 flex basis, so it takes none of
+            the shrink and still collapses first; inside here only the workflow
+            pill gives, down to its icon. */}
+        <div className="flex min-w-0 items-center gap-1.5 pl-2">
           <CaseTaskFieldPicker
             items={assigneeItems}
             value={assignee?.id ?? null}
@@ -383,7 +386,7 @@ export function CaseTaskComposer({
       </div>
       {/* Raw markdown, exactly like the comment composer below the panel —
           never a rich-text editor. maxLength is the whole length story: a
-          silent stop at the database limit, with no validation copy. pl-8
+          silent stop at the database limit, with no validation copy. pl-14
           lands it on the title's left edge, where the read row renders an
           expanded description. */}
       <textarea
@@ -397,7 +400,7 @@ export function CaseTaskComposer({
         aria-label="Task description"
         maxLength={CASE_TASK_DESCRIPTION_MAX_LENGTH}
         rows={1}
-        className="mb-1.5 w-full resize-none overflow-hidden bg-transparent pl-8 pr-1 text-sm leading-6 outline-none placeholder:text-muted-foreground/60"
+        className="mb-1.5 w-full resize-none overflow-hidden bg-transparent pl-14 pr-1 text-sm leading-6 outline-none placeholder:text-muted-foreground/60"
       />
     </form>
   )

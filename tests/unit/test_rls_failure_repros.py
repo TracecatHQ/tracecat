@@ -12,11 +12,11 @@ import pytest
 from fastapi import Request
 
 from tracecat.admission.limits import _read as read_admission_effective_limits
-from tracecat.agent.channels.router import (
+from tracecat.agent.channels.legacy.router import (
     _resolve_service_role_for_workspace,
     handle_channel_event,
 )
-from tracecat.agent.channels.sinks.session import _build_external_channel_sink
+from tracecat.agent.channels.legacy.sinks.resolve import build_legacy_channel_sink
 from tracecat.agent.executor.loopback import LoopbackHandler
 from tracecat.api.app import info, lifespan
 from tracecat.auth.credentials import _role_dependency
@@ -431,7 +431,7 @@ def test_registry_sync_startup_uses_bypass_session_manager() -> None:
 @pytest.mark.parametrize(
     "func",
     [
-        LoopbackHandler._persist_session_line,
+        LoopbackHandler._persist_session_lines,
         LoopbackHandler._persist_artifact_side_effects,
         get_workspace_organization_id_activity,
         get_registry_artifacts_for_lock,
@@ -442,7 +442,7 @@ def test_registry_sync_startup_uses_bypass_session_manager() -> None:
         index_search_collection,
         get_tier_limits_activity,
         read_admission_effective_limits,
-        _build_external_channel_sink,
+        build_legacy_channel_sink,
     ],
 )
 def test_tenant_scoped_system_code_uses_tenant_session(

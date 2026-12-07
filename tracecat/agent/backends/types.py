@@ -19,6 +19,7 @@ from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession, AgentSessionHistory
 from tracecat.exceptions import TracecatConflictError
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 
 class SessionDispatchUncertain(RuntimeError):
@@ -151,12 +152,19 @@ class SessionWorkflowContext:
     timeout_seconds: int | None = None
     max_requests: int | None = None
     max_tool_calls: int | None = None
+    # Environment the turn's tools resolve secrets from. A workflow agent
+    # action sets its own; chat turns use the default.
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
     # Where the turn's prompt entered the session, recorded on its history row.
     origin: UserMessageOrigin = UserMessageOrigin.TRACECAT
     # The prompt's author when it is not the role's user: a linked channel sender.
     author_id: UUID | None = None
     # The run that first sent a retried prompt; None for a new message.
     prompt_run_id: UUID | None = None
+    # The agent session that sent the prompt and how many agent-to-agent hops
+    # led to it; None for a person's prompt.
+    from_session_id: UUID | None = None
+    hop_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +183,9 @@ class SessionTurnContext:
     author_id: UUID | None = None
     # The run that first sent a retried prompt; None for a new message.
     prompt_run_id: UUID | None = None
+    # As on `SessionWorkflowContext`.
+    from_session_id: UUID | None = None
+    hop_count: int | None = None
     # The trigger that sent the prompt, set on the turn as TracecatTriggerId.
     trigger_id: UUID | None = None
 

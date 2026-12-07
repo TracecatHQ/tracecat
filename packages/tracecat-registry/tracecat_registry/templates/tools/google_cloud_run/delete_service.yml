@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Delete service
+  description: >-
+    Delete a Cloud Run service. This deletes all of its revisions.
+  display_group: Google Cloud Run
+  doc_url: https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/delete
+  namespace: tools.google_cloud_run
+  name: delete_service
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Required. The full name of the Service. Format: projects/{project}/locations/{location}/services/{service},
+        where {project} can be project id or number.
+    etag:
+      type: str | None
+      description: >-
+        A system-generated fingerprint for this version of the resource. May be used to detect
+        modification conflict during updates.
+      default: null
+  steps:
+    - ref: delete_service
+      action: tools.google_api.call_api
+      args:
+        service_name: run
+        version: v2
+        resource: projects.locations.services
+        method_name: delete
+        params:
+          name: ${{ inputs.name }}
+          etag: ${{ inputs.etag }}
+  returns: ${{ steps.delete_service.result }}

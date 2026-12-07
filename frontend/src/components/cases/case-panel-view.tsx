@@ -1,17 +1,21 @@
 "use client"
 
 import type { Editor } from "@tiptap/react"
+import { formatDistanceToNow } from "date-fns"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useId, useMemo, useState } from "react"
 import type {
   CaseDropdownDefinitionRead,
+  CaseFieldReadMinimal,
   CasePriority,
+  CaseRead,
   CaseSeverity,
   CaseStatus,
   CaseUpdate,
   CaseVerdict,
 } from "@/client"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
+import { CommentSection } from "@/components/cases/case-comments-section"
 import {
   CaseDescriptionOutline,
   useCaseDescriptionOutline,
@@ -37,16 +41,26 @@ import {
   casePanelPanelId,
   casePanelTabId,
   DEFAULT_CASE_PANEL,
+  panelShowsComments,
   parseCasePanelKey,
 } from "@/components/cases/case-panels"
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
+import {
+  CaseTypeIcon,
+  DEFAULT_CASE_TYPE_REF,
+} from "@/components/cases/case-type-badge"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
 import { AlertNotification } from "@/components/notifications"
 import { TagBadge } from "@/components/tag-badge"
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Sidebar,
@@ -59,7 +73,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
   isCustomFieldValueEmpty,
   orderCustomFieldsForDisplay,
@@ -74,7 +88,8 @@ import {
   useSetCaseDropdownValue,
   useUpdateCase,
 } from "@/lib/hooks"
-import { cn } from "@/lib/utils"
+import { clockTimeParts } from "@/lib/time"
+import { capitalizeFirst, cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
@@ -104,6 +119,18 @@ interface CasePanelViewProps {
   onTabChange?: (tab: string) => void
 }
 
+/** Required-on-closure fields the case has; a case with a case type has only its type's fields. */
+function requiredClosureFields(
+  definitions: CaseFieldReadMinimal[] | undefined,
+  caseData: CaseRead
+): CaseFieldReadMinimal[] {
+  const caseFieldIds = new Set(caseData.fields.map((field) => field.id))
+  return (definitions ?? []).filter(
+    (field) =>
+      !field.reserved && field.required_on_closure && caseFieldIds.has(field.id)
+  )
+}
+
 /** Full case details view: panel tabs, title, tags, active panel, and the properties rail. */
 export function CasePanelView({
   caseId,
@@ -114,6 +141,7 @@ export function CasePanelView({
 }: CasePanelViewProps) {
   const workspaceId = useWorkspaceId()
   const { members } = useWorkspaceMembers(workspaceId)
+  const { workspace } = useWorkspaceDetails()
   const router = useRouter()
   const searchParams = useSearchParams()
   const { hasEntitlement } = useEntitlements()
@@ -191,6 +219,9 @@ export function CasePanelView({
     embedded ? null : descriptionEditor
   )
   const isSessionsPanel = activePanel === "agent-sessions"
+  const showInlineComments =
+    activePanel !== "comments" &&
+    panelShowsComments(activePanel, workspace?.settings?.case_comment_tabs)
   const showDockedDetails = !embedded && canDock && !isSessionsPanel
   const showInlineDetails = !embedded && !canDock
   const showOutline =
@@ -291,10 +322,7 @@ export function CasePanelView({
       caseAddonsEnabled &&
       (newStatus === "closed" || newStatus === "resolved")
     ) {
-      const reqFields =
-        caseFieldDefinitions?.filter(
-          (f) => !f.reserved && f.required_on_closure
-        ) ?? []
+      const reqFields = requiredClosureFields(caseFieldDefinitions, caseData)
       const reqDropdowns =
         dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
 
@@ -407,8 +435,35 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
+  const caseType =
+    caseData.case_type && caseData.case_type.ref !== DEFAULT_CASE_TYPE_REF
+      ? caseData.case_type
+      : null
   const caseDetailsContent = (
     <>
+      <SidebarGroup className="mb-4 pb-0">
+        <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
+          Timestamps
+        </SidebarGroupLabel>
+        <SidebarGroupContent className="px-2">
+          <div className="flex flex-col gap-1">
+            {(
+              [
+                ["Created", caseData.created_at],
+                ["Updated", caseData.updated_at],
+              ] as const
+            ).map(([label, timestamp]) => (
+              <CaseTimestampRow
+                hoverSide={canDock ? "left" : "bottom"}
+                key={label}
+                label={label}
+                value={timestamp}
+                labelClassName={panelLabelClassName}
+              />
+            ))}
+          </div>
+        </SidebarGroupContent>
+      </SidebarGroup>
       {caseAddonsEnabled && (
         // mb-4 opens the same section gap above Properties that Fields
         // opens below it.
@@ -506,6 +561,20 @@ export function CasePanelView({
                 />
               </div>
             </div>
+            {caseType && (
+              <div className={panelFieldRowClassName}>
+                <span className={cn(panelLabelClassName, "shrink-0")}>
+                  Case type
+                </span>
+                <span
+                  title={caseType.name}
+                  className="ml-auto flex min-w-0 items-center gap-1.5 px-2 text-sm"
+                >
+                  <CaseTypeIcon caseType={caseType} />
+                  <span className="truncate">{caseType.name}</span>
+                </span>
+              </div>
+            )}
             {caseAddonsEnabled &&
               dropdownDefinitions?.map((def: CaseDropdownDefinitionRead) => {
                 const currentValue = caseData.dropdown_values?.find(
@@ -737,6 +806,21 @@ export function CasePanelView({
                         embedded ? undefined : setDescriptionEditor
                       }
                     />
+                    {showInlineComments && (
+                      <section
+                        aria-label="Comments"
+                        className="mt-12 space-y-4 border-t pt-8"
+                      >
+                        <h3 className="text-sm font-medium text-muted-foreground">
+                          Comments
+                        </h3>
+                        <CommentSection
+                          key={caseId}
+                          caseId={caseId}
+                          workspaceId={workspaceId}
+                        />
+                      </section>
+                    )}
                   </div>
                 )}
               </div>
@@ -748,10 +832,7 @@ export function CasePanelView({
                 role="tabpanel"
                 id={casePanelPanelId(panelIdPrefix, activePanel)}
                 aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
-                className={cn(
-                  "min-h-0 flex-1",
-                  embedded ? "border-t" : "border-l"
-                )}
+                className={cn("min-h-0 flex-1", embedded && "border-t")}
               >
                 <CasePanelContent
                   panel={activePanel}
@@ -789,11 +870,7 @@ export function CasePanelView({
             if (!open) setClosureDialog(null)
           }}
           targetStatus={closureDialog.targetStatus as "closed" | "resolved"}
-          requiredFields={
-            caseFieldDefinitions?.filter(
-              (f) => !f.reserved && f.required_on_closure
-            ) ?? []
-          }
+          requiredFields={requiredClosureFields(caseFieldDefinitions, caseData)}
           requiredDropdowns={
             dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
           }
@@ -816,5 +893,58 @@ export function CasePanelView({
         />
       )}
     </CaseValueDrawerProvider>
+  )
+}
+
+/** A timestamp row in UTC; hovering shows how long ago it was and local time. */
+function CaseTimestampRow({
+  label,
+  value,
+  labelClassName,
+  hoverSide,
+}: {
+  label: string
+  value: string
+  labelClassName: string
+  hoverSide: "left" | "bottom"
+}) {
+  const date = new Date(value)
+  const utc = clockTimeParts(date, "UTC")
+  const local = clockTimeParts(date)
+  return (
+    <HoverCard openDelay={150} closeDelay={50}>
+      <HoverCardTrigger asChild>
+        <div className="-mx-2 flex h-7 w-full min-w-0 max-w-full cursor-default items-center gap-2 rounded-sm px-2 transition-colors hover:bg-muted/70">
+          <span className={cn(labelClassName, "shrink-0")}>{label}</span>
+          <span className="ml-auto flex min-w-0 items-baseline gap-1.5 whitespace-nowrap pr-2 text-sm tabular-nums">
+            <span className="truncate">{utc.date}</span>
+            <span>{utc.time}</span>
+            <span className="text-xs text-muted-foreground">{utc.zone}</span>
+          </span>
+        </div>
+      </HoverCardTrigger>
+      <HoverCardContent
+        side={hoverSide}
+        align={hoverSide === "left" ? "center" : "end"}
+        sideOffset={hoverSide === "left" ? 12 : 4}
+        collisionPadding={8}
+        className="w-auto min-w-56 p-3 text-xs"
+      >
+        <p className="font-medium text-foreground">
+          {capitalizeFirst(formatDistanceToNow(date, { addSuffix: true }))}
+        </p>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular-nums">
+          <dt className="text-muted-foreground">Local</dt>
+          <dd className="text-right">
+            {local.date}, {local.time}{" "}
+            <span className="text-muted-foreground">{local.zone}</span>
+          </dd>
+          <dt className="text-muted-foreground">UTC</dt>
+          <dd className="text-right">
+            {utc.date}, {utc.time}
+          </dd>
+        </dl>
+      </HoverCardContent>
+    </HoverCard>
   )
 }

@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: Create or update security rule
+  description: >-
+    Create or update a security rule in the specified network security group, for example
+    a deny rule.
+  display_group: Azure Network
+  doc_url: https://learn.microsoft.com/en-us/rest/api/virtualnetwork/security-rules/create-or-update?view=rest-virtualnetwork-2026-03-01
+  namespace: tools.azure_network
+  name: create_or_update_security_rule
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    networkSecurityGroupName:
+      type: str
+      description: The name of the network security group.
+    securityRuleName:
+      type: str
+      description: The name of the security rule.
+    payload:
+      # Generic: the request body is a partial or nested resource. A literal map would send
+      # unset fields as explicit nulls, which Azure Resource Manager rejects or treats as
+      # clearing the field.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Only the fields you include are sent. Documented fields for
+        PUT Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}/securityRules/{securityRuleName}
+        include: `properties.access`, `properties.direction`, `properties.priority`, `properties.protocol`,
+        `properties.sourceAddressPrefix`, `properties.sourceAddressPrefixes`, `properties.sourcePortRange`,
+        `properties.sourcePortRanges`, `properties.destinationAddressPrefix`, `properties.destinationAddressPrefixes`,
+        `properties.destinationPortRange`, `properties.destinationPortRanges`, `properties.description`.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-03-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: create_or_update_security_rule
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Network/networkSecurityGroups/${{ FN.url_encode(inputs.networkSecurityGroupName) }}/securityRules/${{ FN.url_encode(inputs.securityRuleName) }}
+        method: PUT
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.create_or_update_security_rule.result }}

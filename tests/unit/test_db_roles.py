@@ -987,17 +987,25 @@ def _alembic(url: str, *args: str) -> None:
     assert result.returncode == 0, result.stderr[-4000:]
 
 
-def _legacy_install(suffix: str, *, migrate: bool) -> LegacyInstall:
+# Later revisions are one-way, so tests that migrate down and back up start here.
+LAST_REVERSIBLE_REVISION = "3d7f2c1b9e40"
+
+
+def _legacy_install(
+    suffix: str, *, migrate: bool, revision: str = "head"
+) -> LegacyInstall:
     install = LegacyInstall(f"legacy_{suffix}", f"legacy_{suffix}", _test_roles(suffix))
     try:
-        _seed_legacy_install(install, migrate=migrate)
+        _seed_legacy_install(install, migrate=migrate, revision=revision)
     except BaseException:
         _drop_install(install)
         raise
     return install
 
 
-def _seed_legacy_install(install: LegacyInstall, *, migrate: bool) -> None:
+def _seed_legacy_install(
+    install: LegacyInstall, *, migrate: bool, revision: str = "head"
+) -> None:
     with _superuser() as conn:
         _run(
             conn,
@@ -1013,7 +1021,7 @@ def _seed_legacy_install(install: LegacyInstall, *, migrate: bool) -> None:
         ) as conn:
             conn.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
             conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
-        _alembic(install.url(install.legacy, "legacy", "+psycopg"), "upgrade", "head")
+        _alembic(install.url(install.legacy, "legacy", "+psycopg"), "upgrade", revision)
 
 
 def _drop_install(install: LegacyInstall) -> None:
@@ -1035,7 +1043,9 @@ def _create_dynamic_schema(conn: psycopg.Connection, schema: str) -> None:
 
 def test_upgrade_moves_a_single_user_install_and_reruns_cleanly() -> None:
     """The ENG-2444 upgrade path: everything owned by one login moves to the keyrings."""
-    install = _legacy_install(_suffix(), migrate=True)
+    install = _legacy_install(
+        _suffix(), migrate=True, revision=LAST_REVERSIBLE_REVISION
+    )
     roles = install.roles
     first = f"custom_fields_ws_{uuid.uuid4().hex[:12]}"
     later = f"custom_fields_ws_{uuid.uuid4().hex[:12]}"
@@ -1791,7 +1801,11 @@ def test_upgrade_on_a_compose_shaped_install() -> None:
         _run(conn, f"CREATE DATABASE {quote_ident(database)}")
     try:
         superuser = _url("postgres", "postgres", database)
-        _alembic(_url("postgres", "postgres", database, "+psycopg"), "upgrade", "head")
+        _alembic(
+            _url("postgres", "postgres", database, "+psycopg"),
+            "upgrade",
+            LAST_REVERSIBLE_REVISION,
+        )
         with psycopg.connect(superuser, autocommit=True) as conn:
             _create_dynamic_schema(conn, schema)
             first = run_upgrade(conn, LoginMethod.PASSWORD, passwords, roles)
@@ -2120,7 +2134,9 @@ def test_alembic_as_the_master_still_works_after_upgrade() -> None:
     The master is a tracecat_owner member after the upgrade, so it can still
     alter and drop the objects it no longer owns.
     """
-    install = _legacy_install(_suffix(), migrate=True)
+    install = _legacy_install(
+        _suffix(), migrate=True, revision=LAST_REVERSIBLE_REVISION
+    )
     roles = install.roles
     master = install.url(install.legacy, "legacy", "+psycopg")
     try:

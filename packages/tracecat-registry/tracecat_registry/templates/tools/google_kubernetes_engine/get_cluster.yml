@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Get cluster
+  description: Get the details of a specific GKE cluster.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/get
+  namespace: tools.google_kubernetes_engine
+  name: get_cluster
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The name (project, location, cluster) of the cluster to retrieve. Specified in the
+        format `projects/*/locations/*/clusters/*`.
+  steps:
+    - ref: get_cluster
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_cluster.result }}

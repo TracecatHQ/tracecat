@@ -65,7 +65,6 @@ export function invalidateWorkspaceSyncResources(
     "agent-tags",
     "agent-preset-workflow-references",
     "skills",
-    "skill-library",
     "tables",
     "case-tag-catalog",
     "case-duration-definitions",

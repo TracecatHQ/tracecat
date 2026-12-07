@@ -108,6 +108,7 @@ import {
 } from "@/lib/audit-webhook-test"
 import {
   getApiErrorDetail,
+  getErrorStatus,
   retryHandler,
   type TracecatApiError,
 } from "@/lib/errors"
@@ -219,7 +220,7 @@ export function useAdminOrganizations({
   }
 }
 
-export function useAdminOrganization(orgId: string) {
+export function useAdminOrganization(orgId: string, enabled = true) {
   const queryClient = useQueryClient()
 
   const {
@@ -229,7 +230,7 @@ export function useAdminOrganization(orgId: string) {
   } = useQuery<OrgRead>({
     queryKey: ["admin", "organizations", orgId],
     queryFn: () => adminGetOrganization({ orgId }),
-    enabled: !!orgId,
+    enabled: enabled && !!orgId,
   })
 
   const { mutateAsync: updateOrganization, isPending: updatePending } =
@@ -578,7 +579,7 @@ export function useAdminTiers(includeInactive = true, enabled = true) {
   }
 }
 
-export function useAdminTier(tierId: string) {
+export function useAdminTier(tierId: string, enabled = true) {
   const queryClient = useQueryClient()
 
   const {
@@ -588,7 +589,7 @@ export function useAdminTier(tierId: string) {
   } = useQuery<TierRead>({
     queryKey: ["admin", "tiers", tierId],
     queryFn: () => adminGetTier({ tierId }),
-    enabled: !!tierId,
+    enabled: enabled && !!tierId,
   })
 
   const { mutateAsync: updateTier, isPending: updatePending } = useMutation<
@@ -617,17 +618,26 @@ export function useAdminTier(tierId: string) {
 
 /* ── ORG TIER ASSIGNMENT ───────────────────────────────────────────────────── */
 
-export function useAdminOrgTier(orgId: string) {
+export function useAdminOrgTier(orgId: string, enabled = true) {
   const queryClient = useQueryClient()
 
   const {
     data: orgTier,
     isLoading,
     error,
-  } = useQuery({
+  } = useQuery<OrganizationTierRead | null>({
     queryKey: ["admin", "organizations", orgId, "tier"],
-    queryFn: () => adminGetOrgTier({ orgId }),
-    enabled: !!orgId,
+    queryFn: async () => {
+      try {
+        return await adminGetOrgTier({ orgId })
+      } catch (err) {
+        if (getErrorStatus(err) === 404) {
+          return null
+        }
+        throw err
+      }
+    },
+    enabled: enabled && !!orgId,
   })
 
   const { mutateAsync: updateOrgTier, isPending: updatePending } = useMutation({
@@ -653,15 +663,19 @@ export function useAdminOrgTier(orgId: string) {
   }
 }
 
-export function useAdminOrgTiers(orgIds: string[]) {
+export function useAdminOrgTiers(orgIds?: string[], enabled = true) {
+  const fetchAll = orgIds === undefined
   const {
     data: orgTiers,
     isLoading,
     error,
   } = useQuery<OrganizationTierRead[]>({
-    queryKey: ["admin", "organizations", "tiers", orgIds],
-    queryFn: () => adminListOrgTiers({ orgIds }),
-    enabled: orgIds.length > 0,
+    queryKey: fetchAll
+      ? ["admin", "organizations", "tiers", "all"]
+      : ["admin", "organizations", "tiers", orgIds],
+    queryFn: () =>
+      fetchAll ? adminListOrgTiers({}) : adminListOrgTiers({ orgIds }),
+    enabled: enabled && (fetchAll || orgIds.length > 0),
   })
 
   const orgTiersByOrgId = useMemo(() => {

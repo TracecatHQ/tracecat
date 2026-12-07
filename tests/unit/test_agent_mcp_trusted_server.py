@@ -2,7 +2,7 @@ import asyncio
 import uuid
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import jwt
 import pytest
@@ -23,6 +23,10 @@ from tracecat.agent.mcp.stdio_runner import StdioMCPServer
 from tracecat.agent.mcp.user_client import UserMCPClient, UserMCPDiscoveryResult
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.types import StdioMCPIntegrationSnapshot
+from tracecat.agent.resources import tools as resource_tools
+from tracecat.agent.resources.enums import ResourceKind, ResourceToolErrorCode
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.tokens import (
     MCPTokenClaims,
     UserMCPServerClaim,
@@ -303,6 +307,30 @@ async def test_execute_action_tool_translates_remote_cancellation(
             {"url": "https://example.com"},
             _build_claims(registry_lock=registry_lock),
         )
+
+
+@pytest.mark.anyio
+async def test_execute_action_tool_error_does_not_chain_the_original(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        trusted_server,
+        "execute_action",
+        AsyncMock(side_effect=RuntimeError("secret detail")),
+    )
+    registry_lock = RegistryLock(
+        origins={"tracecat_registry": "pinned-version"},
+        actions={"core.http_request": "tracecat_registry"},
+    )
+
+    with pytest.raises(ToolError, match="Action execution failed") as exc:
+        await trusted_server._execute_registry_action(
+            "core.http_request",
+            {"url": "https://example.com"},
+            _build_claims(registry_lock=registry_lock),
+        )
+    assert exc.value.__cause__ is None
+    assert exc.value.__context__ is None
 
 
 @pytest.mark.anyio
@@ -1954,3 +1982,224 @@ def test_stdio_env_never_appears_in_repr() -> None:
     assert "repr-secret" not in repr(snapshot)
     assert "repr-secret" not in repr(target)
     assert target.env == env
+
+
+_RESOURCE_TOOL = "resource.table.alerts.search_rows"
+
+
+def _resource_claims(**kwargs: Any) -> MCPTokenClaims:
+    claims = _build_claims(
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "pinned-version"},
+            actions={
+                "core.http_request": "tracecat_registry",
+                "core.table.search_rows": "tracecat_registry",
+            },
+        ),
+        **kwargs,
+    )
+    return claims.model_copy(
+        update={
+            "resource_grants": {
+                _RESOURCE_TOOL: ResourceToolGrant(
+                    kind=ResourceKind.TABLE,
+                    resource_id=uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
+                    operation="search_rows",
+                )
+            }
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_resource_tool_runs_grant_action_with_pinned_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any], str | None, str | None]] = []
+
+    async def fake_call_args(grant, args, *, workspace_id):
+        assert PROXY_TOOL_METADATA_KEY not in args
+        return {**args, "table": "alerts"}
+
+    async def fake_execute(
+        action, args, claims, lock, tool_call_id=None, *, granted_by=None
+    ):
+        calls.append((action, args, tool_call_id, granted_by))
+        return {"items": []}
+
+    monkeypatch.setattr(resource_tools, "resource_tool_call_args", fake_call_args)
+    monkeypatch.setattr(trusted_server, "execute_action", fake_execute)
+
+    result = await trusted_server.call_token_scoped_tool(
+        "resource__table__alerts__search_rows",
+        {
+            "search_term": "x",
+            PROXY_TOOL_METADATA_KEY: {PROXY_TOOL_CALL_ID_KEY: "call-1"},
+        },
+        _resource_claims(),
+    )
+
+    assert result == '{"items": []}'
+    assert calls == [
+        (
+            "core.table.search_rows",
+            {"search_term": "x", "table": "alerts"},
+            "call-1",
+            _RESOURCE_TOOL,
+        )
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "resource__table__alerts__insert_row",
+        "resource__table__other__search_rows",
+        "resource__case__case_1__get",
+    ],
+)
+async def test_resource_tool_without_grant_is_not_authorized(
+    monkeypatch: pytest.MonkeyPatch, tool_name: str
+) -> None:
+    execute = AsyncMock()
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
+
+    with pytest.raises(ToolError, match="not authorized"):
+        await trusted_server.call_token_scoped_tool(tool_name, {}, _resource_claims())
+    execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resource_tool_rejects_call_time_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def reject(grant, args, *, workspace_id):
+        raise ResourceToolError(
+            "'table' is fixed by this tool",
+            code=ResourceToolErrorCode.PINNED_ARGUMENT,
+        )
+
+    execute = AsyncMock()
+    monkeypatch.setattr(resource_tools, "resource_tool_call_args", reject)
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
+
+    with pytest.raises(ToolError, match="fixed by this tool"):
+        await trusted_server.call_token_scoped_tool(
+            "resource__table__alerts__search_rows",
+            {"table": "other"},
+            _resource_claims(),
+        )
+    execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resource_tool_without_registry_lock_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_call_args(grant, args, *, workspace_id):
+        return {**args, "table": "alerts"}
+
+    execute = AsyncMock()
+    resolve_lock = Mock()
+    monkeypatch.setattr(resource_tools, "resource_tool_call_args", fake_call_args)
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
+    monkeypatch.setattr(
+        trusted_server.RegistryLockService, "with_session", resolve_lock
+    )
+    claims = _resource_claims().model_copy(update={"registry_lock": None})
+
+    with pytest.raises(
+        ToolError, match=f"'{_RESOURCE_TOOL}' not bound in registry lock"
+    ):
+        await trusted_server.call_token_scoped_tool(
+            "resource__table__alerts__search_rows", {}, claims
+        )
+    execute.assert_not_awaited()
+    resolve_lock.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_deferred_resource_tool_requires_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execute = AsyncMock()
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
+
+    with pytest.raises(ToolError, match="requires approval"):
+        await trusted_server.call_token_scoped_tool(
+            "resource__table__alerts__search_rows",
+            {},
+            _resource_claims(deferred_actions=[_RESOURCE_TOOL]),
+        )
+    execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resource_grant_never_authorizes_generic_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execute = AsyncMock()
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
+
+    with pytest.raises(ToolError, match="'core.table.search_rows' not authorized"):
+        await trusted_server.call_token_scoped_tool(
+            "core__table__search_rows", {"table": "other"}, _resource_claims()
+        )
+    execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_build_token_scoped_tools_lists_granted_resource_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_lock_definitions(action_names, lock, organization_id):
+        assert "core.table.search_rows" not in action_names
+        return {}
+
+    async def fake_list_resource_tools(claims):
+        return [
+            MCPToolDefinition(
+                name=resource_tools.action_name_to_mcp_tool_name(name),
+                description="Search rows in table alerts.",
+                parameters_json_schema={
+                    "type": "object",
+                    "properties": {"search_term": {"type": "string"}},
+                    "additionalProperties": False,
+                },
+            )
+            for name in claims.resource_grants
+        ]
+
+    monkeypatch.setattr(
+        trusted_server, "fetch_tool_definitions_for_lock", fake_lock_definitions
+    )
+    monkeypatch.setattr(trusted_server, "list_resource_tools", fake_list_resource_tools)
+
+    build = await trusted_server._build_token_scoped_tools(_resource_claims())
+
+    assert [tool.name for tool in build.tools] == [
+        "resource__table__alerts__search_rows"
+    ]
+    assert build.cacheable
+
+
+@pytest.mark.anyio
+async def test_listing_missing_a_resource_tool_is_not_cached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_lock_definitions(action_names, lock, organization_id):
+        return {}
+
+    async def no_resource_tools(claims):
+        return []
+
+    monkeypatch.setattr(
+        trusted_server, "fetch_tool_definitions_for_lock", fake_lock_definitions
+    )
+    monkeypatch.setattr(trusted_server, "list_resource_tools", no_resource_tools)
+
+    build = await trusted_server._build_token_scoped_tools(_resource_claims())
+
+    assert build.tools == []
+    assert not build.cacheable

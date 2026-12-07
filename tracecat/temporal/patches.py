@@ -23,6 +23,7 @@ class WorkflowPatch(StrEnum):
     AGENT_ACTIONS_ON_SESSION_BACKEND = "dsl-agent-actions-on-session-backend-v1"
     ADMISSION_RUN_LIMITS = "dsl-admission-run-limits-v1"
     ADMISSION_WAKE_ON_RELEASE = "dsl-admission-wake-on-release-v1"
+    ADMISSION_QUEUED_FALLBACK = "dsl-admission-queued-fallback-v1"
     PRESET_AGENT_CHANNEL_REPLY = "dsl-preset-agent-channel-reply-v1"
 
 
@@ -32,6 +33,13 @@ class ExecuteRegistryToolWorkflowPatch(StrEnum):
 
     ACTIVITY_TIMEOUT = "registry-tool-activity-timeout-v1"
     PRESERVE_TEMPORAL_CANCELLATION = "registry-tool-preserve-temporal-cancellation-v1"
+
+
+@unique
+class WorkspaceSyncLifecycleWorkflowPatch(StrEnum):
+    """Stable patch IDs recorded in WorkspaceSyncLifecycleWorkflow histories."""
+
+    WAIT_FOR_ACTIVATION_TRANSITION = "workspace-sync-wait-for-activation-transition-v1"
 
 
 @unique
@@ -62,3 +70,6 @@ class DurableAgentWorkflowPatch(StrEnum):
     APPROVAL_STREAM_V2 = "durable-agent-approval-stream-v2"
     RESOLVE_AGENT_CONFIG = "durable-agent-resolve-agent-config-v1"
     APPROVED_INTERNAL_TOOLS_VIA_MCP = "durable-agent-approved-internal-tools-via-mcp-v1"
+    DENY_APPROVED_ACTIONS_OUTSIDE_POLICY = (
+        "durable-agent-deny-unlisted-approved-actions-v1"
+    )

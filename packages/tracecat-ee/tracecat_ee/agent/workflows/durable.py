@@ -138,6 +138,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.dsl.workflow_logging import WorkflowRuntimeLogger
     from tracecat.executor.activities import ExecutorActivities
     from tracecat.logger import logger
+    from tracecat.registry.constants import reserved_tool_namespace
     from tracecat.registry.lock.types import RegistryLock
     from tracecat.runtime.errors import RuntimeErrorClassification
     from tracecat.temporal.error_chain import iter_error_chain
@@ -250,6 +251,7 @@ def _build_approved_tool_run_input(
     execution_id: uuid.UUID,
     logical_time: datetime,
     agent_session_id: uuid.UUID,
+    environment: str,
     tool_tunnels: dict[str, str] | None = None,
 ):
     action_name = normalize_mcp_tool_name(tool_call.tool_name)
@@ -261,7 +263,9 @@ def _build_approved_tool_run_input(
         run_id=run_id,
         execution_id=execution_id,
         logical_time=logical_time,
+        environment=environment,
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call.tool_call_id,
         tunnel=(tool_tunnels or {}).get(action_name),
     )
 
@@ -293,12 +297,13 @@ def _approved_user_mcp_tool_name(tool_name: str) -> str | None:
 
 
 def _approved_internal_tool_name(tool_name: str) -> str | None:
-    """Resolve an approved internal tool call to its trusted MCP router name.
+    """Resolve an approved internal or resource tool call to its router name.
 
-    Internal tools run in the trusted MCP server, not the registry executor.
+    Both run in the trusted MCP server, not the registry executor; resource
+    tools read their resource from the token's signed grant.
     """
     action_name = normalize_mcp_tool_name(tool_name)
-    if not action_name.startswith("internal."):
+    if reserved_tool_namespace(action_name) is None:
         return None
     return action_name_to_mcp_tool_name(action_name)
 
@@ -340,6 +345,7 @@ def _start_registry_tool_call(
     service_role: Role,
     logical_time: datetime,
     agent_session_id: uuid.UUID,
+    environment: str,
     tool_tunnels: dict[str, str] | None = None,
 ) -> workflow.ActivityHandle[Any]:
     """Execute an approved registry action on the executor task queue."""
@@ -354,6 +360,7 @@ def _start_registry_tool_call(
                 execution_id=workflow.uuid4(),
                 logical_time=logical_time,
                 agent_session_id=agent_session_id,
+                environment=environment,
                 tool_tunnels=tool_tunnels,
             ),
             service_role,
@@ -372,6 +379,20 @@ def _start_registry_tool_call(
 
 
 _DEFAULT_DENIAL_REASON = "Tool denied by user"
+
+
+def _outside_tool_policy_result(tool_call: ApprovedToolCall) -> PendingToolResult:
+    """Refuse an approved call to a tool this agent was never given."""
+    return PendingToolResult(
+        tool_call_id=tool_call.tool_call_id,
+        tool_name=tool_call.tool_name,
+        tool_input=tool_call.args,
+        raw_result=(
+            f"Tool '{tool_call.tool_name}' is not available to this agent. "
+            "It was not executed."
+        ),
+        is_error=True,
+    )
 
 
 def _denied_tool_result_text(denied_tool: DeniedToolCall) -> str:
@@ -454,6 +475,7 @@ class AgentScopeSpec(BaseModel):
             tool_tunnels=self.config.tool_tunnels,
             mcp_servers=self.config.mcp_servers,
             internal_tool_context=self.internal_tool_context,
+            resource_bindings=self.config.resource_bindings,
             session_id=self.session_id,
             fail_on_mcp_discovery_error=self.fail_on_mcp_discovery_error,
         )
@@ -587,6 +609,7 @@ class DurableAgentWorkflow:
         self._status: Literal["running", "waiting_for_results", "done"] = "running"
         self._turn: int = 0
         self.session_id = args.agent_args.session_id
+        self.environment = args.environment
         self.active_stream_id = args.agent_args.active_stream_id
         self.harness_type = args.harness_type or "claude_code"
         self.agent_preset_id = args.agent_preset_id
@@ -779,8 +802,9 @@ class DurableAgentWorkflow:
             workspace_id=self.workspace_id,
             organization_id=self.organization_id,
             user_id=self.role.user_id,
-            allowed_actions=list(build_result.tool_definitions.keys()),
+            allowed_actions=build_result.allowed_actions(),
             session_id=self.session_id,
+            environment=self.environment,
             parent_agent_workflow_id=info.workflow_id,
             parent_agent_run_id=info.run_id,
             user_mcp_servers=build_result.user_mcp_claims,
@@ -788,6 +812,7 @@ class DurableAgentWorkflow:
             internal_tool_context=internal_tool_context,
             registry_lock=build_result.registry_lock,
             tool_tunnels=build_result.tool_tunnels,
+            resource_grants=build_result.resource_grants,
             ttl_seconds=ttl_seconds,
         )
 
@@ -1550,6 +1575,7 @@ class DurableAgentWorkflow:
             user_prompt=args.agent_args.user_prompt,
             origin=args.agent_args.origin,
             author_id=args.agent_args.author_id,
+            from_session_id=args.agent_args.from_session_id,
             config=cfg,
             role=self.role,
             mcp_auth_token=compiled_run.root.mcp_auth_token,
@@ -1786,6 +1812,7 @@ class DurableAgentWorkflow:
                     user_prompt=args.agent_args.user_prompt,
                     origin=args.agent_args.origin,
                     author_id=args.agent_args.author_id,
+                    from_session_id=args.agent_args.from_session_id,
                     config=cfg,
                     role=self.role,
                     mcp_auth_token=compiled_run.root.mcp_auth_token,
@@ -2130,6 +2157,7 @@ class DurableAgentWorkflow:
                 service_role=service_role,
                 logical_time=logical_time,
                 agent_session_id=self.session_id,
+                environment=self.environment,
                 tool_tunnels=tool_tunnels,
             )
         )
@@ -2177,6 +2205,18 @@ class DurableAgentWorkflow:
                     DurableAgentWorkflowPatch.APPROVED_INTERNAL_TOOLS_VIA_MCP
                 ):
                     remote_mcp_tool_name = internal_tool_name
+            # Approved registry calls skip the trusted server, and the lock also
+            # pins template steps and resource grants' actions; authorize here.
+            if (
+                remote_mcp_tool_name is None
+                and normalize_mcp_tool_name(tool_call.tool_name)
+                not in mcp_build_result.allowed_actions()
+                and workflow.patched(
+                    DurableAgentWorkflowPatch.DENY_APPROVED_ACTIONS_OUTSIDE_POLICY
+                )
+            ):
+                pending_results.append(_outside_tool_policy_result(tool_call))
+                continue
             try:
                 if remote_mcp_tool_name is not None:
                     # Approved tools run sequentially and can each consume the

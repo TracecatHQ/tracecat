@@ -1,0 +1,87 @@
+type: action
+definition:
+  title: List CVEs
+  description: List CVEs from the Sysdig vulnerability catalog. Calls GET /secure/vulnerability/v1beta1/cves.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: list_cves
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    query:
+      type: str | None
+      description: Free-text substring match against the CVE ID or an affected component name.
+      default: null
+    componentName:
+      type: str | None
+      description: Restrict results to CVEs affecting a component with exactly this name.
+      default: null
+    severity:
+      type: list[str] | None
+      description: Restrict results to one or more Sysdig-normalized severities. Repeat the parameter to match any of several severities (OR).
+      default: null
+    cvssMin:
+      type: float | None
+      description: Restrict results to CVEs with a base CVSS score greater than or equal to this value.
+      default: null
+    cvssMax:
+      type: float | None
+      description: Restrict results to CVEs with a base CVSS score less than or equal to this value.
+      default: null
+    publishedAfter:
+      type: str | None
+      description: Restrict results to CVEs published at or after this RFC 3339 timestamp.
+      default: null
+    publishedBefore:
+      type: str | None
+      description: Restrict results to CVEs published at or before this RFC 3339 timestamp.
+      default: null
+    hasExploit:
+      type: bool | None
+      description: Restrict results to CVEs with (`true`) or without (`false`) a known public exploit.
+      default: null
+    hasKev:
+      type: bool | None
+      description: Restrict results to CVEs that are (`true`) or are not (`false`) listed in the CISA Known Exploited Vulnerabilities (KEV) catalog.
+      default: null
+    hasFix:
+      type: bool | None
+      description: Restrict results to CVEs that do (`true`) or do not (`false`) have a known fix.
+      default: null
+    cursor:
+      type: str | None
+      description: Opaque cursor used to retrieve a page of results. Use the `next` value returned by the previous list response; omit it to fetch the first page.
+      default: null
+    limit:
+      type: int | None
+      description: The maximum number of CVEs to return in a single page.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/secure/vulnerability/v1beta1/cves
+      method: GET
+      params:
+        query: ${{ inputs.query }}
+        componentName: ${{ inputs.componentName }}
+        severity: ${{ inputs.severity }}
+        cvssMin: ${{ inputs.cvssMin }}
+        cvssMax: ${{ inputs.cvssMax }}
+        publishedAfter: ${{ inputs.publishedAfter }}
+        publishedBefore: ${{ inputs.publishedBefore }}
+        hasExploit: ${{ inputs.hasExploit }}
+        hasKev: ${{ inputs.hasKev }}
+        hasFix: ${{ inputs.hasFix }}
+        cursor: ${{ inputs.cursor }}
+        limit: ${{ inputs.limit }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

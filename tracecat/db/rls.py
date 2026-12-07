@@ -200,8 +200,17 @@ async def set_rls_context(
         bypass=context.bypass,
     )
 
-    _cache_rls_context(session, context)
-    await _apply_rls_context_async(session, context)
+    # Suppress the ``after_begin`` listener during this explicit apply: if the
+    # session has no active transaction yet, ``session.execute`` begins one and
+    # would otherwise fire ``_reapply_rls_context_after_begin`` right before
+    # executing the exact same ``SELECT set_config(...)`` a second time.
+    info = session.sync_session.info
+    if isinstance(info, dict):
+        info.pop(_RLS_CONTEXT_INFO_KEY, None)
+    try:
+        await _apply_rls_context_async(session, context)
+    finally:
+        _cache_rls_context(session, context)
 
 
 async def set_rls_context_from_role(

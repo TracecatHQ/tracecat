@@ -249,10 +249,7 @@ const CaseAgentSessionRow = memo(function CaseAgentSessionRow({
         </button>
       </div>
       {expanded && (
-        <ul
-          id={outlineId}
-          className="ml-3.5 flex flex-col gap-px border-l py-1 pl-2"
-        >
+        <ul id={outlineId} className="flex flex-col gap-px py-1 pl-5">
           {outline.length === 0 ? (
             <li className="px-2 py-1 text-xs text-muted-foreground">
               No messages yet

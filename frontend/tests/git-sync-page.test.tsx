@@ -369,6 +369,28 @@ describe("GitSyncView connected", () => {
     ).toBeEnabled()
   })
 
+  it.each([
+    ["the default branch", REPO_URL],
+    ["a pinned branch", `${REPO_URL}@release`],
+  ])(
+    "says why push preview is off when the repository has no commits (%s)",
+    (_label, gitRepoUrl) => {
+      renderWithTooltips(
+        <GitSyncView
+          workspace={setup({ gitRepoUrl, branches: [] })}
+          canPush
+          canPull
+          canManageConnection
+        />
+      )
+
+      expect(
+        screen.getByText(/This repository has no commits yet/)
+      ).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled()
+    }
+  )
+
   it("pushes and opens a pull request with a View PR toast", async () => {
     const user = userEvent.setup()
     const prUrl = "https://github.com/TracecatHQ/detections/pull/42"
@@ -1011,7 +1033,6 @@ describe("GitSyncView connected", () => {
         },
       ],
       secret_store_mapping_requirements: [unmatchedStore],
-      library_skill_installs: ["triage-notes"],
     }
     mockPullWorkflows
       .mockResolvedValueOnce(preview)
@@ -1035,11 +1056,6 @@ describe("GitSyncView connected", () => {
     expect(
       await screen.findByText(
         "Secret stores: 0 of 1 linked. Unlinked secrets import without a store and can be linked later in Credentials."
-      )
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        "Pulling installs 1 skill from the skills library: triage-notes."
       )
     ).toBeInTheDocument()
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
@@ -1092,11 +1108,6 @@ describe("GitSyncView connected", () => {
         expect.objectContaining({ secret_store_mappings: mapping })
       )
     )
-    expect(
-      await screen.findByText(
-        "Installed from the skills library: triage-notes."
-      )
-    ).toBeInTheDocument()
   })
 
   it("keeps a linked store listed while another stays unresolved", async () => {

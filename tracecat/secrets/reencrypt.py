@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from tracecat import config
-from tracecat.agent.channels.service import (
+from tracecat.agent.channels.legacy.service import (
     ENCRYPTED_CONFIG_VALUE_PREFIX,
     SLACK_ENCRYPTED_CONFIG_FIELDS,
 )

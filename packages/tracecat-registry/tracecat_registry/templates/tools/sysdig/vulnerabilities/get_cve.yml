@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Get CVE
+  description: Get a CVE from the Sysdig vulnerability catalog. Calls GET /secure/vulnerability/v1beta1/cves/{cveId}.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: get_cve
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    cveId:
+      type: str
+      description: The CVE identifier, for example CVE-2021-44228.
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/secure/vulnerability/v1beta1/cves/${{ FN.url_encode(inputs.cveId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

@@ -71,6 +71,10 @@ import {
   MessageParts,
   RunningLine,
 } from "@/components/chat/message-part"
+import {
+  getResourceToolNames,
+  ResourceToolNamesContext,
+} from "@/components/chat/resource-tool-display"
 import { SlackSyncButton } from "@/components/chat/slack-sync-button"
 import {
   buildTranscriptOutline,
@@ -85,7 +89,10 @@ import { Badge } from "@/components/ui/badge"
 import { Trace } from "@/components/ui/trace"
 import { toast } from "@/components/ui/use-toast"
 import { extensions } from "@/extensions"
-import { useAgentPreset } from "@/hooks/use-agent-presets"
+import {
+  useAgentPreset,
+  useAgentPresetVersion,
+} from "@/hooks/use-agent-presets"
 import { useAuth } from "@/hooks/use-auth"
 import {
   makeContinueMessage,
@@ -489,12 +496,27 @@ export function ChatSessionPane({
   )
   const showMessageAuthors =
     sharedByType || teammateSent || Boolean(channelSync?.enabled)
-  const { preset: agentPreset } = useAgentPreset(
+  // Execute-only members can open the chat without reading the preset.
+  const canReadAgents = useScopeCheck("agent:read") === true
+  const agentPresetId =
+    chat && "agent_preset_id" in chat ? chat.agent_preset_id : null
+  const { preset: agentPreset } = useAgentPreset(workspaceId, agentPresetId, {
+    enabled: canReadAgents,
+  })
+  // Tool names come from the version the session runs, not the current one.
+  const { presetVersion: agentPresetVersion } = useAgentPresetVersion(
     workspaceId,
-    chat && "agent_preset_id" in chat ? chat.agent_preset_id : null,
-    { enabled: showMessageAuthors }
+    agentPresetId,
+    chat && "agent_preset_version_id" in chat
+      ? chat.agent_preset_version_id
+      : null,
+    { enabled: canReadAgents }
   )
   const agentName = agentPreset?.name ?? "Agent"
+  const resourceToolNames = useMemo(
+    () => getResourceToolNames(agentPresetVersion ?? agentPreset),
+    [agentPresetVersion, agentPreset]
+  )
   // Name the missing scope only where it is why a shared session is read-only.
   let readonlyDescription =
     cannotExecuteAgents && showMessageAuthors
@@ -1831,7 +1853,9 @@ export function ChatSessionPane({
     <ChatVerbosityContext.Provider value={verbosity}>
       <SubagentStreamContext.Provider value={subagentStreamContext}>
         <ApprovalComposerContext.Provider value={approvalComposerContext}>
-          {conversationView}
+          <ResourceToolNamesContext.Provider value={resourceToolNames}>
+            {conversationView}
+          </ResourceToolNamesContext.Provider>
         </ApprovalComposerContext.Provider>
       </SubagentStreamContext.Provider>
     </ChatVerbosityContext.Provider>

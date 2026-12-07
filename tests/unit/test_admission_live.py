@@ -14,6 +14,7 @@ from opentelemetry.sdk.metrics.export import HistogramDataPoint, InMemoryMetricR
 
 from tracecat.admission import live
 from tracecat.admission import metrics as admission_metrics
+from tracecat.admission.limits import LOOKUP_TIMEOUT_SECONDS
 from tracecat.admission.live import CapacityBusyError, holding, run_with_capacity_wait
 from tracecat.admission.types import (
     UNKNOWN_COUNT,
@@ -90,6 +91,9 @@ async def test_unlimited_runs_without_touching_redis(setup: Harness) -> None:
     assert run.await_count == 1
     assert store.reads == 0
     setup.create_store.assert_not_awaited()
+    setup.resolve_limit.assert_awaited_once_with(
+        ORG_ID, RESOURCE, timeout_seconds=LOOKUP_TIMEOUT_SECONDS
+    )
 
 
 @pytest.mark.anyio

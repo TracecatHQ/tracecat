@@ -63,6 +63,9 @@ module "ecs" {
   temporal_ui_image_tag         = var.temporal_ui_image_tag
   force_new_deployment          = var.force_new_deployment
 
+  # mist images mirrored from Tracecat's private ECR registry
+  mist = var.mist
+
   # Temporal configuration
   disable_temporal_ui        = var.disable_temporal_ui
   disable_temporal_autosetup = var.disable_temporal_autosetup

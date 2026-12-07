@@ -70,6 +70,7 @@ beforeEach(() => {
 const requiredFields: CaseFieldReadMinimal[] = [
   {
     id: "closure_reason",
+    name: "closure_reason",
     display_name: "Closure reason",
     type: "TEXT",
     description: "Why the case was closed",

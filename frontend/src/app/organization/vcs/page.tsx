@@ -2,6 +2,7 @@
 
 import { ArrowUpRight } from "lucide-react"
 
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { OrgVCSSettings } from "@/components/organization/org-vcs-settings"
@@ -10,9 +11,10 @@ import { useEntitlements } from "@/hooks/use-entitlements"
 
 export default function VCSSettingsPage() {
   const { hasEntitlement, isLoading } = useEntitlements()
+  const canViewVcs = useScopeCheck("org:vcs:read")
 
-  // Show loading while feature flags are being fetched
-  if (isLoading) {
+  // Show loading while feature flags or scopes are being fetched
+  if (isLoading || canViewVcs === undefined) {
     return <CenteredSpinner />
   }
 
@@ -28,7 +30,11 @@ export default function VCSSettingsPage() {
           </div>
         </div>
 
-        {hasEntitlement("git_sync") ? (
+        {!canViewVcs ? (
+          <div className="flex flex-1 items-center justify-center pb-8 text-sm text-muted-foreground">
+            You don&apos;t have permission to view Git provider credentials.
+          </div>
+        ) : hasEntitlement("git_sync") ? (
           <OrgVCSSettings />
         ) : (
           <div className="flex flex-1 items-center justify-center pb-8">

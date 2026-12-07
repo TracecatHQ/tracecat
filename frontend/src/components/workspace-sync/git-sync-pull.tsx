@@ -668,7 +668,6 @@ function PullPreview({
         candidate.store_id === storeMappings[requirement.source_store]
     )
   ).length
-  const librarySkillInstalls = result.library_skill_installs ?? []
   const resourceDiffs = result.resource_diffs ?? []
   const resources = getPreviewResources(result)
   const matchedNames = [
@@ -759,19 +758,6 @@ function PullPreview({
           </button>
         </div>
       )}
-      {librarySkillInstalls.length > 0 && (
-        <div
-          role="status"
-          className="flex items-center gap-2 border-b px-5 py-2.5 text-xs text-muted-foreground"
-        >
-          <InfoIcon className="size-3.5 shrink-0" />
-          <span>
-            Pulling installs {librarySkillInstalls.length}{" "}
-            {librarySkillInstalls.length === 1 ? "skill" : "skills"} from the
-            skills library: {librarySkillInstalls.join(", ")}.
-          </span>
-        </div>
-      )}
       {/* Validation may fail after comparison; keep computed changes visible. */}
       {(result.success || resourceDiffs.length > 0 || (diffCount ?? 0) > 0) && (
         <GitSyncChangeList
@@ -791,6 +777,12 @@ function PullPreview({
       )}
       {result.diagnostics.length > 0 && (
         <PullDiagnostics diagnostics={result.diagnostics} />
+      )}
+      {(result.warnings ?? []).length > 0 && (
+        <PullDiagnostics
+          diagnostics={result.warnings ?? []}
+          heading="To fix after pulling"
+        />
       )}
       {matchCount + storeMappingRequirements.length > 0 && (
         <MatchesDialog
@@ -959,13 +951,15 @@ function MatchesDialog({
  */
 function PullDiagnostics({
   diagnostics,
+  heading = "Needs attention",
 }: {
   diagnostics: PullResult["diagnostics"]
+  heading?: string
 }) {
   return (
     <div className="flex flex-col">
       <div className="flex h-9 items-center gap-1.5 border-b bg-muted/40 px-5 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Needs attention</span>
+        <span className="font-medium text-foreground">{heading}</span>
         <span aria-hidden>·</span>
         <span>
           {diagnostics.length} {diagnostics.length === 1 ? "issue" : "issues"}
@@ -1059,17 +1053,14 @@ function PullResultSummary({
             ` · ${pulledAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
         </span>
       </div>
-      {(result.library_skill_installs ?? []).length > 0 && (
-        <div className="flex items-center gap-2 border-b px-5 py-2.5 text-xs text-muted-foreground">
-          <InfoIcon className="size-3.5 shrink-0" />
-          <span>
-            Installed from the skills library:{" "}
-            {(result.library_skill_installs ?? []).join(", ")}.
-          </span>
-        </div>
-      )}
       {result.diagnostics.length > 0 && (
         <PullDiagnostics diagnostics={result.diagnostics} />
+      )}
+      {(result.warnings ?? []).length > 0 && (
+        <PullDiagnostics
+          diagnostics={result.warnings ?? []}
+          heading="To fix after pulling"
+        />
       )}
       {resourceCounts.length > 0 && (
         <>

@@ -24,6 +24,12 @@ from tracecat.agent.executor.activity import (
     AgentExecutorInput,
     AgentExecutorResult,
 )
+from tracecat.agent.preset.activities import (
+    AgentConfigPayload,
+    AgentPresetVersionRef,
+    ResolveAgentConfigActivityInput,
+    ResolveAgentPresetVersionRefActivityInput,
+)
 from tracecat.agent.session.activities import (
     CreateSessionInput,
     CreateSessionResult,
@@ -32,6 +38,7 @@ from tracecat.agent.session.activities import (
     LoadSessionMessagesResult,
     LoadSessionResult,
 )
+from tracecat.agent.tokens import verify_mcp_token
 from tracecat.agent.worker import (
     get_activities as get_agent_worker_activities,
 )
@@ -153,7 +160,9 @@ def create_mock_build_tool_definitions_activity() -> Callable[..., Any]:
     return mock_build_tool_definitions
 
 
-def create_mock_slackbot_agent_args_activity() -> Callable[..., Any]:
+def create_mock_slackbot_agent_args_activity(
+    *, environment: str = "default"
+) -> Callable[..., Any]:
     @activity.defn(name="prepare_slackbot_activity")
     async def mock_prepare_slackbot_activity(
         input: BuildAgentArgsActivityInput,
@@ -162,6 +171,7 @@ def create_mock_slackbot_agent_args_activity() -> Callable[..., Any]:
         return PreparedSlackbot(
             args=AgentActionArgs(
                 user_prompt="Prepared Slack prompt",
+                environment=environment,
                 model_name="gpt-4o-mini",
                 model_provider="openai",
                 actions=["tools.slack.post_message"],
@@ -170,6 +180,33 @@ def create_mock_slackbot_agent_args_activity() -> Callable[..., Any]:
         )
 
     return mock_prepare_slackbot_activity
+
+
+def create_mock_resolve_preset_version_ref_activity() -> Callable[..., Any]:
+    @activity.defn(name="resolve_agent_preset_version_ref_activity")
+    async def mock_resolve_preset_version_ref(
+        _: ResolveAgentPresetVersionRefActivityInput,
+    ) -> AgentPresetVersionRef:
+        return AgentPresetVersionRef(
+            preset_id=uuid.uuid4(),
+            preset_version_id=uuid.uuid4(),
+        )
+
+    return mock_resolve_preset_version_ref
+
+
+def create_mock_resolve_agent_config_activity() -> Callable[..., Any]:
+    @activity.defn(name="resolve_agent_config_activity")
+    async def mock_resolve_agent_config(
+        _: ResolveAgentConfigActivityInput,
+    ) -> AgentConfigPayload:
+        return AgentConfigPayload(
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+            retries=3,
+        )
+
+    return mock_resolve_agent_config
 
 
 def create_mock_finalize_slackbot_activity(
@@ -184,12 +221,17 @@ def create_mock_finalize_slackbot_activity(
     return mock_finalize_slackbot_activity
 
 
-def create_mock_run_agent_activity(*, output: str) -> Callable[..., Any]:
+def create_mock_run_agent_activity(
+    *,
+    output: str,
+    captured_inputs: list[AgentExecutorInput] | None = None,
+) -> Callable[..., Any]:
     @activity.defn(name="run_agent_activity")
     async def mock_run_agent_activity(
         input: AgentExecutorInput,
     ) -> AgentExecutorResult:
-        del input
+        if captured_inputs is not None:
+            captured_inputs.append(input)
         activity.heartbeat("Mock agent running")
         return AgentExecutorResult(success=True, output=output)
 
@@ -297,9 +339,10 @@ class TestDSLAgentWiring:
         agent_worker_factory: Callable[..., Worker],
     ) -> None:
         finalized: list[FinalizeSlackbotActivityInput] = []
+        captured_inputs: list[AgentExecutorInput] = []
         dsl_activities = _replace_activity(
             list(get_dsl_worker_activities()),
-            create_mock_slackbot_agent_args_activity(),
+            create_mock_slackbot_agent_args_activity(environment="environment_a"),
         )
         dsl_activities = _replace_activity(
             dsl_activities,
@@ -314,7 +357,10 @@ class TestDSLAgentWiring:
         ):
             agent_activities = _replace_activity(agent_activities, replacement)
         agent_activities.append(
-            create_mock_run_agent_activity(output="slackbot-interface-wired")
+            create_mock_run_agent_activity(
+                output="slackbot-interface-wired",
+                captured_inputs=captured_inputs,
+            )
         )
 
         dsl = DSLInput(
@@ -325,6 +371,7 @@ class TestDSLAgentWiring:
                 ActionStatement(
                     ref="agent",
                     action="ai.slackbot",
+                    environment="environment_a",
                     args={
                         "event": None,
                         "prompt": "Investigate this alert",
@@ -364,6 +411,11 @@ class TestDSLAgentWiring:
         assert len(finalized) == 1
         assert finalized[0].succeeded is True
         assert finalized[0].context.channel_id == "C01234567"
+        assert finalized[0].environment == "environment_a"
+        assert len(captured_inputs) == 1
+        assert verify_mcp_token(captured_inputs[0].mcp_auth_token).environment == (
+            "environment_a"
+        )
 
     @pytest.mark.anyio
     @pytest.mark.integration
@@ -436,3 +488,109 @@ class TestDSLAgentWiring:
         assert len(captured_inputs) == 1
         assert captured_inputs[0].session_id == session_id
         assert captured_inputs[0].require_existing is True
+
+    @pytest.mark.anyio
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        ("action", "args"),
+        [
+            (
+                "ai.agent",
+                {
+                    "user_prompt": "Investigate this alert",
+                    "model_name": "gpt-4o-mini",
+                    "model_provider": "openai",
+                },
+            ),
+            (
+                "ai.action",
+                {
+                    "user_prompt": "Classify this alert",
+                    "model_name": "gpt-4o-mini",
+                    "model_provider": "openai",
+                },
+            ),
+            (
+                "ai.preset_agent",
+                {
+                    "preset": "triage-preset",
+                    "user_prompt": "Investigate this alert",
+                },
+            ),
+        ],
+        ids=["ai.agent", "ai.action", "ai.preset_agent"],
+    )
+    async def test_dsl_workflow_passes_action_environment_to_agent_tools(
+        self,
+        action: str,
+        args: dict[str, Any],
+        test_role: Role,
+        temporal_client: Client,
+        test_worker_factory: Callable[..., Worker],
+        agent_worker_factory: Callable[..., Worker],
+    ) -> None:
+        captured_inputs: list[AgentExecutorInput] = []
+        dsl_activities = list(get_dsl_worker_activities())
+        agent_activities = list(get_agent_worker_activities())
+        for replacement in (
+            create_mock_create_session_activity(),
+            create_mock_load_session_activity(),
+            create_mock_load_session_messages_activity(),
+            create_mock_build_tool_definitions_activity(),
+        ):
+            agent_activities = _replace_activity(agent_activities, replacement)
+        if action == "ai.preset_agent":
+            dsl_activities = _replace_activity(
+                dsl_activities,
+                create_mock_resolve_preset_version_ref_activity(),
+            )
+            agent_activities = _replace_activity(
+                agent_activities,
+                create_mock_resolve_agent_config_activity(),
+            )
+        agent_activities.append(
+            create_mock_run_agent_activity(
+                output="dsl-agent-environment",
+                captured_inputs=captured_inputs,
+            )
+        )
+
+        dsl = DSLInput(
+            title="DSL agent environment wiring",
+            description="Verify agent actions pass their environment to tools",
+            entrypoint=DSLEntrypoint(ref="agent"),
+            actions=[
+                ActionStatement(
+                    ref="agent",
+                    action=action,
+                    environment="environment_a",
+                    args=args,
+                )
+            ],
+            returns="${{ ACTIONS.agent.result }}",
+        )
+        wf_id = WorkflowUUID.new_uuid4()
+
+        async with test_worker_factory(
+            temporal_client,
+            activities=dsl_activities,
+        ):
+            async with agent_worker_factory(
+                temporal_client,
+                task_queue=config.TRACECAT__AGENT_QUEUE,
+                activities=agent_activities,
+            ):
+                result = await temporal_client.execute_workflow(
+                    DSLWorkflow.run,
+                    DSLRunArgs(dsl=dsl, role=test_role, wf_id=wf_id),
+                    id=generate_exec_id(wf_id),
+                    task_queue=config.TEMPORAL__CLUSTER_QUEUE,
+                    retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                    execution_timeout=timedelta(seconds=60),
+                )
+
+        data = await to_data(result)
+        assert data["output"] == "dsl-agent-environment"
+        assert len(captured_inputs) == 1
+        claims = verify_mcp_token(captured_inputs[0].mcp_auth_token)
+        assert claims.environment == "environment_a"

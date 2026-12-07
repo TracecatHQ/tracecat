@@ -4,17 +4,23 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
+from tracecat.db.engine import get_async_engine
 from tracecat.db.rls import (
+    _RLS_CONTEXT_INFO_KEY,  # pyright: ignore[reportPrivateUsage]
     RLS_BYPASS_OFF,
     RLS_BYPASS_ON,
     RLS_UNSET_VALUE,
+    _RLSContext,  # pyright: ignore[reportPrivateUsage]
     set_rls_context,
     set_rls_context_from_role,
 )
@@ -138,6 +144,37 @@ class TestSetRlsContext:
             user_id=RLS_UNSET_VALUE,
         )
 
+    @pytest.mark.anyio
+    async def test_caches_context_even_when_apply_raises(
+        self, mock_session: AsyncMock
+    ) -> None:
+        """Cached RLS context is restored in finally when execute raises."""
+        org_id = uuid.uuid4()
+        workspace_id = uuid.uuid4()
+        user_id = uuid.uuid4()
+        mock_session.sync_session.info = {
+            _RLS_CONTEXT_INFO_KEY: _RLSContext(
+                org_id="stale", workspace_id=None, user_id=None, bypass=True
+            )
+        }
+        mock_session.execute.side_effect = RuntimeError("db error")
+
+        with pytest.raises(RuntimeError, match="db error"):
+            await set_rls_context(
+                mock_session,
+                org_id=org_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                bypass=False,
+            )
+
+        assert mock_session.sync_session.info[_RLS_CONTEXT_INFO_KEY] == _RLSContext(
+            org_id=str(org_id),
+            workspace_id=str(workspace_id),
+            user_id=str(user_id),
+            bypass=False,
+        )
+
 
 class TestSetRlsContextFromRole:
     """Tests for set_rls_context_from_role function."""
@@ -239,3 +276,40 @@ class TestSetRlsContextFromRole:
             workspace_id=RLS_UNSET_VALUE,
             user_id=str(superuser_role.user_id),
         )
+
+
+@pytest.mark.anyio
+async def test_set_rls_context_executes_once_on_fresh_session(db: Any) -> None:
+    """Initial set_rls_context must not fire set_config twice via after_begin."""
+    _ = db
+    engine = get_async_engine()
+    set_config_calls: list[str] = []
+
+    def _on_execute(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _ctx: Any,
+        _execmany: bool,
+    ) -> None:
+        if "set_config(" in statement:
+            set_config_calls.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_execute)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            await set_rls_context(
+                session,
+                org_id=uuid.uuid4(),
+                workspace_id=uuid.uuid4(),
+                user_id=uuid.uuid4(),
+            )
+            assert len(set_config_calls) == 1
+
+            # Subsequent transactions after commit still reapply RLS once via after_begin.
+            await session.commit()
+            await session.execute(text("SELECT 1"))
+            assert len(set_config_calls) == 2
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_execute)

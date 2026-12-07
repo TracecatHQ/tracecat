@@ -24,6 +24,8 @@ from temporalio.service import RPCError, RPCStatusCode
 from tracecat.admission.live import CapacityBusyError
 from tracecat.admission.types import ConcurrencyResource
 from tracecat.agent.mcp import executor
+from tracecat.agent.resources.enums import ResourceKind
+from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.workflows.tool_execution import AGENT_TOOL_PRIORITY
 from tracecat.registry.lock.types import RegistryLock
@@ -31,11 +33,12 @@ from tracecat.workflow.executions.correlation import build_agent_session_correla
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 
-def _build_claims() -> MCPTokenClaims:
+def _build_claims(*, environment: str = "default") -> MCPTokenClaims:
     session_id = uuid.UUID("00000000-0000-0000-0000-000000000003")
     return MCPTokenClaims(
         workspace_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
         organization_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+        environment=environment,
         session_id=session_id,
         parent_agent_workflow_id=f"agent/{session_id}",
         parent_agent_run_id="run-123",
@@ -80,7 +83,7 @@ def pending_workflow(monkeypatch: pytest.MonkeyPatch) -> _PendingWorkflow:
 async def test_execute_action_starts_registry_tool_workflow_with_alias_correlation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    claims = _build_claims()
+    claims = _build_claims(environment="environment_a")
     untrusted_session_id = uuid.UUID("00000000-0000-0000-0000-000000000099")
     monkeypatch.setattr(
         executor, "build_agent_tool_workflow_id", lambda: "agent-tool/tool-wf-123"
@@ -103,6 +106,7 @@ async def test_execute_action_starts_registry_tool_workflow_with_alias_correlati
         {
             "url": "https://example.com",
             "agent_session_id": str(untrusted_session_id),
+            "environment": "untrusted-env",
         },
         claims,
         _build_registry_lock(),
@@ -119,6 +123,8 @@ async def test_execute_action_starts_registry_tool_workflow_with_alias_correlati
     assert start_call.kwargs.get("execution_timeout") is None
     workflow_input = start_call.args[1]
     assert workflow_input.run_input.agent_session_id == claims.session_id
+    assert workflow_input.run_input.run_context.environment == "environment_a"
+    assert workflow_input.run_input.task.environment is None
     assert workflow_input.run_input.task.args["agent_session_id"] == str(
         untrusted_session_id
     )
@@ -492,3 +498,112 @@ async def test_execute_action_waits_on_the_tool_call_limit_of_its_org(
     kwargs = wait.await_args.kwargs
     assert kwargs["org_id"] == claims.organization_id
     assert kwargs["resource"] is ConcurrencyResource.TOOL_CALLS
+
+
+_RESOURCE_TOOL = "resource.table.alerts.search_rows"
+
+
+def _grant(operation: str) -> ResourceToolGrant:
+    return ResourceToolGrant(
+        kind=ResourceKind.TABLE,
+        resource_id=uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
+        operation=operation,
+    )
+
+
+def _resource_claims(operation: str = "search_rows") -> MCPTokenClaims:
+    return _build_claims().model_copy(
+        update={
+            "resource_grants": {_RESOURCE_TOOL: _grant(operation)},
+            "tool_tunnels": {"core.table.search_rows": "onprem"},
+        }
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("claims", "action_name", "granted_by", "message"),
+    [
+        pytest.param(
+            _resource_claims(),
+            "core.table.search_rows",
+            "resource.x",
+            "does not grant",
+            id="no-grant",
+        ),
+        pytest.param(
+            _resource_claims(),
+            "core.table.insert_row",
+            _RESOURCE_TOOL,
+            "does not grant",
+            id="grant-for-another-action",
+        ),
+        pytest.param(
+            _resource_claims("no_such_operation"),
+            "core.table.search_rows",
+            _RESOURCE_TOOL,
+            "does not grant",
+            id="unknown-operation",
+        ),
+        pytest.param(
+            _resource_claims(),
+            "core.table.search_rows",
+            None,
+            "not in allowed actions",
+            id="not-allowed",
+        ),
+    ],
+)
+async def test_execute_action_refuses_unauthorized_action(
+    monkeypatch: pytest.MonkeyPatch,
+    claims: MCPTokenClaims,
+    action_name: str,
+    granted_by: str | None,
+    message: str,
+) -> None:
+    get_client = AsyncMock()
+    monkeypatch.setattr(executor, "get_temporal_client", get_client)
+
+    with pytest.raises(executor.ActionNotAllowedError, match=message):
+        await executor.execute_action(
+            action_name,
+            {},
+            claims,
+            _build_registry_lock(),
+            granted_by=granted_by,
+        )
+    get_client.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_execute_action_runs_granted_action_without_tunnel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    claims = _resource_claims()
+    handle = SimpleNamespace(result=AsyncMock(return_value={"uri": "s3://stored"}))
+    fake_client = SimpleNamespace(start_workflow=AsyncMock(return_value=handle))
+    monkeypatch.setattr(
+        executor, "get_temporal_client", AsyncMock(return_value=fake_client)
+    )
+    monkeypatch.setattr(
+        executor.StoredObjectValidator,
+        "validate_python",
+        staticmethod(lambda value: value),
+    )
+    monkeypatch.setattr(
+        executor, "retrieve_stored_object", AsyncMock(return_value={"items": []})
+    )
+
+    result = await executor.execute_action(
+        "core.table.search_rows",
+        {"table": "alerts"},
+        claims,
+        _build_registry_lock(),
+        granted_by=_RESOURCE_TOOL,
+    )
+
+    assert "core.table.search_rows" not in claims.allowed_actions
+    workflow_input = fake_client.start_workflow.await_args.args[1]
+    assert workflow_input.run_input.task.action == "core.table.search_rows"
+    assert workflow_input.run_input.task.tunnel is None
+    assert result == {"items": []}

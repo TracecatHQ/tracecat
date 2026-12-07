@@ -25,8 +25,12 @@ Use Git sync to export workspace configuration to a repository you own as a pull
 
 | Task | Built-in roles | Custom role scope |
 | --- | --- | --- |
-| Configure providers | `organization-admin`, `organization-owner` | `org:settings:update` |
-| Connect or change a workspace repository | `workspace-admin` and above | `workspace:update` |
+| View provider credentials | `organization-admin`, `organization-owner` | `org:vcs:read` |
+| Configure provider credentials | `organization-admin`, `organization-owner` | `org:vcs:update` |
+| Delete provider credentials | `organization-admin`, `organization-owner` | `org:vcs:delete` |
+| View workspace repository connection | `workspace-admin` and above | `workspace_sync:read` |
+| Connect or change a workspace repository | `workspace-admin` and above | `workspace_sync:update` |
+| Disconnect a workspace repository | `workspace-admin` and above | `workspace_sync:delete` |
 | Push | `workspace-editor` and above | `workspace_sync:push` |
 | Pull | `workspace-admin` and above | `workspace_sync:pull` |
 
@@ -157,7 +161,7 @@ example-repo/
   ![GitLab repository tree with tracecat.json and folders for workflows, tables, variables, secret metadata, case fields, and case tags](/img/manage-platform/git-sync-repo-tree.png)
 </Frame>
 
-Exports also include agent presets, skills, case dropdowns, case durations, and response actions when the workspace has them. Tracecat excludes schedules.
+Exports also include agent presets, skills, case dropdowns, case durations, response actions, case types, table and object storage triggers, and event sources when the workspace has them. Tracecat excludes schedules.
 
 ### Response actions
 
@@ -167,6 +171,7 @@ Tracecat writes one file per [response action](/automations/cases/response-actio
 version: 1
 type: response_action
 id: 0b8d7e31-4a2f-4d0c-9c65-7f3a1e52d840
+ref: isolate_endpoint
 title: Isolate endpoint
 description: Network-isolate the host on the case.
 workflow_alias: isolate_endpoint
@@ -180,6 +185,7 @@ icon_color: "#ef4444"
 version: 1
 type: response_action
 id: 6f1c2a54-9b0e-4c57-8a3d-2e7f41c0b9d2
+ref: lookup_ip_address
 title: Lookup IP address
 action: tools.virustotal.lookup_ip_address
 args:
@@ -189,6 +195,7 @@ args:
 | Field | Value |
 | --- | --- |
 | `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `ref` | Name that case type files use for the response action. Lowercase letters, digits, and underscores, starting with a letter. Optional: Tracecat builds one from the workflow alias or title. |
 | `title`, `description` | Display text. Optional. |
 | `workflow_alias` | Alias of the workflow to run. A push writes this when the workflow has an alias. |
 | `workflow_id` | The `id` in the workflow's `definition.yml`. A push writes this when the workflow has no alias. |
@@ -199,8 +206,147 @@ args:
 - Set exactly one of `workflow_alias`, `workflow_id`, or `action`.
 - A pull imports response actions after workflows. The preview fails when a response action names a workflow that is in neither the commit nor the workspace.
 - A pull updates the existing response action for the same workflow or action in place.
+- The preview fails when a pull changes the `ref` of a response action that a case type or case task uses. Add a response action with a new `ref` instead.
 - `Push` on the `Response actions` page exports every response action and the workflows they run.
 - Tracecat keeps case tasks and run history out of the repository.
+
+### Case types
+
+Tracecat writes one file per case type under `case_types/`, named after its `ref`. The file holds the latest version only.
+
+```yaml case_types/phishing.yml
+version: 1
+type: case_type
+id: 3c1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a44
+ref: phishing
+name: Phishing
+description: Reported phishing email.
+icon: lucide:mail-warning
+icon_color: "#ef4444"
+fields:
+  - sender_domain
+  - reporter_email
+tables:
+  - iocs
+task_groups:
+  - title: Triage ${{ case.fields.sender_domain }}
+    tasks:
+      - title: Check reputation of ${{ case.fields.sender_domain }}
+        description: |
+          Reporter: ${{ case.fields.reporter_email }}
+
+          ${{ case.tables.iocs }}
+        priority: high
+        response_action: lookup_ip_address
+        args: {}
+tasks:
+  - title: Notify reporter
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | Stable UUID that identifies the case type. A push writes it. |
+| `ref` | Slug cases are created with. Lowercase letters, digits, and underscores. It cannot change. |
+| `name`, `description` | Display text. `name` holds at most 64 characters. |
+| `icon`, `icon_color` | Lucide icon as `lucide:<icon name>` and its hex color. Optional. |
+| `fields` | Names of the case fields a case of this type has. |
+| `tables` | Names of the tables always shown on the case, even with no rows. |
+| `task_groups` | Ordered groups, each with a `title` and `tasks`. |
+| `tasks` | Tasks outside any group, shown after the groups. |
+| `response_action` | The `ref` of a response action. A pull also reads the `id` in a response action file. Optional. |
+| `args` | Static inputs for the response action. Optional. |
+
+- Titles accept `${{ case.fields.<field> }}`. Task descriptions also accept `${{ case.tables.<table> }}`. Nothing else is allowed inside `${{ }}`, and the fields and tables must be listed in the file.
+- A pull imports case types after case fields, tables, and response actions. The preview fails when a case type names a field, table, or response action that is in neither the commit nor the workspace.
+- A pull that changes `fields`, `tables`, `task_groups`, or `tasks` saves a new version. Cases keep the version they were created with.
+- Tracecat keeps earlier versions and cases out of the repository.
+
+### Triggers
+
+Tracecat writes one file per table or object storage trigger under `triggers/`, named after the trigger. Table triggers need the `table_triggers` plan feature, and object storage triggers the `object_triggers` plan feature, to push or pull them.
+
+```yaml triggers/New-high-severity-alerts.yml
+version: 1
+type: trigger
+id: 3c9f0a71-5e2b-4b8d-9f14-6a2d7c8e0b53
+name: New high severity alerts
+kind: table
+status: online
+settings:
+  table: alerts
+  operations:
+  - insert
+  filter:
+    field: severity
+    op: eq
+    value: high
+bindings:
+- agent: triage
+  instruction: Summarize the alert and suggest next steps.
+  status: online
+- workflow: wf_4f2a8c1d0e9b7a65f3c2d1e0
+  status: online
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `kind` | `table` or `object_storage`. Schedules, webhooks and case triggers do not sync. |
+| `status` | `online` or `offline`. A pull applies it as written. |
+| `settings.table` | Table triggers: the table's `name`, as in its `table.yml`. |
+| `settings.filter` | Table triggers: the table query filter, over column names. Optional. |
+| `settings.source` | Object storage triggers: the `id` in the event source's file. |
+| `settings.key_prefix` | Object storage triggers: only object keys starting with it fire. Optional. |
+| `bindings[].workflow` | The `id` in the workflow's `definition.yml`. |
+| `bindings[].agent`, `instruction` | The agent preset's `slug`, and what the agent does with each row. |
+
+- A push of triggers needs `trigger:read`, and `table:read` when it carries table triggers. It refuses a trigger whose filter no longer fits its table (for example, after a column it uses was deleted).
+- Trigger files hold the filter's values and each agent instruction as written. Anyone who can read the repository can read them.
+- A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `trigger:read`, `trigger:create` and `trigger:update`, `table:read` for table triggers, `workflow:execute` or `agent:execute` for each target it binds, turns online, or gives a new instruction, and `trigger:delete` to remove a binding the file no longer lists.
+- A trigger's table or event source must be in the same commit, and a binding's workflow or agent preset must be too, or the binding is skipped. A push of triggers also exports the tables, event sources, workflows, and agent presets they reference.
+- The preview fails when a trigger's table or event source is not in the commit.
+- The preview fails when a trigger file has a field Tracecat does not recognize, or a `kind` other than `table` or `object_storage`.
+- A pull makes a trigger's bindings exactly the targets its file names that are in the commit. It removes any other binding, including one to a target the file names but the commit does not carry. The preview shows removed binding lines in the file diff.
+- A binding whose workflow or agent preset is not in the commit does not block the pull. A pull from the app applies only changed files, so its preview lists the binding under `To fix after pulling` when the trigger's file changes, and an unchanged trigger file keeps its bindings. The pull API applies every trigger file and lists every skipped binding.
+- A pull binds each trigger only to what the commit imports into the workspace you pull into.
+- Managed resource rollouts do not carry triggers or event sources.
+- Triggers that reference a managed table, workflow or agent preset do not sync yet. A push leaves managed resources out, so a pull blocks on a managed table and skips a binding to a managed target.
+
+### Event sources
+
+Tracecat writes one file per event source under `event_sources/`, named after the source. Each object storage trigger names its source by the source's `id`.
+
+```yaml event_sources/S3-uploads.yml
+version: 1
+type: event_source
+id: 8d1e6b2a-4f3c-4a9e-b7d5-2c0f9e8a1b64
+name: S3 uploads
+kind: aws_sns_managed
+status: online
+settings:
+  bucket: uploads
+  aws_account_id: '123456789012'
+  region: us-east-1
+```
+
+| Field | Value |
+| --- | --- |
+| `kind` | `aws_sns` for your own SNS topic, or `aws_sns_managed` for a topic Tracecat provisions. |
+| `status` | `online` or `offline`. A pull applies it as written. |
+| `settings.topic_arn` | `aws_sns`: your SNS topic's ARN. |
+| `settings.bucket` | `aws_sns`: accept events for this bucket only. Optional. It checks the bucket named in each message, so it adds to the topic policy's `aws:SourceArn` and `aws:SourceAccount` conditions and does not replace them. `aws_sns_managed`: the bucket allowed to publish. |
+| `settings.aws_account_id`, `region` | `aws_sns_managed`: the bucket's account and region. |
+
+- Files never hold a source's endpoint URL or its token, its subscription, or a managed source's topic ARN. Each workspace makes its own.
+- A pull that creates a source, or points one at another topic or bucket, lists the step to take in AWS under `To fix after pulling`:
+  - `aws_sns`: copy the source's new endpoint URL from Triggers and subscribe it to your topic.
+  - `aws_sns_managed`: wait until Triggers shows the source's topic as ready, then point the bucket's S3 event notifications at its topic ARN.
+- A workspace has one source per SNS topic. A pull updates the source that already reads the file's topic, unless another source file was pulled into it, in which case the preview fails.
+- A source's kind, and a managed source's region, cannot change. The preview fails when the file and the workspace disagree on either.
+- Without the `object_triggers` plan feature, a pull skips every event source and object storage trigger, lists them under `To fix after pulling`, and pulls the rest. A later pull brings them in once the plan has the feature. A push leaves them out.
+- A managed source this deployment can't provision (managed SNS is off, or its region is not allowed) is skipped the same way, with the object storage triggers that read it.
+- A full push from an organization with only one of `table_triggers` and `object_triggers` deletes stale trigger files of that kind only, and leaves files of the other kind that another workspace pushed.
+- A pull needs `trigger:read`, `trigger:create`, and `trigger:update`, and the right to run what an online source feeds when it turns one online or changes its feed.
 
 ### File names and identity
 

@@ -1,0 +1,60 @@
+type: action
+definition:
+  title: List inference profiles
+  description: >-
+    List the inference profiles available in the account and Region.
+  display_group: Amazon Bedrock
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock/client/list_inference_profiles.html
+  namespace: tools.amazon_bedrock
+  name: list_inference_profiles
+  expects:
+    typeEquals:
+      type: str | None
+      description: >-
+        Filters for inference profiles that match the type you specify. SYSTEM_DEFINED – The
+        inference profile is defined by Amazon Bedrock.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        The maximum number of results to return in the response. If the total number of results
+        is greater than this value, use the token returned in the response in the nextToken
+        field when making another request to return the next batch of results.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        If the total number of results is greater than the maxResults value provided in the
+        request, enter the token returned in the nextToken field in the response in this field
+        to return the next batch of results.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_inference_profiles
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: bedrock
+        method_name: list_inference_profiles
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          typeEquals: ${{ inputs.typeEquals }}
+          maxResults: ${{ inputs.maxResults }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_inference_profiles.result }}

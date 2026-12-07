@@ -39,19 +39,20 @@ import {
   useWatch,
 } from "react-hook-form"
 import { z } from "zod"
-import type {
-  AgentPresetCapability,
-  AgentPresetChannelToolGroup,
-  AgentPresetCreate,
-  AgentPresetRead,
-  AgentPresetReadMinimal,
-  AgentPresetSubagentEligibility,
-  AgentPresetUpdate,
-  AnyAttachedSubagentRef,
-  LibrarySkillRead,
-  MCPIntegrationRead,
-  RegistryActionReadMinimal,
-  SkillReadMinimal,
+import {
+  $ResourceAccess,
+  $ResourceKind,
+  type AgentPresetCapability,
+  type AgentPresetChannelToolGroup,
+  type AgentPresetCreate,
+  type AgentPresetRead,
+  type AgentPresetReadMinimal,
+  type AgentPresetSubagentEligibility,
+  type AgentPresetUpdate,
+  type AnyAttachedSubagentRef,
+  type MCPIntegrationRead,
+  type RegistryActionReadMinimal,
+  type SkillReadMinimal,
 } from "@/client"
 import {
   AgentModelCombobox,
@@ -73,6 +74,11 @@ import {
   AgentPresetRailToolGroup,
   AgentPresetRailTools,
 } from "@/components/agents/agent-preset-rail-tools"
+import {
+  AgentPresetResourcesPanel,
+  type ResourceBindingFormValue,
+} from "@/components/agents/agent-preset-resources-panel"
+import { useLiveToolPolicy } from "@/components/agents/agent-preset-tool-policy"
 import { AgentPresetVersionSelect } from "@/components/agents/agent-preset-version-select"
 import { AgentChannelsPanel } from "@/components/agents/external-channels/agent-channels-panel"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -88,7 +94,6 @@ import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { getModelProviderIconId, ProviderIcon } from "@/components/icons"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ReadOnlyFieldset } from "@/components/managed/read-only-fieldset"
-import { SkillLibraryProviderIcon } from "@/components/skills/skill-library-provider-icon"
 import { SimpleEditor } from "@/components/tiptap-templates/simple/simple-editor"
 import { StartedByTrigger } from "@/components/triggers/trigger-runs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -154,7 +159,6 @@ import {
   useAgentPreset,
   useAgentPresetChannelTools,
   useAgentPresets,
-  useAgentPresetToolPolicyPreview,
   useAgentPresetVersion,
   useAgentPresetVersions,
   useCreateAgentPreset,
@@ -169,7 +173,6 @@ import {
 } from "@/hooks/use-chat"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useManagedResources } from "@/hooks/use-managed-resources"
-import { useSkillLibrary } from "@/hooks/use-skill-library"
 import { useSkills } from "@/hooks/use-skills"
 import {
   type AgentOutputPrimitive,
@@ -190,7 +193,6 @@ import {
   useRegistryActions,
   useWorkspaceAgentModels,
 } from "@/lib/hooks"
-import { libraryProviderSlug, librarySkillPath } from "@/lib/skill-library"
 import { cn, slugify } from "@/lib/utils"
 import {
   type AgentPresetDetailActionsState,
@@ -266,7 +268,16 @@ export const agentPresetSchema = z
         })
       )
       .default([]),
-    librarySkills: z.array(z.string()).default([]),
+    resourceBindings: z
+      .array(
+        z.object({
+          kind: z.enum($ResourceKind.enum),
+          resourceId: z.string().uuid("Enter a valid ID"),
+          access: z.enum($ResourceAccess.enum),
+          name: z.string().default(""),
+        })
+      )
+      .default([]),
     toolApprovals: z
       .array(
         z.object({
@@ -424,7 +435,7 @@ const DEFAULT_FORM_VALUES: AgentPresetFormValues = {
   mcpIntegrations: [],
   subagents: [],
   skills: [],
-  librarySkills: [],
+  resourceBindings: [],
   toolApprovals: [],
   toolTunnels: {},
   retries: DEFAULT_RETRIES,
@@ -1363,6 +1374,7 @@ type AgentPresetSideTab =
   | "configuration"
   | "subagents"
   | "skills"
+  | "resources"
   | "channels"
   | "structured-output"
 
@@ -1373,6 +1385,7 @@ const AGENT_PRESET_SIDE_TABS = new Set<AgentPresetSideTab>([
   "configuration",
   "subagents",
   "skills",
+  "resources",
   "channels",
   "structured-output",
 ])
@@ -1397,12 +1410,16 @@ function getAgentPresetErrorTab(
     return "structured-output"
   }
 
-  if (errors.skills || errors.librarySkills) {
+  if (errors.skills) {
     return "skills"
   }
 
   if (errors.subagents) {
     return "subagents"
+  }
+
+  if (errors.resourceBindings) {
+    return "resources"
   }
 
   if (
@@ -1455,7 +1472,7 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
   mcpIntegrations: "mcp_integrations",
   subagents: "agents",
   skills: "skills",
-  librarySkills: "library_skills",
+  resourceBindings: "resource_bindings",
   toolApprovals: "tool_approvals",
   toolTunnels: "tool_tunnels",
   retries: "retries",
@@ -1464,12 +1481,13 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
 }
 
 /**
- * Skill bindings are versioned outside `EXECUTION_FIELDS` but still cut a new
- * version, so they count as publishing changes for labelling purposes.
+ * Skill and resource bindings are versioned outside `EXECUTION_FIELDS` but
+ * still cut a new version, so they count as publishing changes for labelling.
  */
 const AGENT_PRESET_PUBLISHING_BACKEND_FIELDS: ReadonlySet<string> = new Set([
   ...AGENT_PRESET_PUBLISHING_FIELDS,
   "skills",
+  "resource_bindings",
 ])
 
 function isDirtyFormValue(value: unknown): boolean {
@@ -2296,6 +2314,7 @@ const RAIL_TABS = [
   { value: "tools", label: "Tools" },
   { value: "skills", label: "Skills" },
   { value: "subagents", label: "Subagents" },
+  { value: "resources", label: "Resources" },
   { value: "output", label: "Output" },
   { value: "approvals", label: "Approvals" },
 ] as const
@@ -2309,6 +2328,7 @@ type AgentPresetRailDrill =
 function tabToRailTab(tab: AgentPresetSideTab): AgentPresetRailTab {
   if (tab === "skills") return "skills"
   if (tab === "subagents") return "subagents"
+  if (tab === "resources") return "resources"
   if (tab === "structured-output") return "output"
   return "tools"
 }
@@ -2374,6 +2394,19 @@ function AgentPresetRail({
   readOnly?: boolean
 }) {
   const subagents = useWatch({ control: form.control, name: "subagents" })
+  const resourceBindings = useWatch({
+    control: form.control,
+    name: "resourceBindings",
+  })
+  const toolApprovals = useWatch({
+    control: form.control,
+    name: "toolApprovals",
+  })
+  const skills = useWatch({ control: form.control, name: "skills" })
+  // Saved skill resources, limited to skills still attached in the form.
+  const attachedSkillBindings = (preset?.skill_resource_bindings ?? []).filter(
+    (binding) => skills?.some((skill) => skill.skillId === binding.skill_id)
+  )
   const { hasEntitlement } = useEntitlements()
   // Approver policy is enterprise; tool approvals themselves stay open.
   const approversEnabled = hasEntitlement("rbac_addons")
@@ -2388,18 +2421,8 @@ function AgentPresetRail({
   const packageSkillIds = readOnly
     ? (getManaged("agent_preset", preset?.id)?.package_skill_ids ?? [])
     : []
-  const savedSkillIds = preset
-    ? (preset.skills ?? []).map((skill) => skill.skill_id)
-    : undefined
   // The root list and the group drill-in share one live policy.
-  const toolPolicy = useLiveToolPolicy({
-    workspaceId,
-    form,
-    savedSkillIds,
-    savedNamespaces: preset?.namespaces,
-    savedSkillActions: preset?.tool_policy?.skill_actions,
-    maxTools: preset?.tool_policy?.max_tools,
-  })
+  const toolPolicy = useLiveToolPolicy({ workspaceId, form, preset })
   const { groups: channelTools, failedPlugins: failedChannelPlugins } =
     useAgentPresetChannelTools(workspaceId, preset?.id)
   const back = () => onDrillChange(null)
@@ -2479,6 +2502,7 @@ function AgentPresetRail({
                       isSaving={isSaving}
                       maxTools={toolPolicy.maxTools}
                       skillActions={toolPolicy.skillActions}
+                      resourceToolCount={toolPolicy.resourceToolCount}
                       channelTools={channelTools}
                       onEmptied={back}
                     />
@@ -2515,10 +2539,7 @@ function AgentPresetRail({
                     />
                     <AgentPresetConfigurationPanel
                       workspaceId={workspaceId}
-                      savedSkillIds={savedSkillIds}
-                      maxTools={preset?.tool_policy?.max_tools}
-                      savedSkillActions={preset?.tool_policy?.skill_actions}
-                      savedNamespaces={preset?.namespaces}
+                      preset={preset}
                       form={form}
                       isSaving={isSaving}
                       registryActions={registryActions}
@@ -2557,6 +2578,28 @@ function AgentPresetRail({
                       onAddSubagent={onAddSubagent}
                       onOpenSubagent={(index) =>
                         onDrillChange({ kind: "subagent", index })
+                      }
+                    />
+                  </ReadOnlyFieldset>
+                </TabsContent>
+                <TabsContent value="resources" className="mt-0">
+                  <ReadOnlyFieldset readOnly={readOnly}>
+                    <AgentPresetResourcesPanel
+                      workspaceId={workspaceId}
+                      value={resourceBindings ?? []}
+                      onChange={(next) =>
+                        form.setValue("resourceBindings", next, {
+                          shouldDirty: true,
+                        })
+                      }
+                      isSaving={isSaving}
+                      savedBindings={preset?.resource_bindings}
+                      skillBindings={attachedSkillBindings}
+                      toolApprovals={toolApprovals ?? []}
+                      onToolApprovalsChange={(next) =>
+                        form.setValue("toolApprovals", next, {
+                          shouldDirty: true,
+                        })
                       }
                     />
                   </ReadOnlyFieldset>
@@ -2877,6 +2920,7 @@ const OUTPUT_PRIMITIVES: Array<{ value: AgentOutputPrimitive; label: string }> =
     { value: "bool", label: "Boolean" },
   ]
 
+/** Label and detail of the configured output type. */
 function describeOutput(
   kind: AgentPresetFormValues["outputTypeKind"],
   dataType: string | undefined,
@@ -2908,79 +2952,10 @@ function describeOutput(
   }
 }
 
-/**
- * Tool limit and skill-provided tools for the current draft: saved values while
- * skills and namespace filters are unchanged, a server preview otherwise.
- */
-function useLiveToolPolicy({
-  workspaceId,
-  form,
-  savedSkillIds,
-  savedNamespaces,
-  savedSkillActions,
-  maxTools,
-}: {
-  workspaceId: string
-  form: UseFormReturn<AgentPresetFormValues>
-  savedSkillIds?: string[]
-  savedNamespaces?: string[] | null
-  savedSkillActions?: string[] | null
-  maxTools?: number | null
-}): { skillActions?: string[] | null; maxTools?: number | null } {
-  const skills = useWatch({ control: form.control, name: "skills" })
-  const namespaces = useWatch({ control: form.control, name: "namespaces" })
-  const selectedMcpIntegrations = useWatch({
-    control: form.control,
-    name: "mcpIntegrations",
-  })
-  const skillIds = [
-    ...new Set(skills.map((skill) => skill.skillId).filter(Boolean)),
-  ].sort()
-  const savedIds = [...new Set(savedSkillIds?.filter(Boolean))].sort()
-  const skillsChanged =
-    savedSkillIds === undefined ||
-    skillIds.length !== savedIds.length ||
-    skillIds.some((id, index) => id !== savedIds[index])
-  const namespaceFilters = [...new Set(namespaces)].sort()
-  const savedFilters = [...new Set(savedNamespaces)].sort()
-  const namespacesChanged =
-    namespaceFilters.length !== savedFilters.length ||
-    namespaceFilters.some(
-      (namespace, index) => namespace !== savedFilters[index]
-    )
-  const policyChanged = skillsChanged || namespacesChanged
-  const previewEnabled =
-    savedSkillIds === undefined || (policyChanged && skillIds.length > 0)
-  const { data: preview, isError: previewFailed } =
-    useAgentPresetToolPolicyPreview(
-      workspaceId,
-      {
-        actions: [],
-        namespaces,
-        mcp_integrations: selectedMcpIntegrations,
-        skill_ids: skillIds,
-        tool_approvals: {},
-      },
-      { enabled: previewEnabled }
-    )
-  let skillActions = savedSkillActions
-  if (policyChanged) {
-    skillActions =
-      previewEnabled && !previewFailed ? preview?.skill_actions : undefined
-  }
-  return {
-    skillActions,
-    maxTools:
-      maxTools ??
-      (savedSkillIds === undefined ? preview?.max_tools : undefined),
-  }
-}
-
 /** Configure tools, previewing skill-granted tools from the current form. */
 export function AgentPresetConfigurationPanel({
   workspaceId,
-  savedSkillIds,
-  savedNamespaces,
+  preset,
   form,
   isSaving,
   registryActions,
@@ -2988,15 +2963,12 @@ export function AgentPresetConfigurationPanel({
   mcpLoading,
   toolsLoadError,
   mcpIntegrations,
-  maxTools,
-  savedSkillActions,
   channelTools,
   failedChannelPlugins,
   onOpenGroup,
 }: {
   workspaceId: string
-  savedSkillIds?: string[]
-  savedNamespaces?: string[] | null
+  preset?: AgentPresetRead | null
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   registryActions?: RegistryActionReadMinimal[]
@@ -3004,20 +2976,11 @@ export function AgentPresetConfigurationPanel({
   mcpLoading: boolean
   toolsLoadError: boolean
   mcpIntegrations: MCPIntegrationRead[]
-  maxTools?: number | null
-  savedSkillActions?: string[] | null
   channelTools?: AgentPresetChannelToolGroup[]
   failedChannelPlugins?: string[]
   onOpenGroup: (groupKey: string, title: string) => void
 }) {
-  const policy = useLiveToolPolicy({
-    workspaceId,
-    form,
-    savedSkillIds,
-    savedNamespaces,
-    savedSkillActions,
-    maxTools,
-  })
+  const policy = useLiveToolPolicy({ workspaceId, form, preset })
   return (
     <AgentPresetRailTools
       registryActions={registryActions}
@@ -3028,6 +2991,7 @@ export function AgentPresetConfigurationPanel({
       isSaving={isSaving}
       maxTools={policy.maxTools}
       skillActions={policy.skillActions}
+      resourceToolCount={policy.resourceToolCount}
       channelTools={channelTools}
       failedChannelPlugins={failedChannelPlugins}
       onOpenGroup={onOpenGroup}
@@ -3454,25 +3418,7 @@ export function AgentPresetSkillsPanel({
 }) {
   const [isPickerOpen, setIsPickerOpen] = useState(false)
   const selectedSkills = form.watch("skills")
-  const selectedLibrarySkills = form.watch("librarySkills")
   const { skills, skillsLoading, skillsError } = useSkills(workspaceId)
-  const { librarySkills, librarySkillsIsLoading, librarySkillsError } =
-    useSkillLibrary(workspaceId)
-  const librarySkillsBySlug = useMemo(
-    () => new Map((librarySkills ?? []).map((skill) => [skill.slug, skill])),
-    [librarySkills]
-  )
-  const availableLibrarySkillsToAdd = useMemo(
-    () =>
-      (librarySkills ?? [])
-        .filter(
-          (skill) =>
-            skill.installed &&
-            !(selectedLibrarySkills ?? []).includes(skill.slug)
-        )
-        .sort((a, b) => a.slug.localeCompare(b.slug)),
-    [librarySkills, selectedLibrarySkills]
-  )
   const attachedSkillIds = useMemo(
     () => new Set((selectedSkills ?? []).map((binding) => binding.skillId)),
     [selectedSkills]
@@ -3485,12 +3431,7 @@ export function AgentPresetSkillsPanel({
     [attachedSkillIds, skills]
   )
   let addSkillDisabledReason: string | null = null
-  if (
-    !skillsLoading &&
-    !skillsError &&
-    availableSkillsToAdd.length === 0 &&
-    availableLibrarySkillsToAdd.length === 0
-  ) {
+  if (!skillsLoading && !skillsError && availableSkillsToAdd.length === 0) {
     if (!skills?.length) {
       addSkillDisabledReason = "No skills in this workspace yet"
     } else if (skills.some((skill) => !attachedSkillIds.has(skill.id))) {
@@ -3506,48 +3447,19 @@ export function AgentPresetSkillsPanel({
     setIsPickerOpen(false)
   }
 
-  function setLibrarySkills(slugs: string[]) {
-    form.setValue("librarySkills", slugs, { shouldDirty: true })
-  }
-
-  function handleAddLibrarySkill(slug: string) {
-    setLibrarySkills(
-      [...new Set([...(selectedLibrarySkills ?? []), slug])].sort((a, b) =>
-        a.localeCompare(b)
-      )
-    )
-    setIsPickerOpen(false)
-  }
-
-  function handleRemoveLibrarySkill(slug: string) {
-    setLibrarySkills(
-      (selectedLibrarySkills ?? []).filter((selected) => selected !== slug)
-    )
-  }
-
-  const attachedLibrarySkills = selectedLibrarySkills ?? []
-  const attachedCount = skillFields.length + attachedLibrarySkills.length
+  const attachedCount = skillFields.length
 
   function renderSkills() {
-    // Workspace and library requests fail and load independently.
-    const alerts = [
-      { error: skillsError, title: "Unable to load workspace skills" },
-      {
-        error: librarySkillsError,
-        title: "Unable to load the Tracecat library",
-      },
-    ].map(({ error, title }) =>
-      error ? (
-        <Alert key={title} variant="destructive" className="my-2">
-          <AlertCircle className="size-4" />
-          <AlertTitle>{title}</AlertTitle>
-          <AlertDescription>
-            {getApiErrorDetail(error) ?? "Please try again."}
-          </AlertDescription>
-        </Alert>
-      ) : null
-    )
-    if (skillsLoading || librarySkillsIsLoading) {
+    const alerts = skillsError ? (
+      <Alert variant="destructive" className="my-2">
+        <AlertCircle className="size-4" />
+        <AlertTitle>Unable to load workspace skills</AlertTitle>
+        <AlertDescription>
+          {getApiErrorDetail(skillsError) ?? "Please try again."}
+        </AlertDescription>
+      </Alert>
+    ) : null
+    if (skillsLoading) {
       return (
         <>
           {alerts}
@@ -3588,16 +3500,6 @@ export function AgentPresetSkillsPanel({
                 onRemove={onRemoveSkillBinding}
               />
             ))}
-        {attachedLibrarySkills.map((slug) => (
-          <AgentPresetLibrarySkillRow
-            key={slug}
-            slug={slug}
-            skill={librarySkillsBySlug.get(slug)}
-            workspaceId={workspaceId}
-            isSaving={isSaving}
-            onRemove={handleRemoveLibrarySkill}
-          />
-        ))}
       </>
     )
   }
@@ -3610,10 +3512,7 @@ export function AgentPresetSkillsPanel({
         addLabel="Add skill"
         onAdd={() => setIsPickerOpen(true)}
         addDisabled={
-          isSaving ||
-          skillsLoading ||
-          (availableSkillsToAdd.length === 0 &&
-            availableLibrarySkillsToAdd.length === 0)
+          isSaving || skillsLoading || availableSkillsToAdd.length === 0
         }
         addDisabledReason={addSkillDisabledReason}
       />
@@ -3642,94 +3541,9 @@ export function AgentPresetSkillsPanel({
               </CommandItem>
             ))}
           </CommandGroup>
-          {availableLibrarySkillsToAdd.length > 0 ? (
-            <CommandGroup heading="Tracecat library">
-              {availableLibrarySkillsToAdd.map((skill) => (
-                <CommandItem
-                  key={skill.slug}
-                  value={`library ${skill.slug} ${skill.description ?? ""}`}
-                  disabled={isSaving}
-                  onSelect={() => handleAddLibrarySkill(skill.slug)}
-                >
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span>{skill.slug}</span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {skill.description?.trim() || skill.slug}
-                    </span>
-                  </div>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
         </CommandList>
       </CommandDialog>
     </section>
-  )
-}
-
-function AgentPresetLibrarySkillRow({
-  slug,
-  skill,
-  workspaceId,
-  isSaving,
-  onRemove,
-}: {
-  slug: string
-  skill?: LibrarySkillRead
-  workspaceId: string
-  isSaving: boolean
-  onRemove: (slug: string) => void
-}) {
-  const source = skill?.source ?? null
-  const group = source?.group
-  const providerSlug = libraryProviderSlug(
-    group ?? source?.provider ?? "Tracecat"
-  )
-  const description = skill?.description?.trim()
-  return (
-    <div className={RAIL_LIST_ROW}>
-      <SkillLibraryProviderIcon
-        providerSlug={providerSlug}
-        className="size-5 shrink-0 p-0.5"
-      />
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <HoverCard>
-          <HoverCardTrigger asChild>
-            <Link
-              href={librarySkillPath(workspaceId, { slug, source })}
-              className="max-w-full truncate rounded-sm font-mono text-[12.5px] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {slug}
-            </Link>
-          </HoverCardTrigger>
-          {description ? (
-            <HoverCardContent
-              align="start"
-              className="w-96 max-w-[calc(100vw-2rem)] space-y-1 p-3 text-xs shadow-none"
-            >
-              <p className="font-medium">{slug}</p>
-              <p className="text-muted-foreground">{description}</p>
-            </HoverCardContent>
-          ) : null}
-        </HoverCard>
-        <span className="shrink-0 truncate text-xs text-muted-foreground">
-          {group ?? source?.provider ?? "Tracecat library"}
-        </span>
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className={RAIL_REMOVE_BUTTON}
-        onClick={() => onRemove(slug)}
-        disabled={isSaving}
-        aria-label={`Remove ${slug}`}
-      >
-        <X className="size-3" />
-      </Button>
-    </div>
   )
 }
 
@@ -4157,7 +3971,16 @@ function presetToFormValues(preset: AgentPresetRead): AgentPresetFormValues {
           skillId: binding.skill_id,
         })
       ) ?? [],
-    librarySkills: preset.library_skills ?? [],
+    resourceBindings:
+      preset.resource_bindings?.map(
+        (binding): ResourceBindingFormValue => ({
+          kind: binding.kind,
+          resourceId: binding.resource_id,
+          access: binding.access,
+          // Null when the viewer cannot read the resource.
+          name: binding.name ?? "",
+        })
+      ) ?? [],
     retries: preset.retries ?? DEFAULT_RETRIES,
     enableThinking: preset.enable_thinking ?? true,
     enableInternetAccess: preset.enable_internet_access ?? false,
@@ -4199,8 +4022,11 @@ export function formValuesToPayload(
     skills: values.skills.map((binding) => ({
       skill_id: binding.skillId,
     })),
-    library_skills:
-      values.librarySkills.length > 0 ? values.librarySkills : null,
+    resource_bindings: values.resourceBindings.map((binding) => ({
+      kind: binding.kind,
+      resource_id: binding.resourceId,
+      access: binding.access,
+    })),
     tool_approvals: toToolApprovalMap(values.toolApprovals),
     tool_tunnels:
       Object.keys(values.toolTunnels).length > 0 ? values.toolTunnels : null,

@@ -43,6 +43,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
 import {
   Tooltip,
   TooltipContent,
@@ -63,6 +64,14 @@ export type TriggerFormValues = Record<string, unknown>
  */
 export const TRIGGER_SCROLL_AREA_CLASS =
   "flex min-h-0 flex-1 flex-col [&>[data-radix-scroll-area-viewport]]:min-h-0 [&>[data-radix-scroll-area-viewport]]:flex-1 [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]>div]:!w-full [&>[data-radix-scroll-area-viewport]>div]:!min-w-0 [&>[data-radix-scroll-area-viewport]>div]:!max-w-full"
+
+/**
+ * String inputs grow with their content and can be dragged taller, from one
+ * input row up to the 400px cap the chat composer uses, so long values such
+ * as an email body stay editable.
+ */
+const TRIGGER_TEXT_FIELD_CLASS =
+  "max-h-[400px] min-h-9 resize-y [field-sizing:content]"
 
 interface WorkflowTriggerFormProps {
   schema: TracecatJsonSchema
@@ -498,7 +507,8 @@ export function WorkflowTriggerForm({
                               />
                             </div>
                           ) : (
-                            <Input
+                            <Textarea
+                              rows={1}
                               value={
                                 field.value === undefined ||
                                 field.value === null
@@ -508,6 +518,7 @@ export function WorkflowTriggerForm({
                               onChange={(event) =>
                                 field.onChange(event.target.value)
                               }
+                              className={TRIGGER_TEXT_FIELD_CLASS}
                             />
                           )}
                         </FormControl>

@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from tracecat.agent.skill.schemas import SkillName
+from tracecat.agent.skill.types import SkillResources
 
 MAX_SKILL_TOOLS = 64
 MCP_TOOL_ID_RE = re.compile(r"^mcp\.[a-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$")
@@ -55,6 +56,7 @@ class SkillMetadata(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     tools: list[ToolId] = Field(default_factory=list, max_length=MAX_SKILL_TOOLS)
+    resources: SkillResources = Field(default_factory=SkillResources)
 
     @field_validator("tools", mode="after")
     @classmethod

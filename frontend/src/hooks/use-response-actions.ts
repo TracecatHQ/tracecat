@@ -2,14 +2,20 @@
 
 import {
   type ApiError,
+  type DefendCatalogRead,
+  type DefendTactic,
+  type ResponseActionCall,
   type ResponseActionCreate,
   type ResponseActionKind,
   type ResponseActionRead,
   type ResponseActionSortBy,
   type ResponseActionsListResponseActionsResponse,
   responseActionsCreateResponseAction,
+  responseActionsCreateResponseActionCheckRun,
+  responseActionsCreateResponseActionRevertRun,
   responseActionsCreateResponseActionRun,
   responseActionsDeleteResponseAction,
+  responseActionsListDefendCatalogTechniques,
   responseActionsListResponseActions,
   responseActionsUpdateResponseAction,
   type WorkflowExecutionCreateResponse,
@@ -33,6 +39,9 @@ export function responseActionsQueryKey(workspaceId: string) {
 export interface ResponseActionsListFilters {
   search?: string
   kind?: ResponseActionKind
+  defendTactic?: DefendTactic
+  /** True for those with a revert action, false for the rest. */
+  revertible?: boolean
   sortBy?: ResponseActionSortBy
   descending?: boolean
 }
@@ -43,6 +52,8 @@ export function useResponseActions(
   {
     search,
     kind,
+    defendTactic,
+    revertible,
     sortBy = "name",
     descending = false,
   }: ResponseActionsListFilters
@@ -59,6 +70,8 @@ export function useResponseActions(
       "list",
       search ?? "",
       kind ?? null,
+      defendTactic ?? null,
+      revertible ?? null,
       sortBy,
       descending,
     ],
@@ -67,6 +80,8 @@ export function useResponseActions(
         workspaceId,
         search: search || undefined,
         kind,
+        defendTactic,
+        revertible,
         sortBy,
         descending,
         limit: RESPONSE_ACTIONS_PAGE_SIZE,
@@ -107,6 +122,22 @@ export function useAllResponseActions(workspaceId: string, enabled = true) {
   return { responseActions: data ?? [], isLoading, error }
 }
 
+/**
+ * The MITRE D3FEND techniques bundled with the server, in matrix order.
+ * Fetches nothing while `enabled` is false.
+ */
+export function useDefendCatalog(workspaceId: string, enabled = true) {
+  const { data, isLoading, error } = useQuery<DefendCatalogRead, ApiError>({
+    queryKey: ["defend-techniques", workspaceId],
+    queryFn: async () =>
+      await responseActionsListDefendCatalogTechniques({ workspaceId }),
+    enabled,
+    // The catalog only changes with a server upgrade
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  return { catalog: data, isLoading, error }
+}
+
 /** Create, update, and delete mutations for response actions. */
 export function useResponseActionMutations(workspaceId: string) {
   const queryClient = useQueryClient()
@@ -137,20 +168,52 @@ export function useResponseActionMutations(workspaceId: string) {
       }),
     onSuccess: invalidate,
   })
+  const updateResponseActionCall = useMutation<
+    ResponseActionRead,
+    ApiError,
+    {
+      responseActionId: string
+      kind: "revert" | "check"
+      /** Null removes it. */
+      call: ResponseActionCall | null
+    }
+  >({
+    mutationFn: async ({ responseActionId, kind, call }) =>
+      await responseActionsUpdateResponseAction({
+        workspaceId,
+        responseActionId,
+        requestBody: kind === "revert" ? { revert: call } : { check: call },
+      }),
+    onSuccess: invalidate,
+  })
   const updateResponseActionDetails = useMutation<
     ResponseActionRead,
     ApiError,
     {
       responseActionId: string
+      /** Left out when the ref is unchanged: an in-use ref cannot change. */
+      ref?: string
       title: string | null
       description: string | null
+      defendTechniques: string[]
     }
   >({
-    mutationFn: async ({ responseActionId, title, description }) =>
+    mutationFn: async ({
+      responseActionId,
+      ref,
+      title,
+      description,
+      defendTechniques,
+    }) =>
       await responseActionsUpdateResponseAction({
         workspaceId,
         responseActionId,
-        requestBody: { title, description },
+        requestBody: {
+          ...(ref === undefined ? {} : { ref }),
+          title,
+          description,
+          classification: { defend: defendTechniques },
+        },
       }),
     onSuccess: invalidate,
   })
@@ -178,6 +241,7 @@ export function useResponseActionMutations(workspaceId: string) {
   return {
     createResponseAction,
     updateResponseActionArgs,
+    updateResponseActionCall,
     updateResponseActionDetails,
     updateResponseActionIcon,
     deleteResponseAction,
@@ -197,6 +261,39 @@ export function useRunResponseAction(workspaceId: string) {
         workspaceId,
         responseActionId,
         requestBody: { case_task_id: caseTaskId },
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+  })
+}
+
+/** Start the check of a run of a response action on behalf of a case task. */
+export function useCheckResponseActionRun(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation<
+    WorkflowExecutionCreateResponse,
+    ApiError,
+    { responseActionId: string; caseTaskId: string }
+  >({
+    mutationFn: async ({ responseActionId, caseTaskId }) =>
+      await responseActionsCreateResponseActionCheckRun({
+        workspaceId,
+        responseActionId,
+        requestBody: { case_task_id: caseTaskId },
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+  })
+}
+
+/** Revert a completed run of a response action by running its revert action. */
+export function useRevertResponseActionRun(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation<WorkflowExecutionCreateResponse, ApiError, string>({
+    mutationFn: async (wfExecId) =>
+      await responseActionsCreateResponseActionRevertRun({
+        workspaceId,
+        requestBody: { wf_exec_id: wfExecId },
       }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),

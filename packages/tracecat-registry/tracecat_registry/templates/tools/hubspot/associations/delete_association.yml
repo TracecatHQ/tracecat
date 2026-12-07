@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Delete association
+  description: deletes all associations between two records. Removes all associations between the two records.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/associations/associate-records/delete-association
+  namespace: tools.hubspot
+  name: delete_association
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    objectId:
+      type: str
+      description: The unique identifier of the initial object from which the association will be removed.
+    objectType:
+      type: str
+      description: The type of the initial object from which the association will be removed.
+    toObjectId:
+      type: str
+      description: The unique identifier of the target object to which the association will be removed.
+    toObjectType:
+      type: str
+      description: The type of the target object to which the association will be removed.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/${{ FN.url_encode(inputs.objectType) }}/${{ FN.url_encode(inputs.objectId) }}/associations/${{ FN.url_encode(inputs.toObjectType) }}/${{ FN.url_encode(inputs.toObjectId) }}
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}

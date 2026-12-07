@@ -88,7 +88,7 @@ def test_skill_actions_preserve_overlapping_grants_and_first_seen_order() -> Non
         "tools.example.second",
         "tools.example.third",
     )
-    assert AgentPresetService._tool_policy_read(policy).skill_actions == list(
+    assert AgentPresetService._tool_policy_read(policy, 0).skill_actions == list(
         policy.skill_actions
     )
 
@@ -269,6 +269,7 @@ async def test_runtime_loads_direct_mcp_metadata_once(
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(service.skill_tools, "require_entitlement", AsyncMock())
+    monkeypatch.setattr(service.resources, "for_version", AsyncMock(return_value=[]))
     load = AsyncMock(return_value=[integration])
     monkeypatch.setattr(IntegrationService, "list_mcp_integrations", load)
     result = await service._version_to_agent_config(version)

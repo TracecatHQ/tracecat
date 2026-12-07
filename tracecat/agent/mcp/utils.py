@@ -23,6 +23,12 @@ from mcp.types import (
 )
 
 from tracecat.agent.common.types import MCPToolDefinition
+from tracecat.registry.constants import (
+    LEGACY_REGISTRY_MCP_SERVER_NAME,
+    REGISTRY_MCP_SERVER_NAME,
+    is_tracecat_registry_server_name,
+    strip_tracecat_registry_server_prefix,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -30,33 +36,19 @@ if TYPE_CHECKING:
     from tracecat.identifiers import OrganizationID
     from tracecat.registry.lock.types import RegistryLock
 
-REGISTRY_MCP_SERVER_NAME = "tracecat-registry"
-LEGACY_REGISTRY_MCP_SERVER_NAME = "tracecat_registry"
+TOOL_DESCRIPTION_MAX_CHARS = 500
 
 
-def is_tracecat_registry_server_name(server_name: str) -> bool:
-    """Return whether a server name routes to the built-in registry."""
-    return (
-        server_name in {REGISTRY_MCP_SERVER_NAME, LEGACY_REGISTRY_MCP_SERVER_NAME}
-        or server_name.startswith(f"{REGISTRY_MCP_SERVER_NAME}-")
-        or server_name.startswith(f"{LEGACY_REGISTRY_MCP_SERVER_NAME}_")
-    )
+def sanitize_tool_description(description: str) -> str:
+    """Collapse whitespace and cap length before prompt interpolation.
 
-
-def strip_tracecat_registry_server_prefix(tool_name: str) -> str:
-    """Drop a leading built-in registry server segment from a tool name.
-
-    Example: mcp__tracecat-registry__core__http_request -> core__http_request
+    Descriptions can carry user-controlled text, so embedded newlines could
+    otherwise inject lines into the system prompt.
     """
-    if tool_name.startswith("mcp__"):
-        parts = tool_name.split("__", 2)
-        if len(parts) == 3 and is_tracecat_registry_server_name(parts[1]):
-            return parts[2]
-    if tool_name.startswith("mcp."):
-        parts = tool_name.split(".", 2)
-        if len(parts) == 3 and is_tracecat_registry_server_name(parts[1]):
-            return parts[2]
-    return tool_name
+    collapsed = " ".join(description.split())
+    if len(collapsed) > TOOL_DESCRIPTION_MAX_CHARS:
+        collapsed = f"{collapsed[: TOOL_DESCRIPTION_MAX_CHARS - 1]}…"
+    return collapsed
 
 
 # Lone surrogates cannot cross JSON serialization.

@@ -1,0 +1,141 @@
+type: action
+definition:
+  title: Create indicator
+  description: Create an indicator. An existing indicator with the same pattern is updated instead.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_indicator.py
+  namespace: tools.opencti
+  name: create_indicator
+  expects:
+    name:
+      type: str
+      description: Indicator name.
+    pattern:
+      type: str
+      description: Detection pattern, e.g. `[ipv4-addr:value = '198.51.100.1']`.
+    pattern_type:
+      type: str
+      description: Pattern language, e.g. stix, sigma, yara, snort, suricata.
+    x_opencti_main_observable_type:
+      type: str | None
+      description: Main observable type, e.g. IPv4-Addr, Domain-Name, StixFile.
+      default: null
+    indicator_types:
+      type: list[str] | None
+      description: Indicator types, e.g. malicious-activity.
+      default: null
+    valid_from:
+      type: str | None
+      description: Start of validity (ISO 8601).
+      default: null
+    valid_until:
+      type: str | None
+      description: End of validity (ISO 8601).
+      default: null
+    x_opencti_score:
+      type: int | None
+      description: Score (0-100).
+      default: null
+    x_opencti_detection:
+      type: bool | None
+      description: Whether the indicator is used for detection.
+      default: null
+    createObservables:
+      type: bool | None
+      description: Create observables from the pattern.
+      default: null
+    description:
+      type: str | None
+      description: Description.
+      default: null
+    confidence:
+      type: int | None
+      description: Confidence level (0-100).
+      default: null
+    createdBy:
+      type: str | None
+      description: ID of the author identity.
+      default: null
+    objectMarking:
+      type: list[str] | None
+      description: IDs of marking definitions (e.g. TLP).
+      default: null
+    objectLabel:
+      type: list[str] | None
+      description: Label IDs or values.
+      default: null
+    externalReferences:
+      type: list[str] | None
+      description: IDs of external references.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation IndicatorAdd($input: IndicatorAddInput!) {
+          indicatorAdd(input: $input) {
+            id standard_id entity_type parent_types created_at updated_at createdBy {
+              id
+              name
+              entity_type
+            }
+            objectMarking {
+              id
+              definition
+            }
+            objectLabel {
+              id
+              value
+            }
+            externalReferences {
+              edges {
+                node {
+                  id
+                  source_name
+                  url
+                  external_id
+                }
+              }
+            }
+            created modified confidence revoked name description pattern pattern_type indicator_types valid_from valid_until x_opencti_score x_opencti_detection x_opencti_main_observable_type killChainPhases {
+              id
+              kill_chain_name
+              phase_name
+            }
+            observables {
+              edges {
+                node {
+                  id
+                  entity_type
+                  observable_value
+                }
+              }
+            }
+          }
+        }
+      operation_name: IndicatorAdd
+      variables:
+        input:
+          name: ${{ inputs.name }}
+          pattern: ${{ inputs.pattern }}
+          pattern_type: ${{ inputs.pattern_type }}
+          x_opencti_main_observable_type: ${{ inputs.x_opencti_main_observable_type }}
+          indicator_types: ${{ inputs.indicator_types }}
+          valid_from: ${{ inputs.valid_from }}
+          valid_until: ${{ inputs.valid_until }}
+          x_opencti_score: ${{ inputs.x_opencti_score }}
+          x_opencti_detection: ${{ inputs.x_opencti_detection }}
+          createObservables: ${{ inputs.createObservables }}
+          description: ${{ inputs.description }}
+          confidence: ${{ inputs.confidence }}
+          createdBy: ${{ inputs.createdBy }}
+          objectMarking: ${{ inputs.objectMarking }}
+          objectLabel: ${{ inputs.objectLabel }}
+          externalReferences: ${{ inputs.externalReferences }}
+  returns: ${{ steps.call_graphql.result }}

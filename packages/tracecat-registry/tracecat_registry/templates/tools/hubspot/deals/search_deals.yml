@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: Search deals
+  description: Search for deals using specified criteria and filters. Requires the crm.objects.deals.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/deals/search-deals
+  namespace: tools.hubspot
+  name: search_deals
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    after:
+      type: str | None
+      description: A paging cursor token for retrieving subsequent pages.
+      default: null
+    filterGroups:
+      type: list[dict[str, Any]]
+      description: Up to 6 groups of filters defining additional query criteria.
+      default: []
+    limit:
+      type: int | None
+      description: The maximum results to return, up to 200 objects.
+      default: null
+    properties:
+      type: list[str]
+      description: A list of property names to include in the response.
+      default: []
+    query:
+      type: str | None
+      description: The search query string, up to 3000 characters.
+      default: null
+    sorts:
+      type: list[str]
+      description: Specifies sorting order based on object properties.
+      default: []
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/0-3/search
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        after: ${{ inputs.after }}
+        filterGroups: ${{ inputs.filterGroups }}
+        limit: ${{ inputs.limit }}
+        properties: ${{ inputs.properties }}
+        query: ${{ inputs.query }}
+        sorts: ${{ inputs.sorts }}
+  returns: ${{ steps.request.result }}

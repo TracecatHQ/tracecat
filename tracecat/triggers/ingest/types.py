@@ -10,7 +10,7 @@ from typing import Any
 
 from tracecat.exceptions import TracecatException
 from tracecat.identifiers import OrganizationID, WorkspaceID
-from tracecat.triggers.enums import ProvisioningStatus, TriggerStatus
+from tracecat.triggers.enums import EventSourceKind, ProvisioningStatus, TriggerStatus
 
 
 class IngestErrorCode(StrEnum):
@@ -66,9 +66,10 @@ class IngestSource:
     id: uuid.UUID
     workspace_id: WorkspaceID
     organization_id: OrganizationID
+    kind: EventSourceKind
     status: TriggerStatus
     pin_key: str
-    pin_value: str
+    pin_value: str | None
     # The JSONB column as stored; each layer reads only its own keys, so it
     # stays a plain mapping rather than a per-kind model.
     config: Mapping[str, Any]

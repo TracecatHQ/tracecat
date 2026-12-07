@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Stop managed cluster
+  description: >-
+    Stop a managed cluster. This stops the control plane and agent nodes entirely, while maintaining
+    all object and cluster state.
+  display_group: Azure Kubernetes Service
+  doc_url: https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/stop?view=rest-aks-2026-09-01
+  namespace: tools.azure_kubernetes_service
+  name: stop_managed_cluster
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    resourceName:
+      type: str
+      description: The name of the managed cluster resource.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-09-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: stop_managed_cluster
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.ContainerService/managedClusters/${{ FN.url_encode(inputs.resourceName) }}/stop
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.stop_managed_cluster.result }}

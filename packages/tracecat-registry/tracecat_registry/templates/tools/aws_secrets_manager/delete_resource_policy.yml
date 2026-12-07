@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Delete resource policy
+  description: >-
+    Delete the resource-based permission policy attached to a secret.
+  display_group: AWS Secrets Manager
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/secretsmanager/client/delete_resource_policy.html
+  namespace: tools.aws_secrets_manager
+  name: delete_resource_policy
+  expects:
+    SecretId:
+      type: str
+      description: >-
+        The ARN or name of the secret to delete the attached resource-based policy for.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: delete_resource_policy
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: secretsmanager
+        method_name: delete_resource_policy
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          SecretId: ${{ inputs.SecretId }}
+  returns: ${{ steps.delete_resource_policy.result }}

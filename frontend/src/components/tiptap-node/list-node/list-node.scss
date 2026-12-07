@@ -1,7 +1,7 @@
 .tiptap.ProseMirror {
   --tt-checklist-bg-color: var(--tt-gray-light-a-100);
   --tt-checklist-bg-active-color: var(--tt-gray-light-a-900);
-  --tt-checklist-border-color: var(--tt-gray-light-a-200);
+  --tt-checklist-border-color: var(--tt-gray-light-a-400);
   --tt-checklist-border-active-color: var(--tt-gray-light-a-900);
   --tt-checklist-check-icon-color: var(--white);
   --tt-checklist-text-active: var(--tt-gray-light-a-500);
@@ -9,7 +9,7 @@
   .dark & {
     --tt-checklist-bg-color: var(--tt-gray-dark-a-100);
     --tt-checklist-bg-active-color: var(--tt-gray-dark-a-900);
-    --tt-checklist-border-color: var(--tt-gray-dark-a-200);
+    --tt-checklist-border-color: var(--tt-gray-dark-a-400);
     --tt-checklist-border-active-color: var(--tt-gray-dark-a-900);
     --tt-checklist-check-icon-color: var(--black);
     --tt-checklist-text-active: var(--tt-gray-dark-a-500);
@@ -106,17 +106,16 @@
         justify-content: center;
         padding: 0 0.5rem 0 0;
 
+        // Style the native checkbox directly: @tiptap/extension-list v3
+        // applies inline sr-only styles to the sibling <span> for screen readers.
         input[type="checkbox"] {
-          position: absolute;
-          opacity: 0;
-          width: 0;
-          height: 0;
-        }
-
-        span {
+          appearance: none;
+          -webkit-appearance: none;
+          margin: 0;
           display: block;
           width: 1em;
           height: 1em;
+          flex-shrink: 0;
           border: 1px solid var(--tt-checklist-border-color);
           border-radius: var(--tt-radius-xs, 0.25rem);
           position: relative;
@@ -125,6 +124,11 @@
           transition:
             background-color 80ms ease-out,
             border-color 80ms ease-out;
+
+          &:focus-visible {
+            outline: none;
+            box-shadow: inset 0 0 0 1px hsl(var(--ring));
+          }
 
           &::before {
             content: "";
@@ -141,14 +145,14 @@
             mask: url("data:image/svg+xml,%3Csvg%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22currentColor%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20fill-rule%3D%22evenodd%22%20clip-rule%3D%22evenodd%22%20d%3D%22M21.4142%204.58579C22.1953%205.36683%2022.1953%206.63317%2021.4142%207.41421L10.4142%2018.4142C9.63317%2019.1953%208.36684%2019.1953%207.58579%2018.4142L2.58579%2013.4142C1.80474%2012.6332%201.80474%2011.3668%202.58579%2010.5858C3.36683%209.80474%204.63317%209.80474%205.41421%2010.5858L9%2014.1716L18.5858%204.58579C19.3668%203.80474%2020.6332%203.80474%2021.4142%204.58579Z%22%20fill%3D%22currentColor%22%2F%3E%3C%2Fsvg%3E")
               center/contain no-repeat;
           }
-        }
 
-        input[type="checkbox"]:checked + span {
-          background: var(--tt-checklist-bg-active-color);
-          border-color: var(--tt-checklist-border-active-color);
+          &:checked {
+            background-color: var(--tt-checklist-bg-active-color);
+            border-color: var(--tt-checklist-border-active-color);
 
-          &::before {
-            opacity: 1;
+            &::before {
+              opacity: 1;
+            }
           }
         }
       }

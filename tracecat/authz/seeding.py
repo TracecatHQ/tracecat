@@ -149,6 +149,25 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
         "delete",
         "Delete organization settings and configuration",
     ),
+    # Org VCS provider credentials management
+    ScopeDefinition(
+        "org:vcs:read",
+        "org:vcs",
+        "read",
+        "View organization Git provider credentials status and manifest",
+    ),
+    ScopeDefinition(
+        "org:vcs:update",
+        "org:vcs",
+        "update",
+        "Configure organization Git provider credentials",
+    ),
+    ScopeDefinition(
+        "org:vcs:delete",
+        "org:vcs",
+        "delete",
+        "Delete organization Git provider credentials",
+    ),
     # Registry administration
     ScopeDefinition(
         "org:registry:read",
@@ -256,6 +275,24 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
     # Workflow scopes
     ScopeDefinition(
         "workflow:read", "workflow", "read", "View workflows and their details"
+    ),
+    ScopeDefinition(
+        "workspace_sync:read",
+        "workspace_sync",
+        "read",
+        "View workspace Git sync connection and accessible repositories",
+    ),
+    ScopeDefinition(
+        "workspace_sync:update",
+        "workspace_sync",
+        "update",
+        "Connect or update the workspace Git repository configuration",
+    ),
+    ScopeDefinition(
+        "workspace_sync:delete",
+        "workspace_sync",
+        "delete",
+        "Disconnect the workspace Git repository configuration",
     ),
     ScopeDefinition(
         "workspace_sync:push",

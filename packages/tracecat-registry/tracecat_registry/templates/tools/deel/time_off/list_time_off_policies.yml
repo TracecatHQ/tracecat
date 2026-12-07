@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: List time off policies
+  description: >-
+    Returns the time-off policies assigned to a worker, with the rules of each policy and whether a
+    request under it needs an attachment, a description or custom field answers. Calls GET
+    /rest/time_offs/profile/{hris_profile_id}/policies. Required token scopes: time-off:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/time-off/get-time-off-policies
+  namespace: tools.deel
+  name: list_time_off_policies
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    hris_profile_id:
+      type: str
+      description: >-
+        hrisProfileId id.
+    policy_type_name:
+      type: str | None
+      description: >-
+        Policy type name. Allowed values: Adoption leave, Advanced vacation, Bereaved partner's
+        paternity leave, Bereavement leave, Blood donation leave, Breastfeeding leave, Carer's
+        leave, Childbirth leave, Childcare leave, Civic/public duty leave, Compensatory leave,
+        Disability leave, Doctor's appointment leave, Family & domestic violence leave, Family
+        responsibility leave, Floating Holiday Allowance, Hajj leave, Hospitalization leave, Long
+        Service Leave, Make-up time, Marriage/wedding leave, Maternity leave, Menstrual leave,
+        Military leave, Moving leave, Neonatal care leave, Other leave, Paid leave, Parental
+        bereavement leave, Parental leave, Paternity leave, Personal leave, Pregnancy leave,
+        Regional holiday, RTT, Shared parental leave, Sick leave, Strike, Study leave, Supplementary
+        Leave, Unpaid leave, Vacation, Vacation - public holidays replacement, Volunteer leave,
+        Voting leave, Work accident leave, Work away from office, Work Location.
+      default: null
+    policy_type_id:
+      type: str | None
+      description: >-
+        policy type id.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/time_offs/profile/${{ FN.url_encode(inputs.hris_profile_id) }}/policies
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+        params:
+          policy_type_name: ${{ inputs.policy_type_name }}
+          policy_type_id: ${{ inputs.policy_type_id }}
+  returns: ${{ steps.request.result }}

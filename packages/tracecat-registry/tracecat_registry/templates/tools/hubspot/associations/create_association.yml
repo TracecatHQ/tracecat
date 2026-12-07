@@ -1,0 +1,43 @@
+type: action
+definition:
+  title: Create association
+  description: Set association labels between two records.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/associations/associate-records/update-association-labeled
+  namespace: tools.hubspot
+  name: create_association
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    objectId:
+      type: str
+      description: The unique identifier of the source object.
+    objectType:
+      type: str
+      description: The type of the source object to associate.
+    toObjectId:
+      type: str
+      description: The unique identifier of the target object.
+    toObjectType:
+      type: str
+      description: The type of the target object to associate.
+    association_specs:
+      type: list[dict[str, Any]]
+      description: Association types to set between the records. Each item has associationCategory (HUBSPOT_DEFINED, USER_DEFINED, or INTEGRATOR_DEFINED) and associationTypeId.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/${{ FN.url_encode(inputs.objectType) }}/${{ FN.url_encode(inputs.objectId) }}/associations/${{ FN.url_encode(inputs.toObjectType) }}/${{ FN.url_encode(inputs.toObjectId) }}
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload: ${{ inputs.association_specs }}
+  returns: ${{ steps.request.result }}

@@ -7,7 +7,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import NoResultFound
 
 from tracecat.cases.enums import CaseEventType
-from tracecat.contexts import ctx_run
+from tracecat.cases.event_schemas import TagAddedEvent, TagRemovedEvent
+from tracecat.cases.events import CaseEventsService
 from tracecat.db.models import Case, CaseTag, CaseTagLink, CaseTrigger
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers import CaseTagID
@@ -25,9 +26,15 @@ class CaseTagsService(BaseWorkspaceService):
         if workspace_id is None:
             raise ValueError("Workspace ID is required")
 
-        stmt = select(Case).where(
-            Case.workspace_id == workspace_id,
-            Case.id == case_id,
+        # Locked so a tag change and a case delete take turns: the delete's
+        # final snapshot then agrees with the tag events before it.
+        stmt = (
+            select(Case)
+            .where(
+                Case.workspace_id == workspace_id,
+                Case.id == case_id,
+            )
+            .with_for_update(key_share=True)
         )
         result = await self.session.execute(stmt)
         case = result.scalar_one_or_none()
@@ -42,12 +49,6 @@ class CaseTagsService(BaseWorkspaceService):
         tag: CaseTag,
         event_type: CaseEventType,
     ) -> None:
-        from tracecat.cases.event_schemas import (
-            TagAddedEvent,
-            TagRemovedEvent,
-        )
-        from tracecat.cases.service import CaseEventsService
-
         match event_type:
             case CaseEventType.TAG_ADDED:
                 payload = TagAddedEvent(
@@ -63,10 +64,6 @@ class CaseTagsService(BaseWorkspaceService):
                 )
             case _:
                 raise ValueError(f"Unsupported tag event type: {event_type}")
-
-        run_ctx = ctx_run.get()
-        if hasattr(payload, "wf_exec_id"):
-            payload.wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
 
         events_service = CaseEventsService(session=self.session, role=self.role)
         await events_service.create_event(case=case, event=payload)
@@ -265,12 +262,51 @@ class CaseTagsService(BaseWorkspaceService):
             self.session.add(trigger)
 
     async def delete_tag(self, tag: CaseTag) -> None:
-        """Delete a case tag definition."""
+        """Delete a case tag definition.
+
+        Each case that had the tag gets a tag removed event in the same
+        transaction. These start no case triggers: removing a definition is a
+        configuration change, not a change someone made to the case.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
             resource_type=SyncResourceType.CASE_TAG,
             local_id=tag.id,
+        )
+        # Lock the tag, then its links, before reading them: a concurrent link
+        # waits for this delete, and a concurrent unlink finishes first and
+        # drops out of the list, so each removal is recorded once.
+        locked = await self.session.scalar(
+            select(CaseTag.id)
+            .where(CaseTag.id == tag.id, CaseTag.workspace_id == self.workspace_id)
+            .with_for_update()
+        )
+        if locked is None:
+            # Deleted concurrently: nothing is left to record or delete.
+            return
+        # A concurrent rename committed before the lock; record its ref.
+        await self.session.refresh(tag)
+        case_ids = await self.session.scalars(
+            select(CaseTagLink.case_id)
+            .join(Case, Case.id == CaseTagLink.case_id)
+            .where(
+                CaseTagLink.tag_id == tag.id,
+                Case.workspace_id == self.workspace_id,
+            )
+            .order_by(CaseTagLink.case_id)
+            .with_for_update(of=CaseTagLink)
+        )
+        await CaseEventsService(
+            session=self.session, role=self.role
+        ).record_removed_values(
+            [
+                (
+                    case_id,
+                    TagRemovedEvent(tag_id=tag.id, tag_ref=tag.ref, tag_name=tag.name),
+                )
+                for case_id in case_ids
+            ]
         )
         await self.session.delete(tag)
         await self.session.commit()

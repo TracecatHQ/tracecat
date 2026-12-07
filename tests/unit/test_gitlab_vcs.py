@@ -959,7 +959,7 @@ async def test_gitlab_token_save_creates_org_secret_with_settings_scope() -> Non
 
     service = GitLabTokenService(
         session=AsyncMock(),
-        role=_gitlab_settings_role("org:settings:update"),
+        role=_gitlab_settings_role("org:vcs:update"),
     )
 
     with (
@@ -1006,7 +1006,7 @@ async def test_gitlab_token_save_updates_org_secret_with_settings_scope() -> Non
 
     service = GitLabTokenService(
         session=AsyncMock(),
-        role=_gitlab_settings_role("org:settings:update"),
+        role=_gitlab_settings_role("org:vcs:update"),
     )
 
     with (
@@ -1054,7 +1054,7 @@ async def test_gitlab_invalid_stored_credentials_do_not_leak_values() -> None:
 
     service = GitLabTokenService(
         session=AsyncMock(),
-        role=_gitlab_settings_role("org:settings:read"),
+        role=_gitlab_settings_role("org:vcs:read"),
     )
 
     records: list[str] = []
@@ -1088,7 +1088,7 @@ async def test_gitlab_token_status_requires_settings_read_scope() -> None:
         with pytest.raises(ScopeDeniedError) as exc_info:
             await service.get_gitlab_token_credentials_status()
 
-    assert "org:settings:read" in exc_info.value.missing_scopes
+    assert "org:vcs:read" in exc_info.value.missing_scopes
 
 
 @pytest.mark.anyio

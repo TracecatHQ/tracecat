@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Create contact
+  description: Create a single contact. Include a `properties` object to define [property values](https://developers.hubspot.com/docs/guides/api/crm/properties) for the contact, along with an `associations` array to define [associations](https://developers.hubspot.com/docs/guides/api/crm/associations/associations-v4) with other CRM records. Requires the crm.objects.contacts.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/contacts/create-contact
+  namespace: tools.hubspot
+  name: create_contact
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    associations:
+      type: list[dict[str, Any]]
+      description: An array of associations that link this CRM object to other objects. Each association specifies the target object and the type of association.
+      default: []
+    properties:
+      type: dict[str, Any]
+      description: An object containing key-value pairs representing the properties of the CRM object. Each key is a property name, and the value is the property's value. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/contacts
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        associations: ${{ inputs.associations }}
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

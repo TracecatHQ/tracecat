@@ -77,6 +77,7 @@ from tracecat.agent.common.types import (
     MCPServerToolSummary,
     MCPStdioServerConfig,
     MCPToolDefinition,
+    SessionLine,
     requires_sandbox_internet_access,
 )
 from tracecat.agent.error_policy import (
@@ -95,6 +96,7 @@ from tracecat.agent.mcp.utils import (
     REGISTRY_MCP_SERVER_NAME,
     action_name_to_mcp_tool_name,
     normalize_mcp_tool_name,
+    sanitize_tool_description,
 )
 from tracecat.agent.runtime.claude_code.adapter import ClaudeSDKAdapter
 from tracecat.agent.runtime.claude_code.session_lines import (
@@ -105,7 +107,6 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     is_synthetic_session_line,
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
-from tracecat.agent.skill.builtin import PLATFORM_SKILL_PLUGIN_NAME
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
 from tracecat.logger import logger
 from tracecat.process_env import is_loader_env_var
@@ -121,6 +122,10 @@ CLAUDE_PROJECT_DIR_MAX_LENGTH = 200
 # Headroom reserved for session-envelope metadata when checking whether a
 # serialized session line still fits inside a MAX_PAYLOAD_SIZE socket frame.
 _SESSION_FRAME_MARGIN = 4096
+# Send a batch once it reaches either bound, so a large session file isn't
+# held in memory (and persisted) as one batch of decoded lines.
+_SESSION_BATCH_MAX_BYTES = 4 * 1024 * 1024
+_SESSION_BATCH_MAX_LINES = 500
 MODEL_REQUEST_FAILED_MESSAGE = (
     "The model request failed after retries. Please retry the agent execution."
 )
@@ -168,10 +173,10 @@ class RuntimeEventWriter(Protocol):
     async def send_stream_event(self, event: UnifiedStreamEvent) -> None:
         """Send a unified stream event."""
 
-    async def send_session_line(
-        self, sdk_session_id: str, line: str, *, internal: bool = False
+    async def send_session_lines(
+        self, sdk_session_id: str, lines: Sequence[SessionLine]
     ) -> None:
-        """Send a raw Claude session line."""
+        """Persist raw Claude session lines, in order, all or none."""
 
     async def send_result(
         self,
@@ -315,10 +320,6 @@ COMMAND_LINE_TOOLS_PROMPT = (
 # Registry MCP server naming.
 # We canonicalize persisted session history to the hyphen form at the
 # resume boundary so runtime configuration only exposes one logical server.
-# Tool descriptions come from user-supplied MCP server binaries; cap what we
-# interpolate into the system prompt.
-STDIO_MCP_TOOL_DESCRIPTION_MAX_CHARS = 500
-
 REGISTRY_MCP_TOOL_PREFIX = f"mcp__{REGISTRY_MCP_SERVER_NAME}__"
 REGISTRY_MCP_DOT_PREFIX = f"mcp.{REGISTRY_MCP_SERVER_NAME}."
 LEGACY_REGISTRY_MCP_TOOL_PREFIX = f"mcp__{LEGACY_REGISTRY_MCP_SERVER_NAME}__"
@@ -525,18 +526,6 @@ class ClaudeAgentRuntime:
             }
         )
 
-    @staticmethod
-    def _sanitize_stdio_tool_description(description: str) -> str:
-        """Collapse whitespace and cap length before prompt interpolation.
-
-        Descriptions come from user-supplied MCP server binaries, so embedded
-        newlines could otherwise inject lines into the system prompt.
-        """
-        collapsed = " ".join(description.split())
-        if len(collapsed) > STDIO_MCP_TOOL_DESCRIPTION_MAX_CHARS:
-            collapsed = f"{collapsed[:STDIO_MCP_TOOL_DESCRIPTION_MAX_CHARS]}…"
-        return collapsed
-
     @classmethod
     def _active_stdio_tool_summaries(
         cls,
@@ -562,9 +551,7 @@ class ClaudeAgentRuntime:
                 continue
             active_tool: MCPServerToolSummary = {"name": name}
             if description := tool.get("description"):
-                active_tool["description"] = cls._sanitize_stdio_tool_description(
-                    description
-                )
+                active_tool["description"] = sanitize_tool_description(description)
             if "requires_approval" in tool:
                 active_tool["requires_approval"] = tool["requires_approval"]
             active_tools.append(active_tool)
@@ -1077,12 +1064,16 @@ class ClaudeAgentRuntime:
                 if not tail:
                     return
 
+                # Persist every complete line in this read together, so a turn
+                # costs one database transaction per flush instead of one per line.
+                batch: list[SessionLine] = []
+                batch_bytes = 0
                 line_offset = start_offset
+                incomplete = False
                 for raw_line in tail.splitlines(keepends=True):
                     next_offset = line_offset + len(raw_line)
                     line_bytes = raw_line.rstrip(b"\r\n")
                     if not line_bytes.strip():
-                        self._last_seen_byte_offset = next_offset
                         line_offset = next_offset
                         continue
 
@@ -1095,7 +1086,8 @@ class ClaudeAgentRuntime:
                             "Stopping at incomplete session line, will retry",
                             byte_offset=line_offset,
                         )
-                        return
+                        incomplete = True
+                        break
 
                     # The line parsed as JSON, so re-escaping it into the session
                     # envelope grows it at most ~2x. Reject a line whose
@@ -1106,6 +1098,9 @@ class ClaudeAgentRuntime:
                         and len(orjson.dumps(line)) + _SESSION_FRAME_MARGIN
                         > MAX_PAYLOAD_SIZE
                     ):
+                        await self._send_session_lines(
+                            sdk_session_id, batch, end_offset=line_offset
+                        )
                         raise SandboxFileSafetyError(
                             "Session line exceeds the socket frame limit"
                         )
@@ -1114,15 +1109,38 @@ class ClaudeAgentRuntime:
                         is_approval_continuation
                         and is_approval_continuation_prompt_line(line_data)
                     )
-
-                    await self._event_writer.send_session_line(
-                        sdk_session_id, line, internal=internal
-                    )
-
-                    # Only advance the offset after successfully sending the line,
-                    # so a failed send never causes duplicate re-sends on retry.
-                    self._last_seen_byte_offset = next_offset
+                    batch.append(SessionLine(line=line, internal=internal))
+                    batch_bytes += len(line_bytes)
                     line_offset = next_offset
+                    if (
+                        batch_bytes >= _SESSION_BATCH_MAX_BYTES
+                        or len(batch) >= _SESSION_BATCH_MAX_LINES
+                    ):
+                        await self._send_session_lines(
+                            sdk_session_id, batch, end_offset=line_offset
+                        )
+                        batch = []
+                        batch_bytes = 0
+
+                await self._send_session_lines(
+                    sdk_session_id, batch, end_offset=line_offset
+                )
+                if incomplete:
+                    return
+
+    async def _send_session_lines(
+        self,
+        sdk_session_id: str,
+        batch: Sequence[SessionLine],
+        *,
+        end_offset: int,
+    ) -> None:
+        """Send a batch of lines, then advance the read offset past them."""
+        if batch:
+            await self._event_writer.send_session_lines(sdk_session_id, batch)
+        # Only advance the offset after a successful send, so a failed send
+        # re-sends the same lines on retry instead of skipping them.
+        self._last_seen_byte_offset = end_offset
 
     async def _handle_approval_request(
         self,
@@ -1523,13 +1541,6 @@ class ClaudeAgentRuntime:
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
                 maxTurns=subagent.max_turns,
-                # Preloading needs no Skill/Read grant; qualified names keep
-                # workspace namesakes from shadowing the staged plugin copy.
-                skills=[
-                    f"{PLATFORM_SKILL_PLUGIN_NAME}:{slug}"
-                    for slug in subagent.config.library_skills or []
-                ]
-                or None,
             )
 
         return definitions
@@ -1666,6 +1677,10 @@ class ClaudeAgentRuntime:
         # before results arrive. The sandbox never re-invokes the agent, so
         # force synchronous execution.
         env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
+        # Skip the CLI's own update checks, Statsig telemetry and error
+        # reporting, which add boot and exit time every turn. Our OTel export
+        # below is separate and keeps working.
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         # Sandbox-safe Claude OTel env (no headers, no tenant endpoint — the
         # shim points the SDK at its OtelBridge).
         if payload.agent_otel_sandbox_env:

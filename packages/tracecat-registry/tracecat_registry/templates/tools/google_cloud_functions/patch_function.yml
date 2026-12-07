@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Patch function
+  description: >-
+    Update an existing function, for example to change its service account, ingress settings,
+    or environment variables.
+  display_group: Google Cloud Functions
+  doc_url: https://cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/patch
+  namespace: tools.google_cloud_functions
+  name: patch_function
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        A user-defined name of the function. Function names must be unique globally and match
+        pattern `projects/*/locations/*/functions/*`
+    updateMask:
+      type: str | None
+      description: >-
+        The list of fields to be updated. If no field mask is provided, all fields will be
+        updated.
+      default: null
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `Function` request body. Only the fields you include are sent. Documented
+        fields include: `serviceConfig`, `buildConfig`, `eventTrigger`, `labels`, `description`,
+        `kmsKeyName`.
+  steps:
+    - ref: patch_function
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudfunctions
+        version: v2
+        resource: projects.locations.functions
+        method_name: patch
+        params:
+          name: ${{ inputs.name }}
+          updateMask: ${{ inputs.updateMask }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.patch_function.result }}

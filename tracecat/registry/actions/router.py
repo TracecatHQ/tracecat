@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from tracecat_registry import RegistrySecret
 
 from tracecat.auth.credentials import RoleACL
@@ -15,7 +15,7 @@ from tracecat.registry.constants import REGISTRY_ACTIONS_PATH
 router = APIRouter(prefix=REGISTRY_ACTIONS_PATH, tags=["registry-actions"])
 
 
-@router.get("")
+@router.get("", response_model=list[RegistryActionReadMinimal])
 @require_scope("org:registry:read")
 async def list_registry_actions(
     *,
@@ -29,14 +29,11 @@ async def list_registry_actions(
         default=False,
         description="Include actions locked by missing entitlements",
     ),
-) -> list[RegistryActionReadMinimal]:
+) -> Response:
     """List all actions from registry index."""
     service = RegistryActionsService(session, role)
-    index_entries = await service.list_actions_from_index(include_locked=include_locked)
-    return [
-        RegistryActionReadMinimal.from_index(entry, origin)
-        for entry, origin in index_entries
-    ]
+    payload = await service.list_minimal_actions_json(include_locked=include_locked)
+    return Response(content=payload, media_type="application/json")
 
 
 @router.get(

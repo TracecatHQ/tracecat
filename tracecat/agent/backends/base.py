@@ -65,7 +65,7 @@ from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import AgentSession
 from tracecat.dsl.client import get_temporal_client
-from tracecat.exceptions import TracecatConflictError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.logger import logger
 from tracecat.temporal.fairness import org_priority
 from tracecat.workflow.executions.correlation import build_agent_session_correlation_id
@@ -144,6 +144,32 @@ async def _publish_run_finished(context: SessionTurnContext, run_id: UUID) -> No
     )
 
 
+def workflow_context(context: SessionTurnContext) -> SessionWorkflowContext:
+    """A data-only snapshot of a turn's context, for building its workflow arguments."""
+    session = context.session
+    return SessionWorkflowContext(
+        session_id=session.id,
+        backend_id=session.backend_id,
+        harness_type=session.harness_type,
+        title=session.title,
+        entity_type=AgentSessionEntity(session.entity_type),
+        entity_id=session.entity_id,
+        tools=tuple(session.tools) if session.tools is not None else None,
+        agent_preset_id=session.agent_preset_id,
+        agent_preset_version_id=session.agent_preset_version_id,
+        role=context.role.model_copy(deep=True),
+        config=copy.deepcopy(context.config),
+        prompt=context.prompt,
+        run_id=context.run_id,
+        stream_id=context.stream_id,
+        origin=context.origin,
+        author_id=context.author_id,
+        prompt_run_id=context.prompt_run_id,
+        from_session_id=context.from_session_id,
+        hop_count=context.hop_count,
+    )
+
+
 class AgentBackend[InputT, OutputT](ABC):
     """Stateless backend with a typed workflow and a shared dispatch lifecycle.
 
@@ -163,6 +189,9 @@ class AgentBackend[InputT, OutputT](ABC):
     # Whether a running turn accepts steering messages. A backend that sets this
     # must implement `steer`.
     steering: ClassVar[bool] = False
+    # Whether a running turn accepts messages queued to start the turns after
+    # it. A backend that sets this must implement `enqueue`.
+    enqueuing: ClassVar[bool] = False
     # Whether a running turn can take back pending user messages. A backend
     # that sets this must implement `withdraw`.
     withdrawing: ClassVar[bool] = False
@@ -471,28 +500,9 @@ class AgentBackend[InputT, OutputT](ABC):
         session_id = session.id
         dispatch = TurnDispatchClient(client.service_client, context.db.commit)
         commit_reconciled = False
+        failure: Exception | None = None
         try:
-            args = await self.build_workflow_args(
-                SessionWorkflowContext(
-                    session_id=session.id,
-                    backend_id=session.backend_id,
-                    harness_type=session.harness_type,
-                    title=session.title,
-                    entity_type=AgentSessionEntity(session.entity_type),
-                    entity_id=session.entity_id,
-                    tools=tuple(session.tools) if session.tools is not None else None,
-                    agent_preset_id=session.agent_preset_id,
-                    agent_preset_version_id=session.agent_preset_version_id,
-                    role=context.role.model_copy(deep=True),
-                    config=copy.deepcopy(context.config),
-                    prompt=context.prompt,
-                    run_id=context.run_id,
-                    stream_id=context.stream_id,
-                    origin=context.origin,
-                    author_id=context.author_id,
-                    prompt_run_id=context.prompt_run_id,
-                )
-            )
+            args = await self.build_workflow_args(workflow_context(context))
             search_attributes = self._search_attributes(context, trigger_link)
             session.curr_run_id = context.run_id
             session.active_stream_id = context.stream_id
@@ -527,7 +537,8 @@ class AgentBackend[InputT, OutputT](ABC):
             if not dispatch.committed:
                 await context.db.rollback()
             raise
-        except Exception:
+        except Exception as exc:
+            failure = exc
             if not dispatch.committed:
                 if dispatch.commit_attempted and not reissue:
                     commit_reconciled = await self._reconcile_failed_commit(
@@ -547,6 +558,13 @@ class AgentBackend[InputT, OutputT](ABC):
         if not dispatch.committed:
             if dispatch.commit_attempted and not commit_reconciled:
                 raise SessionDispatchUncertain("Dispatch requires reconciliation")
+            if (
+                isinstance(failure, TracecatValidationError)
+                and not dispatch.commit_attempted
+            ):
+                # The backend refused the turn's input, such as peer text it won't
+                # run, before anything was reserved: keep the refusal's type.
+                raise failure
             raise RuntimeError("Agent workflow start failed before dispatch")
         if dispatch.already_started:
             # An earlier start of this run holds the ID, maybe a concurrent retry's,
@@ -731,11 +749,15 @@ class AgentBackend[InputT, OutputT](ABC):
         *,
         author_id: UUID | None,
         origin: UserMessageOrigin,
+        from_session_id: UUID | None = None,
+        hop_count: int | None = None,
     ) -> bool:
         """Deliver a message to a running turn; False means the turn refused it.
 
         ``author_id`` and ``origin`` belong to this message, not the turn: record
-        them on the message's own history row.
+        them on the message's own history row. ``from_session_id`` names the
+        agent session that sent it and ``hop_count`` how many agent-to-agent hops
+        led to it; both are None for a person's message.
 
         Idempotency is session-scoped: a ``message_id`` reaches at most one turn
         of the session. A retry returns the first outcome, even when a later
@@ -743,6 +765,37 @@ class AgentBackend[InputT, OutputT](ABC):
         Only backends that set ``steering`` implement this.
         """
         raise AgentControlRejected("This agent backend does not support steering")
+
+    async def enqueue(
+        self,
+        run_id: UUID,
+        message_id: UUID,
+        text: str,
+        *,
+        author_id: UUID | None,
+        origin: UserMessageOrigin,
+        run_as_user_id: UUID | None,
+        from_session_id: UUID | None = None,
+        hop_count: int | None = None,
+    ) -> bool:
+        """Queue a message to start a turn once the running turn settles.
+
+        Unlike ``steer``, the running turn never reads the message: it starts the
+        next turn, with ``author_id``, ``origin``, ``from_session_id`` and
+        ``hop_count`` as that turn's own and ``message_id`` as its run ID.
+        ``run_as_user_id`` names the person that turn acts as: its role, scopes
+        and agent config are resolved for them when it starts, through
+        ``AgentSessionService.queued_turn_context``, and it is dropped if they
+        may no longer act on the session. None, which every caller must state,
+        runs it as the running turn's role and config. False
+        means the message was definitely not queued, for example because the
+        turn is already settling or its queue is full; the caller then starts a
+        new turn instead. A retry with the same
+        ``message_id`` returns the first outcome, or raises
+        ``AgentControlUncertain`` when the turn can no longer tell.
+        Only backends that set ``enqueuing`` implement this.
+        """
+        raise AgentControlRejected("This agent backend does not support enqueuing")
 
     async def withdraw(
         self, run_id: UUID, request_id: UUID, target_ids: Sequence[UUID] | None

@@ -19,10 +19,19 @@ from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import PlatformRole
-from tracecat.cases.enums import CaseViewVisibility
+from tracecat.cases.enums import (
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
+    CaseViewVisibility,
+)
+from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import (
     AccessToken,
+    Case,
+    CaseEventChange,
     CaseView,
+    ChangeSet,
     LegacyMembership,
     Membership,
     Organization,
@@ -452,3 +461,68 @@ async def test_delete_user_rejects_last_superuser(
 
     with pytest.raises(ValueError, match="Cannot delete the last superuser"):
         await service.delete_user(user.id, current_user_id=platform_role.user_id)
+
+
+@pytest.mark.anyio
+async def test_delete_user_records_cleared_case_assignee(
+    session: AsyncSession,
+    platform_role: PlatformRole,
+) -> None:
+    service = AdminUserService(session, role=platform_role)
+    org = Organization(
+        id=uuid.uuid4(),
+        name="Delete Assignee Org",
+        slug=f"delete-assignee-{uuid.uuid4().hex[:8]}",
+        is_active=True,
+    )
+    user = User(
+        id=uuid.uuid4(),
+        email="assignee@example.com",
+        hashed_password="hashed",
+        role=UserRole.BASIC,
+        is_active=True,
+        is_superuser=False,
+        is_verified=True,
+    )
+    session.add_all([org, user])
+    await session.flush()
+    workspace = Workspace(
+        id=uuid.uuid4(), name="Delete Assignee Workspace", organization_id=org.id
+    )
+    session.add(workspace)
+    await session.flush()
+    case = Case(
+        workspace_id=workspace.id,
+        summary="Assigned",
+        description="",
+        priority=CasePriority.LOW,
+        severity=CaseSeverity.LOW,
+        status=CaseStatus.NEW,
+        assignee_id=user.id,
+    )
+    session.add(case)
+    await session.commit()
+    case_id, user_id = case.id, user.id
+
+    await service.delete_user(user_id, current_user_id=platform_role.user_id)
+
+    # The foreign key cleared the assignee, and the case records it, credited
+    # to the platform admin who deleted the user.
+    assert (
+        await session.scalar(select(Case.assignee_id).where(Case.id == case_id)) is None
+    )
+    line = (
+        await session.execute(
+            select(CaseEventChange, ChangeSet)
+            .join(ChangeSet, ChangeSet.id == CaseEventChange.change_set_id)
+            .where(CaseEventChange.case_id == case_id)
+        )
+    ).one()
+    change, change_set = line.tuple()
+    assert (change.field_key, change.old_value, change.new_value) == (
+        "assignee",
+        str(user_id),
+        None,
+    )
+    assert change_set.actor_type == ChangeActorType.USER
+    assert change_set.actor_id == platform_role.user_id
