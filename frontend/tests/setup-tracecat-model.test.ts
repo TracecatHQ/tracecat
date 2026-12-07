@@ -7,6 +7,7 @@ import {
   affectedOnlineWorkflows,
   affectedOnlineWorkflowsForOAuthProvider,
   affectedOnlineWorkflowsForSecret,
+  builtinSecretGap,
   contentPackCounts,
   formatScheduleCadence,
   pickPreferredDefaultModel,
@@ -274,5 +275,73 @@ describe("pluralize", () => {
     expect(pluralize(0, "skill")).toBe("0 skills")
     expect(pluralize(1, "skill")).toBe("1 skill")
     expect(pluralize(2, "skill")).toBe("2 skills")
+  })
+})
+
+describe("builtinSecretGap", () => {
+  function pack(connection: Partial<ConnectionRead>): ContentPackRead {
+    return {
+      connections: [
+        {
+          id: "okta",
+          name: "Okta",
+          category: "identity",
+          namespace: "tools.okta",
+          status: "incomplete",
+          auth: [
+            {
+              id: "api_token",
+              name: "API token",
+              kind: "secret",
+              secret: "okta",
+              satisfied: true,
+              missing_keys: [],
+            },
+          ],
+          settings: [
+            {
+              key: "base_url",
+              name: "Okta domain URL",
+              required: true,
+              is_set: false,
+            },
+          ],
+          ...connection,
+        },
+      ],
+    } as unknown as ContentPackRead
+  }
+
+  it("says Needs URL when only the base URL is missing", () => {
+    expect(builtinSecretGap(pack({}), "okta")).toEqual({
+      connectionId: "okta",
+      connectionName: "Okta",
+      label: "Needs URL",
+    })
+  })
+
+  it("names missing secret keys before settings", () => {
+    const gap = builtinSecretGap(
+      pack({
+        auth: [
+          {
+            id: "api_token",
+            name: "API token",
+            kind: "secret",
+            secret: "okta",
+            satisfied: false,
+            missing_keys: ["OKTA_API_TOKEN"],
+          },
+        ],
+      }),
+      "okta"
+    )
+    expect(gap?.label).toBe("Needs OKTA_API_TOKEN")
+  })
+
+  it("returns null for complete connections and unrelated secrets", () => {
+    expect(builtinSecretGap(pack({ status: "connected" }), "okta")).toBeNull()
+    expect(builtinSecretGap(pack({}), "splunk")).toBeNull()
+    expect(builtinSecretGap(undefined, "okta")).toBeNull()
   })
 })

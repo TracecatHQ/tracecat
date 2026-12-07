@@ -250,3 +250,46 @@ export function contentPackCounts(pack: ContentPackRead) {
     connected,
   }
 }
+
+/** What a built-in connection backed by one secret still needs. */
+export type BuiltinSecretGap = {
+  connectionId: string
+  connectionName: string
+  /** Short status for the Credentials page, e.g. "Needs URL". */
+  label: string
+}
+
+/**
+ * Find the built-in connection a secret backs when Getting started still
+ * reports it incomplete, so the Credentials page does not say "Connected".
+ */
+export function builtinSecretGap(
+  pack: ContentPackRead | undefined,
+  secretName: string
+): BuiltinSecretGap | null {
+  for (const connection of pack?.connections ?? []) {
+    if (connection.status !== "incomplete") continue
+    const auth = connection.auth.find(
+      (a) => a.kind === "secret" && a.secret === secretName
+    )
+    if (!auth) continue
+    const missingKeys = auth.missing_keys ?? []
+    const missingSettings = (connection.settings ?? []).filter(
+      (s) => s.required && !s.is_set
+    )
+    let label = "Incomplete"
+    if (!auth.satisfied && missingKeys.length > 0) {
+      label = `Needs ${missingKeys.join(", ")}`
+    } else if (missingSettings.some((s) => s.key === "base_url")) {
+      label = "Needs URL"
+    } else if (missingSettings.length > 0) {
+      label = `Needs ${missingSettings.map((s) => s.name).join(", ")}`
+    }
+    return {
+      connectionId: connection.id,
+      connectionName: connection.name,
+      label,
+    }
+  }
+  return null
+}
