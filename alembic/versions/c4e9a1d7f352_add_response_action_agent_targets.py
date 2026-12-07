@@ -1,7 +1,7 @@
 """Add response action agent targets.
 
 Revision ID: c4e9a1d7f352
-Revises: b7d2f4a81c63
+Revises: fa7518f68ce4
 Create Date: 2026-12-07 10:00:00.000000
 
 Additive: nullable columns, check constraints widened to allow an agent
@@ -19,7 +19,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "c4e9a1d7f352"
-down_revision: str | None = "b7d2f4a81c63"
+down_revision: str | None = "fa7518f68ce4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
