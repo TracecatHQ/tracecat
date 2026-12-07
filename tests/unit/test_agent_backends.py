@@ -598,6 +598,30 @@ async def test_argument_builder_receives_isolated_data_without_database_access(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("from_session_id,hop_count", [(None, None), (uuid4(), 2)])
+async def test_dispatch_passes_the_prompt_sender_to_the_argument_builder(
+    from_session_id: UUID | None, hop_count: int | None
+):
+    ctx = replace(context(), from_session_id=from_session_id, hop_count=hop_count)
+    client, _ = temporal_client()
+    seen: list[SessionWorkflowContext] = []
+
+    class SnapshotBackend(DefaultBackend):
+        async def build_workflow_args(
+            self, context: SessionWorkflowContext
+        ) -> AgentWorkflowArgs:
+            seen.append(context)
+            return await super().build_workflow_args(context)
+
+    with patch("tracecat.agent.backends.base.get_temporal_client", return_value=client):
+        await SnapshotBackend().start_turn(ctx)
+
+    (snapshot,) = seen
+    assert snapshot.from_session_id == from_session_id
+    assert snapshot.hop_count == hop_count
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("missing", [False, True])
 async def test_dispatch_rejects_missing_or_owned_session_before_preparation(missing):
     ctx = context()
@@ -1140,7 +1164,8 @@ def test_control_requests_are_tagged_by_type():
 
 
 @pytest.mark.parametrize(
-    "flag,method", [("steering", "steer"), ("withdrawing", "withdraw")]
+    "flag,method",
+    [("steering", "steer"), ("enqueuing", "enqueue"), ("withdrawing", "withdraw")],
 )
 def test_discovery_rejects_a_control_flag_without_its_method(flag: str, method: str):
     backend = type("Uncontrollable", (DefaultBackend,), {flag: True})
@@ -1149,18 +1174,29 @@ def test_discovery_rejects_a_control_flag_without_its_method(flag: str, method: 
         patch.object(
             registry, "entry_points", return_value=[entry("external", backend)]
         ),
-        pytest.raises(TypeError, match=f"external: {flag} requires a {method}"),
+        pytest.raises(TypeError, match=rf"external: {flag} requires an? {method}"),
     ):
         registry.get_agent_backends()
 
 
 @pytest.mark.anyio
-async def test_backends_do_not_steer_or_withdraw_by_default():
+async def test_backends_do_not_steer_enqueue_or_withdraw_by_default():
     assert DefaultBackend.steering is False
+    assert DefaultBackend.enqueuing is False
     assert DefaultBackend.withdrawing is False
     with pytest.raises(AgentControlRejected):
         await DefaultBackend().steer(
             uuid4(), uuid4(), "Stop", author_id=None, origin=UserMessageOrigin.TRACECAT
+        )
+    with pytest.raises(AgentControlRejected):
+        await DefaultBackend().enqueue(
+            uuid4(),
+            uuid4(),
+            "Next",
+            author_id=None,
+            origin=UserMessageOrigin.TRACECAT,
+            from_session_id=uuid4(),
+            hop_count=1,
         )
     with pytest.raises(AgentControlRejected):
         await DefaultBackend().withdraw(uuid4(), uuid4(), None)
