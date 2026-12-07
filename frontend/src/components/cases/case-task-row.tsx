@@ -101,7 +101,7 @@ export interface CaseTaskRowProps {
  * title, thinner than the composer's bordered pills. It fills on hover.
  */
 const TASK_RESPONSE_CHIP_CLASS =
-  "flex h-5 max-w-56 shrink-0 items-center gap-1 rounded px-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+  "flex h-5 max-w-56 shrink-0 items-center gap-1 rounded px-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
 
 /**
  * One task, as a single dense line: the priority and status glyphs, the
@@ -464,8 +464,10 @@ function CaseTaskReadRow({
                       <button
                         type="button"
                         aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
-                        disabled={runResponseAction.isPending}
-                        onClick={handleRun}
+                        aria-disabled={runResponseAction.isPending}
+                        onClick={
+                          runResponseAction.isPending ? undefined : handleRun
+                        }
                         className={TASK_RESPONSE_CHIP_CLASS}
                       >
                         <ResponseActionIcon

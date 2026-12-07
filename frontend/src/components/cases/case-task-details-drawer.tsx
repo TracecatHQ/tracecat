@@ -265,8 +265,8 @@ function ResponseActionSection({
       <button
         type="button"
         aria-label="Run"
-        disabled={runPending}
-        onClick={onRun}
+        aria-disabled={runPending}
+        onClick={runPending ? undefined : onRun}
         className={cn(SLOT_ROW_CLASS, "px-3 py-2.5")}
       >
         <IconTile>
@@ -345,9 +345,13 @@ function IconTile({ children }: { children: ReactNode }) {
   )
 }
 
-/** A whole response action row that starts a run when clicked. */
+/**
+ * A whole response action row that starts a run when clicked. Pending rows
+ * are `aria-disabled`, not `disabled`, so a closing confirmation can still
+ * return focus to them.
+ */
 const SLOT_ROW_CLASS =
-  "group/slot flex w-full items-center gap-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+  "group/slot flex w-full items-center gap-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
 
 /** The muted icon and verb at a clickable row's right edge. */
 function SlotHint({
@@ -412,8 +416,8 @@ function CallRow({
       <button
         type="button"
         aria-label={actionLabel}
-        disabled={disabled}
-        onClick={onClick}
+        aria-disabled={disabled}
+        onClick={disabled ? undefined : onClick}
         className={cn(SLOT_ROW_CLASS, "border-t px-3 py-2")}
       >
         {content}
