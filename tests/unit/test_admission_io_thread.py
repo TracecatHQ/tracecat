@@ -383,3 +383,67 @@ async def test_shutdown_closes_redis_pool_and_joins_io_thread(
         )
     assert second is not None
     assert len(_io_threads()) == 1
+
+
+@pytest.mark.anyio
+async def test_slow_redis_url_arn_lookup_is_shielded_across_attempt_timeouts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow REDIS_URL__ARN lookup finishes once instead of restarting on every retry."""
+    monkeypatch.setattr(
+        config, "REDIS_URL__ARN", "arn:aws:secretsmanager:us-east-1:0:secret:redis"
+    )
+    monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(gate, "FAIL_OPEN_AFTER_SECONDS", 0.08)
+    monkeypatch.setattr(gate, "RETRY_BACKOFF_SECONDS", 0.01)
+    monkeypatch.setattr(gate, "RELEASE_TIMEOUT_SECONDS", 0.05)
+
+    lookup_calls = 0
+    release_lookup = threading.Event()
+
+    def slow_resolve_redis_url() -> str:
+        nonlocal lookup_calls
+        lookup_calls += 1
+        release_lookup.wait(timeout=5.0)
+        return "redis://localhost:6379/0"
+
+    fake_client = MagicMock(spec=redis.Redis)
+    fake_client.register_script = MagicMock(return_value=AsyncMock(return_value=[1, 1]))
+    fake_client.aclose = AsyncMock()
+    fake_client.connection_pool = MagicMock()
+    fake_client.connection_pool.disconnect = AsyncMock()
+    fake_client.connection_pool.connection_kwargs = {}
+    create_mock = MagicMock(return_value=fake_client)
+
+    monkeypatch.setattr(leases, "resolve_redis_url", slow_resolve_redis_url)
+    monkeypatch.setattr(leases, "create_redis_client", create_mock)
+
+    with patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)):
+        # First call exhausts its attempt/fail-open/release budgets while the
+        # single shielded lookup is still in flight.
+        first = await gate.acquire(
+            org_id=ORG_ID,
+            resource=ACTIONS,
+            lease_id="slow-arn:1:1",
+            units=1,
+            deadline=_deadline(),
+        )
+        assert first is None
+        assert lookup_calls == 1
+        assert gate._breaker_open_until == 0.0
+
+        # Once the original shielded lookup finishes, the store is cached and
+        # the next acquire admits without starting another lookup.
+        release_lookup.set()
+        second = await gate.acquire(
+            org_id=ORG_ID,
+            resource=ACTIONS,
+            lease_id="slow-arn:2:1",
+            units=1,
+            deadline=_deadline(),
+        )
+
+    assert second is not None
+    assert lookup_calls == 1
+    assert create_mock.call_count == 1
+    assert gate._breaker_open_until == 0.0

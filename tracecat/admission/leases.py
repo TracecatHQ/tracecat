@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Self
 
@@ -344,7 +345,14 @@ class LeaseStore:
 
 
 def create_lease_redis_client(url: str) -> redis.Redis:
-    """Build the dedicated small-pool Redis client for admission leases."""
+    """Build the dedicated small-pool Redis client for admission leases.
+
+    Skips ``CLIENT SETINFO`` handshake commands (``lib_name=None``,
+    ``lib_version=None``) and periodic checkout ``PING``s
+    (``health_check_interval=0``) so the 8-connection pool avoids extra round
+    trips; ``socket_keepalive=True`` and bounded connect/read timeouts handle
+    dead sockets.
+    """
     return create_redis_client(
         url,
         encoding="utf-8",
@@ -366,7 +374,7 @@ class LeaseStoreRuntime:
         self._io = BackgroundLoopThread(name=name)
         self._client: redis.Redis | None = None
         self._store: LeaseStore | None = None
-        self._init_lock: asyncio.Lock | None = None
+        self._init_task: asyncio.Task[LeaseStore] | None = None
 
     @property
     def closed(self) -> bool:
@@ -390,24 +398,41 @@ class LeaseStoreRuntime:
         """Start the underlying background event-loop thread."""
         self._io.start()
 
+    async def _init_store_on_io_loop(self) -> LeaseStore:
+        url = (
+            await asyncio.to_thread(resolve_redis_url)
+            if config.REDIS_URL__ARN
+            else resolve_redis_url()
+        )
+        if self._io.closed:
+            raise RuntimeError("Admission lease I/O runtime is closed")
+        client = create_lease_redis_client(url)
+        self._client = client
+        self._store = LeaseStore(client)
+        return self._store
+
+    def _on_init_done(self, task: asyncio.Task[LeaseStore]) -> None:
+        if self._init_task is task:
+            self._init_task = None
+        if not task.cancelled():
+            # Mark any exception retrieved even if every waiter timed out.
+            task.exception()
+
     async def _get_store_on_io_loop(self) -> LeaseStore:
-        """Return the cached ``LeaseStore``, initializing it on the I/O loop."""
+        """Return the cached ``LeaseStore``, initializing it on the I/O loop.
+
+        Initialization is shielded in a single shared task so a slow
+        ``REDIS_URL__ARN`` Secrets Manager lookup survives individual caller
+        attempt timeouts instead of restarting on every retry.
+        """
         if self._store is not None:
             return self._store
-        if self._init_lock is None:
-            self._init_lock = asyncio.Lock()
-        async with self._init_lock:
-            if self._store is not None:
-                return self._store
-            url = (
-                await asyncio.to_thread(resolve_redis_url)
-                if config.REDIS_URL__ARN
-                else resolve_redis_url()
-            )
-            client = create_lease_redis_client(url)
-            self._client = client
-            self._store = LeaseStore(client)
-            return self._store
+        task = self._init_task
+        if task is None or task.done():
+            task = asyncio.create_task(self._init_store_on_io_loop())
+            self._init_task = task
+            task.add_done_callback(self._on_init_done)
+        return await asyncio.shield(task)
 
     async def run[T](
         self,
@@ -443,10 +468,15 @@ class LeaseStoreRuntime:
         return await self._io.run(_execute)
 
     async def _close_client_on_io_loop(self) -> None:
+        init_task = self._init_task
+        self._init_task = None
+        if init_task is not None and not init_task.done():
+            init_task.cancel()
+            with suppress(BaseException):
+                await init_task
         client = self._client
         self._client = None
         self._store = None
-        self._init_lock = None
         if client is not None:
             await close_redis_client(client)
 

@@ -90,8 +90,17 @@ class BackgroundLoopThread:
                 thread_name=self._name,
             )
         finally:
+            with self._state_lock:
+                self._closed = True
             if loop is not None:
                 try:
+                    pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+                    for task in pending:
+                        task.cancel()
+                    if pending:
+                        loop.run_until_complete(
+                            asyncio.gather(*pending, return_exceptions=True)
+                        )
                     loop.run_until_complete(loop.shutdown_asyncgens())
                     loop.run_until_complete(loop.shutdown_default_executor())
                 finally:
