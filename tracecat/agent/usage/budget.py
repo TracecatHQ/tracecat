@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 from enum import IntEnum
+from uuid import UUID
 
+from tracecat.agent.catalog.types import CatalogModelProfile
+from tracecat.agent.common.exceptions import AgentModelUnpricedError
 from tracecat.agent.usage.types import LLMUsage, ModelPrice
 
 _HALF_SPENT = Decimal("0.5")
@@ -94,3 +98,50 @@ class RunBudget:
 
     def _remaining(self) -> Decimal:
         return max(self._budget - self._spent, Decimal(0))
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetedAgent:
+    """An agent whose model calls a run's budget pays for."""
+
+    name: str
+    """Shown when the agent's model has no price."""
+    catalog_id: UUID | None
+
+
+def build_run_budget(
+    budget_usd: Decimal,
+    *,
+    root_model: str,
+    agents: Mapping[str, BudgetedAgent],
+    profiles: Mapping[UUID, CatalogModelProfile],
+) -> RunBudget:
+    """Price each agent at its own model's catalog price.
+
+    A budget is enforced only if every agent can be priced, so the run fails
+    closed otherwise.
+
+    Args:
+        budget_usd: What the run may spend.
+        root_model: The request model of the root agent, a key of ``agents``.
+        agents: Every agent in the run, keyed by the model its requests name.
+        profiles: Catalog profiles by catalog ID.
+
+    Raises:
+        AgentModelUnpricedError: An agent's model has no price.
+    """
+    prices = {
+        model: profile.price
+        for model, agent in agents.items()
+        if agent.catalog_id
+        and (profile := profiles.get(agent.catalog_id)) is not None
+        and profile.price.is_priced
+    }
+    if unpriced := [
+        agent.name for model, agent in agents.items() if model not in prices
+    ]:
+        raise AgentModelUnpricedError(
+            "This run has a budget, but these models have no price: "
+            + ", ".join(unpriced)
+        )
+    return RunBudget(budget_usd, root_price=prices[root_model], prices_by_model=prices)

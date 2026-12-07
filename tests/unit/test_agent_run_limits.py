@@ -3,11 +3,14 @@
 import uuid
 from decimal import Decimal
 
+import pytest
+
 from tracecat.agent.catalog.pricing import catalog_model_profile
 from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
 from tracecat.agent.catalog.types import CatalogCallPricing, CatalogModelProfile
+from tracecat.agent.common.exceptions import AgentModelUnpricedError
 from tracecat.agent.common.run_limits import ContextMeter, context_status
-from tracecat.agent.usage.budget import RunBudget
+from tracecat.agent.usage.budget import BudgetedAgent, RunBudget, build_run_budget
 from tracecat.agent.usage.types import LLMUsage, ModelPrice, TokenRates
 
 
@@ -149,3 +152,35 @@ def test_catalog_model_profile_without_rates_is_unpriced() -> None:
         price=ModelPrice("custom-model-provider", None),
     )
     assert not profile.price.is_priced
+
+
+def test_build_run_budget_prices_each_agent_and_fails_closed() -> None:
+    root_id, child_id = uuid.uuid4(), uuid.uuid4()
+    profiles = {
+        root_id: CatalogModelProfile(context_window_tokens=None, price=ROOT_PRICE),
+        child_id: CatalogModelProfile(
+            context_window_tokens=None, price=ModelPrice("openai", flat_rates(2e-6))
+        ),
+    }
+    agents = {
+        "root": BudgetedAgent("root-model", root_id),
+        "child": BudgetedAgent("child (child-model)", child_id),
+    }
+
+    budget = build_run_budget(
+        Decimal(1), root_model="root", agents=agents, profiles=profiles
+    )
+    budget.record("child", _usage(100_000))
+    assert budget.spent_usd == Decimal("0.2")
+
+    with pytest.raises(AgentModelUnpricedError, match="other, missing"):
+        build_run_budget(
+            Decimal(1),
+            root_model="root",
+            agents=agents
+            | {
+                "other": BudgetedAgent("other", uuid.uuid4()),
+                "missing": BudgetedAgent("missing", None),
+            },
+            profiles=profiles,
+        )

@@ -44,7 +44,6 @@ from tracecat.agent.cancellation import (
     TURN_CANCEL_POLL_INTERVAL_SECONDS,
     read_turn_cancel_signal,
 )
-from tracecat.agent.catalog.pricing import catalog_model_profile
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.types import CatalogModelProfile
 from tracecat.agent.common.config import (
@@ -52,7 +51,6 @@ from tracecat.agent.common.config import (
     TRACECAT__EXECUTOR_BACKEND,
 )
 from tracecat.agent.common.exceptions import (
-    AgentModelUnpricedError,
     AgentSandboxExecutionError,
     AgentSandboxValidationError,
 )
@@ -134,7 +132,7 @@ from tracecat.agent.skill.builtin import (
 from tracecat.agent.skill.builtin.staging import stage_platform_skill_plugin
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
-from tracecat.agent.usage.budget import RunBudget
+from tracecat.agent.usage.budget import BudgetedAgent, RunBudget, build_run_budget
 from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
@@ -687,28 +685,27 @@ class SandboxedAgentExecutor:
         config = self.input.config
         org_id = self.input.role.organization_id
         budget_usd = self.input.budget_usd
+        root_model = agent_request_model(config)
         # Keys are the model string each agent's requests name.
-        agents = {agent_request_model(config): (config.model_name, config.catalog_id)}
+        agents = {root_model: BudgetedAgent(config.model_name, config.catalog_id)}
         if budget_usd is not None:
             agents |= {
-                subagent_request_model(subagent): (
+                subagent_request_model(subagent): BudgetedAgent(
                     f"{subagent.alias} ({subagent.config.model_name})",
                     subagent.config.catalog_id,
                 )
                 for subagent in self.input.subagents
             }
-        catalog_ids = {catalog_id for _, catalog_id in agents.values() if catalog_id}
+        catalog_ids = {
+            agent.catalog_id for agent in agents.values() if agent.catalog_id
+        }
         profiles: dict[uuid.UUID, CatalogModelProfile] = {}
         if org_id is not None and catalog_ids:
             try:
                 async with AgentCatalogPricingService.with_session() as pricing_service:
-                    pricing = await pricing_service.get_calls_pricing(
+                    profiles = await pricing_service.get_model_profiles(
                         org_id=org_id, catalog_ids=catalog_ids
                     )
-                profiles = {
-                    catalog_id: catalog_model_profile(call_pricing)
-                    for catalog_id, call_pricing in pricing.items()
-                }
             except SQLAlchemyError as exc:
                 if budget_usd is not None:
                     raise
@@ -721,24 +718,8 @@ class SandboxedAgentExecutor:
         window = root.context_window_tokens if root else None
         if budget_usd is None:
             return window, None
-        prices = {
-            model: profile.price
-            for model, (_, catalog_id) in agents.items()
-            if catalog_id
-            and (profile := profiles.get(catalog_id)) is not None
-            and profile.price.is_priced
-        }
-        if unpriced := [
-            name for model, (name, _) in agents.items() if model not in prices
-        ]:
-            raise AgentModelUnpricedError(
-                "This run has a budget, but these models have no price: "
-                + ", ".join(unpriced)
-            )
-        return window, RunBudget(
-            budget_usd,
-            root_price=prices[agent_request_model(config)],
-            prices_by_model=prices,
+        return window, build_run_budget(
+            budget_usd, root_model=root_model, agents=agents, profiles=profiles
         )
 
     def _build_runtime_init_payload(

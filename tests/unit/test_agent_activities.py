@@ -51,9 +51,10 @@ from tracecat_ee.agent.activities import (
 import tracecat.agent.executor.activity as executor_activity_module
 from tracecat import config
 from tracecat.agent import channel_notifier
+from tracecat.agent.catalog.pricing import catalog_model_profile
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
-from tracecat.agent.catalog.types import CatalogCallPricing
+from tracecat.agent.catalog.types import CatalogCallPricing, CatalogModelProfile
 from tracecat.agent.channel_notifier import (
     TURN_STARTED_PUSH_BUDGET,
     MessageSent,
@@ -4219,11 +4220,15 @@ class _FakePricingService:
         self.pricing = pricing
         self.requested: list[set[uuid.UUID]] = []
 
-    async def get_calls_pricing(
+    async def get_model_profiles(
         self, *, org_id: uuid.UUID, catalog_ids: set[uuid.UUID]
-    ) -> dict[uuid.UUID, CatalogCallPricing]:
+    ) -> dict[uuid.UUID, CatalogModelProfile]:
         self.requested.append(set(catalog_ids))
-        return {key: value for key, value in self.pricing.items() if key in catalog_ids}
+        return {
+            key: catalog_model_profile(value)
+            for key, value in self.pricing.items()
+            if key in catalog_ids
+        }
 
 
 def _call_pricing(
@@ -4380,7 +4385,7 @@ class TestResolveRunLimits:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         class _BrokenPricingService:
-            async def get_calls_pricing(self, **_: object) -> None:
+            async def get_model_profiles(self, **_: object) -> None:
                 raise OperationalError("SELECT", {}, Exception("down"))
 
         monkeypatch.setattr(

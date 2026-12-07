@@ -10,10 +10,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 
 from tracecat.agent.catalog.enums import PricingSource
+from tracecat.agent.catalog.pricing import catalog_model_profile
 from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogTokenRates
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogCallPricing,
+    CatalogModelProfile,
     PricingRowValues,
 )
 from tracecat.authz.controls import check_scopes
@@ -252,6 +254,16 @@ class AgentCatalogPricingService(BaseService):
                 customer_rates=rates.get(catalog_id, {}).get(PricingSource.CUSTOMER),
             )
             for catalog_id, (catalog_org_id, provider, metadata) in references.items()
+        }
+
+    async def get_model_profiles(
+        self, *, org_id: UUID, catalog_ids: Collection[UUID]
+    ) -> dict[UUID, CatalogModelProfile]:
+        """Return each visible catalog row's context window and call price."""
+        pricing = await self.get_calls_pricing(org_id=org_id, catalog_ids=catalog_ids)
+        return {
+            catalog_id: catalog_model_profile(call_pricing)
+            for catalog_id, call_pricing in pricing.items()
         }
 
     async def write_back_list_rates(
