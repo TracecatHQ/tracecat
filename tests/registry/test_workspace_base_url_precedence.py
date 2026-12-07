@@ -81,7 +81,6 @@ def _base_url_expressions(path: Path) -> list[tuple[str, str]]:
     [
         pytest.param(variable, path, id=str(path.relative_to(TEMPLATES)))
         for variable, path in _vendor_templates()
-        if path.relative_to(TEMPLATES) not in INPUT_FIRST
     ],
 )
 def test_template_reads_workspace_variable_before_base_url(
@@ -97,6 +96,8 @@ def test_template_reads_workspace_variable_before_base_url(
         if action == "tools.falconpy.call_command":
             # The Python action applies the same precedence itself.
             assert expression == "inputs.base_url"
+        elif path.relative_to(TEMPLATES) in INPUT_FIRST:
+            assert expression == f"inputs.base_url || VARS.{variable}.base_url"
         else:
             assert expression == f"VARS.{variable}.base_url || inputs.base_url"
 
