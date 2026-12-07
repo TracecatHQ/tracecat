@@ -6602,6 +6602,30 @@ export type CursorPaginatedResponse_TableRowRead_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_TableSchemaEventRead_ = {
+  items: Array<TableSchemaEventRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 export type CursorPaginatedResponse_WorkflowReadMinimal_ = {
   items: Array<WorkflowReadMinimal>
   /**
@@ -14724,6 +14748,42 @@ export type TableRowUpdate = {
     [key: string]: unknown
   }
 }
+
+/**
+ * One change to a table's schema, with who made it.
+ */
+export type TableSchemaEventRead = {
+  id: string
+  type: TableSchemaEventType
+  /**
+   * What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. Column changes have `column_id` and `column_name`. Renames and other changes have `old` and `new`, holding only the settings that changed. Column definitions match `TableColumnRead`. Row values are never recorded.
+   */
+  data: {
+    [key: string]: unknown
+  }
+  created_at: string
+  /**
+   * Who made the change and how. Null if it was not recorded.
+   */
+  actor?: ChangeSetRead | null
+}
+
+/**
+ * Kinds of change to a table's schema, recorded in ``table_schema_event``.
+ *
+ * Stored as text with a CHECK constraint, so a new kind needs no enum
+ * migration, only a new constraint.
+ */
+export type TableSchemaEventType =
+  | "table_created"
+  | "table_renamed"
+  | "table_updated"
+  | "table_deleted"
+  | "column_created"
+  | "column_renamed"
+  | "column_type_changed"
+  | "column_updated"
+  | "column_deleted"
 
 /**
  * Persisted selection with truthful readiness; never includes credentials.
@@ -23091,6 +23151,16 @@ export type TablesGetTableCsvData = {
 }
 
 export type TablesGetTableCsvResponse = unknown
+
+export type TablesListTableSchemaEventsData = {
+  cursor?: string | null
+  limit?: number
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListTableSchemaEventsResponse =
+  CursorPaginatedResponse_TableSchemaEventRead_
 
 export type TablesMoveTableData = {
   requestBody: TableMoveToFolder
@@ -33230,6 +33300,21 @@ export type $OpenApiTs = {
          * Table rows as CSV
          */
         200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/schema-events": {
+    get: {
+      req: TablesListTableSchemaEventsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_TableSchemaEventRead_
         /**
          * Validation Error
          */

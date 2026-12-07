@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from tracecat import config
+from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.core.schemas import Schema
 from tracecat.identifiers import TableColumnID, TableID, TableRowID
 from tracecat.query.aggregations import AggregationSpec
@@ -16,7 +17,7 @@ from tracecat.tables.common import (
     coerce_select_value,
     normalize_column_options,
 )
-from tracecat.tables.enums import SqlType
+from tracecat.tables.enums import SqlType, TableSchemaEventType
 
 IDENTIFIER_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
@@ -311,6 +312,30 @@ class TableUpdate(BaseModel):
         if value is None:
             return None
         return _validate_identifier_name(value, kind="Table")
+
+
+class TableSchemaEventRead(Schema):
+    """One change to a table's schema, with who made it."""
+
+    id: UUID
+    type: TableSchemaEventType
+    data: dict[str, Any] = Field(
+        ...,
+        description=(
+            "What changed; the shape depends on `type`. `table_created` and "
+            "`table_deleted` have `name` and `columns`. `column_created` and "
+            "`column_deleted` have `column`. Column changes have `column_id` "
+            "and `column_name`. Renames and other changes have `old` and "
+            "`new`, holding only the settings that changed. Column "
+            "definitions match `TableColumnRead`. Row values are never "
+            "recorded."
+        ),
+    )
+    created_at: datetime
+    actor: ChangeSetRead | None = Field(
+        default=None,
+        description="Who made the change and how. Null if it was not recorded.",
+    )
 
 
 class TableImportResponse(BaseModel):

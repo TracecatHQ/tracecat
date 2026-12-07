@@ -1184,6 +1184,8 @@ import type {
   TablesInsertRowResponse,
   TablesListRowsData,
   TablesListRowsResponse,
+  TablesListTableSchemaEventsData,
+  TablesListTableSchemaEventsResponse,
   TablesListTablesData,
   TablesListTablesResponse,
   TablesMoveTableData,
@@ -17189,6 +17191,41 @@ export const tablesGetTableCsv = (
     path: {
       table_id: data.tableId,
       workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Table Schema Events
+ * List a table's schema changes, newest first, with who made each.
+ *
+ * Covers the table being created, renamed, changed or deleted, and its
+ * columns being added, renamed, retyped, changed or dropped. Row values are
+ * never recorded. A deleted table's history stays readable by its ID.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_TableSchemaEventRead_ Successful Response
+ * @throws ApiError
+ */
+export const tablesListTableSchemaEvents = (
+  data: TablesListTableSchemaEventsData
+): CancelablePromise<TablesListTableSchemaEventsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/schema-events",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
     },
     errors: {
       422: "Validation Error",

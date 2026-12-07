@@ -106,6 +106,7 @@ from tracecat.managed_resources.enums import (
     ManagedTargetStatus,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.tables.enums import TableSchemaEventType
 from tracecat.tiers.types import EntitlementsDict
 from tracecat.triggers.enums import (
     ProvisioningStatus,
@@ -3240,6 +3241,51 @@ class TableColumn(TimestampMixin, Base):
         "Table",
         back_populates="columns",
         lazy="selectin",
+    )
+
+
+class TableSchemaEvent(Base):
+    """One change to a table's schema: the table itself or one of its columns.
+
+    Written in the same transaction as the change. Rows are only ever
+    inserted. ``table_id`` has no foreign key, so a deleted table keeps its
+    history. Row values are never stored here.
+    """
+
+    __tablename__ = "table_schema_event"
+    __table_args__ = (
+        CheckConstraint(
+            "type IN ("
+            + ", ".join(f"'{event_type.value}'" for event_type in TableSchemaEventType)
+            + ")",
+            name="type",
+        ),
+        Index("ix_table_schema_event_table_id_created_at", "table_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        nullable=False,
+        doc="The table changed. No foreign key, so it outlives the table.",
+    )
+    type: Mapped[TableSchemaEventType] = mapped_column(String, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        doc="Definitions or old and new values; the shape depends on ``type``.",
+    )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Who made the change and how. No foreign key, like case events.",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
 
 

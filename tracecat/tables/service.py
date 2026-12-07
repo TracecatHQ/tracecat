@@ -92,7 +92,7 @@ from tracecat.tables.common import (
 from tracecat.tables.common import (
     validate_identifier as validate_identifier,
 )
-from tracecat.tables.enums import SqlType
+from tracecat.tables.enums import SqlType, TableSchemaEventType
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.exporter import CSVExporter
 from tracecat.tables.importer import (
@@ -101,6 +101,11 @@ from tracecat.tables.importer import (
     generate_table_name,
 )
 from tracecat.tables.query import TableFieldResolver
+from tracecat.tables.schema_events import (
+    TableSchemaEventsService,
+    changed,
+    column_definition,
+)
 from tracecat.tables.schemas import (
     AggregateResponse,
     TableAggregateRequest,
@@ -204,6 +209,17 @@ async def assign_dynamic_owner(
             {"name": quoted_name, "owner": owner},
         )
     )
+
+
+def _column_settings(column: TableColumn) -> dict[str, Any]:
+    """A column's settings by name, for diffing an update into schema events."""
+    return {
+        "name": column.name,
+        "type": column.type,
+        "nullable": column.nullable,
+        "default": column.default,
+        "options": column.options,
+    }
 
 
 def visible_column_names(column_names: Sequence[str]) -> list[str]:
@@ -313,6 +329,7 @@ class BaseTablesService(BaseWorkspaceService):
         self.search = TableSearchService(
             session, SearchScope(self.organization_id, self.workspace_id)
         )
+        self.schema_events = TableSchemaEventsService(session, self.role)
 
     def _sanitize_identifier(self, identifier: str) -> str:
         """Normalize a stored identifier to its physical SQL name."""
@@ -855,9 +872,24 @@ class BaseTablesService(BaseWorkspaceService):
         self.session.add(table)
         await self.session.flush()
 
-        if params.columns:
+        columns = (
             await self._add_initial_columns(conn, table, params.columns)
-
+            if params.columns
+            else []
+        )
+        await self.schema_events.record(
+            table.id,
+            TableSchemaEventType.TABLE_CREATED,
+            {
+                "name": table.name,
+                "columns": [
+                    column_definition(column, is_index=column_params.is_index)
+                    for column, column_params in zip(
+                        columns, params.columns, strict=True
+                    )
+                ],
+            },
+        )
         return table
 
     async def _add_initial_columns(
@@ -865,11 +897,14 @@ class BaseTablesService(BaseWorkspaceService):
         conn: AsyncConnection,
         table: Table,
         columns: Sequence[TableColumnCreate],
-    ) -> None:
+    ) -> list[TableColumn]:
         """Add a new table's columns with one ALTER TABLE and one flush.
 
-        The table's own create audit event covers these columns, so they are
-        not audited one by one.
+        The table's own create audit and schema events cover these columns,
+        so they are not recorded one by one.
+
+        Returns:
+            The new columns, in the order given.
         """
         await self.search.for_table(table.id)
         prepared = [self._prepare_column(table, params) for params in columns]
@@ -892,7 +927,8 @@ class BaseTablesService(BaseWorkspaceService):
         if index_columns:
             await self.session.refresh(table, ["columns"])
         for column_name in index_columns:
-            await self.create_unique_index(table, column_name)
+            await self._create_unique_index(table, column_name)
+        return [column for column, _ in prepared]
 
     @audit_log(resource_type="table", action="update")
     async def update_table(self, table: Table, params: TableUpdate) -> Table:
@@ -926,10 +962,23 @@ class BaseTablesService(BaseWorkspaceService):
                 )
                 raise
             set_fields["name"] = sanitized_new_name
+        # TableUpdate fields are Table attributes of the same name; read them
+        # by name so every setting an update sets is recorded.
+        old, new = changed({key: getattr(table, key) for key in set_fields}, set_fields)
         # Update DB Table
         for key, value in set_fields.items():
             setattr(table, key, value)
 
+        if "name" in new:
+            await self.schema_events.record(
+                table.id,
+                TableSchemaEventType.TABLE_RENAMED,
+                {"old": {"name": old.pop("name")}, "new": {"name": new.pop("name")}},
+            )
+        if new:
+            await self.schema_events.record(
+                table.id, TableSchemaEventType.TABLE_UPDATED, {"old": old, "new": new}
+            )
         await self.session.flush()
         return table
 
@@ -944,6 +993,18 @@ class BaseTablesService(BaseWorkspaceService):
         table = await self.search.table(table.id)
         if collection is not None:
             await self.search.tombstone_collection(collection.id)
+        index_columns = await self.get_index(table)
+        await self.schema_events.record(
+            table.id,
+            TableSchemaEventType.TABLE_DELETED,
+            {
+                "name": table.name,
+                "columns": [
+                    column_definition(column, is_index=column.name in index_columns)
+                    for column in table.columns
+                ],
+            },
+        )
         # Delete the metadata first
         await self.session.delete(table)
 
@@ -1011,7 +1072,12 @@ class BaseTablesService(BaseWorkspaceService):
         await self.session.flush()
         if params.is_index:
             await self.session.refresh(table, ["columns"])
-            await self.create_unique_index(table, column.name)
+            await self._create_unique_index(table, column.name)
+        await self.schema_events.record(
+            table.id,
+            TableSchemaEventType.COLUMN_CREATED,
+            {"column": column_definition(column, is_index=params.is_index)},
+        )
         return column
 
     def _prepare_column(
@@ -1101,11 +1167,12 @@ class BaseTablesService(BaseWorkspaceService):
         conn = await self.session.connection()
         is_index = set_fields.pop("is_index", None)
         requested_options = set_fields.pop("options", None)
+        before = _column_settings(column)
 
         if is_index is True:
-            await self.create_unique_index(table, column.name)
+            await self._create_unique_index(table, column.name)
         elif is_index is False:
-            await self.drop_unique_index(table, column.name)
+            await self._drop_unique_index(table, column.name)
 
         # Handle options for SELECT/MULTI_SELECT columns
         target_type = (
@@ -1213,11 +1280,85 @@ class BaseTablesService(BaseWorkspaceService):
 
         if old_name != column.name or old_type != column.type:
             await self.search.column_changed(collection, column)
+        await self._record_column_changes(column, before, is_index=is_index)
         await self.session.flush()
         return column
 
+    async def _record_column_changes(
+        self, column: TableColumn, before: dict[str, Any], *, is_index: bool | None
+    ) -> None:
+        """Record a column update as rename, type change and other-settings events.
+
+        Args:
+            column: The column, already updated.
+            before: Its settings before the update, from ``_column_settings``.
+            is_index: The requested unique index change, if any. It succeeded,
+                so the index was there before exactly when it is gone now.
+        """
+        after = _column_settings(column)
+        if is_index is not None:
+            before["is_index"] = not is_index
+            after["is_index"] = is_index
+        old, new = changed(before, after)
+        subject = {"column_id": column.id, "column_name": column.name}
+        if "name" in new:
+            await self.schema_events.record(
+                column.table_id,
+                TableSchemaEventType.COLUMN_RENAMED,
+                {
+                    **subject,
+                    "old": {"name": old.pop("name")},
+                    "new": {"name": new.pop("name")},
+                },
+            )
+        if "type" in new:
+            await self.schema_events.record(
+                column.table_id,
+                TableSchemaEventType.COLUMN_TYPE_CHANGED,
+                {
+                    **subject,
+                    "old": {"type": old.pop("type")},
+                    "new": {"type": new.pop("type")},
+                },
+            )
+        if new:
+            await self.schema_events.record(
+                column.table_id,
+                TableSchemaEventType.COLUMN_UPDATED,
+                {**subject, "old": old, "new": new},
+            )
+
     async def create_unique_index(self, table: Table, column_name: str) -> None:
-        """Create a unique index on specified columns."""
+        """Create a unique index on a column and record the change."""
+        indexed = await self._create_unique_index(table, column_name)
+        await self._record_index_change(table, indexed, is_index=True)
+
+    async def drop_unique_index(self, table: Table, column_name: str) -> None:
+        """Drop the unique index on a column and record the change."""
+        unindexed = await self._drop_unique_index(table, column_name)
+        await self._record_index_change(table, unindexed, is_index=False)
+
+    async def _record_index_change(
+        self, table: Table, column_name: str, *, is_index: bool
+    ) -> None:
+        column = next((c for c in table.columns if c.name == column_name), None)
+        await self.schema_events.record(
+            table.id,
+            TableSchemaEventType.COLUMN_UPDATED,
+            {
+                "column_id": column.id if column else None,
+                "column_name": column_name,
+                "old": {"is_index": not is_index},
+                "new": {"is_index": is_index},
+            },
+        )
+
+    async def _create_unique_index(self, table: Table, column_name: str) -> str:
+        """Create a unique index on a column, without a schema event.
+
+        Returns:
+            The indexed column's name.
+        """
 
         await self._ensure_schema_unmanaged(table.id)
         # Check if another index already exists
@@ -1261,9 +1402,14 @@ class BaseTablesService(BaseWorkspaceService):
                 f"Column '{resolved_column_name}' contains duplicate values. "
                 "Remove duplicates before creating a unique index."
             ) from e
+        return resolved_column_name
 
-    async def drop_unique_index(self, table: Table, column_name: str) -> None:
-        """Drop the unique index on the specified column."""
+    async def _drop_unique_index(self, table: Table, column_name: str) -> str:
+        """Drop the unique index on a column, without a schema event.
+
+        Returns:
+            The column's name.
+        """
 
         await self._ensure_schema_unmanaged(table.id)
         await self.search.for_table(table.id)
@@ -1292,6 +1438,7 @@ class BaseTablesService(BaseWorkspaceService):
         await conn.execute(sa.DDL("DROP INDEX %s", (qualified_index,)))
 
         await self.session.flush()
+        return resolved_column_name
 
     @_column_ddl_errors
     @audit_log(resource_type="table_column", action="delete")
@@ -1304,6 +1451,16 @@ class BaseTablesService(BaseWorkspaceService):
         self._assert_user_column_name_allowed(column.name)
         full_table_name = self._full_table_name(table.name)
         sanitized_column = self._sanitize_identifier(column.name)
+        index_columns = await self.get_index(table)
+        await self.schema_events.record(
+            table.id,
+            TableSchemaEventType.COLUMN_DELETED,
+            {
+                "column": column_definition(
+                    column, is_index=column.name in index_columns
+                )
+            },
+        )
 
         # Delete the column metadata first
         await self.session.delete(column)

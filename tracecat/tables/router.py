@@ -1,6 +1,6 @@
 import csv
 from io import StringIO
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 import orjson
@@ -30,7 +30,12 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.logger import logger
-from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
+from tracecat.pagination import (
+    CursorPaginatedResponse,
+    CursorPaginationParams,
+    PageParams,
+    PaginationError,
+)
 from tracecat.tables.common import ColumnHasDuplicateValuesError
 from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
@@ -55,6 +60,7 @@ from tracecat.tables.schemas import (
     TableRowInsertBatchResponse,
     TableRowRead,
     TableRowUpdate,
+    TableSchemaEventRead,
     TableUpdate,
 )
 from tracecat.tables.search.router import router as search_router
@@ -252,6 +258,29 @@ async def get_table_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{table.name}.csv"'},
     )
+
+
+@router.get("/{table_id}/schema-events")
+@require_scope("table:read")
+async def list_table_schema_events(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    table_id: TableID,
+    page: Annotated[PageParams, Depends()],
+) -> CursorPaginatedResponse[TableSchemaEventRead]:
+    """List a table's schema changes, newest first, with who made each.
+
+    Covers the table being created, renamed, changed or deleted, and its
+    columns being added, renamed, retyped, changed or dropped. Row values are
+    never recorded. A deleted table's history stays readable by its ID.
+    """
+    service = TablesService(session, role=role)
+    try:
+        return await service.schema_events.list_events(table_id, page)
+    except PaginationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from e
 
 
 @router.patch("/{table_id}", status_code=status.HTTP_200_OK)

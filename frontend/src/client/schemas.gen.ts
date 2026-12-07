@@ -21563,6 +21563,69 @@ export const $CursorPaginatedResponse_TableRowRead_ = {
   title: "CursorPaginatedResponse[TableRowRead]",
 } as const
 
+export const $CursorPaginatedResponse_TableSchemaEventRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TableSchemaEventRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[TableSchemaEventRead]",
+} as const
+
 export const $CursorPaginatedResponse_WorkflowReadMinimal_ = {
   properties: {
     items: {
@@ -46816,6 +46879,66 @@ export const $TableRowUpdate = {
   required: ["data"],
   title: "TableRowUpdate",
   description: "Update model for a table row.",
+} as const
+
+export const $TableSchemaEventRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    type: {
+      $ref: "#/components/schemas/TableSchemaEventType",
+    },
+    data: {
+      additionalProperties: true,
+      type: "object",
+      title: "Data",
+      description:
+        "What changed; the shape depends on `type`. `table_created` and `table_deleted` have `name` and `columns`. `column_created` and `column_deleted` have `column`. Column changes have `column_id` and `column_name`. Renames and other changes have `old` and `new`, holding only the settings that changed. Column definitions match `TableColumnRead`. Row values are never recorded.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the change and how. Null if it was not recorded.",
+    },
+  },
+  type: "object",
+  required: ["id", "type", "data", "created_at"],
+  title: "TableSchemaEventRead",
+  description: "One change to a table's schema, with who made it.",
+} as const
+
+export const $TableSchemaEventType = {
+  type: "string",
+  enum: [
+    "table_created",
+    "table_renamed",
+    "table_updated",
+    "table_deleted",
+    "column_created",
+    "column_renamed",
+    "column_type_changed",
+    "column_updated",
+    "column_deleted",
+  ],
+  title: "TableSchemaEventType",
+  description: `Kinds of change to a table's schema, recorded in \`\`table_schema_event\`\`.
+
+Stored as text with a CHECK constraint, so a new kind needs no enum
+migration, only a new constraint.`,
 } as const
 
 export const $TableSearchConfiguration = {
