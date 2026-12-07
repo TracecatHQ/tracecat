@@ -3043,7 +3043,8 @@ class AgentSessionService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: If no session exists with this ID.
             TracecatAuthorizationError: If the turn may not start: it names an
-                author other than the person, the person or organization is inactive, the person no longer holds
+                author other than the person, a preset builder's person lacks
+                ``agent:update``, the person or organization is inactive, the person no longer holds
                 ``agent:execute`` here or may no longer act on the session, the
                 session is a subagent's, or the organization lost an entitlement
                 the session needs.
@@ -3112,6 +3113,13 @@ class AgentSessionService(BaseWorkspaceService):
         ) and not await is_workspace_chat_entitled(self.session, acting.role):
             raise TracecatAuthorizationError(
                 f"Session {session_id} needs Workspace Chat, which isn't available"
+            )
+        if agent_session.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER and (
+            not has_scope(scopes, "agent:update")
+        ):
+            # A builder turn edits its preset, as the chat API requires.
+            raise TracecatAuthorizationError(
+                f"Session {session_id} edits an agent, which needs agent:update"
             )
         mention_prompt = await artifact_mention_prompt(acting.role, agent_session)
         async with acting._build_agent_config(agent_session) as config:

@@ -357,3 +357,37 @@ async def test_a_queued_turn_has_no_author_but_the_person_it_runs_as(
         hop_count=None,
     ) as context:
         assert context.author_id == sender.id
+
+
+@pytest.mark.parametrize("can_edit", [True, False], ids=["editor", "demoted"])
+async def test_a_builder_turn_needs_its_person_to_still_edit_agents(
+    session: AsyncSession,
+    svc_role: Role,
+    live_scopes: LiveScopes,
+    can_edit: bool,
+) -> None:
+    """A preset builder edits its preset, so its queued turn needs agent:update too."""
+    sender = _user("sender")
+    session.add(sender)
+    await session.flush()
+    agent_session = await _session(
+        session, svc_role, AgentSessionEntity.AGENT_PRESET_BUILDER, sender.id
+    )
+    scopes = {"agent:read", "agent:execute"} | ({"agent:update"} if can_edit else set())
+    live_scopes.by_user[sender.id] = frozenset(scopes)
+    service = AgentSessionService(session, role=svc_role)
+
+    if not can_edit:
+        await _refused(service, agent_session.id, sender.id)
+        return
+    async with service.queued_turn_context(
+        agent_session.id,
+        run_as_user_id=sender.id,
+        run_id=uuid.uuid4(),
+        prompt="hello",
+        origin=UserMessageOrigin.TRACECAT,
+        author_id=None,
+        from_session_id=uuid.uuid4(),
+        hop_count=1,
+    ) as context:
+        assert context.role.user_id == sender.id
