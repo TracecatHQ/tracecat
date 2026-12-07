@@ -155,15 +155,21 @@ def test_normalize_trigger_inputs_handles_non_json_defaults_via_uncached_fallbac
 
 
 def test_create_expectation_model_ui_metadata_flag() -> None:
-    schema = {"flag": ExpectedField(type="bool", default=True)}
+    schema = {
+        "flag": ExpectedField(
+            type="bool", default=True, description="UI-only description"
+        )
+    }
     with_ui = create_expectation_model(schema)
     without_ui = create_expectation_model(schema, include_ui_metadata=False)
 
     assert "x-tracecat-component" in with_ui.model_json_schema()["properties"]["flag"]
+    assert with_ui.model_fields["flag"].description == "UI-only description"
     assert (
         "x-tracecat-component"
         not in without_ui.model_json_schema()["properties"]["flag"]
     )
+    assert without_ui.model_fields["flag"].description is None
 
 
 def test_normalize_activity_inline_fast_path_skips_run_sync_for_inline_storage() -> (

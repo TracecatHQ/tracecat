@@ -186,7 +186,7 @@ def create_expectation_model(
         field_type: type = parse_type(validated_field_info.type, field_name)
         description = validated_field_info.description
 
-        if description:
+        if include_ui_metadata and description:
             field_info_kwargs["description"] = description
 
         if validated_field_info.has_default():

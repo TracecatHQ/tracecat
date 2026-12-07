@@ -20,10 +20,10 @@ from tracecat.parse import traverse_expressions
 _ACTION_REF_PATTERN = re.compile(r"^\.([a-z0-9_]+)(?=\.|\[|$)")
 _DEFAULT_PLAN_CACHE_MAXSIZE = 512
 _DEFAULT_PLAN_CACHE_TTL_SECONDS = 3600.0
-# 256 KiB comfortably covers typical 60-action workflows (~22 KiB) while
-# bypassing dense ~300-action workflows (~1.6 MiB payload / ~2.5 MiB plan) so
-# 512 cached entries cannot retain gigabytes of worker RAM.
-_DEFAULT_MAX_CACHED_PAYLOAD_BYTES = 256 * 1024
+# 64 KiB covers typical 60-action workflows (~22 KiB) with ~3x headroom while
+# excluding dense 150-300 action DAGs (~236 KiB-1.6 MiB) so 512 cached entries
+# stay within a few tens of MiB of worker RAM.
+_DEFAULT_MAX_CACHED_PAYLOAD_BYTES = 64 * 1024
 
 
 class _ActionRefExtractor(ExprExtractor[set[str]]):
