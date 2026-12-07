@@ -7,9 +7,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from tracecat import config
+from tracecat.auth.schemas import UserRead
 from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.core.schemas import Schema
 from tracecat.identifiers import TableColumnID, TableID, TableRowID
+from tracecat.pagination import CursorPaginatedResponse
 from tracecat.query.aggregations import AggregationSpec
 from tracecat.query.filters import Filter
 from tracecat.tables.common import (
@@ -17,7 +19,7 @@ from tracecat.tables.common import (
     coerce_select_value,
     normalize_column_options,
 )
-from tracecat.tables.enums import SqlType, TableSchemaEventType
+from tracecat.tables.enums import RowChangeOperation, SqlType, TableSchemaEventType
 
 IDENTIFIER_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
@@ -251,6 +253,10 @@ class TableRead(Schema):
     id: TableID
     name: str
     columns: list[TableColumnRead]
+    audit_enabled: bool = Field(
+        default=True,
+        description="Whether row writes are recorded in the row history.",
+    )
 
 
 class InferredColumn(BaseModel):
@@ -304,6 +310,13 @@ class TableUpdate(BaseModel):
         min_length=1,
         max_length=100,
     )
+    audit_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Record every row insert, update and delete in the row history. "
+            "Turning it off stops new history lines; existing ones are kept."
+        ),
+    )
 
     @field_validator("name")
     @classmethod
@@ -344,3 +357,39 @@ class TableImportResponse(BaseModel):
     table: TableRead
     rows_inserted: int
     column_mapping: list[InferredColumn]
+
+
+class TableRowChangeRead(Schema):
+    """One change to a table row: an insert, an update or a delete."""
+
+    id: UUID
+    operation: RowChangeOperation
+    old: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Values before the change: the whole row for a delete, the "
+            "changed columns for an update, null for an insert. A value over "
+            '64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.'
+        ),
+    )
+    new: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Values after the change: the whole row for an insert, the "
+            "changed columns for an update, null for a delete."
+        ),
+    )
+    created_at: datetime
+    actor: ChangeSetRead | None = Field(
+        default=None,
+        description="Who made the change, and how. Null if it was not recorded.",
+    )
+
+
+class TableRowHistoryRead(CursorPaginatedResponse[TableRowChangeRead]):
+    """A page of a row's history, newest first, with the people it names."""
+
+    users: list[UserRead] = Field(
+        default_factory=list,
+        description="The people the page's actors name, by user ID.",
+    )

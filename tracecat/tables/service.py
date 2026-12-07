@@ -38,6 +38,7 @@ from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.references import CaseTypeReferenceKind, ensure_not_referenced
+from tracecat.change_sets.service import ChangeSetService
 from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import Table, TableColumn
@@ -101,6 +102,7 @@ from tracecat.tables.importer import (
     generate_table_name,
 )
 from tracecat.tables.query import TableFieldResolver
+from tracecat.tables.row_changes import RowAudit, wrap_row_write
 from tracecat.tables.schema_events import (
     TableSchemaEventsService,
     changed,
@@ -121,7 +123,6 @@ from tracecat.tables.triggers import (
     load_table_for_write,
     lock_rows,
     plan_table_triggers,
-    queue_trigger_events,
 )
 from tracecat.triggers.enums import TableTriggerOperation
 from tracecat.workspace_sync.enums import SyncResourceType
@@ -425,19 +426,35 @@ class BaseTablesService(BaseWorkspaceService):
         )
         return table, await plan_table_triggers(self, table, online)
 
-    async def _with_update_events(
+    async def _row_audit(self, table: Table) -> RowAudit | None:
+        """Where a write to the table records its changes; None if it doesn't.
+
+        Reads ``table.audit_enabled`` from the table the write already loaded,
+        and the transaction's change set (written with the next flush).
+        """
+        if not (config.TRACECAT__TABLE_ROW_AUDIT_ENABLED and table.audit_enabled):
+            return None
+        change_set_id = await ChangeSetService(self.session, self.role).current_id()
+        return RowAudit(
+            workspace_id=self.workspace_id,
+            table_id=table.id,
+            change_set_id=change_set_id,
+        )
+
+    async def _with_old_rows(
         self,
         write: sa.Insert | sa.Update,
-        plan: TableTriggerPlan,
         table: Table,
         table_obj: sa.TableClause,
         target: sa.ColumnElement[bool],
         *,
+        plan: TableTriggerPlan | None,
+        audit: RowAudit | None,
         compared: Sequence[str],
         output: Sequence[str] | None = None,
         upsert: bool = False,
     ) -> sa.Select[Any]:
-        """Lock the rows a write may change, then queue its trigger events in it.
+        """Lock the rows a write may change, then record its changes in it.
 
         Args:
             write: An update or upsert returning the table's visible columns.
@@ -454,10 +471,11 @@ class BaseTablesService(BaseWorkspaceService):
         old_rows = (
             select(*self._visible_columns(table)).select_from(table_obj).where(target)
         )
-        return queue_trigger_events(
+        return wrap_row_write(
             write,
-            plan,
             output=visible if output is None else output,
+            plan=plan,
+            audit=audit,
             old_rows=old_rows,
             compared=compared,
             upsert=upsert,
@@ -937,7 +955,7 @@ class BaseTablesService(BaseWorkspaceService):
         await self.search.for_table(table.id)
         table = await self.search.table(table.id)
         # We need to update the table name in the physical table
-        set_fields = params.model_dump(exclude_unset=True)
+        set_fields = params.model_dump(exclude_unset=True, exclude_none=True)
         if (new_name := set_fields.get("name")) and new_name != table.name:
             await ensure_not_referenced(
                 self.session, self.workspace_id, CaseTypeReferenceKind.TABLE, table.name
@@ -1555,6 +1573,7 @@ class BaseTablesService(BaseWorkspaceService):
         conn = await self.session.connection()
 
         row_data = self._normalize_row_inputs(table, params.data, inserting=True)
+        audit = await self._row_audit(table)
         col_map = {c.name: c for c in table.columns}
         visible = visible_column_names([column.name for column in table.columns])
         needs_indexing = True
@@ -1577,8 +1596,8 @@ class BaseTablesService(BaseWorkspaceService):
                 .values(**value_clauses)
                 .returning(*self._visible_columns(table))
             )
-            if plan is not None:
-                stmt = queue_trigger_events(stmt, plan, output=visible)
+            if plan is not None or audit is not None:
+                stmt = wrap_row_write(stmt, output=visible, plan=plan, audit=audit)
         else:
             # For upsert operations
             table_obj = sa.table(
@@ -1606,9 +1625,9 @@ class BaseTablesService(BaseWorkspaceService):
 
             target = sa.and_(*[sa.column(key) == value_clauses[key] for key in index])
             existing = select(sa.column("id")).select_from(table_obj).where(target)
-            # With triggers, this read also locks the row, so the write's own
-            # read of the old row sees the values it replaces.
-            if plan is not None:
+            # With triggers or history, this read also locks the row, so the
+            # write's own read of the old row sees the values it replaces.
+            if plan is not None or audit is not None:
                 existing = existing.with_for_update()
             existed = await self.session.scalar(existing)
             needs_indexing = existed is None or bool(
@@ -1620,16 +1639,17 @@ class BaseTablesService(BaseWorkspaceService):
             stmt = pg_stmt.on_conflict_do_update(
                 index_elements=index, set_=update_dict
             ).returning(*self._visible_columns(table))
-            if plan is not None:
+            if plan is not None or audit is not None:
                 old_rows = (
                     select(*self._visible_columns(table))
                     .select_from(table_obj)
                     .where(target)
                 )
-                stmt = queue_trigger_events(
+                stmt = wrap_row_write(
                     stmt,
-                    plan,
                     output=visible,
+                    plan=plan,
+                    audit=audit,
                     old_rows=old_rows,
                     compared=compared,
                     upsert=True,
@@ -1700,9 +1720,16 @@ class BaseTablesService(BaseWorkspaceService):
             .values(**value_clauses, **{_UPDATED_AT_COLUMN: _updated_at_now()})
             .returning(*self._visible_columns(table))
         )
-        if plan is not None:
-            stmt = await self._with_update_events(
-                stmt, plan, table, table_obj, target, compared=list(normalised_data)
+        audit = await self._row_audit(table)
+        if plan is not None or audit is not None:
+            stmt = await self._with_old_rows(
+                stmt,
+                table,
+                table_obj,
+                target,
+                plan=plan,
+                audit=audit,
+                compared=list(normalised_data),
             )
 
         result = await _execute_row_write(
@@ -1731,10 +1758,25 @@ class BaseTablesService(BaseWorkspaceService):
         table_clause = sa.table(sanitized_table_name, schema=schema_name)
         stmt = sa.delete(table_clause).where(sa.column("id") == row_id)
         deleted_ids = (
-            (await conn.execute(stmt.returning(sa.column("id")))).scalars().all()
+            (await conn.execute(await self._delete_returning_ids(table, stmt)))
+            .scalars()
+            .all()
         )
         await self.search.record_rows(collection, deleted_ids, deleted=True)
         await self.session.flush()
+
+    async def _delete_returning_ids(
+        self, table: Table, delete: sa.Delete
+    ) -> sa.Executable:
+        """The delete returning row IDs, recording each deleted row if audited."""
+        if (audit := await self._row_audit(table)) is None:
+            return delete.returning(sa.column("id"))
+        return wrap_row_write(
+            delete.returning(*self._visible_columns(table)),
+            output=["id"],
+            plan=None,
+            audit=audit,
+        )
 
     async def batch_delete_rows(self, table: Table, row_ids: list[UUID]) -> int:
         """Delete multiple rows from the table.
@@ -1755,7 +1797,9 @@ class BaseTablesService(BaseWorkspaceService):
         table_clause = sa.table(sanitized_table_name, schema=schema_name)
         stmt = sa.delete(table_clause).where(sa.column("id").in_(row_ids))
         deleted_ids = (
-            (await conn.execute(stmt.returning(sa.column("id")))).scalars().all()
+            (await conn.execute(await self._delete_returning_ids(table, stmt)))
+            .scalars()
+            .all()
         )
         await self.search.record_rows(collection, deleted_ids, deleted=True)
         await self.session.flush()
@@ -1806,13 +1850,15 @@ class BaseTablesService(BaseWorkspaceService):
             .values(**value_clauses, **{_UPDATED_AT_COLUMN: _updated_at_now()})
         )
         write: sa.Update | sa.Select[Any] = stmt.returning(sa.column("id"))
-        if plan is not None:
-            write = await self._with_update_events(
+        audit = await self._row_audit(table)
+        if plan is not None or audit is not None:
+            write = await self._with_old_rows(
                 stmt.returning(*self._visible_columns(table)),
-                plan,
                 table,
                 table_obj,
                 target,
+                plan=plan,
+                audit=audit,
                 compared=list(normalised_data),
                 output=["id"],
             )
@@ -2444,6 +2490,7 @@ class BaseTablesService(BaseWorkspaceService):
         for row in rows:
             normalised_row = self._normalize_row_inputs(table, row, inserting=True)
             rows_by_columns[frozenset(normalised_row.keys())].append(normalised_row)
+        audit = await self._row_audit(table)
 
         column_type_map = {
             column.name: self._sa_type_for_column(SqlType(column.type))
@@ -2549,19 +2596,21 @@ class BaseTablesService(BaseWorkspaceService):
                 existing_ids = set()
                 changed_ids = set()
             write: sa.Insert | sa.Select[Any] = stmt.returning(sa.column("id"))
-            if plan is not None and target is None:
-                write = queue_trigger_events(
+            if target is None and (plan is not None or audit is not None):
+                write = wrap_row_write(
                     stmt.returning(*self._visible_columns(table)),
-                    plan,
                     output=["id"],
+                    plan=plan,
+                    audit=audit,
                 )
-            elif plan is not None and target is not None:
-                write = await self._with_update_events(
+            elif target is not None and (plan is not None or audit is not None):
+                write = await self._with_old_rows(
                     stmt.returning(*self._visible_columns(table)),
-                    plan,
                     table,
                     table_obj,
                     target,
+                    plan=plan,
+                    audit=audit,
                     compared=compared,
                     output=["id"],
                     upsert=True,

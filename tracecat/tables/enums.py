@@ -42,3 +42,11 @@ class TableSchemaEventType(StrEnum):
     ``is_index``)."""
     COLUMN_DELETED = "column_deleted"
     """``data``: ``column``, the deleted column's definition. Values are not kept."""
+
+
+class RowChangeOperation(StrEnum):
+    """What a table row history line records."""
+
+    INSERT = "insert"
+    UPDATE = "update"
+    DELETE = "delete"

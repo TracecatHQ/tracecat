@@ -1182,6 +1182,8 @@ import type {
   TablesImportTableFromCsvResponse,
   TablesInsertRowData,
   TablesInsertRowResponse,
+  TablesListRowHistoryData,
+  TablesListRowHistoryResponse,
   TablesListRowsData,
   TablesListRowsResponse,
   TablesListTableSchemaEventsData,
@@ -17493,6 +17495,42 @@ export const tablesUpdateRow = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Row History
+ * List a row's recorded changes, newest first.
+ *
+ * Works for deleted rows and for rows of deleted tables, by ID, while
+ * retention keeps their history.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @returns TableRowHistoryRead Successful Response
+ * @throws ApiError
+ */
+export const tablesListRowHistory = (
+  data: TablesListRowHistoryData
+): CancelablePromise<TablesListRowHistoryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
     errors: {
       422: "Validation Error",
     },

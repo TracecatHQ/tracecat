@@ -96,7 +96,7 @@ from tracecat.cases.enums import (
 from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
-from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
 from tracecat.dsl.enums import JoinStrategy
@@ -128,8 +128,13 @@ from tracecat.mcp.middleware import (
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
-from tracecat.tables.enums import TableSchemaEventType
-from tracecat.tables.schemas import TableSchemaEventRead
+from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
+from tracecat.tables.row_history import TableRowHistoryService
+from tracecat.tables.schemas import (
+    TableRowChangeRead,
+    TableRowHistoryRead,
+    TableSchemaEventRead,
+)
 from tracecat.tables.service import TablesService
 from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
 from tracecat.triggers.schemas import (
@@ -13570,3 +13575,145 @@ async def test_case_task_reads_need_case_read(
         await _tool(mcp_server.__dict__[tool_name])(
             workspace_id=str(uuid.uuid4()), **{arg: str(uuid.uuid4())}
         )
+
+
+@pytest.mark.anyio
+async def test_update_table_sets_audit_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> Any:
+            return SimpleNamespace(id=tid, name="alerts", audit_enabled=True)
+
+        async def update_table(self, table: Any, params: Any) -> Any:
+            captured["params"] = params.model_dump(exclude_none=True)
+            return SimpleNamespace(
+                id=table.id, name=table.name, audit_enabled=params.audit_enabled
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.update_table)(
+            workspace_id=str(workspace_id), table_id=str(table_id), audit_enabled=False
+        )
+    )
+
+    assert captured["params"] == {"audit_enabled": False}
+    assert result == {"id": str(table_id), "name": "alerts", "audit_enabled": False}
+
+
+@pytest.mark.anyio
+async def test_list_table_row_history_returns_changes_with_actors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _HistoryService:
+        async def list_row_history(
+            self, tid: uuid.UUID, rid: uuid.UUID, page: PageParams
+        ) -> TableRowHistoryRead:
+            captured.update(table_id=tid, row_id=rid, page=page)
+            return TableRowHistoryRead(
+                items=[
+                    TableRowChangeRead(
+                        id=uuid.uuid4(),
+                        operation=RowChangeOperation.UPDATE,
+                        old={"severity": "low"},
+                        new={"severity": "high"},
+                        created_at=datetime.now(UTC),
+                        actor=ChangeSetRead(
+                            actor_type=ChangeActorType.AGENT, via=ChangeVia.MCP
+                        ),
+                    )
+                ],
+                next_cursor="cursor-2",
+                has_more=True,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableRowHistoryService,
+        "with_session",
+        lambda role: _AsyncContext(_HistoryService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.list_table_row_history)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            row_id=str(row_id),
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "table_id": table_id,
+        "row_id": row_id,
+        "page": PageParams(
+            limit=mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX, cursor="cursor-1"
+        ),
+    }
+    [line] = result["items"]
+    assert (line["operation"], line["old"], line["new"]) == (
+        "update",
+        {"severity": "low"},
+        {"severity": "high"},
+    )
+    assert (line["actor"]["actor_type"], line["actor"]["via"]) == ("agent", "mcp")
+    assert result["next_cursor"] == "cursor-2"
+
+
+@pytest.mark.anyio
+async def test_list_table_row_history_needs_table_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:create"}),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableRowHistoryService,
+        "with_session",
+        lambda role: _AsyncContext(TableRowHistoryService(session, role)),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_table_row_history)(
+            workspace_id=str(workspace_id),
+            table_id=str(uuid.uuid4()),
+            row_id=str(uuid.uuid4()),
+        )
+    session.execute.assert_not_called()

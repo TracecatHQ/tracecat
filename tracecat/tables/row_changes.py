@@ -1,0 +1,322 @@
+"""Record table row changes in the statement that writes the rows.
+
+Every row write to a workspace table also inserts one ``table_row_change``
+line per changed row, in the same statement, so the lines commit or roll back
+with the rows and cost no extra round trip. ``wrap_row_write`` turns the
+write into::
+
+    WITH __tc_written AS (<insert, update, upsert or delete> RETURNING ...),
+         __tc_old_rows AS (<the rows before the write>),   -- updates only
+         queued AS (INSERT INTO event_outbox ...),         -- table triggers
+         __tc_audited AS (INSERT INTO table_row_change ...)
+    SELECT <output> FROM __tc_written
+
+A line is:
+
+- insert: ``new`` is the whole visible row, ``old`` is null;
+- update: ``old`` and ``new`` hold only the columns the write set that now
+  hold a different value; a row where none did gets no line;
+- delete: ``old`` is the whole visible row, ``new`` is null.
+
+An upsert writes an insert or an update line per row, by the row's ``xmax``.
+Update and upsert paths lock their rows first (``triggers.lock_rows``), so the
+old values are the ones the write replaced, even with concurrent writers.
+
+Values are capped per column: a line whose JSON is over 64 KB has each value
+over 64 KB replaced by ``{"truncated": true, "sha256": ..., "bytes": ...}``
+(the hash is over Postgres's JSON text of the value). Capping per column keeps
+the other columns of a row with one large value readable; checking the whole
+line first keeps that work off the common, small lines.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.sql.elements import ColumnElement
+
+from tracecat.change_sets.values import MAX_VALUE_BYTES
+from tracecat.db.models import TableRowChange
+from tracecat.tables.enums import RowChangeOperation
+from tracecat.tables.triggers import TableTriggerPlan, queue_trigger_events
+
+# Names the statement adds. User columns cannot start with the internal
+# prefix, so these never collide with the written row's columns.
+_OLD_ID = "__tc_old_id"
+_OLD = "__tc_old_"
+_OLD_ROW = "__tc_old_row"
+_OLD_SRC = "__tc_old_src"
+_INSERTED = "__tc_inserted"
+_WRITTEN = "__tc_written"
+_OLD_ROWS = "__tc_old_rows"
+_LINES = "__tc_lines"
+_EACH = "__tc_each"
+
+_MAX_BYTES = sa.literal_column(str(MAX_VALUE_BYTES))
+_NULL_JSON = sa.cast(sa.null(), JSONB)
+
+
+@dataclass(frozen=True, slots=True)
+class RowAudit:
+    """Where a write's history lines go, and the change set that made them."""
+
+    workspace_id: uuid.UUID
+    table_id: uuid.UUID
+    change_set_id: uuid.UUID
+
+
+def wrap_row_write(
+    write: sa.Insert | sa.Update | sa.Delete,
+    *,
+    output: Sequence[str],
+    plan: TableTriggerPlan | None,
+    audit: RowAudit | None,
+    old_rows: sa.Select[Any] | None = None,
+    compared: Sequence[str] = (),
+    upsert: bool = False,
+) -> sa.Select[Any]:
+    """Wrap a row write so the same statement records its changes.
+
+    Args:
+        write: The insert, update, upsert or delete, returning the visible
+            columns.
+        output: Which columns the statement returns, as ``write`` did.
+        plan: The table triggers to queue events for, if any.
+        audit: Where to write history lines, if the table records them.
+        old_rows: For updates and upserts, a select of the visible columns
+            over the rows the write may change, read after they are locked.
+            None means every written row is an insert (or, for a delete, a
+            removed row).
+        compared: The columns the write sets. An update counts as a change
+            only when one of them now holds a different value.
+        upsert: ``write`` is an ``INSERT ... ON CONFLICT``. Each row is an
+            insert or an update by its ``xmax``, which is exact even when
+            another writer inserted the key after this statement's snapshot.
+            Such an update has no old row to compare, so it counts as changed:
+            its trigger event has ``previous`` null, and its history line has
+            ``old`` null and ``new`` the non-null values it set.
+
+    Returns:
+        The statement; it selects ``output`` from the written rows.
+    """
+    if upsert:
+        # A row the statement inserted has xmax 0; one it updated, its own xid.
+        write = write.returning(sa.literal_column("xmax = 0").label(_INSERTED))
+    written = write.cte(_WRITTEN)
+    source: sa.FromClause = written
+    inserted: ColumnElement[bool] = (
+        written.c[_INSERTED]
+        if upsert
+        else (sa.true() if old_rows is None else sa.false())
+    )
+    row: ColumnElement[Any] = sa.func.to_jsonb(written.table_valued())
+    if upsert:
+        row = row.op("-")(sa.literal(_INSERTED, sa.Text))
+
+    old: sa.CTE | None = None
+    changed: ColumnElement[bool] = sa.true()
+    if old_rows is not None:
+        # Prefixed names, so the filters' unqualified columns can only mean
+        # the written row. The whole old row rides along as one record for
+        # trigger payloads; a row with no old row (inserted, or written
+        # concurrently) gets null.
+        old_src = old_rows.subquery(_OLD_SRC)
+        old_columns: list[ColumnElement[Any]] = [
+            old_src.c.id.label(_OLD_ID),
+            *(old_src.c[name].label(f"{_OLD}{i}") for i, name in enumerate(compared)),
+        ]
+        if plan is not None:
+            old_columns.append(old_src.table_valued().label(_OLD_ROW))
+        old = sa.select(*old_columns).cte(_OLD_ROWS)
+        changed = sa.or_(
+            inserted,
+            # Updated, but not in the snapshot: written concurrently.
+            old.c[_OLD_ID].is_(None),
+            *(
+                old.c[f"{_OLD}{i}"].is_distinct_from(written.c[name])
+                for i, name in enumerate(compared)
+            ),
+        )
+        source = written.outerjoin(old, old.c[_OLD_ID] == written.c.id)
+
+    stmt = sa.select(*(written.c[name] for name in output))
+    if plan is not None:
+        previous = sa.func.to_jsonb(old.c[_OLD_ROW]) if old is not None else sa.null()
+        operation = sa.case(
+            (inserted, sa.literal(RowChangeOperation.INSERT.value, sa.Text)),
+            else_=sa.literal(RowChangeOperation.UPDATE.value, sa.Text),
+        )
+        payload = sa.func.jsonb_build_object(
+            "operation", operation, "row", row, "previous", previous
+        )
+        stmt = stmt.add_cte(
+            queue_trigger_events(
+                plan, source, inserted=inserted, changed=changed, payload=payload
+            )
+        )
+    if audit is not None:
+        lines = _lines(
+            written,
+            source,
+            old,
+            row=row,
+            inserted=inserted,
+            changed=changed,
+            compared=compared,
+            delete=isinstance(write, sa.Delete),
+        )
+        stmt = stmt.add_cte(_audited(audit, lines))
+    return stmt
+
+
+def _lines(
+    written: sa.CTE,
+    source: sa.FromClause,
+    old: sa.CTE | None,
+    *,
+    row: ColumnElement[Any],
+    inserted: ColumnElement[bool],
+    changed: ColumnElement[bool],
+    compared: Sequence[str],
+    delete: bool,
+) -> sa.Subquery:
+    """One line per changed row, before values are capped."""
+    old_json: ColumnElement[Any]
+    new_json: ColumnElement[Any]
+    if delete:
+        operation: ColumnElement[str] = sa.literal(
+            RowChangeOperation.DELETE.value, sa.Text
+        )
+        old_json, new_json = row, _NULL_JSON
+    else:
+        operation = sa.case(
+            (inserted, sa.literal(RowChangeOperation.INSERT.value, sa.Text)),
+            else_=sa.literal(RowChangeOperation.UPDATE.value, sa.Text),
+        )
+        if old is None:
+            old_json, new_json = _NULL_JSON, row
+        else:
+            old_values = [old.c[f"{_OLD}{i}"] for i in range(len(compared))]
+            new_values = [written.c[name] for name in compared]
+            old_json = sa.case(
+                (sa.or_(inserted, old.c[_OLD_ID].is_(None)), _NULL_JSON),
+                else_=_changed_values(compared, old_values, new_values),
+            )
+            new_json = sa.case(
+                (inserted, row),
+                else_=_changed_values(compared, new_values, old_values),
+            )
+    # OFFSET 0 keeps Postgres from inlining this select, so each line's JSON
+    # is built once, not once per use in the cap.
+    return (
+        sa.select(
+            written.c.id.label("row_id"),
+            operation.label("operation"),
+            old_json.label("old"),
+            new_json.label("new"),
+        )
+        .select_from(source)
+        .where(changed)
+        .offset(0)
+        .subquery(_LINES)
+    )
+
+
+def _changed_values(
+    names: Sequence[str],
+    values: Sequence[ColumnElement[Any]],
+    others: Sequence[ColumnElement[Any]],
+) -> ColumnElement[Any]:
+    """``{name: value}`` for each column whose value differs from the other."""
+    result: ColumnElement[Any] = sa.literal_column("'{}'::jsonb")
+    for name, value, other in zip(names, values, others, strict=True):
+        result = result.op("||")(
+            sa.case(
+                (
+                    value.is_distinct_from(other),
+                    sa.func.jsonb_build_object(name, sa.func.to_jsonb(value)),
+                ),
+                else_=sa.literal_column("'{}'::jsonb"),
+            )
+        )
+    return result
+
+
+def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
+    """``INSERT INTO table_row_change`` the lines, with large values capped."""
+    return (
+        sa.insert(TableRowChange)
+        .from_select(
+            [
+                "workspace_id",
+                "table_id",
+                "row_id",
+                "operation",
+                "old",
+                "new",
+                "change_set_id",
+                "created_at",
+            ],
+            sa.select(
+                sa.literal(audit.workspace_id, UUID(as_uuid=True)),
+                sa.literal(audit.table_id, UUID(as_uuid=True)),
+                lines.c.row_id,
+                lines.c.operation,
+                _capped(lines.c.old),
+                _capped(lines.c.new),
+                sa.literal(audit.change_set_id, UUID(as_uuid=True)),
+                # Each statement of a transaction gets its own time, so a
+                # row's lines order correctly within one transaction.
+                sa.func.statement_timestamp(),
+            ).select_from(lines),
+            include_defaults=False,
+        )
+        .cte("__tc_audited")
+    )
+
+
+def _capped(line: ColumnElement[Any]) -> ColumnElement[Any]:
+    """The line, with each top-level value over the cap replaced by a stub.
+
+    Only a line over the cap as a whole can hold such a value, so smaller
+    lines skip the per-value pass.
+    """
+    each = sa.func.jsonb_each(line).table_valued("key", "value").alias(_EACH)
+    value_text = sa.cast(each.c.value, sa.Text)
+    per_value = (
+        sa.select(
+            sa.func.jsonb_object_agg(
+                each.c.key,
+                sa.case(
+                    (sa.func.octet_length(value_text) > _MAX_BYTES, _stub(value_text)),
+                    else_=each.c.value,
+                ),
+            )
+        )
+        .select_from(each)
+        .scalar_subquery()
+    )
+    return sa.case(
+        (sa.func.octet_length(sa.cast(line, sa.Text)) > _MAX_BYTES, per_value),
+        else_=line,
+    )
+
+
+def _stub(value_text: ColumnElement[str]) -> ColumnElement[Any]:
+    """The stub ``tracecat.change_sets.values.cap_value`` stores, built in SQL."""
+    return sa.func.jsonb_build_object(
+        sa.literal_column("'truncated'"),
+        sa.true(),
+        sa.literal_column("'sha256'"),
+        sa.func.encode(
+            sa.func.sha256(sa.func.convert_to(value_text, sa.literal_column("'UTF8'"))),
+            sa.literal_column("'hex'"),
+        ),
+        sa.literal_column("'bytes'"),
+        sa.func.octet_length(value_text),
+    )

@@ -371,10 +371,12 @@ from tracecat.storage.object import (
 )
 from tracecat.tables.enums import SqlType
 from tracecat.tables.folders.service import TableFolderService
+from tracecat.tables.row_history import TableRowHistoryService
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
+    TableRowHistoryRead,
     TableRowInsert,
     TableSchemaEventRead,
     TableUpdate,
@@ -1429,6 +1431,9 @@ class TableSummaryResponse(BaseModel):
 
     id: uuid.UUID
     name: str
+    audit_enabled: bool = Field(
+        description="Whether row writes are recorded in the row history."
+    )
 
 
 class TableColumnResponse(BaseModel):
@@ -11534,7 +11539,9 @@ async def list_tables(
             tables = await svc.list_tables()
             page = _paginate_items(
                 [
-                    TableSummaryResponse(id=table.id, name=table.name)
+                    TableSummaryResponse(
+                        id=table.id, name=table.name, audit_enabled=table.audit_enabled
+                    )
                     for table in tables
                 ],
                 tool_name="list_tables",
@@ -11582,7 +11589,9 @@ async def create_table(
         params = TableCreate(name=name, columns=columns or [])
         async with TablesService.with_session(role=role) as svc:
             table = await svc.create_table(params)
-            return TableSummaryResponse(id=table.id, name=table.name)
+            return TableSummaryResponse(
+                id=table.id, name=table.name, audit_enabled=table.audit_enabled
+            )
     except ToolError:
         raise
     except ValueError as e:
@@ -11605,6 +11614,7 @@ async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableRespon
             return TableResponse(
                 id=table.id,
                 name=table.name,
+                audit_enabled=table.audit_enabled,
                 columns=[
                     TableColumnResponse(
                         id=column.id,
@@ -11630,21 +11640,88 @@ async def update_table(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
     name: str | None = None,
+    audit_enabled: bool | None = None,
 ) -> TableSummaryResponse:
-    """Update table metadata."""
+    """Update table metadata.
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID.
+        name: New table name. Omit to keep it.
+        audit_enabled: Record every row insert, update and delete in the row
+            history (see `list_table_row_history`). Turning it off stops new
+            history lines; existing ones are kept. Omit to keep it.
+    """
 
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            updated = await svc.update_table(table, TableUpdate(name=name))
-            return TableSummaryResponse(id=updated.id, name=updated.name)
+            updated = await svc.update_table(
+                table, TableUpdate(name=name, audit_enabled=audit_enabled)
+            )
+            return TableSummaryResponse(
+                id=updated.id, name=updated.name, audit_enabled=updated.audit_enabled
+            )
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to update table", error=str(e))
         raise ToolError(f"Failed to update table: {e}") from None
+
+
+@mcp.tool()
+async def list_table_row_history(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    row_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> TableRowHistoryRead:
+    """List a table row's recorded changes, newest first.
+
+    Each change has `operation` (insert, update or delete), `old` and `new`
+    values (the whole row for an insert or delete, only the changed columns
+    for an update), `created_at`, and `actor`: who made it (user, agent,
+    service account or system) and how (`via` workflow or MCP). `users` holds
+    the people the actors name. Works for deleted rows, and for rows of
+    deleted tables, while retention keeps their history. Tables with history
+    turned off (`audit_enabled` false) record no new changes.
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID.
+        row_id: The row ID.
+        limit: Maximum changes per page.
+        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
+            is true.
+    """
+
+    try:
+        table_id = _coerce_uuid_arg(table_id, "table_id")
+        row_id = _coerce_uuid_arg(row_id, "row_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with TableRowHistoryService.with_session(role=role) as svc:
+            return await svc.list_row_history(table_id, row_id, page)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatValidationError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list table row history", error=str(e))
+        raise ToolError(f"Failed to list table row history: {e}") from None
 
 
 @mcp.tool()

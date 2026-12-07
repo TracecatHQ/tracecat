@@ -30,6 +30,8 @@ from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities as get_dsl_worker_activities
 from tracecat.search import indexing_schedule
 from tracecat.search.indexing_workflow import SearchIndexDispatcher
+from tracecat.tables import row_change_partitions
+from tracecat.tables.row_change_partitions import TableRowChangePartitionsWorkflow
 from tracecat.triggers import dispatcher as trigger_event_dispatcher
 from tracecat.triggers.dispatcher import TriggerEventDispatcher
 
@@ -77,7 +79,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
 
     def _started(name: str) -> None:
         started.add(name)
-        if started == {"search", "case_triggers", "trigger_events"}:
+        if started == {"search", "case_triggers", "trigger_events", "partitions"}:
             shutdown_event.set()
 
     schedule = AsyncMock(side_effect=lambda *_: _started("search"))
@@ -92,6 +94,8 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
         "ensure_trigger_event_dispatcher",
         event_dispatcher,
     )
+    partitions = AsyncMock(side_effect=lambda *_: _started("partitions"))
+    monkeypatch.setattr(row_change_partitions, "ensure_partitions_schedule", partitions)
     captured: dict[str, object] = {}
 
     class _FakeWorker:
@@ -123,10 +127,14 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     event_dispatcher.assert_awaited_once()
     assert event_dispatcher.await_args is not None
     assert event_dispatcher.await_args.args[1] == "test-bg-queue"
+    partitions.assert_awaited_once()
+    assert partitions.await_args is not None
+    assert partitions.await_args.args[1] == "test-bg-queue"
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows
     assert TriggerEventDispatcher in workflows
+    assert TableRowChangePartitionsWorkflow in workflows
     assert {
         "discover_search_collections",
         "index_search_collection",
@@ -134,6 +142,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
         "dispatch_case_trigger_outbox_batch",
         "wait_for_trigger_events",
         "dispatch_trigger_event_batch",
+        "maintain_table_row_change_partitions",
     } <= _activity_names(cast(Sequence[object], captured["activities"]))
 
 

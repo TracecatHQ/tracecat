@@ -39814,6 +39814,13 @@ export const $RolloutRegistryPlan = {
   description: "What a rollout does with one custom registry repository.",
 } as const
 
+export const $RowChangeOperation = {
+  type: "string",
+  enum: ["insert", "update", "delete"],
+  title: "RowChangeOperation",
+  description: "What a table row history line records.",
+} as const
+
 export const $RunActionInput = {
   properties: {
     task: {
@@ -47188,6 +47195,12 @@ export const $TableRead = {
       type: "array",
       title: "Columns",
     },
+    audit_enabled: {
+      type: "boolean",
+      title: "Audit Enabled",
+      description: "Whether row writes are recorded in the row history.",
+      default: true,
+    },
   },
   type: "object",
   required: ["id", "name", "columns"],
@@ -47303,6 +47316,140 @@ export const $TableRowBatchUpdateResponse = {
   required: ["rows_updated"],
   title: "TableRowBatchUpdateResponse",
   description: "Response for batch update operation.",
+} as const
+
+export const $TableRowChangeRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    operation: {
+      $ref: "#/components/schemas/RowChangeOperation",
+    },
+    old: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Old",
+      description:
+        'Values before the change: the whole row for a delete, the changed columns for an update, null for an insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.',
+    },
+    new: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "New",
+      description:
+        "Values after the change: the whole row for an insert, the changed columns for an update, null for a delete.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the change, and how. Null if it was not recorded.",
+    },
+  },
+  type: "object",
+  required: ["id", "operation", "created_at"],
+  title: "TableRowChangeRead",
+  description: "One change to a table row: an insert, an update or a delete.",
+} as const
+
+export const $TableRowHistoryRead = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TableRowChangeRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    users: {
+      items: {
+        $ref: "#/components/schemas/UserRead",
+      },
+      type: "array",
+      title: "Users",
+      description: "The people the page's actors name, by user ID.",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "TableRowHistoryRead",
+  description:
+    "A page of a row's history, newest first, with the people it names.",
 } as const
 
 export const $TableRowInsert = {
@@ -48052,6 +48199,19 @@ export const $TableUpdate = {
       ],
       title: "Name",
       description: "The name of the table",
+    },
+    audit_enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Audit Enabled",
+      description:
+        "Record every row insert, update and delete in the row history. Turning it off stops new history lines; existing ones are kept.",
     },
   },
   type: "object",

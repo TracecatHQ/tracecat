@@ -132,6 +132,7 @@ async def _build_table_read(service: TablesService, table: Table) -> TableRead:
     return TableRead(
         id=table.id,
         name=table.name,
+        audit_enabled=table.audit_enabled,
         columns=[
             TableColumnRead(
                 id=column.id,

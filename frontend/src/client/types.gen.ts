@@ -12580,6 +12580,11 @@ export type RolloutRegistryPlan = {
 }
 
 /**
+ * What a table row history line records.
+ */
+export type RowChangeOperation = "insert" | "update" | "delete"
+
+/**
  * This object contains all the information needed to execute an action.
  */
 export type RunActionInput = {
@@ -14805,6 +14810,10 @@ export type TableRead = {
   id: string
   name: string
   columns: Array<TableColumnRead>
+  /**
+   * Whether row writes are recorded in the row history.
+   */
+  audit_enabled?: boolean
 }
 
 /**
@@ -14847,6 +14856,62 @@ export type TableRowBatchUpdate = {
  */
 export type TableRowBatchUpdateResponse = {
   rows_updated: number
+}
+
+/**
+ * One change to a table row: an insert, an update or a delete.
+ */
+export type TableRowChangeRead = {
+  id: string
+  operation: RowChangeOperation
+  /**
+   * Values before the change: the whole row for a delete, the changed columns for an update, null for an insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
+   */
+  old?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Values after the change: the whole row for an insert, the changed columns for an update, null for a delete.
+   */
+  new?: {
+    [key: string]: unknown
+  } | null
+  created_at: string
+  /**
+   * Who made the change, and how. Null if it was not recorded.
+   */
+  actor?: ChangeSetRead | null
+}
+
+/**
+ * A page of a row's history, newest first, with the people it names.
+ */
+export type TableRowHistoryRead = {
+  items: Array<TableRowChangeRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
 }
 
 /**
@@ -15132,6 +15197,10 @@ export type TableUpdate = {
    * The name of the table
    */
   name?: string | null
+  /**
+   * Record every row insert, update and delete in the row history. Turning it off stops new history lines; existing ones are kept.
+   */
+  audit_enabled?: boolean | null
 }
 
 /**
@@ -23500,6 +23569,22 @@ export type TablesUpdateRowData = {
 }
 
 export type TablesUpdateRowResponse = TableRowRead
+
+export type TablesListRowHistoryData = {
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListRowHistoryResponse = TableRowHistoryRead
 
 export type TablesBatchInsertRowsData = {
   requestBody: TableRowInsertBatch
@@ -33689,6 +33774,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: TableRowRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history": {
+    get: {
+      req: TablesListRowHistoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowHistoryRead
         /**
          * Validation Error
          */

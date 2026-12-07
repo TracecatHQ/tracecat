@@ -703,6 +703,12 @@
   Update table metadata.
 </ResponseField>
 
+<ResponseField name="list_table_row_history" type="tool">
+  List a table row's recorded changes, newest first.
+
+  Each change has `operation` (insert, update or delete), `old` and `new` values (the whole row for an insert or delete, only the changed columns for an update), `created_at`, and `actor`: who made it (user, agent, service account or system) and how (`via` workflow or MCP). `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while retention keeps their history. Tables with history turned off (`audit_enabled` false) record no new changes.
+</ResponseField>
+
 <ResponseField name="list_table_schema_events" type="tool">
   List a table's schema changes, newest first, with who made each.
 

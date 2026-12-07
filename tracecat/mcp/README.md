@@ -497,6 +497,7 @@ Notes:
   changes (table and column creates, renames, type and setting changes,
   deletes), newest first, each with its `actor`. Needs `table:read`. Works for
   deleted tables; row values are never recorded.
+- `update_table(workspace_id, table_id, name=None, audit_enabled=None)`
 - `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`
 - `create_table_folder(workspace_id, path, parents=False)`
 - `rename_table_folder(workspace_id, path, new_name)`
@@ -510,6 +511,7 @@ Notes:
 - `update_rows(workspace_id, table_id, row_ids, row_json)`
 - `search_table_rows(workspace_id, table_id, search_term=None, limit=100, cursor=None)`
 - `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
+- `list_table_row_history(workspace_id, table_id, row_id, limit=20, cursor=None)`
 - `export_csv(workspace_id, table_id, include_header=True)`
 
 ### Template and CSV file transfer notes
@@ -518,6 +520,12 @@ Notes:
 - `prepare_template_file_upload` is required for remote template validation.
 - `export_csv` no longer returns inline CSV text. It returns a short-lived `download_url` for remote `/mcp` clients.
 - `export_csv` writes the same CSV as `GET /tables/{table_id}/csv`: system columns are omitted, JSON and multi-select cells are JSON-encoded, and booleans are `true`/`false`, so the file can be re-imported unchanged.
+
+### Table row history notes
+
+- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors), plus the `users` those actors name. It needs `table:read`.
+- An update records only the columns that changed; a write that changed nothing records nothing. Values over 64 KB read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
+- `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept. History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default).
 
 ### Skill file transfer notes
 

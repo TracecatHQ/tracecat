@@ -43,14 +43,16 @@ from tracecat.service import BaseOrgService
 from tracecat.tables import service as tables_service_module
 from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
+from tracecat.tables.row_changes import wrap_row_write
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
     TableRowInsert,
+    TableUpdate,
 )
 from tracecat.tables.service import BaseTablesService, TablesService
-from tracecat.tables.triggers import load_table_for_write, queue_trigger_events
+from tracecat.tables.triggers import load_table_for_write
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TableTriggerOperation,
@@ -234,6 +236,8 @@ async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
     table: Table,
     entitlement_checks: EntitlementChecks,
 ) -> None:
+    # Row history also wraps writes; with it off the write is the bare one.
+    table = await tables.update_table(table, TableUpdate(audit_enabled=False))
     statements: list[str] = []
 
     def _record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
@@ -875,9 +879,9 @@ async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
         # As if another writer inserted the key after this statement's snapshot.
         if (old_rows := kwargs.get("old_rows")) is not None:
             kwargs["old_rows"] = old_rows.where(sa.false())
-        return queue_trigger_events(*args, **kwargs)
+        return wrap_row_write(*args, **kwargs)
 
-    monkeypatch.setattr(tables_service_module, "queue_trigger_events", hide_old_rows)
+    monkeypatch.setattr(tables_service_module, "wrap_row_write", hide_old_rows)
 
     await tables.insert_row(
         table, TableRowInsert(data={"key": "a", "severity": "low"}, upsert=True)

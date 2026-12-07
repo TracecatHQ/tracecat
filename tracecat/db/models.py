@@ -106,7 +106,7 @@ from tracecat.managed_resources.enums import (
     ManagedTargetStatus,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.tables.enums import TableSchemaEventType
+from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
 from tracecat.tiers.types import EntitlementsDict
 from tracecat.triggers.enums import (
     ProvisioningStatus,
@@ -3176,6 +3176,13 @@ class Table(WorkspaceModel):
         doc="Folder used only to organize the table; table names stay workspace-unique",
     )
     folder: Mapped[TableFolder | None] = relationship(back_populates="tables")
+    audit_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+        doc="Whether row writes record their changes in table_row_change.",
+    )
 
     columns: Mapped[list[TableColumn]] = relationship(
         "TableColumn",
@@ -4572,6 +4579,56 @@ class ChangeSet(WorkspaceModel):
         default=list,
         server_default="{}",
         doc="IDs of the triggers that led to the change, oldest first.",
+    )
+
+
+class TableRowChange(Base):
+    """One change to one workspace table row: an insert, an update or a delete.
+
+    Written by the same statement as the row write, so a line commits or rolls
+    back with its row. ``new`` holds the whole visible row for an insert,
+    ``old`` the whole visible row for a delete, and both hold only the changed
+    columns for an update. A value whose JSON is over 64 KB is stored as
+    ``{"truncated": true, "sha256": ..., "bytes": ...}``.
+
+    Partitioned by month on ``created_at``: the migration creates the first
+    partitions and a daily background job adds and drops them. No foreign
+    keys: the history outlives its row, its table and its workspace until
+    retention drops it.
+    """
+
+    __tablename__ = "table_row_change"
+    __table_args__ = (
+        CheckConstraint(
+            "operation IN ('insert', 'update', 'delete')", name="operation"
+        ),
+        # A row's history, newest first.
+        Index("ix_table_row_change_row", "table_id", "row_id", "created_at"),
+        Index(
+            "ix_table_row_change_created_at_brin",
+            "created_at",
+            postgresql_using="brin",
+        ),
+        {"postgresql_partition_by": "RANGE (created_at)"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        primary_key=True,
+        server_default=func.now(),
+        doc="Start of the statement that made the change.",
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    table_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    row_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    operation: Mapped[RowChangeOperation] = mapped_column(String, nullable=False)
+    old: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    new: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="The change set naming who made the change."
     )
 
 

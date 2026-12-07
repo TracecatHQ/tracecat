@@ -27,6 +27,7 @@ from tracecat.exceptions import (
     TracecatConflictError,
     TracecatImportError,
     TracecatNotFoundError,
+    TracecatValidationError,
 )
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.logger import logger
@@ -41,6 +42,7 @@ from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.service import TableFolderService
 from tracecat.tables.importer import CSVImporter, normalize_csv_header
+from tracecat.tables.row_history import TableRowHistoryService
 from tracecat.tables.schemas import (
     InferredColumn,
     TableColumnCreate,
@@ -55,6 +57,7 @@ from tracecat.tables.schemas import (
     TableRowBatchDeleteResponse,
     TableRowBatchUpdate,
     TableRowBatchUpdateResponse,
+    TableRowHistoryRead,
     TableRowInsert,
     TableRowInsertBatch,
     TableRowInsertBatchResponse,
@@ -113,6 +116,7 @@ async def _build_table_read(service: TablesService, table_id: TableID) -> TableR
     return TableRead(
         id=table.id,
         name=table.name,
+        audit_enabled=table.audit_enabled,
         columns=[
             _build_column_read(column, index_columns=index_columns)
             for column in table.columns
@@ -220,6 +224,7 @@ async def get_table(
     return TableRead(
         id=table.id,
         name=table.name,
+        audit_enabled=table.audit_enabled,
         columns=[
             _build_column_read(column, index_columns=index_columns)
             for column in table.columns
@@ -587,6 +592,39 @@ async def get_row(
     return TableRowRead.model_validate(row)
 
 
+@router.get("/{table_id}/rows/{row_id}/history")
+@require_scope("table:read")
+async def list_row_history(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    table_id: TableID,
+    row_id: UUID,
+    limit: int = Query(
+        config.TRACECAT__LIMIT_DEFAULT,
+        ge=config.TRACECAT__LIMIT_MIN,
+        le=config.TRACECAT__LIMIT_CURSOR_MAX,
+        description="Maximum items per page",
+    ),
+    cursor: str | None = Query(
+        None, max_length=8192, description="Cursor for pagination"
+    ),
+) -> TableRowHistoryRead:
+    """List a row's recorded changes, newest first.
+
+    Works for deleted rows and for rows of deleted tables, by ID, while
+    retention keeps their history.
+    """
+    service = TableRowHistoryService(session, role=role)
+    try:
+        return await service.list_row_history(
+            table_id, row_id, PageParams(limit=limit, cursor=cursor)
+        )
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from e
+
+
 @router.post("/{table_id}/rows", status_code=status.HTTP_201_CREATED)
 @require_scope("table:create")
 async def insert_row(
@@ -822,6 +860,7 @@ async def import_table_from_csv(
         table_read = TableRead(
             id=table_with_columns.id,
             name=table_with_columns.name,
+            audit_enabled=table_with_columns.audit_enabled,
             columns=[
                 TableColumnRead(
                     id=column.id,
