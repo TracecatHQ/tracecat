@@ -398,7 +398,7 @@ class ChangeSetActor(TypedDict, total=False):
     events recorded before actors were tracked that have no user.
     """
 
-    actor_type: str
+    actor_type: Literal["user", "agent", "service_account", "system", "unknown"]
     actor_id: UUID | None
     actor_name: str | None
     on_behalf_of_user_id: UUID | None

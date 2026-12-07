@@ -14,7 +14,7 @@ import weakref
 from collections.abc import Iterable
 
 from sqlalchemy import ColumnElement, and_, or_, select
-from sqlalchemy.orm import SessionTransaction
+from sqlalchemy.orm import SessionTransaction, load_only
 
 from tracecat.agent.session.types import is_session_owner
 from tracecat.auth.types import Role
@@ -25,6 +25,7 @@ from tracecat.contexts import (
     ctx_agent_session_id,
     ctx_executor_provenance,
     ctx_run,
+    ctx_trigger_chain,
 )
 from tracecat.db.models import (
     AgentPreset,
@@ -151,27 +152,35 @@ class ChangeSetService(BaseWorkspaceService):
                 return cached
             transaction = transaction.parent
 
-        if system:
-            change_set = ChangeSet(actor_type=ChangeActorType.SYSTEM)
-            trigger_chain: tuple[uuid.UUID, ...] = ()
-        else:
-            change_set = await self._resolve_request_actor()
-            trigger_chain = await current_trigger_chain(self.session, self.workspace_id)
+        change_set = (
+            ChangeSet(actor_type=ChangeActorType.SYSTEM, trigger_chain=[])
+            if system
+            else await self._resolve_request_actor()
+        )
         change_set.id = uuid.uuid4()
         change_set.workspace_id = self.workspace_id
-        change_set.trigger_chain = list(trigger_chain)
         self.session.add(change_set)
         if current is not None:
             cache.setdefault(current, {})[key] = change_set.id
         return change_set.id
 
     async def _resolve_request_actor(self) -> ChangeSet:
+        """The request's actor, with the trigger chain that led to the change."""
         agent_session_id = ctx_agent_session_id.get()
         agent_session = (
             await self.session.scalar(
-                select(AgentSession).where(
+                select(AgentSession)
+                .where(
                     AgentSession.workspace_id == self.workspace_id,
                     AgentSession.id == agent_session_id,
+                )
+                .options(
+                    load_only(
+                        AgentSession.agent_preset_id,
+                        AgentSession.agent_preset_version_id,
+                        AgentSession.source_wf_exec_id,
+                        AgentSession.trigger_chain,
+                    )
                 )
             )
             if agent_session_id is not None
@@ -186,12 +195,23 @@ class ChangeSetService(BaseWorkspaceService):
                 service_account_id=self.role.service_account_id,
                 tool_call_id=None,
             )
-        return _resolve_actor(
+        change_set = _resolve_actor(
             self.role,
             provenance=provenance,
             agent_session_id=agent_session_id,
             agent_session=agent_session,
         )
+        # The agent session is already loaded, so read its chain from it
+        # rather than looking the session up again.
+        change_set.trigger_chain = list(
+            ctx_trigger_chain.get()
+            or (
+                agent_session.trigger_chain or []
+                if agent_session is not None
+                else await current_trigger_chain(self.session, self.workspace_id)
+            )
+        )
+        return change_set
 
     async def display_names(
         self, change_sets: Iterable[ChangeSet]
@@ -265,7 +285,7 @@ class ChangeSetService(BaseWorkspaceService):
             names.update(dict(rows.tuples().all()))
         return names
 
-    def _can_read(self, *scopes: str) -> bool:
-        """Whether the viewer holds any of these scopes."""
+    def _can_read(self, scope: str) -> bool:
+        """Whether the viewer holds this scope."""
         granted = self.role.scopes
-        return granted is not None and any(has_scope(granted, s) for s in scopes)
+        return granted is not None and has_scope(granted, scope)

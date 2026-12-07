@@ -35,7 +35,7 @@ from tracecat.cases.event_schemas import (
 )
 from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_triggers
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
-from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.change_sets.service import ChangeSetService
 from tracecat.db.models import Case, CaseEvent, ChangeSet, User
@@ -303,6 +303,8 @@ def _event_actor(
         if change_set.wf_id is not None:
             actor.wf_title = names.get(change_set.wf_id)
         return actor
+    # Older events recorded only the user and, for workflow actions, the run.
+    wf_exec_id = (event.data or {}).get("wf_exec_id")
     return ChangeSetRead(
         actor_type=(
             ChangeActorType.USER
@@ -310,6 +312,8 @@ def _event_actor(
             else ChangeActorType.UNKNOWN
         ),
         actor_id=event.user_id,
+        via=ChangeVia.WORKFLOW if wf_exec_id else None,
+        wf_exec_id=wf_exec_id,
     )
 
 

@@ -95,20 +95,16 @@ export function AutomationActorName({ actor }: { actor: AutomationActor }) {
 
 /**
  * The workflow a change was made via, linking to its run for viewers allowed
- * to see it. Older events have no change set, only the run ID they recorded.
- * Renders nothing for changes made directly.
+ * to see it. Renders nothing for changes made directly.
  */
-export function ActorVia({ event }: { event: CaseEventRead }) {
-  const { actor } = event
-  const olderWorkflowEvent =
-    !actor.via && actor.actor_type !== "agent" && !!event.wf_exec_id
-  if (actor.via !== "workflow" && !olderWorkflowEvent) {
+export function ActorVia({ actor }: { actor: ChangeSetRead }) {
+  if (actor.via !== "workflow") {
     return null
   }
   return (
     <span>
       via{" "}
-      <WorkflowLink wfExecId={actor.wf_exec_id ?? event.wf_exec_id}>
+      <WorkflowLink wfExecId={actor.wf_exec_id}>
         <span className="inline-block font-medium">
           <WorkflowIcon className="mr-1 inline size-3 align-[-0.125em]" />
           {actor.wf_title ?? "a workflow"}

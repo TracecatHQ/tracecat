@@ -7703,7 +7703,8 @@ export const $AssigneeChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -7960,7 +7961,8 @@ export const $AttachmentCreatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -8026,7 +8028,8 @@ export const $AttachmentDeletedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -17061,7 +17064,8 @@ export const $CaseViewedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -17298,7 +17302,7 @@ export const $ChangeSetRead = {
     actor_type: {
       $ref: "#/components/schemas/ChangeActorType",
       description:
-        "Who made the change: user, agent, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.",
+        "Who made the change: user, agent, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown; via is workflow when they recorded a run.",
     },
     actor_id: {
       anyOf: [
@@ -18505,7 +18509,8 @@ export const $ClosedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -18666,7 +18671,8 @@ export const $CommentCreatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -18754,7 +18760,8 @@ export const $CommentDeletedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -18832,7 +18839,8 @@ export const $CommentReplyCreatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -18920,7 +18928,8 @@ export const $CommentReplyDeletedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -18998,7 +19007,8 @@ export const $CommentReplyUpdatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -19070,7 +19080,8 @@ export const $CommentUpdatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -19352,7 +19363,8 @@ export const $CreatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -22478,7 +22490,8 @@ export const $DropdownValueChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -24197,7 +24210,8 @@ export const $FieldChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -34179,7 +34193,8 @@ export const $ParentChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -34252,7 +34267,8 @@ export const $PayloadChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -35020,7 +35036,8 @@ export const $PriorityChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -36945,7 +36962,8 @@ export const $ReopenedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -43064,7 +43082,8 @@ export const $SeverityChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -45025,7 +45044,8 @@ export const $StatusChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -45160,7 +45180,8 @@ export const $SubCasesAddedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -45217,7 +45238,8 @@ export const $SubCasesRemovedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -46423,7 +46445,8 @@ export const $TableRowLinkedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -46519,7 +46542,8 @@ export const $TableRowUnlinkedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47053,7 +47077,8 @@ export const $TagAddedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47194,7 +47219,8 @@ export const $TagRemovedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47310,7 +47336,8 @@ export const $TaskAssigneeChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47369,7 +47396,8 @@ export const $TaskCreatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47435,7 +47463,8 @@ export const $TaskDeletedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47500,7 +47529,8 @@ export const $TaskPriorityChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47635,7 +47665,8 @@ export const $TaskStatusChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -47732,7 +47763,8 @@ export const $TaskWorkflowChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -50428,7 +50460,8 @@ export const $UpdatedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",
@@ -51697,7 +51730,8 @@ export const $VerdictChangedEventRead = {
         },
       ],
       title: "User Id",
-      description: "The user who performed the action.",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
     },
     created_at: {
       type: "string",

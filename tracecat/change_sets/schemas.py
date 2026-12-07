@@ -19,7 +19,7 @@ class ChangeSetRead(Schema):
             "Who made the change: user, agent, service_account or system. "
             "Changes recorded before actors were tracked read as user when "
             "they had a user_id (even if a workflow or agent made them), "
-            "otherwise unknown."
+            "otherwise unknown; via is workflow when they recorded a run."
         ),
     )
     actor_id: uuid.UUID | None = Field(
