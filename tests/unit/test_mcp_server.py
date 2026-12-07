@@ -10311,10 +10311,10 @@ def _patch_execution_read(
             return SimpleNamespace(id=wf_id)
 
     class _ExecService:
-        async def get_execution(self, _execution_id):
+        async def get_execution(self, _execution_id, *, run_id=None):
             return SimpleNamespace(
                 id=execution_id,
-                run_id=uuid.uuid4(),
+                run_id=run_id or str(uuid.uuid4()),
                 status=WorkflowExecutionStatus.COMPLETED,
                 start_time=datetime.now(UTC),
                 close_time=datetime.now(UTC),
@@ -10322,7 +10322,12 @@ def _patch_execution_read(
                 history_length=len(events),
             )
 
-        async def list_workflow_execution_events_compact(self, _execution_id):
+        async def list_workflow_execution_events_compact(
+            self, _execution_id, *, run_id=None
+        ):
+            # A reset run's earlier attempt has its own history
+            if run_id is not None:
+                return [_compact_event("attempt", result=run_id)]
             return events
 
     async def _connect(*, role):
@@ -10336,6 +10341,40 @@ def _patch_execution_read(
     )
     monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
     return execution_id
+
+
+@pytest.mark.anyio
+async def test_execution_tools_read_the_run_selected_by_run_id(monkeypatch) -> None:
+    execution_id = _patch_execution_read(
+        monkeypatch, [_compact_event("latest", result="latest")]
+    )
+    workspace_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+
+    latest = _payload(
+        await _tool(mcp_server.get_workflow_execution)(
+            workspace_id=workspace_id, execution_id=execution_id
+        )
+    )
+    assert [event["action_ref"] for event in latest["events"]] == ["latest"]
+
+    earlier = _payload(
+        await _tool(mcp_server.get_workflow_execution)(
+            workspace_id=workspace_id, execution_id=execution_id, run_id=run_id
+        )
+    )
+    assert earlier["run_id"] == str(run_id)
+    assert [event["action_ref"] for event in earlier["events"]] == ["attempt"]
+
+    result = _payload(
+        await _tool(mcp_server.get_execution_action_result)(
+            workspace_id=workspace_id,
+            execution_id=execution_id,
+            action_ref="attempt",
+            run_id=run_id,
+        )
+    )
+    assert json.loads(result["result"]) == str(run_id)
 
 
 def test_window_result_text_pages_by_bytes() -> None:

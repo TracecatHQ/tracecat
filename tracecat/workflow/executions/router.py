@@ -959,17 +959,27 @@ async def get_workflow_execution_compact(
     role: WorkspaceActorRouteRole,
     execution_id: UnquotedExecutionID,
     session: AsyncDBSession,
+    run_id: uuid.UUID | None = Query(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    ),
 ) -> WorkflowExecutionReadCompact[Any, AgentOutput | Any, Any]:
     """Get a workflow execution."""
+    selected_run_id = str(run_id) if run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=selected_run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow execution not found",
         )
 
-    compact_events = await service.list_workflow_execution_events_compact(execution_id)
+    compact_events = await service.list_workflow_execution_events_compact(
+        execution_id, run_id=selected_run_id
+    )
 
     for event in compact_events:
         # Project AgentOutput to UIMessages only in the compact workflow execution view
@@ -1034,8 +1044,9 @@ async def get_workflow_execution_object_download(
             detail=f"Unsupported field: {params.field}",
         )
 
+    run_id = str(params.run_id) if params.run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1047,6 +1058,7 @@ async def get_workflow_execution_object_download(
             external = await service.get_external_action_result(
                 execution_id,
                 params.event_id,
+                run_id=run_id,
             )
             return await _external_download_response(external, event_id=params.event_id)
 
@@ -1054,6 +1066,7 @@ async def get_workflow_execution_object_download(
             execution_id,
             params.event_id,
             index=params.collection_index,
+            run_id=run_id,
         )
         match item:
             case ExternalObject() as external:
@@ -1119,8 +1132,9 @@ async def get_workflow_execution_object_preview(
             detail=f"Unsupported field: {params.field}",
         )
 
+    run_id = str(params.run_id) if params.run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1132,6 +1146,7 @@ async def get_workflow_execution_object_preview(
             external = await service.get_external_action_result(
                 execution_id,
                 params.event_id,
+                run_id=run_id,
             )
             return await _external_preview_response(external)
 
@@ -1139,6 +1154,7 @@ async def get_workflow_execution_object_preview(
             execution_id,
             params.event_id,
             index=params.collection_index,
+            run_id=run_id,
         )
         match item:
             case ExternalObject() as external:
@@ -1190,8 +1206,9 @@ async def get_workflow_execution_collection_page(
             detail=f"Unsupported field: {params.field}",
         )
 
+    run_id = str(params.run_id) if params.run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1204,6 +1221,7 @@ async def get_workflow_execution_collection_page(
             params.event_id,
             offset=params.offset,
             limit=params.limit,
+            run_id=run_id,
         )
     except WorkflowExecutionResultNotFoundError as e:
         raise HTTPException(

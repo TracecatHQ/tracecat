@@ -368,9 +368,16 @@ class WorkflowExecutionsService:
             )
 
     def handle(
-        self, wf_exec_id: WorkflowExecutionID
+        self, wf_exec_id: WorkflowExecutionID, *, run_id: str | None = None
     ) -> WorkflowHandle[DSLWorkflow, StoredObject]:
-        return self._client.get_workflow_handle_for(DSLWorkflow.run, wf_exec_id)
+        """A handle on an execution, or on one of its runs when ``run_id`` is set.
+
+        A reset keeps the execution ID and starts a new run, so ``run_id``
+        selects an earlier attempt instead of the latest one.
+        """
+        return self._client.get_workflow_handle_for(
+            DSLWorkflow.run, wf_exec_id, run_id=run_id
+        )
 
     async def _get_workspace_settings(self) -> WorkspaceSettings | None:
         """Load the role's workspace settings once per service instance."""
@@ -687,10 +694,14 @@ class WorkflowExecutionsService:
         return True
 
     async def get_execution(
-        self, wf_exec_id: WorkflowExecutionID, _include_legacy: bool = True
+        self,
+        wf_exec_id: WorkflowExecutionID,
+        _include_legacy: bool = True,
+        *,
+        run_id: str | None = None,
     ) -> WorkflowExecution | None:
         self.logger.debug("Getting workflow execution", wf_exec_id=wf_exec_id)
-        handle = self.handle(wf_exec_id)
+        handle = self.handle(wf_exec_id, run_id=run_id)
         try:
             execution = await handle.describe()
             if not self._is_execution_visible_in_workspace(execution):
@@ -702,9 +713,9 @@ class WorkflowExecutionsService:
             raise
 
     async def require_execution(
-        self, wf_exec_id: WorkflowExecutionID
+        self, wf_exec_id: WorkflowExecutionID, *, run_id: str | None = None
     ) -> WorkflowExecution:
-        execution = await self.get_execution(wf_exec_id)
+        execution = await self.get_execution(wf_exec_id, run_id=run_id)
         if execution is None:
             raise WorkflowExecutionNotFoundError(
                 f"Workflow execution not found: {wf_exec_id}"
@@ -747,10 +758,16 @@ class WorkflowExecutionsService:
     async def list_workflow_execution_events_compact(
         self,
         wf_exec_id: WorkflowExecutionID,
+        *,
+        run_id: str | None = None,
         **kwargs,
     ) -> list[WorkflowExecutionEventCompact]:
-        """List the event history of a workflow execution."""
-        await self.require_execution(wf_exec_id)
+        """List the event history of a workflow execution.
+
+        ``run_id`` selects one run of an execution that was reset; the latest
+        run is read when it is omitted.
+        """
+        await self.require_execution(wf_exec_id, run_id=run_id)
         # Mapping of source event ID to compact event
         # Source event id is the event ID of the scheduled event
         # Position -> WFECompact
@@ -762,7 +779,7 @@ class WorkflowExecutionsService:
         fixed_results: dict[str, FixedActionResult] = {}
         fixed_action_names: dict[str, str] = {}
 
-        handle = self.handle(wf_exec_id)
+        handle = self.handle(wf_exec_id, run_id=run_id)
 
         async for event in handle.fetch_history_events(**kwargs):
             if is_scheduled_event(event):
@@ -1212,6 +1229,8 @@ class WorkflowExecutionsService:
         self,
         wf_exec_id: WorkflowExecutionID,
         event_id: int,
+        *,
+        run_id: str | None = None,
     ) -> ExternalObject:
         """Get an ExternalObject result for an event/source event ID.
 
@@ -1222,6 +1241,7 @@ class WorkflowExecutionsService:
         stored_result = await self._get_stored_result_for_event(
             wf_exec_id=wf_exec_id,
             event_id=event_id,
+            run_id=run_id,
         )
         self._raise_if_result_masked(stored_result)
 
@@ -1238,11 +1258,14 @@ class WorkflowExecutionsService:
         self,
         wf_exec_id: WorkflowExecutionID,
         event_id: int,
+        *,
+        run_id: str | None = None,
     ) -> CollectionObject:
         """Get a CollectionObject result for an event/source event ID."""
         stored_result = await self._get_stored_result_for_event(
             wf_exec_id=wf_exec_id,
             event_id=event_id,
+            run_id=run_id,
         )
         self._raise_if_result_masked(stored_result)
 
@@ -1262,9 +1285,12 @@ class WorkflowExecutionsService:
         *,
         offset: int,
         limit: int,
+        run_id: str | None = None,
     ) -> tuple[CollectionObject, list[Any]]:
         """Get a page from a collection result without full materialization."""
-        collection = await self.get_collection_action_result(wf_exec_id, event_id)
+        collection = await self.get_collection_action_result(
+            wf_exec_id, event_id, run_id=run_id
+        )
         items = await get_storage_collection_page(
             collection, offset=offset, limit=limit
         )
@@ -1276,6 +1302,7 @@ class WorkflowExecutionsService:
         event_id: int,
         *,
         index: int,
+        run_id: str | None = None,
     ) -> StoredObject | Any:
         """Resolve a collection item for object preview/download operations."""
         if index < 0:
@@ -1286,6 +1313,7 @@ class WorkflowExecutionsService:
             event_id=event_id,
             offset=index,
             limit=1,
+            run_id=run_id,
         )
         if not items:
             raise IndexError(
@@ -1306,11 +1334,14 @@ class WorkflowExecutionsService:
         self,
         wf_exec_id: WorkflowExecutionID,
         event_id: int,
+        *,
+        run_id: str | None = None,
     ) -> HistoryEvent:
         """Resolve a completed Temporal event by event ID or source event ID."""
         resolved = await self._resolve_completed_event_with_metadata(
             wf_exec_id,
             event_id,
+            run_id=run_id,
         )
         return resolved.event
 
@@ -1318,10 +1349,12 @@ class WorkflowExecutionsService:
         self,
         wf_exec_id: WorkflowExecutionID,
         event_id: int,
+        *,
+        run_id: str | None = None,
     ) -> WorkflowExecutionResolvedEvent:
         """Resolve a completed Temporal event with source-event display metadata."""
-        await self.require_execution(wf_exec_id)
-        handle = self.handle(wf_exec_id)
+        await self.require_execution(wf_exec_id, run_id=run_id)
+        handle = self.handle(wf_exec_id, run_id=run_id)
         source_masks: dict[int, bool] = {}
         source_match: WorkflowExecutionResolvedEvent | None = None
 
@@ -1371,11 +1404,13 @@ class WorkflowExecutionsService:
         *,
         wf_exec_id: WorkflowExecutionID,
         event_id: int,
+        run_id: str | None = None,
     ) -> WorkflowExecutionStoredResult:
         """Get a StoredObject from a completed event or its source event ID."""
         source_match = await self._resolve_completed_event_with_metadata(
             wf_exec_id=wf_exec_id,
             event_id=event_id,
+            run_id=run_id,
         )
         stored = await get_stored_result(source_match.event)
         if stored is None:

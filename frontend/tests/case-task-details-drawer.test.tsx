@@ -33,7 +33,8 @@ jest.mock("@/hooks/use-entitlements", () => ({
 
 const mockUseExecution = jest.fn()
 jest.mock("@/lib/hooks", () => ({
-  useCompactWorkflowExecution: (id?: string) => mockUseExecution(id),
+  useCompactWorkflowExecution: (id?: string, runId?: string) =>
+    mockUseExecution(id, runId),
 }))
 
 jest.mock("@/components/json-viewer", () => ({
@@ -184,7 +185,7 @@ describe("CaseTaskDetailsDrawer", () => {
       screen.getByRole("button", { name: "View results: Isolate endpoint" })
     )
 
-    expect(mockUseExecution).toHaveBeenCalledWith("wf_abc/exec_123")
+    expect(mockUseExecution).toHaveBeenCalledWith("wf_abc/exec_123", "run-1")
     expect(screen.getByText("Inputs")).toBeInTheDocument()
     expect(screen.getByText('{"host_id":"h-1"}')).toBeInTheDocument()
     expect(screen.getByText("Result")).toBeInTheDocument()
@@ -207,6 +208,50 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(
       screen.getByRole("button", { name: "View results: Isolate endpoint" })
     ).toHaveFocus()
+  })
+
+  it("reads each attempt of a reset run by its own run ID", () => {
+    mockUseExecution.mockImplementation((_id?: string, runId?: string) => ({
+      execution: {
+        status: "COMPLETED",
+        events: [
+          {
+            action_ref: "__workflow_completed__",
+            source_event_id: 9,
+            action_result: { attempt: runId },
+          },
+        ],
+      },
+      executionIsLoading: false,
+      executionError: null,
+    }))
+    renderDrawer([
+      makeRun({ run_id: "run-2", workflow_title: "Second attempt" }),
+      makeRun({
+        run_id: "run-1",
+        status: "TERMINATED",
+        workflow_title: "First attempt",
+      }),
+    ])
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "View results: First attempt" })
+    )
+    expect(mockUseExecution).toHaveBeenLastCalledWith(
+      "wf_abc/exec_123",
+      "run-1"
+    )
+    expect(screen.getByText('{"attempt":"run-1"}')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to task" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: "View results: Second attempt" })
+    )
+    expect(mockUseExecution).toHaveBeenLastCalledWith(
+      "wf_abc/exec_123",
+      "run-2"
+    )
+    expect(screen.getByText('{"attempt":"run-2"}')).toBeInTheDocument()
   })
 
   it("shows the error of a failed action run and no result", () => {

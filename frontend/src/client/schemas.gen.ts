@@ -53717,6 +53717,20 @@ export const $WorkflowExecutionCollectionPageRequest = {
       title: "Event Id",
       description: "Temporal history event ID",
     },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+      description:
+        "Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.",
+    },
     field: {
       $ref: "#/components/schemas/WorkflowExecutionObjectField",
       default: "action_result",
@@ -54273,6 +54287,20 @@ export const $WorkflowExecutionObjectRequest = {
       minimum: 1,
       title: "Event Id",
       description: "Temporal history event ID",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+      description:
+        "Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.",
     },
     field: {
       $ref: "#/components/schemas/WorkflowExecutionObjectField",

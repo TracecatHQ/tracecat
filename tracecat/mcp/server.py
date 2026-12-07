@@ -6429,8 +6429,15 @@ async def rerun_workflow_execution(
 async def _load_execution_with_events(
     workspace_id: uuid.UUID,
     execution_id: WorkflowExecutionID,
+    *,
+    run_id: uuid.UUID | None = None,
 ) -> tuple[Any, list[WorkflowExecutionEventCompact[Any, Any, Any]]]:
-    """Resolve an execution in the workspace and its compact event history."""
+    """Resolve an execution in the workspace and its compact event history.
+
+    ``run_id`` selects one run of an execution that was reset; the latest run
+    is read when it is omitted.
+    """
+    selected_run_id = str(run_id) if run_id is not None else None
     _, role = await _resolve_workspace_role(workspace_id)
 
     # Verify the execution's workflow belongs to this workspace
@@ -6446,12 +6453,12 @@ async def _load_execution_with_events(
         )
 
     exec_service = await WorkflowExecutionsService.connect(role=role)
-    execution = await exec_service.get_execution(execution_id)
+    execution = await exec_service.get_execution(execution_id, run_id=selected_run_id)
     if execution is None:
         raise ToolError(f"Execution {execution_id} not found")
 
     compact_events = await exec_service.list_workflow_execution_events_compact(
-        execution_id
+        execution_id, run_id=selected_run_id
     )
     return execution, compact_events
 
@@ -6462,6 +6469,7 @@ async def get_workflow_execution(
     execution_id: WorkflowExecutionID,
     action_refs: list[str] | None = None,
     include_results: bool = True,
+    run_id: uuid.UUID | None = None,
 ) -> WorkflowExecutionDetailResponse:
     """Get status and details of a specific workflow execution.
 
@@ -6483,6 +6491,9 @@ async def get_workflow_execution(
         include_results: Set to false to omit `result` and `result_truncated`
             from every event, which keeps the response small when you only
             need status and timing.
+        run_id: The Temporal run ID of one attempt. A reset keeps the
+            execution ID and starts a new run, so pass the `run_id` of an
+            earlier attempt to read it. Omit to read the latest run.
 
     Returns JSON with execution metadata (id, run_id, status, start_time,
     close_time) and an events array with per-action status, timing, results,
@@ -6491,7 +6502,7 @@ async def get_workflow_execution(
 
     try:
         execution, compact_events = await _load_execution_with_events(
-            workspace_id, execution_id
+            workspace_id, execution_id, run_id=run_id
         )
         events = build_execution_events(
             select_execution_events(compact_events, action_refs=action_refs)
@@ -6594,6 +6605,7 @@ async def get_execution_action_result(
     stream_id: str | None = None,
     max_bytes: int = DEFAULT_ACTION_RESULT_WINDOW_BYTES,
     offset: int = 0,
+    run_id: uuid.UUID | None = None,
 ) -> WorkflowExecutionActionResultResponse:
     """Get the full stored result of one action in a workflow execution.
 
@@ -6614,6 +6626,8 @@ async def get_execution_action_result(
             (for example scatter items); the error lists the available ids.
         max_bytes: Window size in bytes (default 65536, max 1048576).
         offset: Byte offset to start from; pass the previous `next_offset`.
+        run_id: The Temporal run ID of one attempt of an execution that was
+            reset. Omit to read the latest run.
 
     Returns JSON with `result` (JSON text slice), `total_bytes`, `offset`,
     `truncated`, and `next_offset`, plus the event's `status` and `stream_id`.
@@ -6621,7 +6635,7 @@ async def get_execution_action_result(
 
     try:
         _, compact_events = await _load_execution_with_events(
-            workspace_id, execution_id
+            workspace_id, execution_id, run_id=run_id
         )
         matching = [event for event in compact_events if event.action_ref == action_ref]
         if not matching:

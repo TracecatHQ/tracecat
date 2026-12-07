@@ -16634,6 +16634,10 @@ export type WorkflowExecutionCollectionPageRequest = {
    * Temporal history event ID
    */
   event_id: number
+  /**
+   * Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+   */
+  run_id?: string | null
   field?: WorkflowExecutionObjectField
   /**
    * Page start index (0-indexed)
@@ -16803,6 +16807,10 @@ export type WorkflowExecutionObjectRequest = {
    * Temporal history event ID
    */
   event_id: number
+  /**
+   * Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+   */
+  run_id?: string | null
   field?: WorkflowExecutionObjectField
   /**
    * Optional index into a CollectionObject result. When omitted, operates on the top-level object result.
@@ -23597,6 +23605,10 @@ export type WorkflowExecutionsGetWorkflowExecutionResponse =
 
 export type WorkflowExecutionsGetWorkflowExecutionCompactData = {
   executionId: string
+  /**
+   * Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+   */
+  runId?: string | null
   workspaceId: string
 }
 

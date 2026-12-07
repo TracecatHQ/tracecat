@@ -307,6 +307,13 @@ class WorkflowExecutionObjectField(StrEnum):
 
 class WorkflowExecutionObjectRequest(BaseModel):
     event_id: int = Field(..., ge=1, description="Temporal history event ID")
+    run_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    )
     field: WorkflowExecutionObjectField = Field(
         default=WorkflowExecutionObjectField.ACTION_RESULT
     )
@@ -322,6 +329,13 @@ class WorkflowExecutionObjectRequest(BaseModel):
 
 class WorkflowExecutionCollectionPageRequest(BaseModel):
     event_id: int = Field(..., ge=1, description="Temporal history event ID")
+    run_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    )
     field: WorkflowExecutionObjectField = Field(
         default=WorkflowExecutionObjectField.ACTION_RESULT
     )

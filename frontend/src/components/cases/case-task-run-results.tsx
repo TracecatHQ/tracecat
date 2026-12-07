@@ -82,7 +82,7 @@ function isEmpty(value: unknown): boolean {
 /** The inputs, result and error of a workflow or action run, loaded when shown. */
 export function CaseTaskRunResults({ run }: { run: WorkflowRunReadMinimal }) {
   const { execution, executionIsLoading, executionError } =
-    useCompactWorkflowExecution(run.id)
+    useCompactWorkflowExecution(run.id, run.run_id)
 
   if (executionIsLoading) {
     return (
@@ -134,12 +134,14 @@ export function CaseTaskRunResults({ run }: { run: WorkflowRunReadMinimal }) {
           ) : isExternalStoredObject(result) && resultEventId !== null ? (
             <ExternalObjectResult
               executionId={run.id}
+              runId={run.run_id}
               eventId={resultEventId}
               external={result}
             />
           ) : isCollectionStoredObject(result) && resultEventId !== null ? (
             <CollectionObjectResult
               executionId={run.id}
+              runId={run.run_id}
               eventId={resultEventId}
               collection={result}
               copyMode="jsonpath-and-payload"

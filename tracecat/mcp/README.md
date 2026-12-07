@@ -32,8 +32,8 @@ own embedded collection truncation behavior below.
 - `list_workflow_action_runs(workspace_id, workflow_id, ref, limit=10)`
 - `lock_workflow_action(workspace_id, workflow_id, ref, execution_id)`
 - `list_workflow_executions(workspace_id, workflow_id, limit=20, cursor=None)`
-- `get_workflow_execution(workspace_id, execution_id, action_refs=None, include_results=True)`
-- `get_execution_action_result(workspace_id, execution_id, action_ref, stream_id=None, max_bytes=65536, offset=0)`
+- `get_workflow_execution(workspace_id, execution_id, action_refs=None, include_results=True, run_id=None)`
+- `get_execution_action_result(workspace_id, execution_id, action_ref, stream_id=None, max_bytes=65536, offset=0, run_id=None)`
 - `cancel_workflow_execution(workspace_id, execution_id)`
 
 ### Workflow definition editing
@@ -87,6 +87,8 @@ own embedded collection truncation behavior below.
   `next_offset`; `max_bytes` is capped at 1 MiB). Results the engine offloaded
   to blob storage are dereferenced server-side. When a ref ran in several
   streams (scatter items), pass `stream_id`; the error lists the available ids.
+- Both tools read the latest run by default. A reset keeps the execution ID
+  and starts a new run, so pass `run_id` to read an earlier attempt.
 - `cancel_workflow_execution` requests graceful cancellation and needs the
   `workflow:terminate` scope. It returns once the request is sent; call
   `get_workflow_execution` to confirm the run closed as `CANCELED`. Cancelling
