@@ -431,9 +431,11 @@ class CaseEventsService(BaseWorkspaceService):
         automated write to the same field holds or waits for that lock, so it
         either committed before this lookup's snapshot and is found, or comes
         after this line. Tag changes and row links lock the case first, so
-        they take turns the same way. Row unlinks and sub-case changes take
-        no shared lock, so a concurrent write to the same key can be missed;
-        the line then points at the one before.
+        they take turns the same way. A sub-case change writes the child's
+        ``parent_id``, so changes to the same child take turns on the child
+        row; the ``FOR SHARE`` lock on the parent alone would not serialize
+        them. Row unlinks take no lock, so a concurrent write to the same
+        link can be missed; the line then points at the one before.
         """
         keys = {
             (line.case_id, line.field_key) for line in lines if line.field_key != "case"
