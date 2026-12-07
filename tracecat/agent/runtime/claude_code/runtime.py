@@ -1642,9 +1642,8 @@ class ClaudeAgentRuntime:
         # force synchronous execution.
         env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
         # Skip the CLI's own update checks, Statsig telemetry and error
-        # reporting. They add boot and exit time every turn and are the only
-        # outbound calls the CLI makes on its own. Our OTel export below is
-        # separate and keeps working.
+        # reporting, which add boot and exit time every turn. Our OTel export
+        # below is separate and keeps working.
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         # Sandbox-safe Claude OTel env (no headers, no tenant endpoint — the
         # shim points the SDK at its OtelBridge).
