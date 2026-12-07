@@ -132,7 +132,6 @@ async def _export(
     """Export through the route: the records, and the closing ``_export`` line if any."""
     response = await overrides_router.export_overrides(
         role=role,
-        session=session,
         filters=overrides_router.override_filters(
             **{
                 "case_id": None,
@@ -334,11 +333,10 @@ async def test_export_overrides_as_ndjson_records(
     assert trailer is None
 
     # Cut off at its cap, it ends with the cursor to resume from.
-    service = overrides_module.OverridesService(session, role=role)
     capped = [
         item
-        async for item in service.export_records(
-            OverrideFilters(case_id=case_id), max_records=2
+        async for item in overrides_module.export_override_records(
+            role, OverrideFilters(case_id=case_id), max_records=2
         )
     ]
     assert [item.field_key for item in capped if isinstance(item, OverrideRecord)] == [

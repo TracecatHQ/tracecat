@@ -17,10 +17,11 @@ from tracecat.authz.controls import require_scope
 from tracecat.change_sets.overrides import (
     OverrideExportCutOff,
     OverridesService,
+    export_override_records,
 )
 from tracecat.change_sets.schemas import OverrideListRead, OverrideRecord
 from tracecat.change_sets.types import OverrideFilters
-from tracecat.db.dependencies import AsyncDBSession, ReleaseRequestSession
+from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatValidationError
 from tracecat.pagination import PageParams
 from tracecat.tables.common import coerce_optional_to_utc_datetime
@@ -105,7 +106,6 @@ async def list_overrides(
     response_class=StreamingResponse,
     # The export reads each page in its own short session, so return the
     # request's connection to the pool before the stream starts.
-    dependencies=[ReleaseRequestSession],
     responses={
         200: {
             "content": {"application/x-ndjson": {}},
@@ -120,7 +120,6 @@ async def list_overrides(
 @require_scope("case:read", "table:read", require_all=False)
 async def export_overrides(
     role: WorkspaceActorRouteRole,
-    session: AsyncDBSession,
     filters: OverrideFiltersDep,
     cursor: str | None = Query(
         None,
@@ -144,7 +143,9 @@ async def export_overrides(
     the rest, call again with the same filters and ``cursor`` set to
     ``next_cursor``.
     """
-    records = OverridesService(session, role=role).export_records(filters, cursor)
+    # No request session: each page opens its own, so the stream holds no
+    # connection while the client reads.
+    records = export_override_records(role, filters, cursor)
     try:
         # Read the first page now, so bad filters, a missing scope or a cursor
         # from other filters fail with a status code instead of a stream.

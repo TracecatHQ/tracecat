@@ -124,54 +124,6 @@ class OverridesService(BaseWorkspaceService):
             users=users,
         )
 
-    async def export_records(
-        self,
-        filters: OverrideFilters,
-        cursor: str | None = None,
-        max_records: int = EXPORT_MAX_RECORDS,
-    ) -> AsyncIterator[OverrideRecord | OverrideExportCutOff]:
-        """Overrides as dataset records, newest first, read a page at a time.
-
-        Each page is read in its own short database session, so a slow reader
-        holds no connection between pages. Same filters, scopes and errors as
-        ``list_overrides``.
-
-        Stops after ``max_records`` records, so a stream's memory and run time
-        stay bounded however many overrides match. When records are left, or
-        a page fails after the first, the last item is an
-        ``OverrideExportCutOff`` with the cursor to resume from. An error
-        reading the first page is raised.
-
-        Args:
-            filters: Which overrides.
-            cursor: Resume from this cursor, from an earlier cut-off.
-            max_records: Most records to return.
-        """
-        count = 0
-        while True:
-            page = PageParams(
-                limit=min(_EXPORT_PAGE_SIZE, max_records - count), cursor=cursor
-            )
-            try:
-                async with OverridesService.with_session(role=self.role) as service:
-                    records, next_cursor = await service._records(filters, page)
-            except Exception:
-                if count == 0:
-                    raise
-                assert cursor is not None
-                logger.exception("Override export stopped early", next_cursor=cursor)
-                yield OverrideExportCutOff(next_cursor=cursor)
-                return
-            for record in records:
-                yield record
-            count += len(records)
-            if next_cursor is None:
-                return
-            cursor = next_cursor
-            if count >= max_records:
-                yield OverrideExportCutOff(next_cursor=cursor)
-                return
-
     @require_scope("case:read", "table:read", require_all=False)
     async def _records(
         self, filters: OverrideFilters, page: PageParams
@@ -553,3 +505,53 @@ class _Row:
                 actor=actors[self.overridden_change_set_id],
             ),
         )
+
+
+async def export_override_records(
+    role: Role,
+    filters: OverrideFilters,
+    cursor: str | None = None,
+    max_records: int = EXPORT_MAX_RECORDS,
+) -> AsyncIterator[OverrideRecord | OverrideExportCutOff]:
+    """Overrides as dataset records, newest first, read a page at a time.
+
+    Each page is read in its own short database session, and the caller holds
+    none, so a slow reader holds no connection between pages. Same filters,
+    scopes and errors as ``list_overrides``.
+
+    Stops after ``max_records`` records, so a stream's memory and run time
+    stay bounded however many overrides match. When records are left, or
+    a page fails after the first, the last item is an
+    ``OverrideExportCutOff`` with the cursor to resume from. An error
+    reading the first page is raised.
+
+    Args:
+        role: Who is exporting; scopes are checked per page.
+        filters: Which overrides.
+        cursor: Resume from this cursor, from an earlier cut-off.
+        max_records: Most records to return.
+    """
+    count = 0
+    while True:
+        page = PageParams(
+            limit=min(_EXPORT_PAGE_SIZE, max_records - count), cursor=cursor
+        )
+        try:
+            async with OverridesService.with_session(role=role) as service:
+                records, next_cursor = await service._records(filters, page)
+        except Exception:
+            if count == 0:
+                raise
+            assert cursor is not None
+            logger.exception("Override export stopped early", next_cursor=cursor)
+            yield OverrideExportCutOff(next_cursor=cursor)
+            return
+        for record in records:
+            yield record
+        count += len(records)
+        if next_cursor is None:
+            return
+        cursor = next_cursor
+        if count >= max_records:
+            yield OverrideExportCutOff(next_cursor=cursor)
+            return

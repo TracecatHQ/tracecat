@@ -14074,34 +14074,29 @@ async def test_export_overrides_returns_a_page_of_records(
     async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
         return ws_id, SimpleNamespace(workspace_id=ws_id)
 
-    class _OverridesService:
-        async def export_records(
-            self, filters: OverrideFilters, cursor: str | None, max_records: int
-        ) -> AsyncIterator[OverrideRecord | OverrideExportCutOff]:
-            captured.update(filters=filters, cursor=cursor, max_records=max_records)
-            yield OverrideRecord(
-                kind=OverrideKind.CASE,
-                override_id=uuid.uuid4(),
-                overridden_id=uuid.uuid4(),
-                case_id=case_id,
-                field_key="severity",
-                before_value="low",
-                agent_value="high",
-                human_value="medium",
-                agent_changed_at=datetime.now(UTC),
-                human_changed_at=datetime.now(UTC),
-                agent_actor_type=ChangeActorType.AGENT,
-                agent_session_id=session_id,
-                transcript_url=f"/workspaces/{workspace_id}/chat/{session_id}",
-            )
-            yield OverrideExportCutOff(next_cursor="cursor-2")
+    async def export_override_records(
+        role: Any, filters: OverrideFilters, cursor: str | None, max_records: int
+    ) -> AsyncIterator[OverrideRecord | OverrideExportCutOff]:
+        captured.update(filters=filters, cursor=cursor, max_records=max_records)
+        yield OverrideRecord(
+            kind=OverrideKind.CASE,
+            override_id=uuid.uuid4(),
+            overridden_id=uuid.uuid4(),
+            case_id=case_id,
+            field_key="severity",
+            before_value="low",
+            agent_value="high",
+            human_value="medium",
+            agent_changed_at=datetime.now(UTC),
+            human_changed_at=datetime.now(UTC),
+            agent_actor_type=ChangeActorType.AGENT,
+            agent_session_id=session_id,
+            transcript_url=f"/workspaces/{workspace_id}/chat/{session_id}",
+        )
+        yield OverrideExportCutOff(next_cursor="cursor-2")
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(
-        mcp_server.OverridesService,
-        "with_session",
-        lambda role: _AsyncContext(_OverridesService()),
-    )
+    monkeypatch.setattr(mcp_server, "export_override_records", export_override_records)
 
     result = _payload(
         await _tool(mcp_server.export_overrides)(

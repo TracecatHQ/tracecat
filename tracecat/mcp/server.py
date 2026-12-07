@@ -227,6 +227,7 @@ from tracecat.cases.tags.service import CaseTagsService
 from tracecat.change_sets.overrides import (
     OverrideExportCutOff,
     OverridesService,
+    export_override_records,
 )
 from tracecat.change_sets.schemas import OverrideListRead, OverrideRecord
 from tracecat.change_sets.types import OverrideFilters
@@ -12108,15 +12109,14 @@ async def export_overrides(
         )
         records: list[OverrideRecord] = []
         next_cursor: str | None = None
-        async with OverridesService.with_session(role=role) as svc:
-            async for item in svc.export_records(
-                filters, cursor, max_records=page_size
-            ):
-                match item:
-                    case OverrideRecord():
-                        records.append(item)
-                    case OverrideExportCutOff():
-                        next_cursor = item.next_cursor
+        async for item in export_override_records(
+            role, filters, cursor, max_records=page_size
+        ):
+            match item:
+                case OverrideRecord():
+                    records.append(item)
+                case OverrideExportCutOff():
+                    next_cursor = item.next_cursor
         return CursorPaginatedResponse[OverrideRecord](
             items=records, next_cursor=next_cursor, has_more=next_cursor is not None
         )
