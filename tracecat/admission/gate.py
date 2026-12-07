@@ -50,6 +50,7 @@ from tracecat.admission.metrics import AdmissionOutcome, record_outcome
 from tracecat.admission.types import (
     UNKNOWN_COUNT,
     Admitted,
+    AttemptResult,
     Busy,
     ConcurrencyResource,
     Deferred,
@@ -201,14 +202,6 @@ class _Unlimited:
     """No limit applies; run uncounted without touching the store."""
 
 
-@dataclass(frozen=True, slots=True)
-class _AttemptResult:
-    """Outcome of one acquire attempt on the I/O thread."""
-
-    admission: Admitted | Busy | Unenforced | Deferred
-    io_loop_lag_seconds: float | None = None
-
-
 def _is_local_failure(
     error: Exception,
     store: LeaseStore | None,
@@ -241,14 +234,14 @@ async def _try_admit(
     deadline: datetime,
     waiter: Waiter | None,
     dequeue_waiter: bool = False,
-) -> tuple[_AttemptResult, Lease | None]:
+) -> tuple[AttemptResult, Lease | None]:
     units = min(units, limit)
     ttl_seconds = _ttl_seconds(deadline)
 
     async def _attempt(
         get_store: Callable[[], Awaitable[LeaseStore]],
         io_lag: LoopLagSampler,
-    ) -> _AttemptResult:
+    ) -> AttemptResult:
         store: LeaseStore | None = None
         try:
             async with asyncio.timeout(ATTEMPT_TIMEOUT_SECONDS):
@@ -266,24 +259,24 @@ async def _try_admit(
         except Exception as e:
             io_lag_seconds = io_lag.max_lag_seconds()
             if _is_local_failure(e, store, io_lag_seconds):
-                return _AttemptResult(
+                return AttemptResult(
                     admission=Deferred(
                         reason=NotAdmittedReason.EXECUTOR_OVERLOADED, error=e
                     ),
                     io_loop_lag_seconds=io_lag_seconds,
                 )
-            return _AttemptResult(
+            return AttemptResult(
                 admission=Unenforced(error=e),
                 io_loop_lag_seconds=io_lag_seconds,
             )
-        return _AttemptResult(admission=admission)
+        return AttemptResult(admission=admission)
 
     try:
         runtime = await ensure_lease_store_runtime()
         result = await runtime.run(_attempt)
     except Exception as e:
         return (
-            _AttemptResult(
+            AttemptResult(
                 admission=Unenforced(error=e),
                 io_loop_lag_seconds=current_io_loop_lag_seconds(),
             ),
