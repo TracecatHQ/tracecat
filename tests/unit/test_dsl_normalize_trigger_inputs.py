@@ -130,7 +130,7 @@ def test_normalize_trigger_inputs_handles_non_json_defaults_via_uncached_fallbac
     result = normalize_trigger_inputs(schema_nan, {})
     assert math.isnan(result["score"])
 
-    # Oversized default schemas bypass the bounded LRU cache to avoid memory bloat.
+    # Oversized default schemas bypass the bounded cache to avoid memory bloat.
     oversized_default = "x" * (70 * 1024)
     schema_large = {"blob": ExpectedField(type="str", default=oversized_default)}
     with patch(
@@ -139,6 +139,16 @@ def test_normalize_trigger_inputs_handles_non_json_defaults_via_uncached_fallbac
     ) as spy:
         assert normalize_trigger_inputs(schema_large, {}) == {"blob": oversized_default}
         assert normalize_trigger_inputs(schema_large, {}) == {"blob": oversized_default}
+    assert spy.call_count == 2
+
+    # Excessively wide schemas also bypass caching to bound dynamic model cost.
+    wide_schema = {f"f_{i}": ExpectedField(type="int", default=i) for i in range(130)}
+    with patch(
+        "tracecat.dsl.validation.create_expectation_model",
+        wraps=create_expectation_model,
+    ) as spy:
+        assert normalize_trigger_inputs(wide_schema, {})["f_0"] == 0
+        assert normalize_trigger_inputs(wide_schema, {})["f_129"] == 129
     assert spy.call_count == 2
 
 
@@ -236,6 +246,12 @@ def test_normalize_activity_externalizes_when_normalized_exceeds_s3_threshold() 
     with (
         patch("tracecat.dsl.action.get_object_storage", return_value=storage),
         patch(
+            "tracecat.dsl.action.serialize_object", wraps=serialize_object
+        ) as action_serialize_spy,
+        patch(
+            "tracecat.storage.backends.s3.serialize_object", wraps=serialize_object
+        ) as s3_serialize_spy,
+        patch(
             "tracecat.storage.backends.s3.blob.upload_file", side_effect=_fake_upload
         ),
         patch(
@@ -247,6 +263,8 @@ def test_normalize_activity_externalizes_when_normalized_exceeds_s3_threshold() 
 
     assert isinstance(result, ExternalObject)
     assert result.ref.key in uploaded
+    assert action_serialize_spy.call_count == 1
+    assert s3_serialize_spy.call_count == 0
 
 
 def _make_external_object(payload: dict[str, Any]) -> tuple[ExternalObject, bytes]:

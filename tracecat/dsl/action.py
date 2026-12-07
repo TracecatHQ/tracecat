@@ -959,7 +959,13 @@ class DSLActivities:
     def compile_dsl_dependencies_activity(
         dsl: RawValue,
     ) -> DSLDependencyPlan | None:
-        """Compile optional dependencies off the event loop with bounded LRU caching."""
+        """Compile optional dependencies off the event loop with bounded LRU caching.
+
+        Invariant: ``DSLDependencyPlan`` is a pure function of the serialized
+        ``DSLInput`` payload bytes (with no tenant- or workspace-dependent data),
+        and this internal activity is scheduled only by ``DSLWorkflow`` with an
+        already-validated ``self.dsl``.
+        """
         try:
             encoding = dsl.payload.metadata.get("encoding")
             if encoding not in (None, b"json/plain"):
@@ -987,6 +993,8 @@ class DSLActivities:
                     _DSL_DEPENDENCY_PLAN_CACHE.popitem(last=False)
             return _clone_dependency_plan(plan)
         except Exception as error:
+            if is_cancelled_exception(error):
+                raise
             # Dependency selection is an optimization. Leave expression validation
             # to normal evaluation and do not log potentially sensitive operands.
             logger.warning(
@@ -1437,6 +1445,9 @@ class DSLActivities:
                 serialized = serialize_object(normalized)
                 if len(serialized) <= storage.threshold_bytes:
                     return InlineObject(data=normalized)
+                return run_sync(
+                    storage.store_serialized(inputs.key, normalized, serialized)
+                )
             return run_sync(storage.store(inputs.key, normalized))
 
     @staticmethod

@@ -9,7 +9,12 @@ from uuid import UUID, uuid4
 import pytest
 from temporalio.api.common.v1 import Payload
 from temporalio.common import RawValue
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import (
+    ApplicationError,
+)
+from temporalio.exceptions import (
+    CancelledError as TemporalCancelledError,
+)
 
 from tracecat.auth.types import Role
 from tracecat.dsl import action as action_module
@@ -142,15 +147,18 @@ def test_compile_activity_fails_open_on_unexpected_compiler_error() -> None:
     assert plan is None
 
 
-def test_compile_activity_preserves_cancellation() -> None:
+@pytest.mark.parametrize("cancel_exc", [CancelledError, TemporalCancelledError])
+def test_compile_activity_preserves_cancellation(
+    cancel_exc: type[BaseException],
+) -> None:
     clear_dsl_dependency_plan_cache()
     raw_dsl = _to_raw_dsl(make_dsl(None))
     with (
         patch(
             "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
-            side_effect=CancelledError,
+            side_effect=cancel_exc,
         ),
-        pytest.raises(CancelledError),
+        pytest.raises(cancel_exc),
     ):
         DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
 

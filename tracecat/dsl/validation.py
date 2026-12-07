@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import math
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from functools import lru_cache
 from typing import Any
 
 import orjson
+from cachetools import TTLCache
 from pydantic import BaseModel
 
 from tracecat.dsl.schemas import TriggerInputs
@@ -16,11 +18,18 @@ from tracecat.expressions.expectations import (
 from tracecat.validation.schemas import ValidationDetail
 
 _EXPECTATION_MODEL_CACHE_MAXSIZE = 1024
+_EXPECTATION_MODEL_CACHE_TTL_SECONDS = 3600.0
+_MAX_EXPECTATION_CACHE_FIELDS = 128
 _MAX_EXPECTATION_CACHE_KEY_BYTES = 64 * 1024
 _CACHE_KEY_ORJSON_OPTIONS = (
     orjson.OPT_SORT_KEYS
     | orjson.OPT_PASSTHROUGH_DATETIME
     | orjson.OPT_PASSTHROUGH_DATACLASS
+)
+_EXPECTATION_MODEL_CACHE_LOCK = threading.Lock()
+_EXPECTATION_MODEL_CACHE: TTLCache[bytes, type[BaseModel]] = TTLCache(
+    maxsize=_EXPECTATION_MODEL_CACHE_MAXSIZE,
+    ttl=_EXPECTATION_MODEL_CACHE_TTL_SECONDS,
 )
 
 
@@ -43,7 +52,9 @@ def _build_expectation_model_cache_key(
     validated_fields: Sequence[tuple[str, ExpectedField]],
     model_name: str,
 ) -> bytes | None:
-    """Build a canonical immutable cache key for a runtime expectation model."""
+    """Build canonical serialized schema bytes for cache lookup/compilation."""
+    if len(validated_fields) > _MAX_EXPECTATION_CACHE_FIELDS:
+        return None
     field_specs: list[tuple[str, str, bool, Any]] = []
     for field_name, field in validated_fields:
         has_default = field.has_default()
@@ -63,9 +74,18 @@ def _build_expectation_model_cache_key(
     return cache_key
 
 
-@lru_cache(maxsize=_EXPECTATION_MODEL_CACHE_MAXSIZE)
 def _get_cached_expectation_model(cache_key: bytes) -> type[BaseModel]:
-    """Compile and cache a runtime validation model without UI metadata."""
+    """Compile and cache a runtime validation model keyed by SHA-256 digest.
+
+    Keying by the 32-byte digest avoids pinning full serialized schema/default
+    bytes in the cache index, while TTL eviction bounds long-term retention.
+    """
+    digest = hashlib.sha256(cache_key).digest()
+    with _EXPECTATION_MODEL_CACHE_LOCK:
+        cached = _EXPECTATION_MODEL_CACHE.get(digest)
+        if cached is not None:
+            return cached
+
     model_name, field_specs = orjson.loads(cache_key)
     schema: dict[str, ExpectedField] = {
         field_name: (
@@ -75,16 +95,20 @@ def _get_cached_expectation_model(cache_key: bytes) -> type[BaseModel]:
         )
         for field_name, field_type, has_default, default in field_specs
     }
-    return create_expectation_model(
+    model = create_expectation_model(
         schema,
         model_name=model_name,
         include_ui_metadata=False,
     )
+    with _EXPECTATION_MODEL_CACHE_LOCK:
+        _EXPECTATION_MODEL_CACHE[digest] = model
+    return model
 
 
 def clear_expectation_model_cache() -> None:
-    """Clear the compiled expectation model LRU cache."""
-    _get_cached_expectation_model.cache_clear()
+    """Clear the compiled expectation model TTL/LRU cache."""
+    with _EXPECTATION_MODEL_CACHE_LOCK:
+        _EXPECTATION_MODEL_CACHE.clear()
 
 
 def normalize_trigger_inputs(
