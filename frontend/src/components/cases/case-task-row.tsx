@@ -378,53 +378,55 @@ function CaseTaskReadRow({
             <div className="flex h-11 items-center gap-2">
               {/* Priority leads, then status: both are fixed 24px glyphs,
                   so they line up as columns down the list. */}
-              <CaseTaskFieldMenu
-                items={PRIORITY_MENU_ITEMS}
-                value={priority}
-                onSelect={(value) => {
-                  if (isCasePriority(value)) {
-                    patchPriority(value)
+              <div className="flex shrink-0 items-center">
+                <CaseTaskFieldMenu
+                  items={PRIORITY_MENU_ITEMS}
+                  value={priority}
+                  onSelect={(value) => {
+                    if (isCasePriority(value)) {
+                      patchPriority(value)
+                    }
+                  }}
+                  ariaLabel="Set priority"
+                  tooltip={
+                    showPriority ? priorityDefinition.label : "Set priority"
                   }
-                }}
-                ariaLabel="Set priority"
-                tooltip={
-                  showPriority ? priorityDefinition.label : "Set priority"
-                }
-              >
-                <button
-                  type="button"
-                  aria-label={`Set priority: ${priorityDefinition.label}`}
-                  className={TASK_ICON_TRIGGER_CLASS}
                 >
-                  <PriorityIcon
-                    className={cn(
-                      "size-4",
-                      showPriority
-                        ? priorityIconTone(priority)
-                        : "text-muted-foreground/50"
-                    )}
-                  />
-                </button>
-              </CaseTaskFieldMenu>
-              <CaseTaskFieldMenu
-                items={STATUS_MENU_ITEMS}
-                value={status}
-                onSelect={(value) => {
-                  if (isCaseTaskStatus(value)) {
-                    patchStatus(value)
-                  }
-                }}
-                ariaLabel="Change status"
-                tooltip={statusDefinition.label}
-              >
-                <button
-                  type="button"
-                  aria-label={`Change status: ${statusDefinition.label}`}
-                  className={TASK_ICON_TRIGGER_CLASS}
+                  <button
+                    type="button"
+                    aria-label={`Set priority: ${priorityDefinition.label}`}
+                    className={TASK_ICON_TRIGGER_CLASS}
+                  >
+                    <PriorityIcon
+                      className={cn(
+                        "size-4",
+                        showPriority
+                          ? priorityIconTone(priority)
+                          : "text-muted-foreground/50"
+                      )}
+                    />
+                  </button>
+                </CaseTaskFieldMenu>
+                <CaseTaskFieldMenu
+                  items={STATUS_MENU_ITEMS}
+                  value={status}
+                  onSelect={(value) => {
+                    if (isCaseTaskStatus(value)) {
+                      patchStatus(value)
+                    }
+                  }}
+                  ariaLabel="Change status"
+                  tooltip={statusDefinition.label}
                 >
-                  <CaseTaskStatusIcon status={status} className="size-4" />
-                </button>
-              </CaseTaskFieldMenu>
+                  <button
+                    type="button"
+                    aria-label={`Change status: ${statusDefinition.label}`}
+                    className={TASK_ICON_TRIGGER_CLASS}
+                  >
+                    <CaseTaskStatusIcon status={status} className="size-4" />
+                  </button>
+                </CaseTaskFieldMenu>
+              </div>
               {/* The title is the row's way into the details drawer. It
                   fills the line and truncates rather than wrapping, so the
                   row stays one line at any width. */}

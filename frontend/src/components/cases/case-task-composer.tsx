@@ -66,9 +66,9 @@ export interface AddTaskRowProps {
 /**
  * Muted ghost row that swaps in place for {@link CaseTaskComposer}. Built to
  * the task row's geometry — same `h-11`, same inset, same 24px leading glyph
- * slot — so the plus sits exactly where a row's status icon does and the label
- * starts exactly where task titles do. Also the panel's only empty state:
- * there is no separate "No tasks" placeholder.
+ * slot — so the plus sits at the row's left edge, where a row's priority icon
+ * does. Also the panel's only empty state: there is no separate "No tasks"
+ * placeholder.
  */
 export function AddTaskRow({ onClick }: AddTaskRowProps) {
   return (
@@ -80,7 +80,6 @@ export function AddTaskRow({ onClick }: AddTaskRowProps) {
         "flex h-11 w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       )}
     >
-      <span aria-hidden className="size-6 shrink-0" />
       <span className="flex size-6 shrink-0 items-center justify-center">
         <Plus className="size-4" />
       </span>
@@ -234,51 +233,53 @@ export function CaseTaskComposer({
       <div className="flex h-11 items-center gap-2">
         {/* Priority, then status, lead the composer exactly as they lead a
             row. */}
-        <CaseTaskFieldMenu
-          items={PRIORITY_MENU_ITEMS}
-          value={priority}
-          onSelect={(value) => {
-            if (isCasePriority(value)) {
-              form.setValue("priority", value)
-            }
-          }}
-          ariaLabel="Set priority"
-          tooltip={showPriority ? priorityDefinition.label : "Set priority"}
-        >
-          <button
-            type="button"
-            aria-label={`Set priority: ${priorityDefinition.label}`}
-            className={TASK_ICON_TRIGGER_CLASS}
+        <div className="flex shrink-0 items-center">
+          <CaseTaskFieldMenu
+            items={PRIORITY_MENU_ITEMS}
+            value={priority}
+            onSelect={(value) => {
+              if (isCasePriority(value)) {
+                form.setValue("priority", value)
+              }
+            }}
+            ariaLabel="Set priority"
+            tooltip={showPriority ? priorityDefinition.label : "Set priority"}
           >
-            <PriorityIcon
-              className={cn(
-                "size-4",
-                showPriority
-                  ? priorityIconTone(priority)
-                  : "text-muted-foreground/50"
-              )}
-            />
-          </button>
-        </CaseTaskFieldMenu>
-        <CaseTaskFieldMenu
-          items={STATUS_MENU_ITEMS}
-          value={status}
-          onSelect={(value) => {
-            if (isCaseTaskStatus(value)) {
-              form.setValue("status", value)
-            }
-          }}
-          ariaLabel="Change status"
-          tooltip={statusDefinition.label}
-        >
-          <button
-            type="button"
-            aria-label={`Change status: ${statusDefinition.label}`}
-            className={TASK_ICON_TRIGGER_CLASS}
+            <button
+              type="button"
+              aria-label={`Set priority: ${priorityDefinition.label}`}
+              className={TASK_ICON_TRIGGER_CLASS}
+            >
+              <PriorityIcon
+                className={cn(
+                  "size-4",
+                  showPriority
+                    ? priorityIconTone(priority)
+                    : "text-muted-foreground/50"
+                )}
+              />
+            </button>
+          </CaseTaskFieldMenu>
+          <CaseTaskFieldMenu
+            items={STATUS_MENU_ITEMS}
+            value={status}
+            onSelect={(value) => {
+              if (isCaseTaskStatus(value)) {
+                form.setValue("status", value)
+              }
+            }}
+            ariaLabel="Change status"
+            tooltip={statusDefinition.label}
           >
-            <CaseTaskStatusIcon status={status} className="size-4" />
-          </button>
-        </CaseTaskFieldMenu>
+            <button
+              type="button"
+              aria-label={`Change status: ${statusDefinition.label}`}
+              className={TASK_ICON_TRIGGER_CLASS}
+            >
+              <CaseTaskStatusIcon status={status} className="size-4" />
+            </button>
+          </CaseTaskFieldMenu>
+        </div>
         {/* Typographically identical to the read row's title span, so the
             text does not shift or restyle when the field takes over. */}
         <input
@@ -385,7 +386,7 @@ export function CaseTaskComposer({
       </div>
       {/* Raw markdown, exactly like the comment composer below the panel —
           never a rich-text editor. maxLength is the whole length story: a
-          silent stop at the database limit, with no validation copy. pl-16
+          silent stop at the database limit, with no validation copy. pl-14
           lands it on the title's left edge, where the read row renders an
           expanded description. */}
       <textarea
@@ -399,7 +400,7 @@ export function CaseTaskComposer({
         aria-label="Task description"
         maxLength={CASE_TASK_DESCRIPTION_MAX_LENGTH}
         rows={1}
-        className="mb-1.5 w-full resize-none overflow-hidden bg-transparent pl-16 pr-1 text-sm leading-6 outline-none placeholder:text-muted-foreground/60"
+        className="mb-1.5 w-full resize-none overflow-hidden bg-transparent pl-14 pr-1 text-sm leading-6 outline-none placeholder:text-muted-foreground/60"
       />
     </form>
   )
