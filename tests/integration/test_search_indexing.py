@@ -484,7 +484,7 @@ async def test_crash_after_preparation_resumes_saved_checkpoint(
             "next_ordinal": current["next_ordinal"],
             "chunker": current,
         }
-    checkpoint = dict(doc.enumeration_cursor)
+    checkpoint = dict(doc.enumeration_cursor)  # ty: ignore[no-matching-overload]
     old_fence = doc.fence
     doc.lease_until = datetime.now(UTC)
     await tables.session.commit()

@@ -38,7 +38,7 @@ async def record_user_unassigned(
     # Locking the user blocks new assignments to them until the delete.
     await session.execute(
         select(User)
-        .where(User.id == user_id)  # pyright: ignore[reportArgumentType]
+        .where(User.id == user_id)  # ty: ignore[invalid-argument-type]
         .with_for_update()
     )
     by_workspace: defaultdict[

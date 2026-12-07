@@ -511,7 +511,9 @@ class ResponseActionAdapter(FlatManifestAdapter):
         push mints, before any mapping exists.
         """
         if row := await self._row_by_source_id(
-            workspace_service, source_id=source_id, model=ResponseAction
+            workspace_service,
+            source_id=source_id,
+            model=ResponseAction,  # ty: ignore[invalid-argument-type]
         ):
             return row
         return await workspace_service.session.scalar(

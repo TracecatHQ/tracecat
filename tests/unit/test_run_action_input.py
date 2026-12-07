@@ -18,7 +18,7 @@ def test_run_action_input_drops_legacy_inputs_context():
             ref="reshape",
         ),
         exec_context={
-            "INPUTS": {"legacy": True},  # pyright: ignore[reportArgumentType]
+            "INPUTS": {"legacy": True},
             ExprContext.ACTIONS: {},
             ExprContext.TRIGGER: None,
             ExprContext.ENV: {},

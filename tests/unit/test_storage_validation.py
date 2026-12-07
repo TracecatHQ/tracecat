@@ -18,8 +18,8 @@ def validator_basic() -> FileSecurityValidator:
     return FileSecurityValidator(
         max_file_size=1024 * 1024,  # 1 MB
         max_filename_length=128,
-        allowed_extensions={".pdf", ".zip", ".txt"},  # pyright: ignore[reportArgumentType]
-        allowed_mime_types={"application/pdf", "application/zip", "text/plain"},  # pyright: ignore[reportArgumentType]
+        allowed_extensions={".pdf", ".zip", ".txt"},  # ty: ignore[invalid-argument-type]
+        allowed_mime_types={"application/pdf", "application/zip", "text/plain"},  # ty: ignore[invalid-argument-type]
     )
 
 

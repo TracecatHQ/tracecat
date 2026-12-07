@@ -121,7 +121,7 @@ async def test_starts_pass_the_trigger_chain_through() -> None:
         trigger_chain=chain,
     )
     call = executions.create_workflow_execution_wait_for_start.await_args
-    assert call.kwargs["trigger_chain"] == chain
+    assert call.kwargs["trigger_chain"] == chain  # ty: ignore[missing-union-attribute]
 
     sessions = _sessions(object(), created=True)
     await start_agent_target(

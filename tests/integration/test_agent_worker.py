@@ -561,7 +561,7 @@ class TestAgentWorkerSingleTenant:
                     approvals={"call_123": True},
                     approved_by=svc_role.user_id,
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
 
             result = await wf_handle.result()
 

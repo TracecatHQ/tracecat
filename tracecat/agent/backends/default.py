@@ -31,7 +31,7 @@ from tracecat.dsl.common import RETRY_POLICIES
 class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
     """Dispatch and control the existing Claude durable workflow."""
 
-    workflow = DurableAgentWorkflow
+    workflow = DurableAgentWorkflow  # ty: ignore[invalid-assignment]
     task_queue = config.TRACECAT__AGENT_QUEUE
     priority: ClassVar[Priority] = Priority(priority_key=1)
     retry_policy = RETRY_POLICIES["workflow:fail_fast"]

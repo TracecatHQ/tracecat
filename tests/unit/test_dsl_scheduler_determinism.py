@@ -87,7 +87,7 @@ async def test_queue_tasks_is_deterministic() -> None:
     assert scheduler.adj["a"] == (("b", EdgeType.SUCCESS), ("c", EdgeType.SUCCESS))
 
     queue = _ControlledPutQueue()
-    scheduler.queue = queue  # type: ignore[assignment]
+    scheduler.queue = queue  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
     queue_task = asyncio.create_task(
         scheduler._queue_tasks(Task(ref="a", stream_id=ROOT_STREAM))

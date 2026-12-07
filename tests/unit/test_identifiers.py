@@ -239,7 +239,7 @@ class TestTracecatUUID:
         """Test new with invalid input."""
 
         with pytest.raises(ValueError, match="Invalid MockUUID ID:"):
-            MockUUID.new(123)  # type: ignore
+            MockUUID.new(123)
 
         with pytest.raises(ValueError):
             MockUUID.new("not-a-uuid")

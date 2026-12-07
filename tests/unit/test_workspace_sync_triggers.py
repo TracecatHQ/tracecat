@@ -34,7 +34,7 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.rollout import (
-    _without_triggers,  # pyright: ignore[reportPrivateUsage]
+    _without_triggers,
 )
 from tracecat.query.filters import Condition, FilterOp
 from tracecat.registry.lock.types import RegistryLock

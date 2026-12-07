@@ -518,7 +518,7 @@ class AgentBackend[InputT, OutputT](ABC):
             # Plugin configuration has already been applied to this snapshot;
             # rerunning plugins could replace the request-scoped service client.
             dispatch_client = Client(
-                **{**client.config(), "service_client": dispatch, "plugins": []}
+                **{**client.config(), "service_client": dispatch, "plugins": []}  # ty: ignore[invalid-argument-type]
             )
             await dispatch_client.start_workflow(
                 self.workflow.run,
@@ -689,7 +689,7 @@ class AgentBackend[InputT, OutputT](ABC):
             client = await get_temporal_client()
         return client.get_workflow_handle_for(
             self.workflow.run, self.workflow_id(run_id)
-        )
+        )  # ty: ignore[invalid-explicit-return]
 
     async def _run_control[ResultT](
         self,
@@ -734,7 +734,7 @@ class AgentBackend[InputT, OutputT](ABC):
         resumed = await self._run_control(
             run_id,
             lambda handle: handle.execute_update(
-                self.workflow.set_approvals,
+                self.workflow.set_approvals,  # ty: ignore[missing-attribute]
                 submission,
                 id=f"set-approvals:{submission.new_stream_id}",
             ),
@@ -878,7 +878,7 @@ class AgentBackend[InputT, OutputT](ABC):
         await self._run_control(
             run_id,
             lambda handle: handle.execute_update(
-                self.workflow.request_cancel,
+                self.workflow.request_cancel,  # ty: ignore[missing-attribute]
                 WorkflowCancelRequest(reason="user_cancel"),
                 id=f"cancel:{run_id}",
             ),

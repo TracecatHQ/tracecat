@@ -6403,10 +6403,10 @@ class TestMCPProviderOAuth:
 
         # Create a dummy MCP provider for testing
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "dummy_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "dummy_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="dummy_mcp",
                 name="Dummy MCP",
                 description="Dummy MCP provider for tests",
@@ -6461,10 +6461,10 @@ class TestMCPProviderOAuth:
         """Credential-less built-ins request advertised offline access end to end."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "offline_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://offline.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "offline_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://offline.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="offline_mcp",
                 name="Offline MCP",
                 description="MCP provider with advertised offline access",
@@ -6544,10 +6544,10 @@ class TestMCPProviderOAuth:
         """Credential-less built-ins authorize with the registered scope whitelist."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "narrowed_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://narrowed.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "narrowed_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://narrowed.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="narrowed_mcp",
                 name="Narrowed MCP",
                 description="MCP provider with echoed registered scopes",
@@ -6619,10 +6619,10 @@ class TestMCPProviderOAuth:
         """The synchronous DCR path applies the same registered-scope narrowing."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "sync_narrowed_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://sync-narrowed.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "sync_narrowed_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://sync-narrowed.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="sync_narrowed_mcp",
                 name="Sync Narrowed MCP",
                 description="MCP provider with synchronous DCR",
@@ -6671,10 +6671,10 @@ class TestMCPProviderOAuth:
         """Reusing a client_id with stored scopes must not re-add offline_access."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "existing_client_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://existing.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "existing_client_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://existing.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="existing_client_mcp",
                 name="Existing Client MCP",
                 description="MCP provider reusing a stored client",
@@ -6759,10 +6759,10 @@ class TestMCPProviderOAuth:
         """MCP provider default resource should keep the MCP endpoint path."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "dummy_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "dummy_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="dummy_mcp",
                 name="Dummy MCP",
                 description="Dummy MCP provider for tests",
@@ -6797,7 +6797,7 @@ class TestMCPProviderOAuth:
             "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
             "scopes_supported": ["offline_access"],
         }
-        self._mock_async_discovery(monkeypatch, discovery_doc)
+        self._mock_async_discovery(monkeypatch, discovery_doc)  # ty: ignore[invalid-argument-type]
 
         async def fake_register(
             cls,
@@ -6850,7 +6850,7 @@ class TestMCPProviderOAuth:
             "registration_endpoint": "https://evil.example/oauth/client",
             "token_endpoint_auth_methods_supported": ["none"],
         }
-        self._mock_async_discovery(monkeypatch, discovery_doc)
+        self._mock_async_discovery(monkeypatch, discovery_doc)  # ty: ignore[invalid-argument-type]
 
         with pytest.raises(ValueError, match="Could not discover OAuth endpoints"):
             await RunRevealMCPProvider.instantiate()

@@ -333,7 +333,7 @@ class SyncLifecycleService(BaseWorkspaceService):
                 # workflow's command-ID collision check instead of SDK caching.
                 id=f"{kind}/{params.command_id}/{params.preview_revision}/{params.state_revision}",
                 rpc_timeout=_RPC_TIMEOUT,
-            )
+            )  # ty: ignore[no-matching-overload]
         except WorkflowUpdateFailedError as exc:
             conflict = (
                 isinstance(exc.cause, ApplicationError)

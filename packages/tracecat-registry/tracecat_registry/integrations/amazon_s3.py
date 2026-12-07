@@ -121,7 +121,7 @@ async def call_method(
         external_id=external_id,
         duration_seconds=duration_seconds,
     )
-    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:  # type: ignore
+    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:
         return await getattr(s3_client, method_name)(
             **aws_boto3.drop_none_params(s3_client, method_name, params)
         )
@@ -158,7 +158,7 @@ async def get_object(
         external_id=external_id,
         duration_seconds=duration_seconds,
     )
-    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:  # type: ignore
+    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:
         obj = await s3_client.get_object(Bucket=bucket, Key=key)
         body = await obj["Body"].read()
         # Defensively handle different types of bodies
@@ -212,7 +212,7 @@ async def list_objects(
         external_id=external_id,
         duration_seconds=duration_seconds,
     )
-    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:  # type: ignore
+    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:
         params: dict[str, Any] = {"Bucket": bucket, "MaxKeys": limit}
         if prefix:
             params["Prefix"] = prefix
@@ -408,7 +408,7 @@ async def put_object(
         external_id=external_id,
         duration_seconds=duration_seconds,
     )
-    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:  # type: ignore
+    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:
         await s3_client.put_object(Bucket=bucket, Key=key, Body=content_bytes)
 
 
@@ -443,6 +443,6 @@ async def delete_object(
         external_id=external_id,
         duration_seconds=duration_seconds,
     )
-    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:  # type: ignore
+    async with session.client("s3", endpoint_url=endpoint_url) as s3_client:
         response = await s3_client.delete_object(Bucket=bucket, Key=key)
     return response

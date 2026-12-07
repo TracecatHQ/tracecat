@@ -393,7 +393,8 @@ class WorkflowGraphService(BaseWorkspaceService):
             )
             if action_type is not None:
                 update_values["control_flow"] = _normalize_agent_control_flow(
-                    action_type, update_values["control_flow"]
+                    action_type,
+                    update_values["control_flow"],  # ty: ignore[invalid-argument-type]
                 )
 
         stmt = (

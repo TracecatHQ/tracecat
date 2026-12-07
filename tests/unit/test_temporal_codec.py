@@ -834,11 +834,11 @@ def test_get_payload_codec_compression_flag_controls_encode_only() -> None:
     """compression_enabled=False disables encode but codec is still present for decode."""
     codec = get_payload_codec(compression_enabled=False)
     assert isinstance(codec, CompositePayloadCodec)
-    assert not codec.codecs[0].enabled  # type: ignore[union-attr]
+    assert not codec.codecs[0].enabled  # type: ignore[union-attr]  # ty: ignore[missing-attribute]
 
     codec_on = get_payload_codec(compression_enabled=True)
     assert isinstance(codec_on, CompositePayloadCodec)
-    assert codec_on.codecs[0].enabled  # type: ignore[union-attr]
+    assert codec_on.codecs[0].enabled  # type: ignore[union-attr]  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.anyio

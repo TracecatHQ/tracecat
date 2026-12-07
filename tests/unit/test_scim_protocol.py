@@ -919,7 +919,7 @@ async def test_invalid_patch_is_atomic(
     operations = [
         {"op": "add", "path": "members", "value": [{"value": uid}]} for uid in users[1:]
     ]
-    operations.insert(invalid_position, invalid)
+    operations.insert(invalid_position, invalid)  # ty: ignore[invalid-argument-type]
     response = await client.patch(
         f"/scim/v2/Groups/{group['id']}", json={"Operations": operations}
     )

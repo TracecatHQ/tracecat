@@ -1988,7 +1988,7 @@ class CaseFieldsService(CustomFieldsService):
         )
 
     @require_scope("case:create")
-    async def create_field(self, params: CaseFieldCreate) -> None:  # type: ignore[override]
+    async def create_field(self, params: CaseFieldCreate) -> None:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         """Create a new case field column and update the schema.
 
         Extends the parent to persist the optional ``kind`` metadata
@@ -2644,8 +2644,8 @@ class CaseCommentsService(BaseWorkspaceService):
             "wf_exec_id": wf_exec_id,
         }
         if parent_id is None:
-            return CommentCreatedEvent(**kwargs)
-        return CommentReplyCreatedEvent(**kwargs)
+            return CommentCreatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
+        return CommentReplyCreatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
 
     def _comment_updated_event(
         self,
@@ -2667,8 +2667,8 @@ class CaseCommentsService(BaseWorkspaceService):
             "wf_exec_id": wf_exec_id,
         }
         if parent_id is None:
-            return CommentUpdatedEvent(**kwargs)
-        return CommentReplyUpdatedEvent(**kwargs)
+            return CommentUpdatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
+        return CommentReplyUpdatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
 
     def _comment_deleted_event(
         self,
@@ -2692,8 +2692,8 @@ class CaseCommentsService(BaseWorkspaceService):
             "wf_exec_id": wf_exec_id,
         }
         if parent_id is None:
-            return CommentDeletedEvent(**kwargs)
-        return CommentReplyDeletedEvent(**kwargs)
+            return CommentDeletedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
+        return CommentReplyDeletedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
 
     def _comment_audit_data(
         self,

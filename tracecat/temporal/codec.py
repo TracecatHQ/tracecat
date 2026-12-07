@@ -118,13 +118,13 @@ class CompressionPayloadCodec(PayloadCodec):
         enabled: bool | None = None,
     ):
         from cramjam import (
-            brotli as cramjam_brotli,  # pyright: ignore[reportAttributeAccessIssue]
+            brotli as cramjam_brotli,  # ty: ignore[missing-module-member]
         )
         from cramjam import (
-            gzip as cramjam_gzip,  # pyright: ignore[reportAttributeAccessIssue]
+            gzip as cramjam_gzip,  # ty: ignore[missing-module-member]
         )
         from cramjam import (
-            zstd as cramjam_zstd,  # pyright: ignore[reportAttributeAccessIssue]
+            zstd as cramjam_zstd,  # ty: ignore[missing-module-member]
         )
 
         self._brotli = cramjam_brotli
@@ -276,7 +276,7 @@ class TemporalEncryptionKeyring:
     """Derive and cache workspace-scoped Temporal payload keys."""
 
     def __init__(self) -> None:
-        self._cache: TTLCache[tuple[str, str, int], bytes] = TTLCache(
+        self._cache: TTLCache[tuple[str, str, int], bytes] = TTLCache(  # ty: ignore[invalid-type-form]
             maxsize=config.TEMPORAL__PAYLOAD_ENCRYPTION_CACHE_MAX_ITEMS,
             ttl=config.TEMPORAL__PAYLOAD_ENCRYPTION_CACHE_TTL_SECONDS,
         )

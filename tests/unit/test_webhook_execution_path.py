@@ -93,7 +93,7 @@ def _dsl_input(**overrides: Any) -> DSLInput:
         "config": {"enable_runtime_tests": False},
     }
     defaults.update(overrides)
-    return DSLInput(**defaults)
+    return DSLInput(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 def _definition(**overrides: Any) -> WorkflowDefinition:

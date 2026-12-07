@@ -2422,7 +2422,7 @@ class BaseTablesService(BaseWorkspaceService):
             )
             sort_type = self._sa_type_for_column(SqlType(table_column.type))
 
-        sort_col = sa.column(self._sanitize_identifier(sort_column), sort_type)
+        sort_col = sa.column(self._sanitize_identifier(sort_column), sort_type)  # ty: ignore[invalid-argument-type]
         id_col = sa.column("id", sa.Uuid())
 
         # ``reverse`` remains accepted at the service boundary for compatibility;

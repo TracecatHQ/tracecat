@@ -291,7 +291,7 @@ async def test_list_users_filters_by_status_and_credential_type(
     params = CursorPaginationParams(limit=10)
 
     async def emails(**filters: object) -> list[str]:
-        page = await service.list_users(params, **filters)  # pyright: ignore[reportArgumentType]
+        page = await service.list_users(params, **filters)  # ty: ignore[invalid-argument-type]
         return [item.email for item in page.items]
 
     assert await emails() == [alice.email, bob.email, carol.email]
