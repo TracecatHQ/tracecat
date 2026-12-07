@@ -866,6 +866,10 @@ async def test_reserved_tc_prefix_rejected_on_workflow_create_dsl_import_and_all
     assert exc4.value.detail == {"code": "reserved_builtin_prefix", "prefix": "tc_"}
 
     # 5. MCP _apply_workflow_yaml_update also rejects tc_ alias without bypass.
+    # Importing the server builds OIDC auth, which fetches discovery over HTTP.
+    import tracecat.mcp.auth as mcp_auth
+
+    monkeypatch.setattr(mcp_auth, "create_mcp_auth", lambda: None)
     from tracecat.mcp.server import _apply_workflow_yaml_update
     from tracecat.workflow.management.schemas import WorkflowUpdate
 
