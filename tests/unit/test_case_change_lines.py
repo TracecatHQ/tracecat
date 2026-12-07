@@ -355,6 +355,10 @@ async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> No
         )
     one, two, three = created
     ids = [case.id for case in created]
+    child = await cases.create_case(
+        _case_create().model_copy(update={"parent_id": one.id})
+    )
+    child_id = child.id
 
     # Deleting the tag and the field removes their values from every case,
     # and records that on each case.
@@ -402,6 +406,13 @@ async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> No
         assert deleted_snapshot["fields"] == {}
         assert lines[-1][3] is None
 
+    # Deleting the parent clears the child's parent, and the child records it.
+    assert (await _lines(session, child_id))[-1] == (
+        "parent_changed",
+        "parent",
+        str(one_id),
+        None,
+    )
     deleted = await _events(session, one_id)
     assert deleted[-1].data["snapshot"]["summary"] == "One"
     # The deleted case's events still read through the events API, by ID.

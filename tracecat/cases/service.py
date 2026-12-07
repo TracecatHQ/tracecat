@@ -81,6 +81,7 @@ from tracecat.cases.event_schemas import (
     DropdownValueChangedEvent,
     FieldDiff,
     FieldsChangedEvent,
+    ParentChangedEvent,
     PayloadChangedEvent,
     PriorityChangedEvent,
     ReopenedEvent,
@@ -98,7 +99,7 @@ from tracecat.cases.event_schemas import (
 )
 from tracecat.cases.events import CaseEventsService
 from tracecat.cases.exact_search import MAX_CASE_NUMBER
-from tracecat.cases.hierarchy import CaseHierarchyService
+from tracecat.cases.hierarchy import CaseHierarchyService, case_ref
 from tracecat.cases.mentions import MentionToken, parse_mentions
 from tracecat.cases.query import referenced_dropdown_refs
 from tracecat.cases.schemas import (
@@ -1791,7 +1792,29 @@ class CasesService(BaseWorkspaceService):
         }
 
     async def _record_case_deleted(self, case: Case, snapshot: CaseSnapshot) -> None:
-        """Record a case's last event, which outlives the case."""
+        """Record a case's last event, which outlives the case.
+
+        Its sub-cases lose their parent when it is deleted (the foreign key
+        sets it to null), so each gets a parent changed event in the same
+        change set, keeping their history replayable.
+        """
+        children = (
+            await self.session.scalars(
+                select(Case)
+                .where(
+                    Case.workspace_id == self.workspace_id, Case.parent_id == case.id
+                )
+                .order_by(Case.id)
+                .with_for_update()
+            )
+        ).all()
+        if children:
+            await self.events.create_events(
+                [
+                    (child, ParentChangedEvent(old=case_ref(case), new=None))
+                    for child in children
+                ]
+            )
         await self.events.create_event(
             case=case,
             event=CaseDeletedEvent(snapshot=snapshot),
