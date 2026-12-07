@@ -89,15 +89,12 @@ from tracecat.agent.subagents import (
 from tracecat.agent.types import (
     AgentConfig,
     OutputType,
-    granted_stripped_tool_args,
     granted_tool_tunnels,
 )
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
 from tracecat.content_pack.gate import (
-    content_pack_stripped_tool_args,
     gate_resolved_skills,
-    managed_content_pack_skill_ids,
 )
 from tracecat.content_pack.types import BUILTIN_SLUG_PREFIX
 from tracecat.db.errors import is_unique_violation
@@ -367,7 +364,6 @@ class AgentPresetService(BaseWorkspaceService):
         return AgentPresetToolPolicyRead(
             actions=list(policy.actions),
             skill_actions=list(policy.skill_actions),
-            inactive_skill_actions=dict(policy.inactive_skill_actions),
             max_tools=config.TRACECAT__AGENT_MAX_TOOLS
             if config.TRACECAT__AGENT_MAX_TOOLS > 0
             else None,
@@ -1370,9 +1366,6 @@ class AgentPresetService(BaseWorkspaceService):
         ``prune_tool_tunnels=False`` keeps the version's whole tool tunnel map
         for callers that change the actions afterwards and prune themselves.
         """
-        from tracecat.content_pack.service import ContentPackService
-
-        await ContentPackService(self.session, role=self.role).ensure_reconciled()
         version = await self.resolve_agent_preset_version(
             preset_id=preset_id,
             slug=slug,
@@ -3174,11 +3167,7 @@ class AgentPresetService(BaseWorkspaceService):
             resolved_skills=resolved_skills,
             metadata=metadata,
         )
-        policy = await self.tool_policy.resolve(
-            inputs,
-            metadata,
-            include_inactive_builtin_vendors=False,
-        )
+        policy = await self.tool_policy.resolve(inputs, metadata)
         resource_bindings = await self.resources.effective(
             await self.resources.for_version(version.id),
             inputs.skill_version_ids,
@@ -3220,15 +3209,6 @@ class AgentPresetService(BaseWorkspaceService):
             agents = AgentSubagentsConfig(
                 subagents=list(binding.subagents),
             )
-        managed_skill_ids = await managed_content_pack_skill_ids(
-            self.session,
-            self.workspace_id,
-            skill_ids={ref.skill_id for ref in resolved_skills},
-        )
-        raw_stripped_tool_args = content_pack_stripped_tool_args(
-            resolved_skills=resolved_skills,
-            managed_skill_ids=managed_skill_ids,
-        )
         return AgentConfig(
             model_name=model_name,
             model_provider=model_provider,
@@ -3247,14 +3227,6 @@ class AgentPresetService(BaseWorkspaceService):
                 granted_tool_tunnels(version.tool_tunnels, granted=policy.actions)
                 if prune_tool_tunnels
                 else version.tool_tunnels or None
-            ),
-            stripped_tool_args=(
-                granted_stripped_tool_args(
-                    raw_stripped_tool_args,
-                    granted=effective_actions or None,
-                )
-                if prune_tool_tunnels
-                else raw_stripped_tool_args or None
             ),
             mcp_servers=mcp_servers,
             agents=agents,

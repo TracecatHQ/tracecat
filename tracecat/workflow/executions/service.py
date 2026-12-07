@@ -313,8 +313,6 @@ class WorkflowExecutionsService:
         # Loaded on first dispatch; batched dispatches (NDJSON webhooks) reuse it.
         self._workspace_settings: WorkspaceSettings | None = None
         self._workspace_settings_loaded = False
-        self._content_pack_alias_lookup_enabled = session is not None
-        self._content_pack_alias_cache: dict[uuid.UUID, str | None] = {}
 
     @staticmethod
     def format_failure_cause(cause: BaseException | None) -> str:
@@ -355,9 +353,6 @@ class WorkflowExecutionsService:
         service = WorkflowExecutionsService(client=client, role=role, session=session)
         if session is not None:
             await service._get_workspace_settings()
-        service._content_pack_alias_lookup_enabled = (
-            not config.TRACECAT__EE_MULTI_TENANT
-        )
         return service
 
     def _handle_background_task_exception(self, task: asyncio.Task[Any]) -> None:
@@ -375,59 +370,6 @@ class WorkflowExecutionsService:
         self, wf_exec_id: WorkflowExecutionID
     ) -> WorkflowHandle[DSLWorkflow, StoredObject]:
         return self._client.get_workflow_handle_for(DSLWorkflow.run, wf_exec_id)
-
-    async def _resolve_content_pack_alias(
-        self,
-        wf_id: uuid.UUID,
-        *,
-        use_caller_session: bool = False,
-    ) -> str | None:
-        """Look up the content-pack alias for only the dispatched ``wf_id``.
-
-        Cached per ``wf_id`` for batched dispatches. Any lookup failure is
-        logged and treated as ``None`` so a transient DB error never blocks
-        dispatching ordinary custom workflows.
-        """
-        if (
-            not self._content_pack_alias_lookup_enabled
-            or config.TRACECAT__EE_MULTI_TENANT
-            or self.role is None
-            or (ws_id := self.role.workspace_id) is None
-        ):
-            return None
-        if wf_id in self._content_pack_alias_cache:
-            return self._content_pack_alias_cache[wf_id]
-
-        from tracecat.content_pack.workflow_gate import (
-            lookup_content_pack_workflow_alias,
-        )
-        from tracecat.db.engine import get_async_session_tenant_context_manager
-
-        try:
-            if use_caller_session and self.session is not None:
-                # Isolate the optional lookup in a SAVEPOINT so a DB failure
-                # cannot leave the caller's transaction aborted before dispatch.
-                async with self.session.begin_nested():
-                    alias = await lookup_content_pack_workflow_alias(
-                        self.session, ws_id, wf_id
-                    )
-            else:
-                async with get_async_session_tenant_context_manager(
-                    workspace_id=ws_id
-                ) as session:
-                    alias = await lookup_content_pack_workflow_alias(
-                        session, ws_id, wf_id
-                    )
-        except Exception as exc:
-            self.logger.warning(
-                "Could not resolve content-pack workflow alias during dispatch; "
-                "proceeding without pre-resolved alias",
-                workflow_id=wf_id,
-                error=str(exc),
-            )
-            return None
-        self._content_pack_alias_cache[wf_id] = alias
-        return alias
 
     async def _get_workspace_settings(self) -> WorkspaceSettings | None:
         """Load the role's workspace settings once per service instance."""
@@ -1801,7 +1743,6 @@ class WorkflowExecutionsService:
             trigger_id=trigger_id,
             trigger_chain=trigger_chain,
             execution_timeout=execution_timeout,
-            use_caller_session=True,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -1939,7 +1880,6 @@ class WorkflowExecutionsService:
             registry_lock=registry_lock,
             fixed_action_results=fixed_action_results,
             trigger_chain=trigger_chain,
-            use_caller_session=True,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -2099,9 +2039,6 @@ class WorkflowExecutionsService:
         search_attrs = TypedSearchAttributes(search_attributes=pairs)
         # Apply the delay last: Temporal counts it from submission.
         self._apply_start_delay(kwargs, start_slot.remaining_delay())
-        content_pack_alias = await self._resolve_content_pack_alias(
-            wf_id, use_caller_session=True
-        )
         try:
             result = await self._client.execute_workflow(
                 DSLWorkflow.run,
@@ -2113,7 +2050,6 @@ class WorkflowExecutionsService:
                     execution_type=execution_type,
                     time_anchor=time_anchor,
                     registry_lock=registry_lock,
-                    content_pack_alias=content_pack_alias,
                 ),
                 id=wf_exec_id,
                 task_queue=config.TEMPORAL__CLUSTER_QUEUE,
@@ -2235,7 +2171,6 @@ class WorkflowExecutionsService:
         trigger_id: uuid.UUID | None = None,
         trigger_chain: Sequence[uuid.UUID] = (),
         execution_timeout: datetime.timedelta | None = None,
-        use_caller_session: bool = False,
         **kwargs: Any,
     ) -> None:
         """Start a DSL workflow run, paced by the org's start rate.
@@ -2334,9 +2269,6 @@ class WorkflowExecutionsService:
         search_attrs = TypedSearchAttributes(search_attributes=pairs)
         # Apply the delay last: Temporal counts it from submission.
         self._apply_start_delay(kwargs, start_slot.remaining_delay())
-        content_pack_alias = await self._resolve_content_pack_alias(
-            wf_id, use_caller_session=use_caller_session
-        )
 
         try:
             await asyncio.wait_for(
@@ -2352,7 +2284,6 @@ class WorkflowExecutionsService:
                         registry_lock=registry_lock,
                         fixed_action_results=fixed_action_results or {},
                         trigger_chain=list(trigger_chain),
-                        content_pack_alias=content_pack_alias,
                     ),
                     id=wf_exec_id,
                     task_queue=config.TEMPORAL__CLUSTER_QUEUE,

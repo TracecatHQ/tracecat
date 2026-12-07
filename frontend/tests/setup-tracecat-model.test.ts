@@ -89,18 +89,7 @@ describe("turnsOn", () => {
     )
     expect(items).toEqual([
       expect.objectContaining({ kind: "skill" }),
-      expect.objectContaining({ kind: "agent", alsoNeeds: [] }),
-    ])
-  })
-
-  it("notes when an installed agent still needs a model", () => {
-    const items = turnsOn(
-      makeBundle({ installed: true, needsModel: true }),
-      OKTA
-    )
-    expect(items).toEqual([
-      expect.objectContaining({ kind: "skill" }),
-      expect.objectContaining({ kind: "agent", alsoNeeds: ["a model"] }),
+      expect.objectContaining({ kind: "agent" }),
     ])
   })
 

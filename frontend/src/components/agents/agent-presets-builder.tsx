@@ -3102,7 +3102,6 @@ export function AgentPresetConfigurationPanel({
       isSaving={isSaving}
       maxTools={policy.maxTools}
       skillActions={policy.skillActions}
-      inactiveSkillActions={policy.inactiveSkillActions}
       resourceToolCount={policy.resourceToolCount}
       channelTools={channelTools}
       failedChannelPlugins={failedChannelPlugins}

@@ -50,13 +50,6 @@ export function authLabel(connection: ConnectionRead): string {
   return methods.join(" or ") + suffix
 }
 
-/** Format the action count label for a connection, or null when unavailable. */
-export function actionCountLabel(connection: ConnectionRead): string | null {
-  const count = connection.action_count
-  if (count === null || count === undefined) return null
-  return pluralize(count, "action")
-}
-
 /** Look up the display name for a content-pack category ID. */
 export function categoryName(
   pack: ContentPackRead,
@@ -65,8 +58,7 @@ export function categoryName(
   return pack.categories.find((c) => c.id === categoryId)?.name ?? categoryId
 }
 
-/** Look up a connection by its display name. */
-export function connectionByName(
+function connectionByName(
   pack: ContentPackRead,
   name: string
 ): ConnectionRead | undefined {
@@ -96,13 +88,13 @@ export function agentMissingConnections(
     )
 }
 
-/** Skill, agent, or workflow preview entry shown when connecting a vendor. */
+/** Skill, agent, or workflow that connecting a vendor can turn on. */
 export type TurnsOnItem =
   | { kind: "skill"; skill: SkillStatusRead }
-  | { kind: "agent"; agent: AgentStatusRead; alsoNeeds: string[] }
-  | { kind: "workflow"; workflow: WorkflowStatusRead; alsoNeeds: string[] }
+  | { kind: "agent"; agent: AgentStatusRead }
+  | { kind: "workflow"; workflow: WorkflowStatusRead }
 
-/** What connecting this tool activates, and what still needs another tool. */
+/** Inactive resources that connecting this tool can turn on. */
 export function turnsOn(
   pack: ContentPackRead,
   connection: ConnectionRead
@@ -119,36 +111,13 @@ export function turnsOn(
           slot.connections.includes(connection.name)
       )
     )
-    .map((agent) => {
-      const stillMissing = agent.slots.filter(
-        (slot) =>
-          (agent.missing_slots ?? []).includes(slot.category) &&
-          slot.category !== connection.category
-      )
-      return {
-        kind: "agent",
-        agent,
-        alsoNeeds: [
-          ...stillMissing.map((slot) => slot.connections.join(" or ")),
-          ...(agent.needs_model ? ["a model"] : []),
-        ],
-      }
-    })
+    .map((agent) => ({ kind: "agent", agent }))
   const workflows: TurnsOnItem[] = pack.workflows
     .filter(
       (workflow) =>
         (workflow.requires ?? []).includes(connection.id) && !workflow.ready
     )
-    .map((workflow) => {
-      const stillMissing = (workflow.missing_connections ?? [])
-        .filter((id) => id !== connection.id)
-        .map((id) => connectionById(pack, id)?.name ?? id)
-      return {
-        kind: "workflow",
-        workflow,
-        alsoNeeds: stillMissing,
-      }
-    })
+    .map((workflow) => ({ kind: "workflow", workflow }))
   return [...skills, ...agents, ...workflows]
 }
 
@@ -165,7 +134,7 @@ export function affectedOnlineWorkflows(
   )
 }
 
-/** Online built-in workflows that will become unavailable if ``secretName`` is deleted. */
+/** Online built-in workflows that use ``secretName`` in the default environment. */
 export function affectedOnlineWorkflowsForSecret(
   pack: ContentPackRead | undefined,
   secretName: string,
@@ -193,7 +162,7 @@ export function affectedOnlineWorkflowsForSecret(
   return Array.from(affected.values())
 }
 
-/** Online built-in workflows that will become unavailable if ``providerId`` is disconnected. */
+/** Online built-in workflows that use the OAuth provider ``providerId``. */
 export function affectedOnlineWorkflowsForOAuthProvider(
   pack: ContentPackRead | undefined,
   providerId: string

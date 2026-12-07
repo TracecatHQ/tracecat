@@ -133,23 +133,13 @@ def active_skill_slugs(
     )
 
 
-def inactive_skill_connections(
-    manifest: ContentPackManifest, connected: frozenset[str]
-) -> dict[str, str]:
-    """Map each inactive builtin skill slug to its required connection name."""
-    connection_names = {c.id: c.name for c in manifest.connections}
-    return {
-        skill.slug: connection_names[skill.connection]
-        for skill in manifest.skills
-        if skill.connection not in connected
-    }
-
-
 def inactive_skill_slugs(
     manifest: ContentPackManifest, connected: frozenset[str]
 ) -> frozenset[str]:
     """Return builtin skills to hide from every agent."""
-    return frozenset(inactive_skill_connections(manifest, connected))
+    return frozenset(
+        skill.slug for skill in manifest.skills if skill.connection not in connected
+    )
 
 
 def evaluate_agent(
@@ -261,6 +251,7 @@ def evaluate_content_pack(
         skills=[
             SkillStatusRead(
                 slug=skill.slug,
+                title=skill.title,
                 description=skill_description(skill),
                 category=skill.category,
                 connection=skill.connection,
@@ -312,40 +303,6 @@ def builtin_workflow(
 
 def builtin_skill_slugs(manifest: ContentPackManifest) -> frozenset[str]:
     return frozenset(skill.slug for skill in manifest.skills)
-
-
-def stripped_skill_tool_args(
-    manifest: ContentPackManifest,
-    skill_names: Iterable[str],
-) -> dict[str, list[str]]:
-    """Map each tool of a content-pack skill to connection-supplied arg names to strip.
-
-    A content-pack skill's connection supplies its workspace settings (such as
-    ``base_url`` via ``VARS.<vendor>.base_url``). Stripping those argument names
-    from both the model's tool schema and runtime args ensures a model cannot
-    redirect a workspace secret token to a model-chosen host.
-    """
-    requested = set(skill_names)
-    if not requested:
-        return {}
-    settings_keys_by_connection = {
-        c.id: [setting.key for setting in c.settings.keys]
-        for c in manifest.connections
-        if c.settings is not None
-    }
-    stripped: dict[str, list[str]] = {}
-    for skill in manifest.skills:
-        if skill.slug not in requested:
-            continue
-        keys = settings_keys_by_connection.get(skill.connection)
-        if not keys:
-            continue
-        for tool_id in skill_tools(skill):
-            existing = stripped.setdefault(tool_id, [])
-            for key in keys:
-                if key not in existing:
-                    existing.append(key)
-    return stripped
 
 
 def missing_slot_connections(status: AgentStatusRead) -> Mapping[str, list[str]]:

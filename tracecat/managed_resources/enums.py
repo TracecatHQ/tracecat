@@ -5,15 +5,6 @@ from __future__ import annotations
 from enum import StrEnum
 
 
-class ManagedResourcePackage(StrEnum):
-    """Which managed package owns a ``managed_resource`` row."""
-
-    MANAGED_ROLLOUT = "managed_rollout"
-    """Cloud / enterprise Git-tag managed rollout package."""
-    CONTENT_PACK = "content_pack"
-    """Single-tenant OSS built-in content pack."""
-
-
 class ManagedTargetStatus(StrEnum):
     """Outcome of the most recent rollout to a managed target workspace."""
 

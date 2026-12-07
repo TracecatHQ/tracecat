@@ -72,7 +72,7 @@ export function DeleteSecretAlertDialog({
               {affectedWorkflows.length > 0 && (
                 <div className="rounded-md border border-amber-700/50 bg-amber-950/30 p-2.5 text-xs text-foreground">
                   <p className="font-medium">
-                    Online built-in workflows that will become unavailable:
+                    Online built-in workflows that use this credential:
                   </p>
                   <ul className="mt-1 list-disc space-y-0.5 pl-4">
                     {affectedWorkflows.map((wf) => (
@@ -85,8 +85,8 @@ export function DeleteSecretAlertDialog({
                     ))}
                   </ul>
                   <p className="mt-1.5 text-[11px] text-muted-foreground">
-                    Their schedules stay active and scheduled runs will stop
-                    before running actions until you reconnect.
+                    Their schedules stay active, and scheduled runs will fail on
+                    their first action that needs it until you reconnect.
                   </p>
                 </div>
               )}

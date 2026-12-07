@@ -10,7 +10,6 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from tracecat.content_pack.types import ConnectionStatus, ModelUnavailableReason
-from tracecat.workspace_sync.enums import SyncResourceType
 
 
 class ConnectionTestOutcome(StrEnum):
@@ -83,8 +82,6 @@ class ConnectionRead(BaseModel):
     name: str
     category: str
     namespace: str
-    action_count: int | None = Field(default=None)
-    """Registry actions in the vendor's namespace; None when not counted."""
     status: ConnectionStatus
     auth: list[ConnectionAuthRead]
     settings_variable: str | None = Field(default=None)
@@ -96,6 +93,7 @@ class ConnectionRead(BaseModel):
 
 class SkillStatusRead(BaseModel):
     slug: str
+    title: str | None = Field(default=None)
     description: str
     category: str
     connection: str
@@ -165,15 +163,6 @@ class ModelStatusRead(BaseModel):
     model_provider: str | None = Field(default=None)
 
 
-class ResourceCollisionRead(BaseModel):
-    """A workspace resource whose name collides with a built-in content-pack item."""
-
-    resource_type: SyncResourceType
-    identity: str
-    display_name: str
-    local_id: uuid.UUID
-
-
 class InstallStatusRead(BaseModel):
     """Which builtin resources exist in the workspace."""
 
@@ -183,12 +172,8 @@ class InstallStatusRead(BaseModel):
     """Lowest deployed content-pack version across installed pack rows, or None."""
     available_version: str | None = Field(default=None)
     """Content-pack version shipped in this image."""
-    can_auto_install: bool = Field(default=False)
-    """True when this workspace is untouched/fresh and eligible for auto-install."""
     has_managed_target: bool = Field(default=False)
     """True when this workspace is owned by Cloud/managed rollouts (spec 13a)."""
-    collisions: list[ResourceCollisionRead] = Field(default_factory=list)
-    """Non-pack resources whose names block installing or upgrading the pack."""
     agent_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     skill_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     workflow_ids: dict[str, uuid.UUID] = Field(default_factory=dict)

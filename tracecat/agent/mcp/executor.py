@@ -26,7 +26,6 @@ from tracecat.admission.types import (
     NotAdmittedReason,
     parse_not_admitted,
 )
-from tracecat.agent.mcp.metadata import strip_tool_call_args
 from tracecat.agent.resources.exceptions import ResourceToolError
 from tracecat.agent.resources.kinds import granted_operation
 from tracecat.agent.tokens import MCPTokenClaims
@@ -157,15 +156,9 @@ async def execute_action(
 
     logger.info("Executing action via executor workflow", action_name=action_name)
 
-    effective_args = (
-        strip_tool_call_args(args, strip_args)
-        if granted_by is None
-        and (strip_args := claims.stripped_tool_args.get(action_name))
-        else args
-    )
     run_input = build_run_input(
         action_name,
-        effective_args,
+        args,
         registry_lock,
         environment=claims.environment,
         agent_session_id=claims.session_id,

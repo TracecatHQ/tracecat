@@ -399,7 +399,7 @@ describe("SetupTracecatDialog", () => {
     expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 
-  it("does not auto-open on an existing upgraded workspace when pack is neither installed nor auto-installable", () => {
+  it("does not auto-open on a workspace where the pack is not installed", () => {
     mockSearchParams = new URLSearchParams()
     mockBundle = {
       ...baseBundle(false),
@@ -407,9 +407,7 @@ describe("SetupTracecatDialog", () => {
         installed: false,
         installed_version: null,
         available_version: "0.1.0",
-        can_auto_install: false,
         has_managed_target: false,
-        collisions: [],
         agent_ids: {},
         skill_ids: {},
         workflow_ids: {},
@@ -421,7 +419,7 @@ describe("SetupTracecatDialog", () => {
     expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 
-  it("does not show the Add built-in resources banner on the done step", () => {
+  it("points to the Resources page when the pack is not installed", () => {
     mockSearchParams = new URLSearchParams("setup=done")
     mockBundle = {
       ...baseBundle(true),
@@ -434,8 +432,15 @@ describe("SetupTracecatDialog", () => {
     }
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
-    expect(screen.getByText("Activated resources")).toBeInTheDocument()
-    expect(screen.queryByText("Add built-in resources")).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Install them from the Resources page/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("link", { name: "Open Resources" })
+    ).toHaveAttribute("href", "/workspaces/ws-1/resources")
+    expect(
+      screen.queryByRole("button", { name: /schedule/i })
+    ).not.toBeInTheDocument()
   })
 
   it("shows clear org-admin guidance instead of a broken form for non-admin workspace users", () => {
@@ -459,7 +464,7 @@ describe("SetupTracecatDialog", () => {
     ).toBeInTheDocument()
   })
 
-  it("renders a Try <agent> chat link per ready builtin agent with its starter prompt and leaves not-ready agents in the list", () => {
+  it("renders a Try <agent> chat link per ready builtin agent with its starter prompt", () => {
     mockSearchParams = new URLSearchParams("setup=done")
     mockBundle = {
       ...baseBundle(true),
@@ -518,221 +523,7 @@ describe("SetupTracecatDialog", () => {
     expect(
       screen.queryByRole("link", { name: /Try Detection agent/i })
     ).not.toBeInTheDocument()
-    expect(screen.getByText("Detection agent")).toBeInTheDocument()
-    expect(screen.getByText("Not ready")).toBeInTheDocument()
-    expect(screen.getByText("Connect a SIEM")).toBeInTheDocument()
-  })
-
-  it("renders vendor logos, Active/Inactive skill status with reasons, and Ready/Not ready agent reasons", () => {
-    mockSearchParams = new URLSearchParams("setup=done")
-    mockBundle = {
-      ...baseBundle(false),
-      categories: [
-        { id: "siem", name: "SIEM" },
-        { id: "identity", name: "Identity" },
-      ],
-      connections: [
-        {
-          id: "okta",
-          name: "Okta",
-          category: "identity",
-          namespace: "tools.okta",
-          status: "connected",
-          auth: [],
-          settings_variable: "okta",
-          settings: [],
-        },
-        {
-          id: "custom_siem",
-          name: "Custom SIEM",
-          category: "siem",
-          namespace: "tools.unknown_vendor",
-          status: "not_connected",
-          auth: [],
-          settings_variable: null,
-          settings: [],
-        },
-      ],
-      skills: [
-        {
-          slug: "tc-identity-okta",
-          description: "Read Okta events.",
-          category: "identity",
-          connection: "okta",
-          tools: [],
-          active: true,
-        },
-        {
-          slug: "tc-siem-custom",
-          description: "Query custom SIEM.",
-          category: "siem",
-          connection: "custom_siem",
-          tools: [],
-          active: false,
-        },
-      ],
-      agents: [
-        {
-          slug: "tc-identity-agent",
-          name: "Identity agent",
-          description: "Investigates identity alerts.",
-          starter_prompt: "Check sign-ins.",
-          installed: true,
-          ready: false,
-          slots: [
-            {
-              category: "identity",
-              category_name: "Identity",
-              required: true,
-              active_skills: ["tc-identity-okta"],
-              connections: ["Okta"],
-            },
-          ],
-          missing_slots: [],
-          needs_model: true,
-        },
-      ],
-    }
-
-    render(<SetupTracecatDialog workspaceId="ws-1" />)
-
-    expect(screen.getByText("Choose a model")).toBeInTheDocument()
-    expect(screen.getByText("Connect tools")).toBeInTheDocument()
-    expect(screen.getByText("Review activated resources")).toBeInTheDocument()
-    expect(
-      screen.getByText("1 skill active · 0 agents ready")
-    ).toBeInTheDocument()
-    expect(screen.getByText("Not active yet")).toBeInTheDocument()
-    expect(screen.getByText("Inactive")).toBeInTheDocument()
-    expect(screen.getByText("Connect Custom SIEM")).toBeInTheDocument()
-    expect(screen.getByText("Not ready")).toBeInTheDocument()
-    expect(screen.getByText("Needs a model")).toBeInTheDocument()
-    expect(
-      screen.getAllByTestId("vendor-logo-tools.okta").length
-    ).toBeGreaterThan(0)
-    expect(screen.getByText("CS")).toBeInTheDocument()
-  })
-
-  it("renders collision banner inside onboarding and retries install on click", () => {
-    mockOrgScopes = [
-      "agent:create",
-      "agent:update",
-      "table:create",
-      "workflow:create",
-    ]
-    mockSearchParams = new URLSearchParams("setup=done")
-    mockBundle = {
-      ...baseBundle(true),
-      install: {
-        installed: false,
-        installed_version: null,
-        available_version: "0.1.0",
-        has_managed_target: false,
-        collisions: [
-          {
-            resource_type: "table",
-            identity: "tc_devices",
-            display_name: "tc_devices",
-            local_id: "tbl-42",
-          },
-        ],
-        agent_ids: {},
-        skill_ids: {},
-        table_ids: {},
-      },
-    }
-
-    render(<SetupTracecatDialog workspaceId="ws-1" />)
-
-    expect(
-      screen.getByText("Built-in resources are blocked by a name conflict")
-    ).toBeInTheDocument()
-    expect(screen.getByText("tc_devices")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "Retry install" }))
-    expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
-  })
-
-  it("offers to enable offline built-in workflow schedules in the done step", () => {
-    mockOrgScopes = ["agent:update", "schedule:update"]
-    mockSearchParams = new URLSearchParams("setup=done")
-    mockBundle = {
-      ...baseBundle(true),
-      connections: [
-        {
-          id: "crowdstrike",
-          name: "CrowdStrike Falcon",
-          category: "edr",
-          namespace: "tools.crowdstrike",
-          status: "connected",
-          auth: [],
-        },
-        {
-          id: "sentinel_one",
-          name: "SentinelOne",
-          category: "edr",
-          namespace: "tools.sentinel_one",
-          status: "not_connected",
-          auth: [],
-        },
-      ],
-      workflows: [
-        {
-          alias: "tc_inventory_crowdstrike",
-          title: "CrowdStrike device inventory",
-          description: "Syncs endpoints into tc_devices.",
-          installed: true,
-          active: true,
-          ready: true,
-          requires: ["crowdstrike"],
-          missing_connections: [],
-          writes_tables: ["tc_devices"],
-          schedules: [
-            { id: "sch-cs-1", status: "offline", every_seconds: 3600 },
-          ],
-          online: false,
-        },
-        {
-          alias: "tc_inventory_sentinelone",
-          title: "SentinelOne device inventory",
-          description: "Syncs endpoints into tc_devices.",
-          installed: true,
-          active: false,
-          ready: false,
-          requires: ["sentinel_one"],
-          missing_connections: ["sentinel_one"],
-          writes_tables: ["tc_devices"],
-          schedules: [],
-          online: false,
-        },
-      ],
-      install: {
-        installed: true,
-        agent_ids: {},
-        skill_ids: {},
-        workflow_ids: {
-          tc_inventory_crowdstrike: "wf-cs-1",
-          tc_inventory_sentinelone: "wf-s1-1",
-        },
-        table_ids: {},
-      },
-    }
-
-    render(<SetupTracecatDialog workspaceId="ws-1" />)
-
-    expect(screen.getByText("CrowdStrike device inventory")).toBeInTheDocument()
-    expect(screen.getByText("SentinelOne device inventory")).toBeInTheDocument()
-    expect(screen.getByText("Connect SentinelOne")).toBeInTheDocument()
-    expect(screen.getByText("Enable inventory schedules")).toBeInTheDocument()
-
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Enable CrowdStrike device inventory (Every hour)",
-      })
-    )
-    expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
-      scheduleId: "sch-cs-1",
-      status: "online",
-    })
+    expect(screen.getByText(/1 agent ready/)).toBeInTheDocument()
   })
 
   it("lists affected online built-in workflows before disconnecting a connected vendor", async () => {
@@ -777,9 +568,7 @@ describe("SetupTracecatDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
     expect(
-      screen.getByText(
-        "Online built-in workflows that will become unavailable:"
-      )
+      screen.getByText("Online built-in workflows that use CrowdStrike Falcon:")
     ).toBeInTheDocument()
     expect(screen.getByText("CrowdStrike device inventory")).toBeInTheDocument()
 

@@ -11,7 +11,6 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat import config
@@ -20,7 +19,6 @@ from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.types import Role
-from tracecat.authz.controls import has_scope
 from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
@@ -32,32 +30,26 @@ from tracecat.content_pack.schemas import (
     ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
-    ResourceCollisionRead,
     WorkflowScheduleStatusRead,
 )
 from tracecat.content_pack.snapshot import (
     build_content_pack_snapshot,
-    content_pack_identity_from_source_id,
-    content_pack_source_id,
     content_pack_writer_role,
 )
 from tracecat.content_pack.types import (
+    CONTENT_PACK_SOURCE_ID_PREFIX,
     ConnectionStatus,
     ContentPackManifest,
     ModelUnavailableReason,
-    SemVer,
+    PackVersion,
+    content_pack_identity_from_source_id,
+    content_pack_source_id,
     is_newer_version,
     parse_pack_version,
 )
 from tracecat.db.engine import (
-    get_async_engine,
+    get_async_session_bypass_rls_context_manager,
     get_async_session_tenant_context_manager,
-)
-from tracecat.db.exceptions import AdvisoryLockLostError
-from tracecat.db.locks import (
-    derive_lock_key_from_parts,
-    hold_lock_holder_on_commit,
-    hold_pg_advisory_xact_lock,
 )
 from tracecat.db.models import (
     AgentPreset,
@@ -77,23 +69,20 @@ from tracecat.db.session_events import AfterCommitQueue
 from tracecat.db.soft_delete import with_deleted
 from tracecat.db.tenant_rls import RLS_BYPASS_ON, RLS_BYPASS_VAR
 from tracecat.exceptions import (
-    BuiltinRegistryHasNoSelectionError,
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.logger import logger
 from tracecat.managed_resources.audit import audit_managed_event
-from tracecat.managed_resources.enums import ManagedResourcePackage
 from tracecat.managed_resources.guard import (
     hold_ownership_lock,
     managed_write_bypass,
-    try_hold_ownership_lock,
 )
 from tracecat.managed_resources.identities import workspace_identities
 from tracecat.managed_resources.presets import preserve_customer_skill_bindings
-from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.schedules import bridge as schedules_bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate
@@ -114,12 +103,10 @@ _PACK_RESOURCE_TYPES: tuple[SyncResourceType, ...] = (
 )
 _LAST_TESTS_SETTINGS_KEY = "content_pack_last_tests"
 
-type _ApplyTrigger = Literal[
-    "auto_install",
-    "explicit_install",
-    "upgrade_get",
-    "upgrade_runtime",
-]
+_IS_PACK_ROW = ManagedResource.source_id.startswith(CONTENT_PACK_SOURCE_ID_PREFIX)
+"""Selects ``managed_resource`` rows owned by the content pack."""
+
+type _ApplyTrigger = Literal["startup", "install"]
 
 
 class ContentPackDisabledError(TracecatAuthorizationError):
@@ -155,10 +142,8 @@ class ContentPackService(BaseWorkspaceService):
             agent_bound_skills=agent_bound_skills,
             workflow_schedules=workflow_schedules,
         )
-        counts = await self._action_counts([c.namespace for c in pack.connections])
         last_tests = await self._load_last_tests()
         for connection in pack.connections:
-            connection.action_count = counts.get(connection.namespace)
             if connection.status != ConnectionStatus.NOT_CONNECTED:
                 connection.last_test = last_tests.get(connection.id)
         return pack
@@ -240,17 +225,6 @@ class ContentPackService(BaseWorkspaceService):
         workspace.settings = settings  # type: ignore[assignment]
         await self.session.commit()
 
-    async def _action_counts(self, namespaces: Sequence[str]) -> dict[str, int]:
-        """Count the registry actions in each vendor namespace."""
-        entries = await RegistryActionsService(
-            self.session, role=self.role
-        ).list_actions_from_index()
-        counts = dict.fromkeys(namespaces, 0)
-        for entry, _origin in entries:
-            if entry.namespace in counts:
-                counts[entry.namespace] += 1
-        return counts
-
     async def model_status(self) -> ModelStatusRead:
         """Check that builtin agents can use the organization's default model.
 
@@ -282,7 +256,7 @@ class ContentPackService(BaseWorkspaceService):
         )
 
     async def install_status(self) -> InstallStatusRead:
-        """Report installed managed content-pack rows, version, and any collisions."""
+        """Report installed managed content-pack rows and version."""
         manifest = self.manifest
         managed_rows = await self._content_pack_managed_rows()
         live_identities = await workspace_identities(
@@ -336,25 +310,11 @@ class ContentPackService(BaseWorkspaceService):
             and len(workflow_ids) == len(manifest.workflows)
             and len(table_ids) == len(manifest.tables)
         )
-        installed_version = _min_deployed_version(managed_rows)
-        has_managed_target = await self._has_managed_rollout_owner()
-        collisions = _find_collisions(manifest, managed_rows, live_identities)
-        workspace = await self._load_workspace()
-        can_auto_install = (
-            not config.TRACECAT__EE_MULTI_TENANT
-            and not has_managed_target
-            and not managed_rows
-            and workspace is not None
-            and workspace.content_pack_auto_install_eligible
-            and not await self._has_any_workspace_resources()
-        )
         return InstallStatusRead(
             installed=installed,
-            installed_version=installed_version,
+            installed_version=_min_deployed_version(managed_rows),
             available_version=manifest.version,
-            can_auto_install=can_auto_install,
-            has_managed_target=has_managed_target,
-            collisions=collisions,
+            has_managed_target=await self._has_managed_rollout_owner(),
             agent_ids=agent_ids,
             skill_ids=skill_ids,
             workflow_ids=workflow_ids,
@@ -426,33 +386,6 @@ class ContentPackService(BaseWorkspaceService):
 
     # === Install & Upgrade Reconcile ===
 
-    def _can_auto_install(self) -> bool:
-        scopes = self.role.scopes
-        if scopes is None:
-            return False
-        return (
-            has_scope(scopes, "agent:create")
-            and has_scope(scopes, "agent:update")
-            and has_scope(scopes, "table:create")
-            and has_scope(scopes, "workflow:create")
-        )
-
-    @contextlib.asynccontextmanager
-    async def _install_lock(self, *, wait: bool) -> AsyncIterator[bool]:
-        """Serialize content-pack installs per workspace and guard commits."""
-        if self.session is None:
-            yield True
-            return
-        key = derive_lock_key_from_parts("content_pack_install", str(self.workspace_id))
-        async with hold_pg_advisory_xact_lock(
-            get_async_engine(), key, wait=wait
-        ) as holder:
-            if holder is None:
-                yield False
-                return
-            with hold_lock_holder_on_commit(self.session, holder, key):
-                yield True
-
     async def _load_workspace(self) -> Workspace | None:
         return await self.session.scalar(
             select(Workspace)
@@ -466,21 +399,9 @@ class ContentPackService(BaseWorkspaceService):
                 select(ManagedResource)
                 .where(
                     ManagedResource.workspace_id == self.workspace_id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.CONTENT_PACK.value,
+                    _IS_PACK_ROW,
                 )
                 .execution_options(populate_existing=True)
-            )
-        )
-
-    async def _content_pack_deployed_tags(self) -> list[str]:
-        return list(
-            await self.session.scalars(
-                select(ManagedResource.deployed_tag).where(
-                    ManagedResource.workspace_id == self.workspace_id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.CONTENT_PACK.value,
-                )
             )
         )
 
@@ -497,7 +418,7 @@ class ContentPackService(BaseWorkspaceService):
             select(ManagedResource.id)
             .where(
                 ManagedResource.workspace_id == self.workspace_id,
-                ManagedResource.package == ManagedResourcePackage.MANAGED_ROLLOUT.value,
+                ~_IS_PACK_ROW,
             )
             .limit(1)
         )
@@ -527,152 +448,41 @@ class ContentPackService(BaseWorkspaceService):
                 return True
         return False
 
-    async def ensure_auto_installed_or_reconciled(self) -> bool:
-        """Auto-install on a fresh OSS workspace or reconcile a newer pack version.
+    async def auto_apply(self) -> bool:
+        """Startup path: install into an untouched workspace or upgrade the pack.
 
-        GET-triggered writes are intentionally bounded here:
-        - Disabled on multi-tenant deployments (single-tenant OSS only).
-        - Writes only image-fixed content packaged in the container image,
-          never caller-supplied payloads.
-        - Auto-install runs at most once on an untouched fresh workspace when
-          the caller holds create scopes; upgrade reconcile runs strictly when
-          the image's SemVer exceeds the deployed tag.
-        - Every write runs under the narrow system writer role and is audited
-          in the organization audit log under the system actor ("Tracecat").
-
-        Takes the per-workspace advisory lock (``wait=False``) *before* any
-        ``get_status()`` ownership lock so concurrent reconcilers cannot
-        deadlock upgrading shared -> exclusive ownership locks.
+        Skips workspaces owned by managed rollouts and workspaces that hold
+        customer resources but no pack rows; the Install button covers those.
         """
-        if config.TRACECAT__EE_MULTI_TENANT or self.session is None:
+        if await self._has_managed_rollout_owner():
             return False
-        manifest = self.manifest
-        workspace = await self._load_workspace()
-        if workspace is None:
-            return False
-        if workspace.content_pack_blocked_version == manifest.version:
-            return False
-        deployed_tags = await self._content_pack_deployed_tags()
-        if deployed_tags:
-            if not (
-                self._can_auto_install()
-                and _needs_upgrade(deployed_tags, manifest.version)
-            ):
-                return False
-        elif not (
-            workspace.content_pack_auto_install_eligible and self._can_auto_install()
+        if (
+            not await self._content_pack_managed_rows()
+            and await self._has_any_workspace_resources()
         ):
             return False
-
-        async with self._install_lock(wait=False) as acquired:
-            if not acquired:
-                return False
-            workspace = await self._load_workspace()
-            if workspace is None:
-                return False
-            if workspace.content_pack_blocked_version == manifest.version:
-                return False
-            if await self._has_managed_rollout_owner():
-                if workspace.content_pack_auto_install_eligible:
-                    workspace.content_pack_auto_install_eligible = False
-                    await self.session.commit()
-                return False
-
-            managed_rows = await self._content_pack_managed_rows()
-            trigger: _ApplyTrigger
-            if managed_rows:
-                if not (
-                    self._can_auto_install()
-                    and _needs_upgrade(
-                        [row.deployed_tag for row in managed_rows], manifest.version
-                    )
-                ):
-                    return False
-                trigger = "upgrade_get"
-            else:
-                if not (
-                    workspace.content_pack_auto_install_eligible
-                    and self._can_auto_install()
-                ):
-                    return False
-                if await self._has_any_workspace_resources():
-                    workspace.content_pack_auto_install_eligible = False
-                    await self.session.commit()
-                    return False
-                trigger = "auto_install"
-
-            return await self._apply_safely(
-                workspace,
-                manifest,
-                managed_rows,
-                trigger=trigger,
-            )
-
-    def _open_reconcile_session(
-        self,
-    ) -> contextlib.AbstractAsyncContextManager[AsyncSession]:
-        """Open a dedicated tenant-scoped session for out-of-band runtime reconcile."""
-        return get_async_session_tenant_context_manager(workspace_id=self.workspace_id)
-
-    async def ensure_reconciled(self) -> bool:
-        """Upgrade an already-installed content pack on the runtime agent gate.
-
-        Never auto-installs into an uninstalled workspace, and never commits or
-        rolls back the caller's ``self.session`` (which may hold row locks such
-        as ``AgentSession ... FOR UPDATE`` in ``run_turn``). Performs a cheap
-        read-only version pre-check on ``self.session``; only when an upgrade is
-        needed does it open an isolated tenant-scoped session and take a
-        non-blocking ownership lock so it skips cleanly if the caller's
-        transaction holds a conflicting lock.
-        """
-        if config.TRACECAT__EE_MULTI_TENANT or self.session is None:
-            return False
-        manifest = self.manifest
-        deployed_tags = await self._content_pack_deployed_tags()
-        if not deployed_tags or not _needs_upgrade(deployed_tags, manifest.version):
-            return False
-        workspace = await self._load_workspace()
-        if workspace is None:
-            return False
-        if workspace.content_pack_blocked_version == manifest.version:
-            return False
-
-        async with self._open_reconcile_session() as reconcile_session:
-            reconciler = ContentPackService(reconcile_session, role=self.role)
-            return await reconciler._reconcile_in_own_session()
-
-    async def _reconcile_in_own_session(self) -> bool:
-        """Run a non-blocking upgrade reconcile inside this service's isolated session."""
-        manifest = self.manifest
-        async with self._install_lock(wait=False) as acquired:
-            if not acquired:
-                return False
-            workspace = await self._load_workspace()
-            if workspace is None:
-                return False
-            if workspace.content_pack_blocked_version == manifest.version:
-                return False
-            if await self._has_managed_rollout_owner():
-                return False
-            managed_rows = await self._content_pack_managed_rows()
-            if not managed_rows or not _needs_upgrade(
-                [row.deployed_tag for row in managed_rows], manifest.version
-            ):
-                return False
-            return await self._apply_safely(
-                workspace,
-                manifest,
-                managed_rows,
-                trigger="upgrade_runtime",
-                nonblocking_ownership_lock=True,
-            )
+        return await self.apply_pack(trigger="startup")
 
     async def install(self) -> ContentPackRead:
-        """Explicitly install or upgrade the built-in content pack.
+        """Install or upgrade the built-in content pack (the Install button)."""
+        await self.apply_pack(trigger="install")
+        return await self.get_status()
 
-        Refuses multi-tenant deployments (403), workspaces owned by managed
-        rollouts (409, spec 13a), and name collisions with non-pack resources
-        (409 with zero writes). Never downgrades a newer deployed version.
+    async def apply_pack(self, *, trigger: _ApplyTrigger) -> bool:
+        """Install or upgrade the content pack in this workspace. Idempotent.
+
+        Holds the workspace's exclusive ownership lock until the commit, so
+        concurrent applies serialize and the later one is a no-op. Never
+        downgrades a newer deployed version.
+
+        Returns:
+            True when it wrote the pack, False when it was already current.
+
+        Raises:
+            ContentPackDisabledError: On multi-tenant deployments.
+            TracecatConflictError: When managed rollouts own the workspace
+                (spec 13a) or non-pack resources use the pack's reserved names.
+            TracecatValidationError: When the pack's import fails.
         """
         if config.TRACECAT__EE_MULTI_TENANT:
             raise ContentPackDisabledError(
@@ -680,132 +490,19 @@ class ContentPackService(BaseWorkspaceService):
                 "single-tenant (OSS) deployments.",
                 detail={"code": "content_pack_disabled"},
             )
-        manifest = self.manifest
-        async with self._install_lock(wait=True):
-            workspace = await self._load_workspace()
-            if workspace is None:
-                raise TracecatNotFoundError("Workspace not found")
-            if await self._has_managed_rollout_owner():
-                raise TracecatConflictError(
-                    "This workspace is managed by Tracecat rollouts and cannot "
-                    "install the built-in content pack.",
-                    detail={"code": "content_pack_managed_workspace_conflict"},
-                )
-            managed_rows = await self._content_pack_managed_rows()
-            if _is_complete_and_current_or_newer(manifest, managed_rows):
-                if (
-                    workspace.content_pack_auto_install_eligible
-                    or workspace.content_pack_blocked_version is not None
-                ):
-                    workspace.content_pack_auto_install_eligible = False
-                    workspace.content_pack_blocked_version = None
-                    await self.session.commit()
-            else:
-                await self._apply_under_lock(
-                    workspace,
-                    manifest,
-                    managed_rows,
-                    trigger="explicit_install",
-                    raise_on_collision=True,
-                )
-        return await self.get_status()
-
-    async def _apply_safely(
-        self,
-        workspace: Workspace,
-        manifest: ContentPackManifest,
-        managed_rows: Sequence[ManagedResource],
-        *,
-        trigger: _ApplyTrigger,
-        nonblocking_ownership_lock: bool = False,
-    ) -> bool:
-        """Run automatic install/reconcile and persist failure markers on any error."""
-        try:
-            return await self._apply_under_lock(
-                workspace,
-                manifest,
-                managed_rows,
-                trigger=trigger,
-                raise_on_collision=False,
-                nonblocking_ownership_lock=nonblocking_ownership_lock,
-            )
-        except (AdvisoryLockLostError, BuiltinRegistryHasNoSelectionError) as exc:
-            await self.session.rollback()
-            self.logger.warning(
-                "Skipped automatic content pack apply due to transient condition",
-                trigger=trigger,
-                version=manifest.version,
-                error=str(exc),
-            )
-            return False
-        except Exception as exc:
-            await self.session.rollback()
-            try:
-                await self._persist_blocked_marker(
-                    manifest.version,
-                    mark_ineligible=(trigger == "auto_install"),
-                )
-            except Exception as marker_exc:
-                await self.session.rollback()
-                self.logger.opt(exception=marker_exc).warning(
-                    "Could not persist content pack blocked marker after failure",
-                    trigger=trigger,
-                    version=manifest.version,
-                )
-            self.logger.opt(exception=exc).warning(
-                "Skipped automatic content pack apply",
-                trigger=trigger,
-                version=manifest.version,
-                error=str(exc),
-            )
-            return False
-
-    async def _persist_blocked_marker(
-        self,
-        version: str,
-        *,
-        mark_ineligible: bool,
-    ) -> None:
-        """Commit the blocked-version marker in its own transaction inside the lock."""
+        await hold_ownership_lock(self.session, self.workspace_id, shared=False)
         workspace = await self._load_workspace()
         if workspace is None:
-            return
-        workspace.content_pack_blocked_version = version
-        if mark_ineligible:
-            workspace.content_pack_auto_install_eligible = False
-        await self.session.commit()
-
-    async def _apply_under_lock(
-        self,
-        workspace: Workspace,
-        manifest: ContentPackManifest,
-        managed_rows: Sequence[ManagedResource],
-        *,
-        trigger: _ApplyTrigger,
-        raise_on_collision: bool,
-        nonblocking_ownership_lock: bool = False,
-    ) -> bool:
-        """Apply the content pack atomically under the workspace advisory lock."""
-        if nonblocking_ownership_lock:
-            if not await try_hold_ownership_lock(
-                self.session, workspace.id, shared=False
-            ):
-                return False
-        else:
-            await hold_ownership_lock(self.session, workspace.id, shared=False)
-
-        # Re-check spec 13a mutual exclusion AFTER acquiring the exclusive
-        # ownership lock so assign_target cannot race with an install/reconcile.
+            raise TracecatNotFoundError("Workspace not found")
         if await self._has_managed_rollout_owner():
-            if raise_on_collision:
-                raise TracecatConflictError(
-                    "This workspace is managed by Tracecat rollouts and cannot "
-                    "install the built-in content pack.",
-                    detail={"code": "content_pack_managed_workspace_conflict"},
-                )
-            if workspace.content_pack_auto_install_eligible:
-                workspace.content_pack_auto_install_eligible = False
-                await self.session.commit()
+            raise TracecatConflictError(
+                "This workspace is managed by Tracecat rollouts and cannot "
+                "install the built-in content pack.",
+                detail={"code": "content_pack_managed_workspace_conflict"},
+            )
+        manifest = self.manifest
+        managed_rows = await self._content_pack_managed_rows()
+        if _is_complete_and_current_or_newer(manifest, managed_rows):
             return False
 
         live_identities = await workspace_identities(
@@ -813,42 +510,13 @@ class ContentPackService(BaseWorkspaceService):
             workspace.id,
             resource_types=_PACK_RESOURCE_TYPES,
         )
-        collisions = _find_collisions(manifest, managed_rows, live_identities)
-        if collisions:
-            workspace.content_pack_blocked_version = manifest.version
-            if trigger in ("auto_install", "explicit_install"):
-                workspace.content_pack_auto_install_eligible = False
-            await self.session.commit()
-            if raise_on_collision:
-                names = ", ".join(c.identity for c in collisions)
-                has_skill = any(
-                    c.resource_type == SyncResourceType.SKILL for c in collisions
-                )
-                only_skills = all(
-                    c.resource_type == SyncResourceType.SKILL for c in collisions
-                )
-                if only_skills:
-                    action_hint = (
-                        "Remove the conflicting skill(s) and retry "
-                        "(renaming a skill does not change its slug)."
-                    )
-                elif has_skill:
-                    action_hint = (
-                        "Remove conflicting skills (renaming a skill does not "
-                        "change its slug) and rename or remove other conflicting "
-                        "resources, then retry."
-                    )
-                else:
-                    action_hint = "Rename or remove them and retry."
-                raise TracecatConflictError(
-                    f"Cannot install built-in content pack because existing "
-                    f"workspace resources use reserved names: {names}. {action_hint}",
-                    detail={
-                        "code": "content_pack_name_collision",
-                        "collisions": [c.model_dump(mode="json") for c in collisions],
-                    },
-                )
-            return False
+        if collisions := _find_collisions(manifest, managed_rows, live_identities):
+            raise TracecatConflictError(
+                "Cannot install built-in content pack because existing workspace "
+                f"resources use reserved names: {', '.join(collisions)}. Rename or "
+                "remove them (a skill's slug does not change on rename), then retry.",
+                detail={"code": "content_pack_name_collision"},
+            )
 
         snapshot, content_sha = build_content_pack_snapshot(manifest)
         incoming_keys = (
@@ -907,8 +575,6 @@ class ContentPackService(BaseWorkspaceService):
                     or result.message
                     or "Content pack import failed"
                 )
-                if "Builtin registry sync is still in progress" in message:
-                    raise BuiltinRegistryHasNoSelectionError(message)
                 raise TracecatValidationError(message)
 
             async with self._managed_table_rls_bypass():
@@ -926,8 +592,6 @@ class ContentPackService(BaseWorkspaceService):
             await self._sync_preset_descriptions(workspace.id, manifest)
             async with self._managed_table_rls_bypass():
                 await self._record_package_skills(workspace.id, prepared.snapshot)
-            workspace.content_pack_auto_install_eligible = False
-            workspace.content_pack_blocked_version = None
             await self.session.commit()
 
         await audit_managed_event(
@@ -1030,7 +694,7 @@ class ContentPackService(BaseWorkspaceService):
         content_sha: str,
         incoming_keys: set[tuple[str, str]],
     ) -> None:
-        """Upsert ``managed_resource(package='content_pack')`` rows for imported items."""
+        """Upsert content-pack ``managed_resource`` rows for imported items."""
         mappings = (
             await self.session.scalars(
                 select(WorkspaceSyncResourceMapping).where(
@@ -1043,7 +707,6 @@ class ContentPackService(BaseWorkspaceService):
         rows = [
             {
                 "workspace_id": workspace_id,
-                "package": ManagedResourcePackage.CONTENT_PACK.value,
                 "resource_type": mapping.resource_type,
                 "local_id": mapping.local_id,
                 "source_id": mapping.source_id,
@@ -1060,8 +723,7 @@ class ContentPackService(BaseWorkspaceService):
             await self.session.execute(
                 delete(ManagedResource).where(
                     ManagedResource.workspace_id == workspace_id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.CONTENT_PACK.value,
+                    _IS_PACK_ROW,
                     ManagedResource.resource_type == row["resource_type"],
                     ManagedResource.source_id == row["source_id"],
                     ManagedResource.local_id != row["local_id"],
@@ -1080,10 +742,7 @@ class ContentPackService(BaseWorkspaceService):
                         "deployed_at": stmt.excluded.deployed_at,
                         "rollout_id": None,
                     },
-                    where=(
-                        ManagedResource.package
-                        == ManagedResourcePackage.CONTENT_PACK.value
-                    ),
+                    where=_IS_PACK_ROW,
                 )
             )
         # Retire items dropped from the manifest (spec item 9): never hard-delete
@@ -1134,7 +793,7 @@ class ContentPackService(BaseWorkspaceService):
         ``managed_resource`` and ``managed_preset_skill_binding`` use read-only
         tenant RLS policies so ordinary workspace requests cannot mutate them.
         This helper toggles ``app.rls_bypass`` locally for the single write
-        step inside ``_apply_under_lock`` and restores the previous value on exit.
+        step inside ``apply_pack`` and restores the previous value on exit.
         """
         prev = (
             await self.session.scalar(
@@ -1203,8 +862,7 @@ class ContentPackService(BaseWorkspaceService):
                 await self.session.execute(
                     select(ManagedResource.source_id, ManagedResource.local_id).where(
                         ManagedResource.workspace_id == workspace_id,
-                        ManagedResource.package
-                        == ManagedResourcePackage.CONTENT_PACK.value,
+                        _IS_PACK_ROW,
                         ManagedResource.resource_type
                         == SyncResourceType.WORKFLOW.value,
                         ManagedResource.source_id.in_(list(snapshot.spec.workflows)),
@@ -1299,8 +957,7 @@ class ContentPackService(BaseWorkspaceService):
                 )
                 .where(
                     ManagedResource.workspace_id == workspace_id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.CONTENT_PACK.value,
+                    _IS_PACK_ROW,
                     ManagedResource.resource_type
                     == SyncResourceType.AGENT_PRESET.value,
                     ManagedResource.source_id.in_(list(descriptions_by_source_id)),
@@ -1350,10 +1007,7 @@ class ContentPackService(BaseWorkspaceService):
                             ManagedResource.resource_type
                             == SyncResourceType.AGENT_PRESET.value
                         )
-                        & (
-                            ManagedResource.package
-                            == ManagedResourcePackage.CONTENT_PACK.value
-                        ),
+                        & _IS_PACK_ROW,
                     )
                     .where(
                         AgentPreset.workspace_id == workspace_id,
@@ -1389,7 +1043,7 @@ class ContentPackService(BaseWorkspaceService):
 
 
 def _needs_upgrade(deployed_tags: Sequence[str], target_version: str) -> bool:
-    """Return True iff any deployed pack row is strictly older (SemVer) than target."""
+    """Return True iff any deployed pack row is strictly older than target."""
     for tag in deployed_tags:
         try:
             if is_newer_version(target_version, tag):
@@ -1401,8 +1055,8 @@ def _needs_upgrade(deployed_tags: Sequence[str], target_version: str) -> bool:
 
 
 def _min_deployed_version(managed_rows: Sequence[ManagedResource]) -> str | None:
-    """Return the lowest SemVer ``deployed_tag`` across ``managed_rows``, or None."""
-    parsed: list[tuple[SemVer, str]] = []
+    """Return the lowest ``deployed_tag`` across ``managed_rows``, or None."""
+    parsed: list[tuple[PackVersion, str]] = []
     for row in managed_rows:
         try:
             parsed.append((parse_pack_version(row.deployed_tag), row.deployed_tag))
@@ -1448,31 +1102,58 @@ def _find_collisions(
     manifest: ContentPackManifest,
     managed_rows: Sequence[ManagedResource],
     live_identities: Mapping[tuple[str, tuple[str, ...]], uuid.UUID],
-) -> list[ResourceCollisionRead]:
-    """Return non-pack live workspace resources whose natural identity collides."""
+) -> list[str]:
+    """Return pack identities that non-pack live workspace resources already use."""
     owned_ids_by_type: dict[str, set[uuid.UUID]] = {}
     for row in managed_rows:
         owned_ids_by_type.setdefault(row.resource_type, set()).add(row.local_id)
 
-    collisions: list[ResourceCollisionRead] = []
-    checks: list[tuple[SyncResourceType, str, str]] = [
-        *((SyncResourceType.SKILL, s.slug, s.slug) for s in manifest.skills),
-        *((SyncResourceType.AGENT_PRESET, a.slug, a.name) for a in manifest.agents),
-        *((SyncResourceType.WORKFLOW, w.alias, w.title) for w in manifest.workflows),
-        *((SyncResourceType.TABLE, t.name, t.name) for t in manifest.tables),
+    collisions: list[str] = []
+    checks: list[tuple[SyncResourceType, str]] = [
+        *((SyncResourceType.SKILL, s.slug) for s in manifest.skills),
+        *((SyncResourceType.AGENT_PRESET, a.slug) for a in manifest.agents),
+        *((SyncResourceType.WORKFLOW, w.alias) for w in manifest.workflows),
+        *((SyncResourceType.TABLE, t.name) for t in manifest.tables),
     ]
-    for resource_type, identity, display_name in checks:
+    for resource_type, identity in checks:
         local_id = live_identities.get((resource_type.value, (identity,)))
         if local_id is None:
             continue
         if local_id in owned_ids_by_type.get(resource_type.value, ()):
             continue
-        collisions.append(
-            ResourceCollisionRead(
-                resource_type=resource_type,
-                identity=identity,
-                display_name=display_name,
-                local_id=local_id,
-            )
-        )
+        collisions.append(identity)
     return collisions
+
+
+async def apply_content_pack_on_startup() -> None:
+    """Apply the content pack to every eligible workspace after registry sync.
+
+    Single-tenant only. Each workspace applies in its own session; a failure
+    is logged and leaves the Install button as the fallback.
+    """
+    if config.TRACECAT__EE_MULTI_TENANT:
+        return
+    async with get_async_session_bypass_rls_context_manager() as session:
+        workspaces = (
+            (await session.execute(select(Workspace.id, Workspace.organization_id)))
+            .tuples()
+            .all()
+        )
+    for workspace_id, organization_id in workspaces:
+        role = Role(
+            type="service",
+            service_id="tracecat-service",
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
+        try:
+            async with get_async_session_tenant_context_manager(
+                workspace_id=workspace_id
+            ) as session:
+                await ContentPackService(session, role=role).auto_apply()
+        except Exception as exc:
+            logger.warning(
+                "Skipped content pack apply on startup",
+                workspace_id=str(workspace_id),
+                error=str(exc),
+            )

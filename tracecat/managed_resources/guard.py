@@ -95,23 +95,6 @@ async def hold_ownership_lock(
     )
 
 
-async def try_hold_ownership_lock(
-    session: AsyncSession, workspace_id: uuid.UUID, *, shared: bool
-) -> bool:
-    """Non-blocking variant of :func:`hold_ownership_lock`.
-
-    Returns ``True`` if the lock was acquired for the current transaction, or
-    ``False`` if another transaction currently holds an incompatible lock.
-    """
-    function = (
-        "pg_try_advisory_xact_lock_shared" if shared else "pg_try_advisory_xact_lock"
-    )
-    result = await session.execute(
-        text(f"SELECT {function}(:key)"), {"key": ownership_lock_key(workspace_id)}
-    )
-    return result.scalar() is True
-
-
 async def hold_for_customer_write(
     session: AsyncSession, workspace_id: uuid.UUID | None
 ) -> None:

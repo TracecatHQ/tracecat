@@ -4313,15 +4313,6 @@ export const $AgentPresetToolPolicyRead = {
       title: "Skill Actions",
       description: "Effective registry actions granted by attached skills.",
     },
-    inactive_skill_actions: {
-      additionalProperties: {
-        type: "string",
-      },
-      type: "object",
-      title: "Inactive Skill Actions",
-      description:
-        "Skill-granted registry actions currently hidden at run time because their required connection is missing, mapped to the vendor display name (e.g. 'Jira').",
-    },
     max_tools: {
       anyOf: [
         {
@@ -19343,17 +19334,6 @@ export const $ConnectionRead = {
       type: "string",
       title: "Namespace",
     },
-    action_count: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Action Count",
-    },
     status: {
       $ref: "#/components/schemas/ConnectionStatus",
     },
@@ -22396,19 +22376,6 @@ export const $DSLRunArgs = {
       $ref: "#/components/schemas/TriggerChain",
       description:
         "The triggers that led to this run, oldest first. Read only for a run without a parent; a child run takes its parent's chain.",
-    },
-    content_pack_alias: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Content Pack Alias",
-      description:
-        "Built-in content pack workflow alias when this run targets a managed content-pack workflow; None for ordinary custom workflows.",
     },
   },
   type: "object",
@@ -27994,22 +27961,10 @@ export const $InstallStatusRead = {
       ],
       title: "Available Version",
     },
-    can_auto_install: {
-      type: "boolean",
-      title: "Can Auto Install",
-      default: false,
-    },
     has_managed_target: {
       type: "boolean",
       title: "Has Managed Target",
       default: false,
-    },
-    collisions: {
-      items: {
-        $ref: "#/components/schemas/ResourceCollisionRead",
-      },
-      type: "array",
-      title: "Collisions",
     },
     agent_ids: {
       additionalProperties: {
@@ -37670,32 +37625,6 @@ export const $ResourceBinding = {
   description: "One resource an agent may use, by ID, with its access level.",
 } as const
 
-export const $ResourceCollisionRead = {
-  properties: {
-    resource_type: {
-      $ref: "#/components/schemas/SyncResourceType",
-    },
-    identity: {
-      type: "string",
-      title: "Identity",
-    },
-    display_name: {
-      type: "string",
-      title: "Display Name",
-    },
-    local_id: {
-      type: "string",
-      format: "uuid",
-      title: "Local Id",
-    },
-  },
-  type: "object",
-  required: ["resource_type", "identity", "display_name", "local_id"],
-  title: "ResourceCollisionRead",
-  description:
-    "A workspace resource whose name collides with a built-in content-pack item.",
-} as const
-
 export const $ResourceKind = {
   type: "string",
   enum: ["table", "case"],
@@ -39336,7 +39265,6 @@ export const $RuntimeErrorKind = {
     "workflow.runtime.invariant_violation",
     "workflow.agent.input_invalid",
     "workflow.agent.preparation_failed",
-    "workflow.content_pack.unavailable",
     "agent.configuration.invalid",
     "agent.provider.credentials_missing",
     "agent.preparation.failed",
@@ -44242,6 +44170,17 @@ export const $SkillStatusRead = {
     slug: {
       type: "string",
       title: "Slug",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
     },
     description: {
       type: "string",

@@ -68,10 +68,7 @@ with workflow.unsafe.imports_passed_through():
         build_run_input,
         build_tracecat_mcp_role,
     )
-    from tracecat.agent.mcp.metadata import (
-        strip_proxy_tool_metadata,
-        strip_tool_call_args,
-    )
+    from tracecat.agent.mcp.metadata import strip_proxy_tool_metadata
     from tracecat.agent.mcp.utils import (
         LEGACY_REGISTRY_MCP_SERVER_NAME,
         REGISTRY_MCP_SERVER_NAME,
@@ -256,15 +253,11 @@ def _build_approved_tool_run_input(
     agent_session_id: uuid.UUID,
     environment: str,
     tool_tunnels: dict[str, str] | None = None,
-    stripped_tool_args: dict[str, list[str]] | None = None,
 ):
     action_name = normalize_mcp_tool_name(tool_call.tool_name)
-    cleaned_args = strip_proxy_tool_metadata(tool_call.args)
-    if strip_args := (stripped_tool_args or {}).get(action_name):
-        cleaned_args = strip_tool_call_args(cleaned_args, strip_args)
     return build_run_input(
         action_name=action_name,
-        args=cleaned_args,
+        args=strip_proxy_tool_metadata(tool_call.args),
         registry_lock=registry_lock,
         workflow_id=workflow_id,
         run_id=run_id,
@@ -353,7 +346,6 @@ def _start_registry_tool_call(
     agent_session_id: uuid.UUID,
     environment: str,
     tool_tunnels: dict[str, str] | None = None,
-    stripped_tool_args: dict[str, list[str]] | None = None,
 ) -> workflow.ActivityHandle[Any]:
     """Execute an approved registry action on the executor task queue."""
     return workflow.start_activity(
@@ -369,7 +361,6 @@ def _start_registry_tool_call(
                 agent_session_id=agent_session_id,
                 environment=environment,
                 tool_tunnels=tool_tunnels,
-                stripped_tool_args=stripped_tool_args,
             ),
             service_role,
         ],
@@ -481,7 +472,6 @@ class AgentScopeSpec(BaseModel):
             ),
             tool_approvals=self.config.tool_approvals,
             tool_tunnels=self.config.tool_tunnels,
-            stripped_tool_args=self.config.stripped_tool_args,
             mcp_servers=self.config.mcp_servers,
             internal_tool_context=self.internal_tool_context,
             resource_bindings=self.config.resource_bindings,
@@ -826,7 +816,6 @@ class DurableAgentWorkflow:
             internal_tool_context=internal_tool_context,
             registry_lock=build_result.registry_lock,
             tool_tunnels=build_result.tool_tunnels,
-            stripped_tool_args=build_result.stripped_tool_args,
             resource_grants=build_result.resource_grants,
             ttl_seconds=ttl_seconds,
         )
@@ -890,7 +879,6 @@ class DurableAgentWorkflow:
                         ),
                         tool_approvals=cfg.tool_approvals,
                         tool_tunnels=cfg.tool_tunnels,
-                        stripped_tool_args=cfg.stripped_tool_args,
                         mcp_servers=cfg.mcp_servers,
                         internal_tool_context=internal_tool_context,
                         session_id=self.session_id,
@@ -2155,7 +2143,6 @@ class DurableAgentWorkflow:
         service_role: Role,
         logical_time: datetime,
         tool_tunnels: dict[str, str] | None,
-        stripped_tool_args: dict[str, list[str]] | None = None,
     ) -> Any:
         """Run one approved registry tool activity, raced against a user cancel.
 
@@ -2174,7 +2161,6 @@ class DurableAgentWorkflow:
                 agent_session_id=self.session_id,
                 environment=self.environment,
                 tool_tunnels=tool_tunnels,
-                stripped_tool_args=stripped_tool_args,
             )
         )
 
@@ -2266,7 +2252,6 @@ class DurableAgentWorkflow:
                             service_role=service_role,
                             logical_time=logical_time,
                             tool_tunnels=mcp_build_result.tool_tunnels,
-                            stripped_tool_args=mcp_build_result.stripped_tool_args,
                         ),
                         max_attempts=1,
                         interrupt=lambda: self._cancel_requested,

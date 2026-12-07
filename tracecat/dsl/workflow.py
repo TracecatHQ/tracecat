@@ -68,10 +68,6 @@ with workflow.unsafe.imports_passed_through():
         workflow_agent_turn_workflow_id,
     )
     from tracecat.agent.workflow_turns.workflows import WorkflowAgentTurnWorkflow
-    from tracecat.content_pack.workflow_gate import (
-        CheckContentPackWorkflowAvailabilityInput,
-        check_content_pack_workflow_availability_activity,
-    )
     from tracecat.contexts import (
         ctx_logical_time,
         ctx_role,
@@ -280,7 +276,6 @@ class DSLWorkflow:
     scheduler: DSLScheduler
     workspace_id: identifiers.WorkspaceID
     dependency_plan: DSLDependencyPlan | None = None
-    content_pack_alias: str | None = None
 
     # Tier limit tracking
     _max_actions_per_run: int | None = None
@@ -389,7 +384,6 @@ class DSLWorkflow:
             self.dsl = args.dsl
             # Use registry_lock from args if provided (e.g., from parent workflow)
             registry_lock = args.registry_lock
-            self.content_pack_alias = args.content_pack_alias
             self.dispatch_type = "push"
         else:
             # Otherwise, fetch the latest workflow definition
@@ -397,9 +391,6 @@ class DSLWorkflow:
             result = await self._load_published_workflow_definition(args.wf_id)
             self.dsl = result.dsl
             registry_lock = result.registry_lock
-            self.content_pack_alias = (
-                result.content_pack_alias or args.content_pack_alias
-            )
             self.dispatch_type = "pull"
 
         # Resolve registry lock if not provided or empty
@@ -553,14 +544,6 @@ class DSLWorkflow:
             )
             self.runtime_config = self.dsl.config
         self.logger.debug("Runtime config after", runtime_config=self.runtime_config)
-
-        # Built-in content-pack workflows verify required connections once at
-        # run start in the resolved environment (zero extra activities for
-        # ordinary custom workflows).
-        if self.content_pack_alias is not None and workflow.patched(
-            WorkflowPatch.CONTENT_PACK_AVAILABILITY_GATE
-        ):
-            await self._check_content_pack_workflow_availability(args.wf_id)
 
         # Consolidate trigger inputs
         if args.schedule_id:
@@ -1417,7 +1400,6 @@ class DSLWorkflow:
                 execution_type=self.execution_type,
                 time_anchor=child_time_anchor,
                 registry_lock=prepared.registry_lock,
-                content_pack_alias=prepared.content_pack_alias,
             )
 
             return await self._run_child_workflow(task, sf_run_args)
@@ -1638,7 +1620,6 @@ class DSLWorkflow:
             execution_type=self.execution_type,
             time_anchor=child_time_anchor,
             registry_lock=prepared.registry_lock,
-            content_pack_alias=prepared.content_pack_alias,
         )
 
     async def _flush_child_workflow_dispatch_batch(
@@ -1731,33 +1712,6 @@ class DSLWorkflow:
             start_to_close_timeout=self.start_to_close_timeout,
             retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
-
-    async def _check_content_pack_workflow_availability(
-        self,
-        workflow_id: identifiers.WorkflowID,
-    ) -> None:
-        """Verify required connections for a built-in content-pack workflow."""
-        assert self.content_pack_alias is not None
-        try:
-            await workflow.execute_activity(
-                check_content_pack_workflow_availability_activity,
-                arg=CheckContentPackWorkflowAvailabilityInput(
-                    role=self.role,
-                    workflow_id=workflow_id,
-                    workflow_alias=self.content_pack_alias,
-                    environment=self.runtime_config.environment,
-                ),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
-            )
-        except ActivityError as error:
-            if isinstance(error.cause, ApplicationError):
-                raise error.cause from error
-            raise ApplicationError(
-                f"Failed to verify built-in workflow availability: {error}",
-                non_retryable=True,
-                type=error.__class__.__name__,
-            ) from error.cause
 
     async def _load_published_workflow_definition(
         self,
@@ -2410,7 +2364,6 @@ class DSLWorkflow:
             execution_type=self.execution_type,
             # Use error handler's own registry_lock from its definition, not parent's
             registry_lock=result.registry_lock,
-            content_pack_alias=result.content_pack_alias,
         )
 
     async def _run_error_handler_workflow(

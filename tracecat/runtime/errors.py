@@ -84,7 +84,6 @@ class RuntimeErrorKind(StrEnum):
     WORKFLOW_RUNTIME_INVARIANT_VIOLATION = "workflow.runtime.invariant_violation"
     WORKFLOW_AGENT_INPUT_INVALID = "workflow.agent.input_invalid"
     WORKFLOW_AGENT_PREPARATION_FAILED = "workflow.agent.preparation_failed"
-    WORKFLOW_CONTENT_PACK_UNAVAILABLE = "workflow.content_pack.unavailable"
     AGENT_CONFIGURATION_INVALID = "agent.configuration.invalid"
     AGENT_PROVIDER_CREDENTIALS_MISSING = "agent.provider.credentials_missing"
     AGENT_PREPARATION_FAILED = "agent.preparation.failed"

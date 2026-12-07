@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.audit.logger import audit_log
 from tracecat.audit.types import AuditAction, AuditMetadata, AuditResourceType
 from tracecat.auth.types import PlatformRole
+from tracecat.content_pack.types import CONTENT_PACK_SOURCE_ID_PREFIX
 from tracecat.db.models import (
     ManagedReferenceMatch,
     ManagedResource,
@@ -31,7 +32,6 @@ from tracecat.logger import logger
 from tracecat.managed_resources.audit import audit_managed_event
 from tracecat.managed_resources.enums import (
     ManagedReferenceKind,
-    ManagedResourcePackage,
     ManagedRolloutKind,
     ManagedRolloutStatus,
 )
@@ -276,7 +276,7 @@ class AdminManagedResourcesService(BasePlatformService):
             select(ManagedResource.id)
             .where(
                 ManagedResource.workspace_id == workspace.id,
-                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+                ManagedResource.source_id.startswith(CONTENT_PACK_SOURCE_ID_PREFIX),
             )
             .limit(1)
         )

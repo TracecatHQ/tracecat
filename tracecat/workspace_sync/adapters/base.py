@@ -26,7 +26,6 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from tracecat.auth.types import Role
 from tracecat.db.models import WorkspaceSyncResourceMapping
-from tracecat.managed_resources.enums import ManagedResourcePackage
 from tracecat.service import BaseWorkspaceService
 from tracecat.sync import PullDiagnostic
 from tracecat.tables.enums import SqlType
@@ -233,23 +232,17 @@ class SyncMappingService(BaseWorkspaceService):
         return self._mapping_namespace or self._mapping_provider.value
 
     @property
-    def managed_package(self) -> ManagedResourcePackage | None:
-        """Which managed package this service writes, or ``None`` for Git sync."""
-        if self._mapping_namespace == MANAGED_MAPPING_NAMESPACE:
-            return ManagedResourcePackage.MANAGED_ROLLOUT
-        if self._mapping_namespace == CONTENT_PACK_MAPPING_NAMESPACE:
-            return ManagedResourcePackage.CONTENT_PACK
-        return None
-
-    @property
     def is_managed_writer(self) -> bool:
         """Whether this service writes a Tracecat-managed package rather than Git sync."""
-        return self.managed_package is not None
+        return self._mapping_namespace in (
+            MANAGED_MAPPING_NAMESPACE,
+            CONTENT_PACK_MAPPING_NAMESPACE,
+        )
 
     @property
     def is_managed_rollout(self) -> bool:
         """Whether this service applies a managed rollout, not a Git sync."""
-        return self.managed_package == ManagedResourcePackage.MANAGED_ROLLOUT
+        return self._mapping_namespace == MANAGED_MAPPING_NAMESPACE
 
 
 def find_duplicates(values: Iterable[str]) -> list[str]:

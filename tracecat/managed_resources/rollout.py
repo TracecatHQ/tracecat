@@ -76,7 +76,6 @@ from tracecat.logger import logger
 from tracecat.managed_resources.audit import audit_managed_event
 from tracecat.managed_resources.enums import (
     ManagedReferenceKind,
-    ManagedResourcePackage,
     ManagedRolloutKind,
     ManagedRolloutStatus,
     ManagedTargetStatus,
@@ -550,11 +549,7 @@ class ManagedRolloutEngine:
                     ManagedResource.id,
                     ManagedResource.resource_type,
                     ManagedResource.source_id,
-                ).where(
-                    ManagedResource.workspace_id == workspace.id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.MANAGED_ROLLOUT.value,
-                )
+                ).where(ManagedResource.workspace_id == workspace.id)
             )
             rollout.result = {
                 "imported": {
@@ -614,35 +609,18 @@ class ManagedRolloutEngine:
                 .where(ManagedTarget.id == rollout.target_id)
                 .with_for_update()
             )
-        # Detached copies, content-pack resources, and customer resources are
-        # untouched. A registry repository the package installed is removed once
-        # no other workspace in the org is assigned it.
+        # Detached copies and customer resources are untouched. A registry
+        # repository the package installed is removed once no other workspace
+        # in the org is assigned it.
         await self._release_registry(workspace, managed)
-        other_package_preset_ids = select(ManagedResource.local_id).where(
-            ManagedResource.workspace_id == workspace.id,
-            ManagedResource.package != ManagedResourcePackage.MANAGED_ROLLOUT.value,
-            ManagedResource.resource_type == SyncResourceType.AGENT_PRESET.value,
-        )
-        await self.session.execute(
-            delete(ManagedResource).where(
-                ManagedResource.workspace_id == workspace.id,
-                ManagedResource.package == ManagedResourcePackage.MANAGED_ROLLOUT.value,
+        for model in (
+            ManagedResource,
+            ManagedReferenceMatch,
+            ManagedPresetSkillBinding,
+        ):
+            await self.session.execute(
+                delete(model).where(model.workspace_id == workspace.id)
             )
-        )
-        await self.session.execute(
-            delete(ManagedReferenceMatch).where(
-                ManagedReferenceMatch.workspace_id == workspace.id
-            )
-        )
-        # Drop any rollout-owned preset skill bindings (including presets
-        # already deleted during _delete_managed) while preserving bindings
-        # owned by other managed packages (e.g. content_pack).
-        await self.session.execute(
-            delete(ManagedPresetSkillBinding).where(
-                ManagedPresetSkillBinding.workspace_id == workspace.id,
-                ManagedPresetSkillBinding.preset_id.not_in(other_package_preset_ids),
-            )
-        )
         await self.session.execute(
             delete(WorkspaceSyncResourceMapping).where(
                 WorkspaceSyncResourceMapping.workspace_id == workspace.id,
@@ -674,7 +652,6 @@ class ManagedRolloutEngine:
         rows = [
             {
                 "workspace_id": workspace_id,
-                "package": ManagedResourcePackage.MANAGED_ROLLOUT.value,
                 "resource_type": mapping.resource_type,
                 "local_id": mapping.local_id,
                 "source_id": mapping.source_id,
@@ -694,8 +671,6 @@ class ManagedRolloutEngine:
             await self.session.execute(
                 delete(ManagedResource).where(
                     ManagedResource.workspace_id == workspace_id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.MANAGED_ROLLOUT.value,
                     ManagedResource.resource_type == row["resource_type"],
                     ManagedResource.source_id == row["source_id"],
                     ManagedResource.local_id != row["local_id"],
@@ -714,10 +689,6 @@ class ManagedRolloutEngine:
                         "deployed_at": stmt.excluded.deployed_at,
                         "rollout_id": stmt.excluded.rollout_id,
                     },
-                    where=(
-                        ManagedResource.package
-                        == ManagedResourcePackage.MANAGED_ROLLOUT.value
-                    ),
                 )
             )
 
@@ -741,26 +712,10 @@ class ManagedRolloutEngine:
             .tuples()
             .all()
         )
-        # Restrict to presets owned by managed_rollout so content-pack bindings
-        # are never touched even if a workspace holds both packages.
         preset_ids = dict(
             (
                 await self.session.execute(
-                    select(AgentPreset.slug, AgentPreset.id)
-                    .join(
-                        ManagedResource,
-                        (ManagedResource.workspace_id == AgentPreset.workspace_id)
-                        & (ManagedResource.local_id == AgentPreset.id)
-                        & (
-                            ManagedResource.resource_type
-                            == SyncResourceType.AGENT_PRESET.value
-                        )
-                        & (
-                            ManagedResource.package
-                            == ManagedResourcePackage.MANAGED_ROLLOUT.value
-                        ),
-                    )
-                    .where(
+                    select(AgentPreset.slug, AgentPreset.id).where(
                         AgentPreset.workspace_id == workspace_id,
                         AgentPreset.slug.in_(
                             [p.slug for p in snapshot.spec.agent_presets.values()]
@@ -773,13 +728,12 @@ class ManagedRolloutEngine:
         )
         # Rewrite only the tag's presets. A preset leaving the package keeps
         # its rows until its delete succeeds.
-        if preset_ids:
-            await self.session.execute(
-                delete(ManagedPresetSkillBinding).where(
-                    ManagedPresetSkillBinding.workspace_id == workspace_id,
-                    ManagedPresetSkillBinding.preset_id.in_(list(preset_ids.values())),
-                )
+        await self.session.execute(
+            delete(ManagedPresetSkillBinding).where(
+                ManagedPresetSkillBinding.workspace_id == workspace_id,
+                ManagedPresetSkillBinding.preset_id.in_(list(preset_ids.values())),
             )
+        )
         for preset in snapshot.spec.agent_presets.values():
             if (preset_id := preset_ids.get(preset.slug)) is None:
                 continue
@@ -806,13 +760,6 @@ class ManagedRolloutEngine:
         for row in refs:
             try:
                 await _delete_resource(self.session, role, row)
-                if row.resource_type == SyncResourceType.AGENT_PRESET.value:
-                    await self.session.execute(
-                        delete(ManagedPresetSkillBinding).where(
-                            ManagedPresetSkillBinding.workspace_id == workspace_id,
-                            ManagedPresetSkillBinding.preset_id == row.local_id,
-                        )
-                    )
                 await self.session.execute(
                     delete(ManagedResource).where(ManagedResource.id == row.id)
                 )
@@ -996,7 +943,6 @@ class ManagedRolloutEngine:
             self.session.add(repo)
             stmt = insert(ManagedResource).values(
                 workspace_id=workspace.id,
-                package=ManagedResourcePackage.MANAGED_ROLLOUT.value,
                 resource_type=REGISTRY_RESOURCE_TYPE,
                 local_id=repo.id,
                 source_id=requirement.origin,
@@ -1016,10 +962,6 @@ class ManagedRolloutEngine:
                         "deployed_at": func.now(),
                         "rollout_id": stmt.excluded.rollout_id,
                     },
-                    where=(
-                        ManagedResource.package
-                        == ManagedResourcePackage.MANAGED_ROLLOUT.value
-                    ),
                 )
             )
 
@@ -1453,9 +1395,7 @@ class ManagedRolloutEngine:
         return list(
             await self.session.scalars(
                 select(ManagedResource).where(
-                    ManagedResource.workspace_id == workspace_id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.MANAGED_ROLLOUT.value,
+                    ManagedResource.workspace_id == workspace_id
                 )
             )
         )

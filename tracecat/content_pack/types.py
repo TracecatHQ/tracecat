@@ -36,87 +36,26 @@ def content_pack_identity_from_source_id(source_id: str) -> str | None:
     return identity or None
 
 
-_SEMVER_RE = re.compile(
-    r"^v?(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)"
-    r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
-)
+_PACK_VERSION_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+
+type PackVersion = tuple[int, int, int]
 
 
-@dataclass(frozen=True, slots=True)
-class SemVer:
-    """Parsed SemVer 2.0 version with spec-compliant precedence ordering."""
-
-    major: int
-    minor: int
-    patch: int
-    prerelease: tuple[tuple[int, int | str], ...] | None = None
-
-    def _order_key(self) -> tuple[int, int, int, int]:
-        return (self.major, self.minor, self.patch, 1 if self.prerelease is None else 0)
-
-    def __lt__(self, other: object) -> bool:
-        if not isinstance(other, SemVer):
-            return NotImplemented
-        left_key, right_key = self._order_key(), other._order_key()
-        if left_key != right_key:
-            return left_key < right_key
-        if self.prerelease is None or other.prerelease is None:
-            return False
-        for left_id, right_id in zip(self.prerelease, other.prerelease, strict=False):
-            if left_id != right_id:
-                return left_id < right_id
-        return len(self.prerelease) < len(other.prerelease)
-
-    def __le__(self, other: object) -> bool:
-        if not isinstance(other, SemVer):
-            return NotImplemented
-        return self == other or self < other
-
-    def __gt__(self, other: object) -> bool:
-        if not isinstance(other, SemVer):
-            return NotImplemented
-        return other < self
-
-    def __ge__(self, other: object) -> bool:
-        if not isinstance(other, SemVer):
-            return NotImplemented
-        return self == other or other < self
-
-
-def parse_pack_version(version: str) -> SemVer:
-    """Parse a SemVer 2.0 content-pack version string.
+def parse_pack_version(version: str) -> PackVersion:
+    """Parse an ``X.Y.Z`` content-pack version into an integer tuple.
 
     Raises:
-        ValueError: When ``version`` is not valid SemVer 2.0.
+        ValueError: When ``version`` is not ``X.Y.Z`` with integer parts.
     """
-    match = _SEMVER_RE.match(version.strip())
+    match = _PACK_VERSION_RE.match(version)
     if match is None:
-        raise ValueError(f"Invalid content pack SemVer version: {version!r}")
-    prerelease_raw = match.group("prerelease")
-    prerelease: tuple[tuple[int, int | str], ...] | None = None
-    if prerelease_raw is not None:
-        parts: list[tuple[int, int | str]] = []
-        for ident in prerelease_raw.split("."):
-            if ident.isdigit():
-                if len(ident) > 1 and ident.startswith("0"):
-                    raise ValueError(
-                        f"Numeric prerelease identifier cannot have leading zeros: {version!r}"
-                    )
-                parts.append((0, int(ident)))
-            else:
-                parts.append((1, ident))
-        prerelease = tuple(parts)
-    return SemVer(
-        major=int(match.group("major")),
-        minor=int(match.group("minor")),
-        patch=int(match.group("patch")),
-        prerelease=prerelease,
-    )
+        raise ValueError(f"Invalid content pack version (want X.Y.Z): {version!r}")
+    major, minor, patch = (int(part) for part in match.groups())
+    return major, minor, patch
 
 
 def is_newer_version(candidate: str, current: str) -> bool:
-    """Return True iff SemVer ``candidate`` is strictly greater than ``current``."""
+    """Return True iff ``candidate`` is strictly greater than ``current``."""
     return parse_pack_version(candidate) > parse_pack_version(current)
 
 
@@ -185,6 +124,8 @@ class ContentPackSkill(_Model):
     """A builtin skill from the bundled skill library."""
 
     slug: SkillName
+    title: str | None = Field(default=None)
+    """Display name on pack surfaces; the skill itself keeps its slug."""
     category: str
     connection: str
 

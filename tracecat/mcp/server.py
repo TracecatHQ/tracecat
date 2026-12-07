@@ -221,7 +221,6 @@ from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.content_pack.schemas import (
-    ConnectionRead,
     ConnectionTestRead,
     ConnectionTestRequest,
     ContentPackRead,
@@ -12241,8 +12240,8 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
     Returns every connection (with separate configured status and advisory
     `last_test` result), skill, agent, workflow (with schedule state and
     readiness), and table in the content pack, whether the default model is
-    usable, and install status including deployed version, managed-rollout
-    ownership, and any blocking name collisions.
+    usable, and install status including deployed version and managed-rollout
+    ownership.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -12258,56 +12257,17 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
 
 
 @mcp.tool()
-async def list_connections(
-    workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[ConnectionRead]:
-    """List the content pack's connections and their status.
-
-    A connection is one vendor (for example Jira): its auth alternatives and
-    its settings. It is configured when one auth alternative has every key
-    populated and every required setting is set. Each entry lists missing
-    secret keys and settings, the built-in skills it unlocks, and its latest
-    advisory `last_test` result separately from configured status. Credential
-    values are never returned.
-    """
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "agent:read")
-        async with ContentPackService.with_session(role=role) as svc:
-            pack = await svc.get_status()
-        return _paginate_items(
-            pack.connections,
-            tool_name="list_connections",
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list connections", error=str(e))
-        raise ToolError(f"Failed to list connections: {e}") from None
-
-
-@mcp.tool()
 async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
     """Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
 
     Single-tenant (OSS) deployments only; refuses workspaces owned by managed
     rollouts. Installs built-in skills, agents, workflows (with paused default
     schedules), and tables atomically as managed resources, upgrades pack-owned
-    rows when a newer SemVer pack ships (while preserving customer-added skill
+    rows when a newer pack version ships (while preserving customer-added skill
     bindings and user-enabled schedules), and blocks with zero writes on name
-    collisions with non-pack resources. Built-in agents inherit the
-    workspace/organization default model at run time.
+    collisions with non-pack resources. Single-tenant deployments also apply
+    the pack on API startup. Built-in agents inherit the workspace/organization
+    default model at run time.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

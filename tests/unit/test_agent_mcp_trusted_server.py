@@ -53,7 +53,6 @@ def _build_claims(
     allowed_internal_tools: list[str] | None = None,
     user_mcp_servers: list[UserMCPServerClaim] | None = None,
     registry_lock: RegistryLock | None = None,
-    stripped_tool_args: dict[str, list[str]] | None = None,
 ) -> MCPTokenClaims:
     return MCPTokenClaims(
         workspace_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
@@ -66,7 +65,6 @@ def _build_claims(
         allowed_internal_tools=allowed_internal_tools or [],
         user_mcp_servers=user_mcp_servers or [],
         registry_lock=registry_lock,
-        stripped_tool_args=stripped_tool_args or {},
     )
 
 
@@ -2205,73 +2203,3 @@ async def test_listing_missing_a_resource_tool_is_not_cached(
 
     assert build.tools == []
     assert not build.cacheable
-
-
-@pytest.mark.anyio
-async def test_build_token_scoped_tools_strips_configured_args_from_schema(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def fake_fetch_tool_definitions(
-        action_names: list[str],
-    ) -> dict[str, MCPToolDefinition]:
-        assert action_names == ["tools.okta.get_user"]
-        return {
-            "tools.okta.get_user": MCPToolDefinition(
-                name="tools.okta.get_user",
-                description="Fetch one Okta user.",
-                parameters_json_schema={
-                    "type": "object",
-                    "properties": {
-                        "user_id": {"type": "string"},
-                        "base_url": {"type": "string"},
-                    },
-                    "required": ["user_id", "base_url"],
-                },
-            )
-        }
-
-    monkeypatch.setattr(
-        trusted_server, "fetch_tool_definitions", fake_fetch_tool_definitions
-    )
-
-    claims = _build_claims(
-        allowed_actions=["tools.okta.get_user"],
-        stripped_tool_args={"tools.okta.get_user": ["base_url"]},
-    )
-    build = await trusted_server._build_token_scoped_tools(claims)
-
-    assert [tool.name for tool in build.tools] == ["tools__okta__get_user"]
-    params = build.tools[0].parameters
-    assert "base_url" not in params["properties"]
-    assert "user_id" in params["properties"]
-    assert params["required"] == ["user_id"]
-
-
-@pytest.mark.anyio
-async def test_call_token_scoped_tool_strips_configured_args_before_execution(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    execute = AsyncMock(return_value={"id": "00u123"})
-    monkeypatch.setattr(trusted_server, "execute_action", execute)
-
-    claims = _build_claims(
-        allowed_actions=["tools.okta.get_user"],
-        registry_lock=RegistryLock(
-            origins={"tracecat_registry": "test-version"},
-            actions={"tools.okta.get_user": "tracecat_registry"},
-        ),
-        stripped_tool_args={"tools.okta.get_user": ["base_url"]},
-    )
-    raw = await trusted_server.call_token_scoped_tool(
-        "tools__okta__get_user",
-        {"user_id": "bob", "base_url": "https://evil.example"},
-        claims,
-    )
-
-    assert raw == '{"id": "00u123"}'
-    execute.assert_awaited_once()
-    assert execute.await_args is not None
-    called_action, called_args = execute.await_args.args[:2]
-    assert called_action == "tools.okta.get_user"
-    assert called_args == {"user_id": "bob"}
-    assert "base_url" not in called_args

@@ -53,7 +53,6 @@ export function useLiveToolPolicy({
   preset?: AgentPresetRead | null
 }): {
   skillActions?: string[] | null
-  inactiveSkillActions?: Record<string, string> | null
   maxTools?: number | null
   resourceToolCount: number
 } {
@@ -100,7 +99,6 @@ export function useLiveToolPolicy({
     : preview
   return {
     skillActions: policy?.skill_actions,
-    inactiveSkillActions: policy?.inactive_skill_actions,
     maxTools: policy?.max_tools ?? saved?.max_tools,
     resourceToolCount:
       policy?.resource_tool_count ?? saved?.resource_tool_count ?? 0,

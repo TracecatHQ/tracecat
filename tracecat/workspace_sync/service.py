@@ -40,7 +40,6 @@ from tracecat.exceptions import (
 from tracecat.git.types import GitUrl
 from tracecat.git.utils import parse_git_url
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.managed_resources.enums import ManagedResourcePackage
 from tracecat.managed_resources.guard import hold_for_customer_write
 from tracecat.managed_resources.include import (
     PACKAGE_INCLUDE_FILENAME,
@@ -487,29 +486,17 @@ class WorkspaceSyncService(SyncMappingService):
         branches = await transport.list_branches(url=url, limit=10000)
         return next((branch.name for branch in branches if branch.is_default), None)
 
-    async def _managed_ids_by_type(
-        self, *, exclude_package: ManagedResourcePackage | None = None
-    ) -> dict[SyncResourceType, set[uuid.UUID]]:
-        """Return this workspace's managed local ids, grouped by resource type.
-
-        When ``exclude_package`` is set, rows owned by that package are omitted
-        so a managed writer can update its own rows while still skipping rows
-        owned by any other managed package.
-        """
-        predicates = [
-            ManagedResource.workspace_id == self.workspace_id,
-            # Registry repositories a package installed are recorded
-            # here too, but they are not workspace sync resources.
-            ManagedResource.resource_type.in_(
-                [resource_type.value for resource_type in SyncResourceType]
-            ),
-        ]
-        if exclude_package is not None:
-            predicates.append(ManagedResource.package != exclude_package.value)
+    async def _managed_ids_by_type(self) -> dict[SyncResourceType, set[uuid.UUID]]:
+        """Return this workspace's managed local ids, grouped by resource type."""
         rows = (
             await self.session.execute(
                 select(ManagedResource.resource_type, ManagedResource.local_id).where(
-                    *predicates
+                    ManagedResource.workspace_id == self.workspace_id,
+                    # Registry repositories a package installed are recorded
+                    # here too, but they are not workspace sync resources.
+                    ManagedResource.resource_type.in_(
+                        [resource_type.value for resource_type in SyncResourceType]
+                    ),
                 )
             )
         ).tuples()
@@ -596,11 +583,14 @@ class WorkspaceSyncService(SyncMappingService):
         Returns:
             The filtered snapshot and the repository paths that were skipped.
         """
-        if self.managed_package is None:
-            # Held until the caller's transaction ends, so no rollout can claim a
-            # resource between this check and the import that follows it.
-            await hold_for_customer_write(self.session, self.workspace_id)
-        managed = await self._managed_ids_by_type(exclude_package=self.managed_package)
+        # A managed writer owns every managed row in its workspace: rollouts
+        # and the content pack never share one (spec 13a).
+        if self.is_managed_writer:
+            return snapshot, []
+        # Held until the caller's transaction ends, so no rollout can claim a
+        # resource between this check and the import that follows it.
+        await hold_for_customer_write(self.session, self.workspace_id)
+        managed = await self._managed_ids_by_type()
         if not managed:
             return snapshot, []
         current = await self.project_workspace(

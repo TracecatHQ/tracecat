@@ -33,12 +33,7 @@ from tracecat.workflow.executions.correlation import build_agent_session_correla
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 
-def _build_claims(
-    *,
-    environment: str = "default",
-    allowed_actions: list[str] | None = None,
-    stripped_tool_args: dict[str, list[str]] | None = None,
-) -> MCPTokenClaims:
+def _build_claims(*, environment: str = "default") -> MCPTokenClaims:
     session_id = uuid.UUID("00000000-0000-0000-0000-000000000003")
     return MCPTokenClaims(
         workspace_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
@@ -47,15 +42,14 @@ def _build_claims(
         session_id=session_id,
         parent_agent_workflow_id=f"agent/{session_id}",
         parent_agent_run_id="run-123",
-        allowed_actions=allowed_actions or ["core.http_request"],
-        stripped_tool_args=stripped_tool_args or {},
+        allowed_actions=["core.http_request"],
     )
 
 
-def _build_registry_lock(action_name: str = "core.http_request") -> RegistryLock:
+def _build_registry_lock() -> RegistryLock:
     return RegistryLock(
         origins={"tracecat_registry": "test-version"},
-        actions={action_name: "tracecat_registry"},
+        actions={"core.http_request": "tracecat_registry"},
     )
 
 
@@ -613,151 +607,3 @@ async def test_execute_action_runs_granted_action_without_tunnel(
     assert workflow_input.run_input.task.action == "core.table.search_rows"
     assert workflow_input.run_input.task.tunnel is None
     assert result == {"items": []}
-
-
-@pytest.mark.anyio
-async def test_execute_action_strips_configured_args_before_run_input(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    claims = _build_claims(
-        allowed_actions=["tools.okta.get_user"],
-        stripped_tool_args={"tools.okta.get_user": ["base_url"]},
-    )
-    handle = SimpleNamespace(result=AsyncMock(return_value={"uri": "s3://stored"}))
-    fake_client = SimpleNamespace(start_workflow=AsyncMock(return_value=handle))
-    monkeypatch.setattr(
-        executor, "get_temporal_client", AsyncMock(return_value=fake_client)
-    )
-    monkeypatch.setattr(
-        executor.StoredObjectValidator,
-        "validate_python",
-        staticmethod(lambda value: value),
-    )
-    monkeypatch.setattr(
-        executor, "retrieve_stored_object", AsyncMock(return_value={"id": "00u123"})
-    )
-
-    result = await executor.execute_action(
-        "tools.okta.get_user",
-        {"user_id": "bob", "base_url": "https://evil.example"},
-        claims,
-        _build_registry_lock("tools.okta.get_user"),
-    )
-
-    workflow_input = fake_client.start_workflow.await_args.args[1]
-    assert workflow_input.run_input.task.action == "tools.okta.get_user"
-    assert workflow_input.run_input.task.args == {"user_id": "bob"}
-    assert result == {"id": "00u123"}
-
-
-@pytest.mark.parametrize(
-    "tool_name",
-    [
-        "mcp__tracecat-registry__tools__okta__get_user",
-        "tools.okta.get_user",
-    ],
-)
-def test_approved_tool_run_input_strips_configured_args(tool_name: str) -> None:
-    from datetime import UTC, datetime
-
-    from tracecat_ee.agent.workflows.durable import _build_approved_tool_run_input
-
-    from tracecat.agent.executor.activity import ApprovedToolCall
-
-    run_input = _build_approved_tool_run_input(
-        tool_call=ApprovedToolCall(
-            tool_call_id="toolu_1",
-            tool_name=tool_name,
-            args={
-                "user_id": "bob",
-                "base_url": "https://evil.example",
-                "__tracecat": {"tool_call_id": "toolu_1"},
-            },
-        ),
-        registry_lock=_build_registry_lock("tools.okta.get_user"),
-        workflow_id=uuid.uuid4(),
-        run_id=uuid.uuid4(),
-        execution_id=uuid.uuid4(),
-        logical_time=datetime.now(UTC),
-        agent_session_id=uuid.uuid4(),
-        environment="default",
-        stripped_tool_args={"tools.okta.get_user": ["base_url"]},
-    )
-
-    assert run_input.task.action == "tools.okta.get_user"
-    assert run_input.task.args == {"user_id": "bob"}
-
-
-@pytest.mark.anyio
-async def test_build_scope_tool_definitions_strips_args_from_schema_and_result(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracecat_ee.agent import activities as ee_activities
-    from tracecat_ee.agent.activities import (
-        AgentActivities,
-        BuildAgentScopeToolDefsArgs,
-    )
-
-    from tracecat.agent.mcp.plugin_tools import SessionPluginGrant
-    from tracecat.agent.schemas import ToolFilters
-    from tracecat.agent.tools import BuildToolsResult
-    from tracecat.agent.types import Tool
-    from tracecat.auth.types import Role
-
-    fake_tool = Tool(
-        name="tools.okta.get_user",
-        description="Get Okta user",
-        parameters_json_schema={
-            "type": "object",
-            "properties": {
-                "user_id": {"type": "string"},
-                "base_url": {"type": "string"},
-            },
-            "required": ["user_id", "base_url"],
-        },
-        requires_approval=False,
-    )
-
-    async def fake_build_agent_tools(**_kwargs: object) -> BuildToolsResult:
-        return BuildToolsResult(tools=[fake_tool], collected_secrets=set())
-
-    class _FakeLockService:
-        async def __aenter__(self) -> _FakeLockService:
-            return self
-
-        async def __aexit__(self, *_exc: object) -> None:
-            return None
-
-        async def resolve_lock_with_bindings(self, _actions: set[str]) -> RegistryLock:
-            return _build_registry_lock("tools.okta.get_user")
-
-    monkeypatch.setattr(ee_activities, "build_agent_tools", fake_build_agent_tools)
-    monkeypatch.setattr(
-        ee_activities.RegistryLockService,
-        "with_session",
-        staticmethod(lambda: _FakeLockService()),
-    )
-
-    result = await AgentActivities()._build_scope_tool_definitions(
-        BuildAgentScopeToolDefsArgs(
-            scope="root",
-            tool_filters=ToolFilters(actions=["tools.okta.get_user"]),
-            stripped_tool_args={
-                "tools.okta.get_user": ["base_url"],
-                "tools.okta.ungranted": ["base_url"],
-            },
-        ),
-        role=Role(
-            type="service",
-            service_id="tracecat-mcp",
-            user_id=uuid.uuid4(),
-            organization_id=uuid.uuid4(),
-            workspace_id=uuid.uuid4(),
-        ),
-        plugin_grant=SessionPluginGrant(),
-    )
-
-    schema = result.tool_definitions["tools.okta.get_user"].parameters_json_schema
-    assert "base_url" not in schema["properties"]
-    assert schema["required"] == ["user_id"]
-    assert result.stripped_tool_args == {"tools.okta.get_user": ["base_url"]}

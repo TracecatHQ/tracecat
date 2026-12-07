@@ -3,6 +3,7 @@ import type { ContentPackRead, DetachedCopyRead } from "@/client"
 import { BuiltinResourcesPage } from "@/components/onboarding/builtin-resources-page"
 
 const mockInstallContentPack = jest.fn()
+const mockInstallState: { error: Error | null } = { error: null }
 const mockSetWorkflowScheduleStatus = jest.fn()
 const mockUseContentPack = jest.fn()
 const mockUseManagedResources = jest.fn()
@@ -20,7 +21,7 @@ jest.mock("@/hooks/use-content-pack", () => ({
   useInstallContentPack: () => ({
     installContentPack: mockInstallContentPack,
     installPending: false,
-    installError: null,
+    installError: mockInstallState.error,
   }),
   useSetWorkflowScheduleStatus: () => ({
     setWorkflowScheduleStatus: mockSetWorkflowScheduleStatus,
@@ -107,9 +108,7 @@ function baseBundle(
       installed: true,
       installed_version: "0.1.0",
       available_version: "0.1.0",
-      can_auto_install: false,
       has_managed_target: false,
-      collisions: [],
       agent_ids: { "tc-endpoint-triage-agent": "agent-1" },
       skill_ids: { "tc-edr-crowdstrike": "skill-1" },
       table_ids: { tc_devices: "table-1" },
@@ -121,6 +120,7 @@ function baseBundle(
 describe("BuiltinResourcesPage", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockInstallState.error = null
     mockUseAppInfo.mockReturnValue({
       appInfo: { ee_multi_tenant: false },
       appInfoIsLoading: false,
@@ -159,90 +159,36 @@ describe("BuiltinResourcesPage", () => {
     expect(screen.queryByText(/come later/i)).not.toBeInTheDocument()
   })
 
-  it("renders collision banner with resource link and Retry install button", () => {
+  it("shows an install name conflict inline next to the Install button", () => {
+    mockInstallState.error = Object.assign(new Error("Conflict"), {
+      body: {
+        detail: {
+          code: "content_pack_name_collision",
+          message:
+            "Cannot install built-in content pack because existing workspace resources use reserved names: tc_devices.",
+        },
+      },
+    })
     mockUseContentPack.mockReturnValue({
-      contentPack: baseBundle({
-        installed: false,
-        installed_version: null,
-        collisions: [
-          {
-            resource_type: "table",
-            identity: "tc_devices",
-            display_name: "tc_devices",
-            local_id: "tbl-99",
-          },
-        ],
-      }),
+      contentPack: baseBundle({ installed: false, installed_version: null }),
       contentPackLoading: false,
       contentPackError: null,
     })
 
     render(<BuiltinResourcesPage workspaceId="ws-1" />)
 
-    expect(
-      screen.getByText("Built-in resources are blocked by a name conflict")
-    ).toBeInTheDocument()
-    expect(screen.getByText("tc_devices")).toBeInTheDocument()
-    expect(
-      screen.getByRole("link", { name: "Open Table: tc_devices" })
-    ).toHaveAttribute("href", "/workspaces/ws-1/tables/tbl-99")
-    expect(
-      screen.queryByRole("button", { name: "Install built-in resources" })
-    ).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole("button", { name: "Retry install" }))
+    expect(screen.getByText(/reserved names: tc_devices/)).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Install built-in resources" })
+    )
     expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
   })
 
-  it("instructs removing colliding skills and links to delete instead of renaming", () => {
-    mockUseContentPack.mockReturnValue({
-      contentPack: baseBundle({
-        installed: false,
-        installed_version: null,
-        collisions: [
-          {
-            resource_type: "skill",
-            identity: "tc-identity-okta",
-            display_name: "tc-identity-okta",
-            local_id: "skill-99",
-          },
-        ],
-      }),
-      contentPackLoading: false,
-      contentPackError: null,
-    })
-
-    render(<BuiltinResourcesPage workspaceId="ws-1" />)
-
-    expect(
-      screen.getByText(
-        /Remove the conflicting skill below, then retry install/i
-      )
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Renaming a skill does not change its slug/i)
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/Rename or remove/i)).not.toBeInTheDocument()
-    const link = screen.getByRole("link", {
-      name: "Open Skill: tc-identity-okta to delete",
-    })
-    expect(link).toHaveTextContent("Open to delete")
-    expect(link).toHaveAttribute("href", "/workspaces/ws-1/skills/skill-99")
-  })
-
-  it("hides install CTA and collision banner on managed rollout workspaces", () => {
+  it("hides install CTA on managed rollout workspaces", () => {
     mockUseContentPack.mockReturnValue({
       contentPack: baseBundle({
         installed: false,
         has_managed_target: true,
-        collisions: [
-          {
-            resource_type: "table",
-            identity: "tc_devices",
-            display_name: "tc_devices",
-            local_id: "tbl-99",
-          },
-        ],
       }),
       contentPackLoading: false,
       contentPackError: null,
@@ -252,9 +198,6 @@ describe("BuiltinResourcesPage", () => {
 
     expect(
       screen.queryByRole("button", { name: "Install built-in resources" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByText("Built-in resources are blocked by a name conflict")
     ).not.toBeInTheDocument()
   })
 

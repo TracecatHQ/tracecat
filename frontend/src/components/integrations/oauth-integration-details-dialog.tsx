@@ -108,7 +108,7 @@ export function OAuthIntegrationDetailsDialog({
   )
   const disconnectDescription =
     affectedWorkflows.length > 0
-      ? `Are you sure you want to disconnect this integration? Online built-in workflows that will become unavailable: ${affectedWorkflows.map((wf) => wf.title).join(", ")}. Their schedules stay active and scheduled runs will stop before executing actions until you reconnect.`
+      ? `Are you sure you want to disconnect this integration? Online built-in workflows that use it: ${affectedWorkflows.map((wf) => wf.title).join(", ")}. Their schedules stay active, and scheduled runs will fail on their first action that needs it until you reconnect.`
       : "Are you sure you want to disconnect this integration?"
 
   const providerName = provider?.metadata.name || providerId

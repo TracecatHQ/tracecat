@@ -3,14 +3,11 @@
 import {
   AlertTriangleIcon,
   CheckIcon,
-  ChevronDownIcon,
   ChevronLeftIcon,
-  ClockIcon,
   FlagIcon,
   KeyRoundIcon,
   MessageSquareIcon,
   RefreshCwIcon,
-  SearchIcon,
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
@@ -26,22 +23,13 @@ import {
 import { getModelLifecycleLabel } from "@/components/agents/agent-model-combobox"
 import { ProviderIcon } from "@/components/icons"
 import { Spinner } from "@/components/loading/spinner"
+import { VendorAvatar } from "@/components/onboarding/builtin-resource-rows"
 import {
-  AgentRow,
-  ContentPackCollisionBanner,
-  SectionHeader,
-  SkillRow,
-  VendorAvatar,
-  WorkflowRow,
-} from "@/components/onboarding/builtin-resource-rows"
-import {
-  actionCountLabel,
   affectedOnlineWorkflows,
   authLabel,
   categoryName,
   connectionById,
   contentPackCounts,
-  formatScheduleCadence,
   pickPreferredDefaultModel,
   pluralize,
   type TurnsOnItem,
@@ -84,9 +72,7 @@ import {
   type SetupStep,
   useContentPack,
   useDisconnectConnection,
-  useInstallContentPack,
   useSaveConnection,
-  useSetWorkflowScheduleStatus,
   useTestConnection,
 } from "@/hooks/use-content-pack"
 import { useConnectProvider } from "@/hooks/use-integration-actions"
@@ -154,23 +140,12 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const { contentPack: bundle } = useContentPack(workspaceId, {
     enabled: ossSetupEnabled,
   })
-  const { installContentPack, installPending, installError } =
-    useInstallContentPack(workspaceId)
   const { userScopes: workspaceUserScopes, isLoading: workspaceScopesLoading } =
     useUserScopes(workspaceId)
   const grantedWorkspaceScopes = useMemo(
     () => new Set(workspaceUserScopes?.scopes ?? []),
     [workspaceUserScopes?.scopes]
   )
-  const canInstallResources =
-    !workspaceScopesLoading &&
-    hasGrantedScope("agent:create", grantedWorkspaceScopes) &&
-    hasGrantedScope("agent:update", grantedWorkspaceScopes) &&
-    hasGrantedScope("table:create", grantedWorkspaceScopes) &&
-    hasGrantedScope("workflow:create", grantedWorkspaceScopes)
-  const canUpdateSchedules =
-    !workspaceScopesLoading &&
-    hasGrantedScope("schedule:update", grantedWorkspaceScopes)
   const canDisconnectConnections =
     !workspaceScopesLoading &&
     (hasGrantedScope("secret:delete", grantedWorkspaceScopes) ||
@@ -200,7 +175,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
       !canAutoOpenSetup ||
       !bundle ||
       bundle.install.has_managed_target ||
-      (!bundle.install.can_auto_install && !bundle.install.installed) ||
+      !bundle.install.installed ||
       step ||
       isWorkspaceIndexRoute
     ) {
@@ -234,9 +209,6 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
     crumb = "Activated resources"
   }
 
-  const collisions = bundle.install.collisions ?? []
-  const hasManagedTarget = bundle.install.has_managed_target === true
-
   return (
     <Dialog
       open={step !== null}
@@ -258,16 +230,6 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
               bundle={bundle}
               onStep={(next) => open(next)}
             />
-            {ossSetupEnabled && !hasManagedTarget && collisions.length > 0 && (
-              <ContentPackCollisionBanner
-                workspaceId={workspaceId}
-                collisions={collisions}
-                canRetry={canInstallResources}
-                retryPending={installPending}
-                retryError={installError}
-                onRetry={() => void installContentPack()}
-              />
-            )}
             {step === "model" && (
               <ModelStep
                 workspaceId={workspaceId}
@@ -294,22 +256,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
               />
             )}
             {step === "done" && (
-              <DoneStep
-                workspaceId={workspaceId}
-                bundle={bundle}
-                canInstall={
-                  ossSetupEnabled &&
-                  !hasManagedTarget &&
-                  collisions.length === 0 &&
-                  canInstallResources
-                }
-                canUpdateSchedules={canUpdateSchedules}
-                installPending={installPending}
-                installError={installError}
-                onInstall={() => void installContentPack()}
-                onConnect={connectTo}
-                onMoreTools={() => open("tools")}
-              />
+              <DoneStep workspaceId={workspaceId} bundle={bundle} />
             )}
           </>
         )}
@@ -909,16 +856,7 @@ function ToolsStep({
   onConnect: (connectionId: string) => void
   onContinue: () => void
 }) {
-  const [query, setQuery] = useState("")
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const counts = contentPackCounts(bundle)
-  const needle = query.trim().toLowerCase()
-  const visible = bundle.connections.filter(
-    (c) =>
-      !needle ||
-      c.name.toLowerCase().includes(needle) ||
-      categoryName(bundle, c.category).toLowerCase().includes(needle)
-  )
 
   return (
     <>
@@ -946,62 +884,28 @@ function ToolsStep({
           </span>
         </div>
       </div>
-      <div className="flex items-center gap-2 border-b px-4 py-2">
-        <SearchIcon className="size-3.5 text-muted-foreground" />
-        <input
-          aria-label="Search vendors"
-          className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          placeholder="Search vendors..."
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <span className="text-xs text-muted-foreground">
-          {pluralize(bundle.connections.length, "vendor")} · {counts.connected}{" "}
-          connected
-        </span>
-      </div>
       <DialogBody className="gap-0 p-0 text-[13px]">
         {bundle.categories.map((category) => {
-          const all = bundle.connections.filter(
+          const rows = bundle.connections.filter(
             (c) => c.category === category.id
           )
-          const rows = visible.filter((c) => c.category === category.id)
           if (rows.length === 0) return null
-          const isCollapsed = collapsed.has(category.id)
-          const connected = all.filter((c) => c.status === "connected").length
+          const connected = rows.filter((c) => c.status === "connected").length
           return (
             <div key={category.id}>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 border-b px-4 py-1.5 text-left text-xs"
-                onClick={() =>
-                  setCollapsed((current) => {
-                    const next = new Set(current)
-                    if (next.has(category.id)) next.delete(category.id)
-                    else next.add(category.id)
-                    return next
-                  })
-                }
-              >
-                <ChevronDownIcon
-                  className={cn(
-                    "size-3 text-muted-foreground transition-transform",
-                    isCollapsed && "-rotate-90"
-                  )}
-                />
+              <div className="flex items-center gap-2 border-b px-4 py-1.5 text-xs">
                 <span className="font-medium">{category.name}</span>
                 <span className="text-muted-foreground">
-                  {connected}/{all.length} connected
+                  {connected}/{rows.length} connected
                 </span>
-              </button>
-              {!isCollapsed &&
-                rows.map((connection) => (
-                  <VendorRow
-                    key={connection.id}
-                    connection={connection}
-                    onConnect={() => onConnect(connection.id)}
-                  />
-                ))}
+              </div>
+              {rows.map((connection) => (
+                <VendorRow
+                  key={connection.id}
+                  connection={connection}
+                  onConnect={() => onConnect(connection.id)}
+                />
+              ))}
             </div>
           )
         })}
@@ -1022,7 +926,6 @@ function VendorRow({
   connection: ConnectionRead
   onConnect: () => void
 }) {
-  const actions = actionCountLabel(connection)
   let state = "Not configured"
   if (connection.status === "connected") {
     state = "Configured · default environment"
@@ -1050,7 +953,7 @@ function VendorRow({
               : "text-muted-foreground"
           )}
         >
-          {[state, actions].filter(Boolean).join(" · ")}
+          {state}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -1164,10 +1067,7 @@ function ConnectView({
   const meta = [
     categoryName(bundle, connection.category),
     auth.kind === "oauth" ? "OAuth" : auth.name,
-    actionCountLabel(connection),
-  ]
-    .filter(Boolean)
-    .join(" · ")
+  ].join(" · ")
 
   async function onTestConnection() {
     const persist = !hasDraftEdits && connection.status === "connected"
@@ -1296,7 +1196,7 @@ function ConnectView({
         title: `Disconnected ${connection.name}`,
         description:
           impactedWorkflows.length > 0
-            ? `${pluralize(impactedWorkflows.length, "online built-in workflow")} will stop before running actions until reconnected.`
+            ? `${pluralize(impactedWorkflows.length, "online built-in workflow")} will fail on their first ${connection.name} action until reconnected.`
             : "Credentials removed from the default environment.",
       })
       onBack()
@@ -1317,20 +1217,13 @@ function ConnectView({
     return (
       <>
         <DialogBody className="gap-0 p-0 text-[13px]">
-          <div className="flex max-w-[560px] flex-col gap-3 px-4 py-4">
+          <div className="flex flex-col gap-3 px-4 py-4">
             <BackLink onBack={onBack} />
             <div className="flex items-center gap-2.5">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white">
                 <CheckIcon className="size-3.5" />
               </span>
-              <div>
-                <p className="font-semibold">{connection.name} configured</p>
-                {connection.action_count != null && (
-                  <p className="text-xs text-muted-foreground">
-                    {connection.action_count} actions are now available.
-                  </p>
-                )}
-              </div>
+              <p className="font-semibold">{connection.name} configured</p>
             </div>
             {savedTest && savedTestInfo && (
               <div
@@ -1386,7 +1279,7 @@ function ConnectView({
   return (
     <>
       <DialogBody className="gap-0 p-0 text-[13px]">
-        <div className="flex max-w-[560px] flex-col gap-3.5 px-4 py-3.5">
+        <div className="flex flex-col gap-3.5 px-4 py-3.5">
           <BackLink onBack={onBack} />
           <div className="flex items-center gap-2.5">
             <VendorAvatar connection={connection} size="lg" />
@@ -1542,7 +1435,6 @@ function ConnectView({
               </div>
             </Field>
           )}
-          <TurnsOnBox items={preview} />
         </div>
       </DialogBody>
       {auth.kind === "secret" ? (
@@ -1695,7 +1587,7 @@ function ConnectView({
                 {impactedWorkflows.length > 0 && (
                   <div className="rounded-md border border-amber-700/50 bg-amber-950/30 p-2.5 text-foreground">
                     <p className="font-medium">
-                      Online built-in workflows that will become unavailable:
+                      Online built-in workflows that use {connection.name}:
                     </p>
                     <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
                       {impactedWorkflows.map((wf) => (
@@ -1708,8 +1600,9 @@ function ConnectView({
                       ))}
                     </ul>
                     <p className="mt-1.5 text-[11px] text-muted-foreground">
-                      Their schedules will stay enabled, and scheduled runs will
-                      end before executing any actions until you reconnect.
+                      Their schedules stay enabled, and scheduled runs will fail
+                      on their first {connection.name} action until you
+                      reconnect.
                     </p>
                   </div>
                 )}
@@ -1846,58 +1739,6 @@ function AuthChoice({
   )
 }
 
-function turnsOnItemKey(item: TurnsOnItem): string {
-  if (item.kind === "skill") return `skill:${item.skill.slug}`
-  if (item.kind === "workflow") return `workflow:${item.workflow.alias}`
-  return `agent:${item.agent.slug}`
-}
-
-function turnsOnItemLabel(item: TurnsOnItem): string {
-  if (item.kind === "skill") return item.skill.slug
-  if (item.kind === "workflow") return item.workflow.title
-  return item.agent.name
-}
-
-function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
-  if (items.length === 0) return null
-  return (
-    <div className="overflow-hidden rounded-md border">
-      <p className="bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-        Activates
-      </p>
-      {items.map((item) => {
-        const key = turnsOnItemKey(item)
-        const needs = item.kind === "skill" ? [] : item.alsoNeeds
-        return (
-          <div
-            key={key}
-            className="flex items-center justify-between gap-2 border-t px-2.5 py-1.5"
-          >
-            <span
-              className={cn(
-                item.kind === "skill"
-                  ? "font-mono text-[11.5px]"
-                  : "text-xs font-medium"
-              )}
-            >
-              {turnsOnItemLabel(item)}
-            </span>
-            {needs.length === 0 ? (
-              <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
-                {item.kind === "skill" ? "activates" : "ready"}
-              </span>
-            ) : (
-              <span className="rounded border px-1.5 py-px text-[11px] text-muted-foreground">
-                also needs {needs.join(" and ")}
-              </span>
-            )}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
 /* ── Step 3: activated resources ───────────────────────────────────────── */
 
 function tryAgentHref(
@@ -1915,57 +1756,16 @@ function tryAgentHref(
 function DoneStep({
   workspaceId,
   bundle,
-  canInstall,
-  canUpdateSchedules,
-  installPending,
-  installError,
-  onInstall,
-  onConnect,
-  onMoreTools,
 }: {
   workspaceId: string
   bundle: ContentPackRead
-  canInstall: boolean
-  canUpdateSchedules: boolean
-  installPending: boolean
-  installError: unknown
-  onInstall: () => void
-  onConnect: (connectionId: string) => void
-  onMoreTools: () => void
 }) {
   const counts = contentPackCounts(bundle)
-  const { setWorkflowScheduleStatus, schedulePending } =
-    useSetWorkflowScheduleStatus(workspaceId)
-  const installErrorDetail = installError
-    ? getApiErrorDetail(installError)
-    : null
   const connected = bundle.connections.filter((c) => c.status === "connected")
-  const skillsActive = bundle.skills.filter((s) => s.active)
-  const skillsInactive = bundle.skills.filter((s) => !s.active)
-  const agentsReady = bundle.agents.filter((a) => a.ready)
-  const agentsNotReady = bundle.agents.filter((a) => !a.ready)
-  const workflowsReady = bundle.workflows.filter((w) => w.ready === true)
-  const workflowsNotReady = bundle.workflows.filter((w) => w.ready !== true)
-  const readyOfflineSchedules = workflowsReady.flatMap((workflow) => {
-    const offline = (workflow.schedules ?? []).find(
-      (s) => s.status === "offline"
-    )
-    return offline ? [{ workflow, schedule: offline }] : []
-  })
-  const readyTryableAgents = agentsReady.flatMap((agent) => {
+  const readyTryableAgents = bundle.agents.flatMap((agent) => {
     const agentId = bundle.install.agent_ids?.[agent.slug]
-    return agentId ? [{ agent, agentId }] : []
+    return agent.ready && agentId ? [{ agent, agentId }] : []
   })
-  const idle = connected.filter(
-    (c) =>
-      !bundle.skills.some((s) => s.connection === c.id) &&
-      !bundle.workflows.some((w) => (w.requires ?? []).includes(c.id))
-  )
-  const activeTotal =
-    skillsActive.length + agentsReady.length + workflowsReady.length
-  const inactiveTotal =
-    skillsInactive.length + agentsNotReady.length + workflowsNotReady.length
-
   const summaryParts = [
     `${pluralize(counts.skillsActive, "skill")} active`,
     `${pluralize(counts.agentsReady, "agent")} ready`,
@@ -1973,45 +1773,26 @@ function DoneStep({
       ? [`${pluralize(counts.workflowsReady, "workflow")} ready`]
       : []),
   ]
-  const activeDetailParts = [
-    pluralize(skillsActive.length, "skill"),
-    pluralize(agentsReady.length, "agent"),
-    ...(workflowsReady.length > 0
-      ? [pluralize(workflowsReady.length, "workflow")]
-      : []),
-  ]
-  const handleToggleSchedule = async (
-    scheduleId: string,
-    nextStatus: "online" | "offline"
-  ) => {
-    try {
-      await setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
-    } catch (error) {
-      toast({
-        title: "Could not update schedule",
-        description:
-          getApiErrorDetail(error) ??
-          (error instanceof Error ? error.message : String(error)),
-        variant: "destructive",
-      })
-    }
-  }
-  const onToggleSchedule = canUpdateSchedules
-    ? (scheduleId: string, nextStatus: "online" | "offline") =>
-        void handleToggleSchedule(scheduleId, nextStatus)
-    : undefined
 
   return (
     <>
-      <div className="border-b px-4 py-3">
-        <h2 className="text-sm font-semibold">{summaryParts.join(" · ")}</h2>
-        <p className="text-xs text-muted-foreground">
-          {connected.length > 0
-            ? `Connected: ${connected.map((c) => c.name).join(", ")}. Agents can use these skills now.`
-            : "Nothing connected yet. Connect a tool to activate its skills and agents."}
-        </p>
+      <DialogBody className="gap-2.5 px-4 py-3 text-[13px]">
+        <div>
+          <h2 className="text-sm font-semibold">{summaryParts.join(" · ")}</h2>
+          <p className="text-xs text-muted-foreground">
+            {connected.length > 0
+              ? `Connected: ${connected.map((c) => c.name).join(", ")}. Agents can use these skills now.`
+              : "Nothing connected yet. Connect a tool to activate its skills and agents."}
+          </p>
+          {!bundle.install.installed && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Built-in resources aren&apos;t installed in this workspace yet.
+              Install them from the Resources page.
+            </p>
+          )}
+        </div>
         {readyTryableAgents.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {readyTryableAgents.map(({ agent, agentId }) => (
               <Button key={agent.slug} size="sm" className={BTN} asChild>
                 <Link
@@ -2028,161 +1809,8 @@ function DoneStep({
             ))}
           </div>
         )}
-        {readyOfflineSchedules.length > 0 && canUpdateSchedules && (
-          <div className="mt-2.5 space-y-1.5 rounded-md border bg-muted/20 px-3 py-2 text-xs">
-            <div className="flex items-center gap-1.5 font-medium text-foreground">
-              <ClockIcon className="size-3.5 text-muted-foreground" />
-              <span>Enable inventory schedules</span>
-            </div>
-            <p className="text-muted-foreground">
-              Built-in inventory schedules ship paused. Turn them on to keep
-              workspace tables fresh automatically.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              {readyOfflineSchedules.map(({ workflow, schedule }) => (
-                <Button
-                  key={schedule.id}
-                  size="sm"
-                  variant="outline"
-                  className={BTN}
-                  disabled={schedulePending}
-                  onClick={() =>
-                    void handleToggleSchedule(schedule.id, "online")
-                  }
-                >
-                  Enable {workflow.title} ({formatScheduleCadence(schedule)})
-                </Button>
-              ))}
-            </div>
-          </div>
-        )}
-        {!bundle.install.installed && canInstall && (
-          <div className="mt-2.5 flex items-center gap-3 rounded-md border bg-indigo-950/30 px-3 py-2 text-xs">
-            <p className="flex-1 text-muted-foreground">
-              Built-in resources aren&apos;t installed in this workspace yet.
-              {installErrorDetail && (
-                <span className="block text-destructive">
-                  {installErrorDetail}
-                </span>
-              )}
-            </p>
-            <Button
-              size="sm"
-              className={BTN}
-              disabled={installPending}
-              onClick={onInstall}
-            >
-              {installPending ? "Installing..." : "Install built-in resources"}
-            </Button>
-          </div>
-        )}
-      </div>
-      <DialogBody className="gap-0 p-0 text-[13px]">
-        {activeTotal > 0 && (
-          <>
-            <SectionHeader
-              title="Active"
-              detail={activeDetailParts.join(" · ")}
-            />
-            {agentsReady.map((agent) => (
-              <AgentRow
-                key={agent.slug}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                agent={agent}
-                onConnect={onConnect}
-              />
-            ))}
-            {workflowsReady.map((workflow) => (
-              <WorkflowRow
-                key={workflow.alias}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                workflow={workflow}
-                onConnect={onConnect}
-                onToggleSchedule={onToggleSchedule}
-                schedulePending={schedulePending}
-              />
-            ))}
-            {skillsActive.map((skill) => (
-              <SkillRow
-                key={skill.slug}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                skill={skill}
-                onConnect={onConnect}
-              />
-            ))}
-          </>
-        )}
-        {inactiveTotal > 0 && (
-          <>
-            <SectionHeader
-              title="Not active yet"
-              detail={`${pluralize(inactiveTotal, "resource")} · connect a tool to activate`}
-            />
-            {agentsNotReady.map((agent) => (
-              <AgentRow
-                key={agent.slug}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                agent={agent}
-                onConnect={onConnect}
-              />
-            ))}
-            {workflowsNotReady.map((workflow) => (
-              <WorkflowRow
-                key={workflow.alias}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                workflow={workflow}
-                onConnect={onConnect}
-              />
-            ))}
-            {skillsInactive.map((skill) => (
-              <SkillRow
-                key={skill.slug}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                skill={skill}
-                onConnect={onConnect}
-              />
-            ))}
-          </>
-        )}
-        {idle.length > 0 && (
-          <>
-            <SectionHeader
-              title="Connected with no built-in content"
-              detail={pluralize(idle.length, "tool")}
-            />
-            {idle.map((connection) => (
-              <div
-                key={connection.id}
-                className="flex items-center gap-3 px-4 py-2"
-              >
-                <VendorAvatar connection={connection} />
-                <p className="text-xs text-muted-foreground">
-                  <span className="text-sm font-medium text-foreground">
-                    {connection.name}
-                  </span>{" "}
-                  Connected, but no built-in skill uses it yet. Its actions are
-                  available to your own agents and workflows.
-                </p>
-              </div>
-            ))}
-          </>
-        )}
       </DialogBody>
-      <Footer note="All of this lives on the Resources page.">
-        <Button
-          size="sm"
-          variant="outline"
-          className={BTN}
-          onClick={onMoreTools}
-        >
-          Connect more tools
-        </Button>
+      <Footer note="Every built-in skill, agent, workflow and table lives on the Resources page.">
         <Button size="sm" className={BTN} asChild>
           <Link href={`/workspaces/${workspaceId}/resources`}>
             Open Resources

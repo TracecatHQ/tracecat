@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal
 
@@ -59,32 +59,6 @@ def granted_tool_tunnels(
     return kept or None
 
 
-def granted_stripped_tool_args(
-    stripped_tool_args: Mapping[str, Sequence[str]] | None,
-    granted: Collection[str] | None,
-) -> dict[str, list[str]] | None:
-    """Keep only stripped argument rules for tools the agent has.
-
-    When ``granted`` is ``None`` (for example a namespace-only config without an
-    explicit action list), keep all rules so tool compilation can intersect them
-    with the resolved registry tools.
-    """
-    if granted is None:
-        kept = {
-            name: list(args)
-            for name, args in (stripped_tool_args or {}).items()
-            if args
-        }
-        return kept or None
-    allowed = set(granted)
-    kept = {
-        name: list(args)
-        for name, args in (stripped_tool_args or {}).items()
-        if name in allowed and args
-    }
-    return kept or None
-
-
 def apply_preset_overrides(
     preset_config: AgentConfig, overrides: AgentConfig | None
 ) -> AgentConfig:
@@ -108,9 +82,6 @@ def apply_preset_overrides(
         if overrides.output_type is not None:
             config.output_type = overrides.output_type
     config.tool_tunnels = granted_tool_tunnels(config.tool_tunnels, config.actions)
-    config.stripped_tool_args = granted_stripped_tool_args(
-        config.stripped_tool_args, config.actions
-    )
     return config
 
 
@@ -168,9 +139,6 @@ class AgentConfig:
     namespaces: list[str] | None = None
     tool_approvals: dict[str, bool] | None = None
     tool_tunnels: dict[str, str] | None = None
-    stripped_tool_args: dict[str, list[str]] | None = None
-    """Argument names removed from tool schemas and dropped at execution time,
-    keyed by canonical action name (e.g. ``{"tools.okta.get_user": ["base_url"]}``)."""
     # MCP
     model_settings: dict[str, Any] | None = None
     mcp_servers: list[MCPServerConfig] | None = None

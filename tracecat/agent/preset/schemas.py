@@ -523,14 +523,6 @@ class AgentPresetToolPolicyRead(Schema):
         default_factory=list,
         description="Effective registry actions granted by attached skills.",
     )
-    inactive_skill_actions: dict[str, str] = Field(
-        default_factory=dict,
-        description=(
-            "Skill-granted registry actions currently hidden at run time "
-            "because their required connection is missing, mapped to the "
-            "vendor display name (e.g. 'Jira')."
-        ),
-    )
     max_tools: int | None = Field(default=None)
     requires_internet_access: bool = False
     has_approvals: bool = False

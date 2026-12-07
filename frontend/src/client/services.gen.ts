@@ -10243,10 +10243,6 @@ export const casesSetCaseDropdownValue = (
 /**
  * Get Content Pack
  * Return the content pack with every status computed for this workspace.
- *
- * On single-tenant (OSS) deployments, auto-installs the content pack once on
- * an untouched workspace (when the caller has create scopes) or reconciles
- * an already-installed pack when the image ships a newer SemVer version.
  * @param data The data for the request.
  * @param data.workspaceId
  * @returns ContentPackRead Successful Response

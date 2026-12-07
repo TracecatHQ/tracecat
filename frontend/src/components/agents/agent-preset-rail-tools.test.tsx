@@ -96,8 +96,7 @@ function renderTools(
   onOpenGroup = jest.fn(),
   toolApprovals: PresetToolFields["toolApprovals"] = [],
   skillActions?: string[],
-  failedChannelPlugins?: string[],
-  inactiveSkillActions?: Record<string, string>
+  failedChannelPlugins?: string[]
 ) {
   render(
     <Form toolApprovals={toolApprovals}>
@@ -109,7 +108,6 @@ function renderTools(
         toolsLoadError={false}
         isSaving={false}
         skillActions={skillActions}
-        inactiveSkillActions={inactiveSkillActions}
         channelTools={channelTools}
         failedChannelPlugins={failedChannelPlugins}
         onOpenGroup={onOpenGroup}
@@ -297,40 +295,5 @@ describe("AgentPresetRailToolGroup channel drill-in", () => {
 
     const row = screen.getByText("List channels").closest("div") as HTMLElement
     expect(within(row).getByText("Needs approval")).toBeInTheDocument()
-  })
-})
-
-describe("AgentPresetRailTools inactive builtin skill tools", () => {
-  it("keeps inactive skill tools listed with a needs <vendor> tag while active tools stay unmarked", () => {
-    renderTools(
-      [],
-      undefined,
-      [],
-      [
-        "tools.okta.get_user",
-        "tools.jira.create_issue",
-        "tools.jira.get_issue",
-      ],
-      undefined,
-      {
-        "tools.jira.create_issue": "Jira",
-        "tools.jira.get_issue": "Jira",
-      }
-    )
-
-    const oktaRow = screen
-      .getAllByText("tools.okta.get_user")[0]
-      .closest("div") as HTMLElement
-    expect(within(oktaRow).queryByText(/needs /i)).toBeNull()
-
-    const jiraCreateRow = screen
-      .getAllByText("tools.jira.create_issue")[0]
-      .closest("div") as HTMLElement
-    expect(within(jiraCreateRow).getByText("needs Jira")).toBeInTheDocument()
-
-    const jiraGetRow = screen
-      .getAllByText("tools.jira.get_issue")[0]
-      .closest("div") as HTMLElement
-    expect(within(jiraGetRow).getByText("needs Jira")).toBeInTheDocument()
   })
 })

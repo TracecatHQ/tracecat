@@ -79,7 +79,6 @@ async def test_get_workflow_definition_activity_classifies_invalid_persisted_dat
         workflow_id=WorkflowUUID.new_uuid4(),
     )
     mock_service = AsyncMock(spec=WorkflowDefinitionsService)
-    mock_service.session = AsyncMock()
     mock_service.get_definition_by_workflow_id.return_value = SimpleNamespace(
         content=content,
         registry_lock=registry_lock,
@@ -87,15 +86,9 @@ async def test_get_workflow_definition_activity_classifies_invalid_persisted_dat
     mock_ctx = AsyncMock()
     mock_ctx.__aenter__.return_value = mock_service
 
-    with (
-        patch(
-            "tracecat.workflow.management.definitions.WorkflowDefinitionsService.with_session",
-            return_value=mock_ctx,
-        ),
-        patch(
-            "tracecat.content_pack.workflow_gate.lookup_content_pack_workflow_alias",
-            new=AsyncMock(return_value=None),
-        ),
+    with patch(
+        "tracecat.workflow.management.definitions.WorkflowDefinitionsService.with_session",
+        return_value=mock_ctx,
     ):
         with pytest.raises(ApplicationError) as exc_info:
             await get_workflow_definition_activity(inputs)

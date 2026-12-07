@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection
 
 import sqlalchemy as sa
 from sqlalchemy import select
@@ -16,57 +16,23 @@ from tracecat.content_pack.evaluate import (
     builtin_skill_slugs,
     connected_ids,
     evaluate_agent,
-    inactive_skill_connections,
     inactive_skill_slugs,
     missing_slot_connections,
-    stripped_skill_tool_args,
 )
 from tracecat.content_pack.facts import ContentPackFactsService
 from tracecat.content_pack.manifest import load_manifest
-from tracecat.content_pack.types import content_pack_identity_from_source_id
+from tracecat.content_pack.types import (
+    CONTENT_PACK_SOURCE_ID_PREFIX,
+    content_pack_identity_from_source_id,
+)
 from tracecat.db.models import ManagedResource
 from tracecat.exceptions import TracecatValidationError
-from tracecat.managed_resources.enums import ManagedResourcePackage
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.workspace_sync.enums import SyncResourceType
 
 
 class BuiltinAgentUnavailableError(TracecatValidationError):
     """A builtin agent has a required slot with no active skill."""
-
-
-def content_pack_stripped_tool_args(
-    *,
-    resolved_skills: Sequence[ResolvedSkillRef],
-    managed_skill_ids: Collection[uuid.UUID] | None = None,
-) -> dict[str, list[str]]:
-    """Return ``{action_name: [arg_names...]}`` to strip for bound content-pack skills."""
-    names = {
-        ref.skill_name
-        for ref in resolved_skills
-        if managed_skill_ids is None or ref.skill_id in managed_skill_ids
-    }
-    if not names:
-        return {}
-    return stripped_skill_tool_args(load_manifest(), names)
-
-
-async def managed_content_pack_skill_ids(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    *,
-    skill_ids: Collection[uuid.UUID],
-) -> frozenset[uuid.UUID]:
-    """Return the subset of ``skill_ids`` owned by ``package='content_pack'``."""
-    if not skill_ids:
-        return frozenset()
-    _, managed_skills = await _managed_content_pack_identities(
-        session,
-        workspace_id,
-        preset_id=None,
-        skill_ids=skill_ids,
-    )
-    return frozenset(managed_skills)
 
 
 async def _managed_content_pack_identities(
@@ -103,8 +69,7 @@ async def _managed_content_pack_identities(
                     ManagedResource.source_id,
                 ).where(
                     ManagedResource.workspace_id == workspace_id,
-                    ManagedResource.package
-                    == ManagedResourcePackage.CONTENT_PACK.value,
+                    ManagedResource.source_id.startswith(CONTENT_PACK_SOURCE_ID_PREFIX),
                     sa.or_(*filters),
                 )
             )
@@ -128,46 +93,6 @@ async def _managed_content_pack_identities(
     return preset_identity, skill_identities
 
 
-async def inactive_builtin_skill_connections(
-    session: AsyncSession,
-    role: Role,
-    *,
-    skill_ids: Iterable[uuid.UUID],
-) -> dict[uuid.UUID, str]:
-    """Map inactive content-pack skill IDs to their required vendor display name.
-
-    Matches strictly on ``managed_resource(package='content_pack')`` rows so
-    detached copies and ordinary custom skills are never marked inactive.
-    """
-    requested_ids = set(skill_ids)
-    if not requested_ids or role.workspace_id is None:
-        return {}
-    _, managed_skills = await _managed_content_pack_identities(
-        session,
-        role.workspace_id,
-        preset_id=None,
-        skill_ids=requested_ids,
-    )
-    if not managed_skills:
-        return {}
-    manifest = load_manifest()
-    builtin_skills = builtin_skill_slugs(manifest)
-    relevant = {
-        skill_id: slug
-        for skill_id, slug in managed_skills.items()
-        if slug in builtin_skills
-    }
-    if not relevant:
-        return {}
-    facts = await ContentPackFactsService(session, role=role).connection_facts()
-    inactive = inactive_skill_connections(manifest, connected_ids(manifest, facts))
-    return {
-        skill_id: inactive[slug]
-        for skill_id, slug in relevant.items()
-        if slug in inactive
-    }
-
-
 async def gate_resolved_skills(
     session: AsyncSession,
     role: Role,
@@ -179,7 +104,7 @@ async def gate_resolved_skills(
     """Filter a preset's workspace skills through the managed content pack.
 
     Identifies built-in presets and skills strictly by
-    ``managed_resource(package='content_pack')`` rows (never by slug alone):
+    content-pack ``managed_resource`` rows (never by slug alone):
     - A custom agent that binds a managed built-in skill loses that skill while
       its connection is inactive, without refusing the custom agent.
     - A detached copy of a built-in skill or agent has no ``managed_resource``

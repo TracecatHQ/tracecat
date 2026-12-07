@@ -55,7 +55,6 @@ from tracecat.agent.mcp.internal_tools import (
 from tracecat.agent.mcp.metadata import (
     build_registry_tool_schema,
     extract_proxy_tool_call_id,
-    strip_tool_call_args,
 )
 from tracecat.agent.mcp.plugin_tools import (
     plugin_internal_tool_definitions,
@@ -595,11 +594,10 @@ def _build_scoped_tool(
     description: str,
     parameters_json_schema: dict[str, Any],
     registry_tool: bool = False,
-    strip_args: Sequence[str] = (),
     claims: MCPTokenClaims,
 ) -> TracecatScopedTool:
     schema = (
-        build_registry_tool_schema(parameters_json_schema, strip_args=strip_args)
+        build_registry_tool_schema(parameters_json_schema)
         if registry_tool
         else parameters_json_schema
     )
@@ -759,7 +757,6 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
                     description=definition.description,
                     parameters_json_schema=definition.parameters_json_schema,
                     registry_tool=True,
-                    strip_args=claims.stripped_tool_args.get(action_name, ()),
                     claims=claims,
                 )
             )
@@ -918,15 +915,9 @@ async def _run_registry_action(
             # not bind the requested action, fail closed instead of re-resolving.
             raise ToolError(f"Tool '{tool_name}' not bound in registry lock")
 
-        effective_args = (
-            strip_tool_call_args(args, strip_args)
-            if granted_by is None
-            and (strip_args := claims.stripped_tool_args.get(action_name))
-            else args
-        )
         result = await execute_action(
             action_name,
-            effective_args,
+            args,
             claims,
             registry_lock,
             tool_call_id=tool_call_id,

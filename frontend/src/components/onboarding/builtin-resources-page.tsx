@@ -23,7 +23,6 @@ import { DetachDialog } from "@/components/managed/detach-dialog"
 import { AlertNotification } from "@/components/notifications"
 import {
   AgentRow,
-  ContentPackCollisionBanner,
   type DetachTarget,
   SkillRow,
   WorkflowRow,
@@ -125,7 +124,6 @@ function ResourcesView({
   const [detachedOpen, setDetachedOpen] = useState(false)
   const [detachTarget, setDetachTarget] = useState<DetachTarget | null>(null)
   const counts = contentPackCounts(bundle)
-  const collisions = bundle.install.collisions ?? []
   const hasManagedTarget = bundle.install.has_managed_target === true
   const installErrorDetail = installError
     ? (getApiErrorDetail(installError) ?? installError.message)
@@ -136,6 +134,7 @@ function ResourcesView({
     (skill) =>
       (!needle ||
         skill.slug.includes(needle) ||
+        skill.title?.toLowerCase().includes(needle) ||
         skill.description.toLowerCase().includes(needle)) &&
       (status === "all" || (status === "active") === skill.active) &&
       (vendor === "all" || skill.connection === vendor)
@@ -278,19 +277,8 @@ function ResourcesView({
           </SelectContent>
         </Select>
       </div>
-      {ossSetupEnabled && !hasManagedTarget && collisions.length > 0 && (
-        <ContentPackCollisionBanner
-          workspaceId={workspaceId}
-          collisions={collisions}
-          canRetry={canInstallResources}
-          retryPending={installPending}
-          retryError={installError}
-          onRetry={() => void installContentPack()}
-        />
-      )}
       {ossSetupEnabled &&
         !hasManagedTarget &&
-        collisions.length === 0 &&
         !bundle.install.installed &&
         canInstallResources && (
           <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">

@@ -11,28 +11,17 @@ import yaml
 from fastapi import HTTPException
 
 from tracecat import config
-from tracecat.agent.preset.tool_policy import resolve_tool_policy
-from tracecat.agent.preset.types import PresetToolInputs
 from tracecat.agent.skill.types import ResolvedSkillRef
-from tracecat.agent.types import AgentConfig, apply_preset_overrides
-from tracecat.agent.workflow_config import (
-    agent_config_from_payload,
-    agent_config_to_payload,
-)
 from tracecat.auth.types import Role
 from tracecat.content_pack import gate as gate_module
 from tracecat.content_pack import router as pack_router
-from tracecat.content_pack import service as pack_service_module
 from tracecat.content_pack.evaluate import (
     evaluate_connection,
     evaluate_content_pack,
-    stripped_skill_tool_args,
 )
 from tracecat.content_pack.gate import (
     BuiltinAgentUnavailableError,
-    content_pack_stripped_tool_args,
     gate_resolved_skills,
-    inactive_builtin_skill_connections,
 )
 from tracecat.content_pack.manifest import (
     ContentPackManifestError,
@@ -42,7 +31,6 @@ from tracecat.content_pack.manifest import (
 )
 from tracecat.content_pack.schemas import InstallStatusRead, ModelStatusRead
 from tracecat.content_pack.service import (
-    ContentPackDisabledError,
     ContentPackService,
 )
 from tracecat.content_pack.types import (
@@ -456,101 +444,16 @@ async def test_gate_refuses_unavailable_builtin_agent(
     assert detail["missing_slots"] == {"edr": ["CrowdStrike Falcon", "SentinelOne"]}
 
 
-@pytest.mark.anyio
-async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy(
-    monkeypatch: pytest.MonkeyPatch, facts_with, workspace_role: Role
-) -> None:
-    """Identity agent with Okta connected and Jira missing marks Jira tools 'needs Jira'."""
-    from types import SimpleNamespace
-
-    okta_skill_id = uuid.uuid4()
-    jira_skill_id = uuid.uuid4()
-    detached_skill_id = uuid.uuid4()
-    _fake_managed_identities(
-        monkeypatch,
-        skill_identities={
-            okta_skill_id: "tc-identity-okta",
-            jira_skill_id: "tc-ticketing-jira",
-        },
-    )
-    facts_with(
-        _facts(
-            secrets={"okta": {"OKTA_API_TOKEN"}},
-            variables={"okta": {"base_url"}},
-        )
-    )
-    inactive_vendors = await inactive_builtin_skill_connections(
-        cast(Any, None),
-        workspace_role,
-        skill_ids=[okta_skill_id, jira_skill_id, detached_skill_id],
-    )
-    assert inactive_vendors == {jira_skill_id: "Jira"}
-
-    manifest = load_manifest()
-    jira_skill = next(s for s in manifest.skills if s.slug == "tc-ticketing-jira")
-    okta_skill = next(s for s in manifest.skills if s.slug == "tc-identity-okta")
-    jira_tools = set(skill_tools(jira_skill))
-    okta_tools = set(skill_tools(okta_skill))
-
-    okta_version_id = uuid.uuid4()
-    jira_version_id = uuid.uuid4()
-    versions: Any = {
-        okta_version_id: SimpleNamespace(
-            skill_id=okta_skill_id,
-            name="tc-identity-okta",
-            tools=[SimpleNamespace(tool_id=t) for t in sorted(okta_tools)],
-            mcp_tools=[],
-        ),
-        jira_version_id: SimpleNamespace(
-            skill_id=jira_skill_id,
-            name="tc-ticketing-jira",
-            tools=[SimpleNamespace(tool_id=t) for t in sorted(jira_tools)],
-            mcp_tools=[],
-        ),
-    }
-
-    policy = resolve_tool_policy(
-        PresetToolInputs(
-            key=uuid.uuid4(),
-            actions=(),
-            namespaces=(),
-            mcp_integrations=(),
-            tool_approvals={},
-            skill_version_ids=(okta_version_id, jira_version_id),
-        ),
-        versions=versions,
-        integrations={},
-        inactive_skill_vendors=inactive_vendors,
-    )
-
-    # All tools stay listed in skill_actions; only Jira tools carry the missing vendor.
-    assert jira_tools.issubset(set(policy.skill_actions))
-    assert okta_tools.issubset(set(policy.skill_actions))
-    assert policy.inactive_skill_actions == dict.fromkeys(jira_tools, "Jira")
-    assert len(policy.inactive_skill_actions) == 3
-
-    # Non-builtin / detached skills cost no facts queries.
-    calls = facts_with(_facts())
-    before = len(calls)
-    assert (
-        await inactive_builtin_skill_connections(
-            cast(Any, None), workspace_role, skill_ids=[detached_skill_id]
-        )
-        == {}
-    )
-    assert len(calls) == before
-
-
-# === Snapshot, writer scopes, SemVer & workspace-sync package scoping ===
+# === Snapshot, writer scopes and pack versions ===
 
 
 def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
     from tracecat.content_pack.snapshot import (
-        CONTENT_PACK_SOURCE_ID_PREFIX,
         build_content_pack_snapshot,
         content_pack_writer_role,
         content_pack_writer_scopes,
     )
+    from tracecat.content_pack.types import CONTENT_PACK_SOURCE_ID_PREFIX
     from tracecat.db.models import Workspace
     from tracecat.workspace_sync.enums import SyncResourceType
     from tracecat.workspace_sync.service import _pull_scopes_for_spec
@@ -604,56 +507,15 @@ def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
     assert role.scopes == scopes
 
 
-def test_semver_upgrade_ordering_prevents_rolling_deploy_flip_flop() -> None:
-    from tracecat.content_pack.service import _needs_upgrade
+def test_pack_versions_are_plain_x_y_z() -> None:
     from tracecat.content_pack.types import is_newer_version, parse_pack_version
 
-    assert parse_pack_version("0.1.0-alpha.1") < parse_pack_version("0.1.0-alpha.2")
-    assert parse_pack_version("0.1.0-alpha.2") < parse_pack_version("0.1.0-beta.1")
-    assert parse_pack_version("0.1.0-beta.1") < parse_pack_version("0.1.0")
-    assert parse_pack_version("0.1.0") < parse_pack_version("0.2.0")
-    assert parse_pack_version("0.2.0") < parse_pack_version("1.0.0")
-    assert is_newer_version("0.2.0", "0.1.0") is True
-    assert is_newer_version("0.1.0", "0.1.0") is False
-    assert is_newer_version("0.1.0", "0.2.0") is False
-
-    # Rolling deploy: old pod (0.1.0) seeing rows already upgraded to 0.2.0 must NOT reconcile.
-    assert _needs_upgrade(["0.2.0", "0.2.0"], "0.1.0") is False
-    assert _needs_upgrade(["0.1.0", "0.1.0"], "0.1.0") is False
-    assert _needs_upgrade(["0.1.0", "0.2.0"], "0.2.0") is True
-
-
-def test_workspace_sync_service_writer_package_classification(
-    workspace_role: Role,
-) -> None:
-    from tracecat.managed_resources.enums import ManagedResourcePackage
-    from tracecat.workspace_sync.adapters.base import (
-        CONTENT_PACK_MAPPING_NAMESPACE,
-        MANAGED_MAPPING_NAMESPACE,
-    )
-    from tracecat.workspace_sync.service import WorkspaceSyncService
-
-    rollout_sync = WorkspaceSyncService(
-        cast(Any, None), workspace_role, mapping_namespace=MANAGED_MAPPING_NAMESPACE
-    )
-    pack_sync = WorkspaceSyncService(
-        cast(Any, None),
-        workspace_role,
-        mapping_namespace=CONTENT_PACK_MAPPING_NAMESPACE,
-    )
-    customer_sync = WorkspaceSyncService(cast(Any, None), workspace_role)
-
-    assert rollout_sync.managed_package == ManagedResourcePackage.MANAGED_ROLLOUT
-    assert rollout_sync.is_managed_writer is True
-    assert rollout_sync.is_managed_rollout is True
-
-    assert pack_sync.managed_package == ManagedResourcePackage.CONTENT_PACK
-    assert pack_sync.is_managed_writer is True
-    assert pack_sync.is_managed_rollout is False
-
-    assert customer_sync.managed_package is None
-    assert customer_sync.is_managed_writer is False
-    assert customer_sync.is_managed_rollout is False
+    assert parse_pack_version("1.10.0") == (1, 10, 0)
+    assert is_newer_version("0.10.0", "0.9.9")
+    assert not is_newer_version("0.1.0", "0.1.0")
+    for bad in ("1.0", "1.0.0-rc.1", "01.0.0", "v1.0.0"):
+        with pytest.raises(ValueError, match="X.Y.Z"):
+            parse_pack_version(bad)
 
 
 # === Install & router error mapping ===
@@ -715,524 +577,6 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
 
 
 # === Auto-install, reconcile, 13a & failure-marker behavior ===
-
-
-@pytest.mark.anyio
-async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    ws = SimpleNamespace(
-        id=workspace_role.workspace_id,
-        organization_id=workspace_role.organization_id,
-        content_pack_auto_install_eligible=True,
-        content_pack_blocked_version=None,
-    )
-    installed = False
-    install_calls = 0
-
-    class _FakeSession:
-        async def commit(self) -> None:
-            pass
-
-    async def _load_workspace(self: Any) -> Any:
-        return ws
-
-    async def _deployed_tags(self: Any) -> list[str]:
-        return [load_manifest().version] if installed else []
-
-    async def _managed_rows(self: Any) -> list[Any]:
-        return (
-            [SimpleNamespace(deployed_tag=load_manifest().version)] if installed else []
-        )
-
-    async def _no_rollout(self: Any) -> bool:
-        return False
-
-    async def _no_resources(self: Any) -> bool:
-        return installed
-
-    async def _apply_safely(
-        self: Any,
-        workspace: Any,
-        _manifest: Any,
-        _managed: Any,
-        *,
-        trigger: str,
-    ) -> bool:
-        nonlocal installed, install_calls
-        assert trigger == "auto_install"
-        install_calls += 1
-        installed = True
-        workspace.content_pack_auto_install_eligible = False
-        return True
-
-    async def _get_status(self: Any) -> Any:
-        return evaluate_content_pack(
-            load_manifest(),
-            _facts(),
-            model=ModelStatusRead(
-                ready=False, reason=ModelUnavailableReason.NO_DEFAULT
-            ),
-            install=_installed_all() if installed else NOT_INSTALLED,
-        )
-
-    import contextlib
-
-    @contextlib.asynccontextmanager
-    async def _fake_lock(self: Any, *, wait: bool):
-        assert wait is False
-        yield True
-
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService, "_load_workspace", _load_workspace
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService,
-        "_content_pack_deployed_tags",
-        _deployed_tags,
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService,
-        "_content_pack_managed_rows",
-        _managed_rows,
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService,
-        "_has_managed_rollout_owner",
-        _no_rollout,
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService,
-        "_has_any_workspace_resources",
-        _no_resources,
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService, "_install_lock", _fake_lock
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService, "_apply_safely", _apply_safely
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService, "get_status", _get_status
-    )
-    scoped_role = workspace_role.model_copy(
-        update={
-            "scopes": frozenset(
-                {
-                    "agent:read",
-                    "agent:create",
-                    "agent:update",
-                    "table:create",
-                    "workflow:create",
-                }
-            )
-        }
-    )
-
-    first = await pack_router.get_content_pack(
-        role=scoped_role, session=cast(Any, _FakeSession())
-    )
-    second = await pack_router.get_content_pack(
-        role=scoped_role, session=cast(Any, _FakeSession())
-    )
-
-    assert install_calls == 1
-    assert first.install.installed is True
-    assert second.install.installed is True
-    assert all(agent.installed for agent in first.agents)
-
-
-@pytest.mark.anyio
-async def test_auto_install_skips_when_caller_lacks_create_scopes(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    install_calls = 0
-
-    async def _load_workspace() -> Any:
-        return SimpleNamespace(
-            content_pack_auto_install_eligible=True,
-            content_pack_blocked_version=None,
-        )
-
-    async def _empty_tags() -> list[str]:
-        return []
-
-    async def _apply_safely(*_args: Any, **_kwargs: Any) -> bool:
-        nonlocal install_calls
-        install_calls += 1
-        return True
-
-    read_only_role = workspace_role.model_copy(
-        update={"scopes": frozenset({"agent:read"})}
-    )
-    svc = ContentPackService(cast(Any, object()), role=read_only_role)
-    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
-    monkeypatch.setattr(svc, "_content_pack_deployed_tags", _empty_tags)
-    monkeypatch.setattr(svc, "_apply_safely", _apply_safely)
-
-    ran = await svc.ensure_auto_installed_or_reconciled()
-
-    assert ran is False
-    assert install_calls == 0
-
-
-@pytest.mark.anyio
-async def test_auto_install_skips_preexisting_ineligible_workspace(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    """Pre-existing workspaces migrated with eligible=False never auto-install."""
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    install_calls = 0
-
-    async def _load_workspace() -> Any:
-        return SimpleNamespace(
-            content_pack_auto_install_eligible=False,
-            content_pack_blocked_version=None,
-        )
-
-    async def _empty_tags() -> list[str]:
-        return []
-
-    async def _apply_safely(*_args: Any, **_kwargs: Any) -> bool:
-        nonlocal install_calls
-        install_calls += 1
-        return True
-
-    scoped_role = workspace_role.model_copy(
-        update={
-            "scopes": frozenset(
-                {
-                    "agent:read",
-                    "agent:create",
-                    "agent:update",
-                    "table:create",
-                    "workflow:create",
-                }
-            )
-        }
-    )
-    svc = ContentPackService(cast(Any, object()), role=scoped_role)
-    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
-    monkeypatch.setattr(svc, "_content_pack_deployed_tags", _empty_tags)
-    monkeypatch.setattr(svc, "_apply_safely", _apply_safely)
-
-    ran = await svc.ensure_auto_installed_or_reconciled()
-
-    assert ran is False
-    assert install_calls == 0
-
-
-@pytest.mark.anyio
-async def test_apply_safely_persists_blocked_version_and_ineligible_after_rollback(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    """A failing auto-install (even a non-Tracecat error) rolls back and persists blocked marker."""
-    from types import SimpleNamespace
-
-    from tracecat.db.exceptions import AdvisoryLockLostError
-
-    ws = SimpleNamespace(
-        id=workspace_role.workspace_id,
-        organization_id=workspace_role.organization_id,
-        content_pack_auto_install_eligible=True,
-        content_pack_blocked_version=None,
-    )
-    events: list[str] = []
-
-    class _FakeSession:
-        async def rollback(self) -> None:
-            events.append("rollback")
-
-        async def commit(self) -> None:
-            events.append("commit")
-
-    async def _load_workspace() -> Any:
-        return ws
-
-    async def _failing_apply(*_args: Any, **_kwargs: Any) -> bool:
-        raise KeyError("unexpected_manifest_key")
-
-    svc = ContentPackService(cast(Any, _FakeSession()), role=workspace_role)
-    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
-    monkeypatch.setattr(svc, "_apply_under_lock", _failing_apply)
-
-    ran = await svc._apply_safely(
-        cast(Any, ws), load_manifest(), [], trigger="auto_install"
-    )
-
-    assert ran is False
-    assert events == ["rollback", "commit"]
-    assert ws.content_pack_auto_install_eligible is False
-    assert ws.content_pack_blocked_version == load_manifest().version
-
-    # Losing the advisory lock rolls back and returns False without attempting another commit.
-    events.clear()
-    ws.content_pack_blocked_version = None
-
-    async def _lost_lock_apply(*_args: Any, **_kwargs: Any) -> bool:
-        raise AdvisoryLockLostError("Advisory lock is no longer held")
-
-    monkeypatch.setattr(svc, "_apply_under_lock", _lost_lock_apply)
-    ran_lost = await svc._apply_safely(
-        cast(Any, ws), load_manifest(), [], trigger="upgrade_get"
-    )
-    assert ran_lost is False
-    assert events == ["rollback"]
-    assert ws.content_pack_blocked_version is None
-
-
-@pytest.mark.anyio
-async def test_apply_under_lock_checks_import_result_success_before_stamping(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    """If import_prepared_snapshot returns success=False, no ManagedResource is stamped."""
-    from types import SimpleNamespace
-
-    from tracecat.sync import PullDiagnostic, PullResult
-
-    ws = SimpleNamespace(
-        id=workspace_role.workspace_id,
-        organization_id=workspace_role.organization_id,
-        content_pack_auto_install_eligible=True,
-        content_pack_blocked_version=None,
-    )
-    stamped = False
-
-    async def _noop_lock(*_args: Any, **_kwargs: Any) -> None:
-        pass
-
-    async def _empty_identities(*_args: Any, **_kwargs: Any) -> dict[Any, Any]:
-        return {}
-
-    async def _noop_mappings(*_args: Any, **_kwargs: Any) -> None:
-        pass
-
-    async def _empty_bindings(*_args: Any, **_kwargs: Any) -> dict[Any, Any]:
-        return {}
-
-    async def _record_managed(*_args: Any, **_kwargs: Any) -> None:
-        nonlocal stamped
-        stamped = True
-
-    class _FakeSync:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-            pass
-
-        async def prepare_pull_preview(
-            self, snapshot: Any, *, sync_schedules: bool
-        ) -> Any:
-            assert sync_schedules is False
-            return SimpleNamespace(
-                preview=SimpleNamespace(success=True, diagnostics=[]),
-                snapshot=snapshot,
-            )
-
-        async def import_prepared_snapshot(
-            self, snapshot: Any, *, sync_schedules: bool, commit: bool = False
-        ) -> PullResult:
-            assert sync_schedules is False
-            assert commit is False
-            return PullResult(
-                success=False,
-                commit_sha=snapshot.commit_sha,
-                workflows_found=0,
-                workflows_imported=0,
-                diagnostics=[
-                    PullDiagnostic(
-                        workflow_path="skills/tc-identity-okta/skill.yml",
-                        workflow_title="tc-identity-okta",
-                        error_type="validation",
-                        message="Import validation failed",
-                        details={},
-                    )
-                ],
-                message="Import failed",
-            )
-
-    monkeypatch.setattr(pack_service_module, "hold_ownership_lock", _noop_lock)
-    monkeypatch.setattr(pack_service_module, "workspace_identities", _empty_identities)
-    monkeypatch.setattr(pack_service_module, "WorkspaceSyncService", _FakeSync)
-
-    async def _no_rollout() -> bool:
-        return False
-
-    svc = ContentPackService(cast(Any, object()), role=workspace_role)
-    monkeypatch.setattr(svc, "_has_managed_rollout_owner", _no_rollout)
-    monkeypatch.setattr(svc, "_sync_content_pack_mappings", _noop_mappings)
-    monkeypatch.setattr(svc, "_customer_skill_bindings", _empty_bindings)
-    monkeypatch.setattr(svc, "_record_managed", _record_managed)
-
-    with pytest.raises(TracecatValidationError, match="Import validation failed"):
-        await svc._apply_under_lock(
-            cast(Any, ws),
-            load_manifest(),
-            [],
-            trigger="explicit_install",
-            raise_on_collision=True,
-        )
-
-    assert stamped is False
-
-
-@pytest.mark.anyio
-async def test_multi_tenant_disables_auto_install_reconcile_and_install_route_but_keeps_runtime_gate(
-    monkeypatch: pytest.MonkeyPatch,
-    facts_with,
-    workspace_role: Role,
-) -> None:
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
-    install_calls = 0
-
-    async def _apply_under_lock(*_args: Any, **_kwargs: Any) -> bool:
-        nonlocal install_calls
-        install_calls += 1
-        return True
-
-    async def _get_status(self: Any) -> Any:
-        return evaluate_content_pack(
-            load_manifest(),
-            _facts(secrets=CROWDSTRIKE_SECRETS),
-            model=READY_MODEL,
-            install=NOT_INSTALLED,
-        )
-
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService,
-        "_apply_under_lock",
-        _apply_under_lock,
-    )
-    monkeypatch.setattr(
-        pack_service_module.ContentPackService,
-        "get_status",
-        _get_status,
-    )
-    scoped_role = workspace_role.model_copy(
-        update={
-            "scopes": frozenset(
-                {
-                    "agent:read",
-                    "agent:create",
-                    "agent:update",
-                    "table:create",
-                    "workflow:create",
-                }
-            )
-        }
-    )
-
-    # 1. GET /content-pack skips auto-install and upgrade reconcile on multi-tenant.
-    status_read = await pack_router.get_content_pack(
-        role=scoped_role, session=cast(Any, None)
-    )
-    assert install_calls == 0
-    assert status_read.install.installed is False
-    assert all(not agent.installed and not agent.ready for agent in status_read.agents)
-
-    # 2. Runtime gate reconcile skips on multi-tenant.
-    svc = ContentPackService(cast(Any, object()), role=scoped_role)
-    assert await svc.ensure_reconciled() is False
-    assert install_calls == 0
-
-    # 3. Direct service.install() refuses on multi-tenant.
-    with pytest.raises(ContentPackDisabledError):
-        await svc.install()
-    assert install_calls == 0
-
-    # 4. POST /content-pack/installation returns 403 Forbidden.
-    with pytest.raises(HTTPException) as http_exc:
-        await pack_router.install_content_pack(
-            role=scoped_role, session=cast(Any, None)
-        )
-    assert http_exc.value.status_code == 403
-    detail: Any = http_exc.value.detail
-    assert isinstance(detail, dict)
-    assert detail["code"] == "content_pack_disabled"
-
-    # 5. Run-time gate stays on in multi-tenant mode for managed content-pack rows.
-    cs_ref = _ref("tc-edr-crowdstrike")
-    jira_ref = _ref("tc-ticketing-jira")
-    _fake_managed_identities(
-        monkeypatch,
-        preset_identity="tc-endpoint-triage-agent",
-        skill_identities={
-            cs_ref.skill_id: "tc-edr-crowdstrike",
-            jira_ref.skill_id: "tc-ticketing-jira",
-        },
-    )
-    facts_with(_facts(secrets=JIRA_SECRETS, variables={"jira": {"base_url"}}))
-    with pytest.raises(BuiltinAgentUnavailableError):
-        await gate_resolved_skills(
-            session=cast(Any, None),
-            role=scoped_role,
-            preset_id=uuid.uuid4(),
-            resolved_skills=[cs_ref, jira_ref],
-        )
-
-
-def test_stripped_skill_tool_args_covers_every_content_pack_skill() -> None:
-    manifest = load_manifest()
-
-    for skill in manifest.skills:
-        stripped = stripped_skill_tool_args(manifest, [skill.slug])
-        tools = skill_tools(skill)
-        assert tools, f"{skill.slug} must declare tools"
-        assert set(stripped) == set(tools)
-        for tool_id, arg_names in stripped.items():
-            assert "base_url" in arg_names, f"{tool_id} missing base_url strip"
-
-    assert stripped_skill_tool_args(manifest, ["custom-team-skill"]) == {}
-    okta_ref = _ref("tc-identity-okta")
-    custom_ref = _ref("custom-team-skill")
-    assert content_pack_stripped_tool_args(
-        resolved_skills=[custom_ref, okta_ref],
-        managed_skill_ids={okta_ref.skill_id},
-    )["tools.okta.get_user"] == ["base_url"]
-    # When managed_skill_ids excludes the skill (e.g. unmanaged/detached copy), nothing is stripped.
-    assert (
-        content_pack_stripped_tool_args(
-            resolved_skills=[okta_ref],
-            managed_skill_ids=frozenset(),
-        )
-        == {}
-    )
-
-
-def test_workflow_config_and_preset_overrides_preserve_stripped_tool_args() -> None:
-    config_in = AgentConfig(
-        model_name="claude-sonnet-4-5",
-        model_provider="anthropic",
-        actions=["tools.okta.get_user", "tools.okta.list_users"],
-        stripped_tool_args={
-            "tools.okta.get_user": ["base_url"],
-            "tools.okta.list_users": ["base_url"],
-        },
-    )
-    payload = agent_config_to_payload(config_in)
-    round_tripped = agent_config_from_payload(payload)
-    assert round_tripped.stripped_tool_args == config_in.stripped_tool_args
-
-    narrowed = apply_preset_overrides(
-        round_tripped,
-        AgentConfig(
-            model_name="claude-sonnet-4-5",
-            model_provider="anthropic",
-            actions=["tools.okta.get_user"],
-        ),
-    )
-    assert narrowed.stripped_tool_args == {"tools.okta.get_user": ["base_url"]}
 
 
 def test_deleted_skill_marks_installed_agent_not_ready() -> None:
@@ -1325,61 +669,6 @@ async def test_has_any_workspace_resources_uses_with_deleted(
     # Both Skill and AgentPreset freshness checks must opt out of the soft-delete filter.
     assert executed_statements[0].get_execution_options().get("include_deleted") is True
     assert executed_statements[1].get_execution_options().get("include_deleted") is True
-
-
-@pytest.mark.anyio
-async def test_ensure_auto_installed_skips_when_install_lock_is_busy(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    import contextlib
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    install_calls = 0
-
-    @contextlib.asynccontextmanager
-    async def _busy_lock(*, wait: bool):
-        assert wait is False
-        yield False
-
-    async def _load_workspace() -> Any:
-        return SimpleNamespace(
-            content_pack_auto_install_eligible=True,
-            content_pack_blocked_version=None,
-        )
-
-    async def _empty_tags() -> list[str]:
-        return []
-
-    async def _apply_safely(*_args: Any, **_kwargs: Any) -> bool:
-        nonlocal install_calls
-        install_calls += 1
-        return True
-
-    scoped_role = workspace_role.model_copy(
-        update={
-            "scopes": frozenset(
-                {
-                    "agent:read",
-                    "agent:create",
-                    "agent:update",
-                    "table:create",
-                    "workflow:create",
-                }
-            )
-        }
-    )
-    svc = ContentPackService(cast(Any, object()), role=scoped_role)
-    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
-    monkeypatch.setattr(svc, "_content_pack_deployed_tags", _empty_tags)
-    monkeypatch.setattr(svc, "_install_lock", _busy_lock)
-    monkeypatch.setattr(svc, "_apply_safely", _apply_safely)
-
-    ran = await svc.ensure_auto_installed_or_reconciled()
-
-    assert ran is False
-    assert install_calls == 0
 
 
 @pytest.mark.anyio
@@ -1544,7 +833,6 @@ def test_shipped_workflows_are_valid_and_lambdas_normalize_rows() -> None:
 def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
     from tracecat.content_pack.dependencies import (
         RegistryCatalog,
-        analyze_content_pack_workflows,
         validate_content_pack_workflow_dependencies,
     )
     from tracecat.content_pack.types import (
@@ -1676,26 +964,7 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
             catalog=catalog,
         )
 
-    # 4. Ambiguous secret ownership (two connections claiming same secret) fails.
-    dup_conn = manifest.connections[0].model_copy(
-        update={"id": "crowdstrike_clone", "namespace": "tools.crowdstrike_clone"}
-    )
-    m_ambig = manifest.model_copy(
-        update={
-            "connections": [*manifest.connections, dup_conn],
-            "workflows": [
-                ContentPackWorkflow(
-                    alias="tc_test_wf", title="Test", requires=["crowdstrike"]
-                )
-            ],
-        }
-    )
-    with pytest.raises(ValueError, match="ambiguous ownership"):
-        validate_content_pack_workflow_dependencies(
-            m_ambig, workflow_specs={"tc_test_wf": spec_cs}, catalog=catalog
-        )
-
-    # 5. Child workflow cycle fails.
+    # 4. Child workflow cycle fails.
     wf_a = ContentPackWorkflow(alias="tc_a", title="A", requires=[])
     wf_b = ContentPackWorkflow(alias="tc_b", title="B", requires=[])
     spec_a = _wf_spec(
@@ -1725,122 +994,7 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
             catalog=catalog,
         )
 
-    # 6. Dynamic core.workflow.execute target fails unless overridden.
-    spec_dyn = _wf_spec(
-        "tc_test_wf",
-        [
-            ActionStatement(
-                ref="call_dyn",
-                action="core.workflow.execute",
-                args={"workflow_alias": "${{ TRIGGER.target }}"},
-            )
-        ],
-    )
-    with pytest.raises(ValueError, match="dynamic core.workflow.execute"):
-        validate_content_pack_workflow_dependencies(
-            manifest.model_copy(update={"workflows": [wf_undeclared]}),
-            workflow_specs={"tc_test_wf": spec_dyn},
-            catalog=catalog,
-        )
-    validate_content_pack_workflow_dependencies(
-        manifest.model_copy(
-            update={
-                "workflows": [
-                    wf_undeclared.model_copy(
-                        update={"dynamic_child_overrides": ["call_dyn"]}
-                    )
-                ]
-            }
-        ),
-        workflow_specs={"tc_test_wf": spec_dyn},
-        catalog=catalog,
-    )
-
-    # 7. Conditional-only (run_if) connection fails without optional_branch_overrides.
-    spec_cond = _wf_spec(
-        "tc_test_wf",
-        [
-            ActionStatement(
-                ref="start", action="core.transform.reshape", args={"value": 1}
-            ),
-            ActionStatement(
-                ref="maybe_cs",
-                action="tools.crowdstrike.list_hosts",
-                run_if="${{ TRIGGER.enabled }}",
-            ),
-        ],
-    )
-    wf_cs = ContentPackWorkflow(
-        alias="tc_test_wf", title="Test", requires=["crowdstrike"]
-    )
-    with pytest.raises(ValueError, match="optional_branch_overrides"):
-        validate_content_pack_workflow_dependencies(
-            manifest.model_copy(update={"workflows": [wf_cs]}),
-            workflow_specs={"tc_test_wf": spec_cond},
-            catalog=catalog,
-        )
-    validate_content_pack_workflow_dependencies(
-        manifest.model_copy(
-            update={
-                "workflows": [
-                    wf_cs.model_copy(
-                        update={"optional_branch_overrides": ["crowdstrike"]}
-                    )
-                ]
-            }
-        ),
-        workflow_specs={"tc_test_wf": spec_cond},
-        catalog=catalog,
-    )
-
-    # 8. Environment overrides (workflow config or child execute args) fail.
-    spec_env = _wf_spec(
-        "tc_test_wf",
-        [ActionStatement(ref="a", action="tools.crowdstrike.list_hosts")],
-        environment="staging",
-    )
-    with pytest.raises(ValueError, match="environment override"):
-        validate_content_pack_workflow_dependencies(
-            manifest.model_copy(update={"workflows": [wf_cs]}),
-            workflow_specs={"tc_test_wf": spec_env},
-            catalog=catalog,
-        )
-
-    spec_child_env = _wf_spec(
-        "tc_a",
-        [
-            ActionStatement(
-                ref="call_b",
-                action="core.workflow.execute",
-                args={"workflow_alias": "tc_b", "environment": "prod"},
-            )
-        ],
-    )
-    spec_b_ok = _wf_spec(
-        "tc_b",
-        [ActionStatement(ref="a", action="tools.crowdstrike.list_hosts")],
-    )
-    reports = analyze_content_pack_workflows(
-        manifest.model_copy(
-            update={
-                "workflows": [
-                    ContentPackWorkflow(
-                        alias="tc_a", title="A", requires=["crowdstrike"]
-                    ),
-                    ContentPackWorkflow(
-                        alias="tc_b", title="B", requires=["crowdstrike"]
-                    ),
-                ]
-            }
-        ),
-        workflow_specs={"tc_a": spec_child_env, "tc_b": spec_b_ok},
-        catalog=catalog,
-    )
-    assert any("environment override" in err for err in reports["tc_a"].errors)
-    # Literal child traversal also derived crowdstrike on tc_a!
-    assert reports["tc_a"].derived_unconditional == {"crowdstrike"}
-
-    # 9. Unknown action (not a template, Python action, or platform action) fails.
+    # 5. Unknown action (not a template, Python action, or platform action) fails.
     spec_unknown_action = _wf_spec(
         "tc_test_wf",
         [ActionStatement(ref="a", action="custom.vendor.unregistered_action")],
@@ -1875,63 +1029,6 @@ def test_load_registry_catalog_propagates_import_errors(
     finally:
         monkeypatch.undo()
         load_registry_catalog.cache_clear()
-
-
-@pytest.mark.anyio
-async def test_workflow_executions_service_resolves_only_dispatched_alias_and_survives_lookup_error(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    from unittest.mock import AsyncMock, MagicMock
-
-    from tracecat.content_pack import workflow_gate as wf_gate_module
-    from tracecat.workflow.executions.service import WorkflowExecutionsService
-
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    seen_ids: list[uuid.UUID] = []
-    wf_builtin = uuid.uuid4()
-    wf_custom = uuid.uuid4()
-    wf_flaky = uuid.uuid4()
-
-    async def _fake_lookup(
-        _session: Any, _workspace_id: uuid.UUID, workflow_id: uuid.UUID
-    ) -> str | None:
-        seen_ids.append(workflow_id)
-        if workflow_id == wf_flaky:
-            raise RuntimeError("transient DB hiccup")
-        if workflow_id == wf_builtin:
-            return "tc_inventory_crowdstrike"
-        return None
-
-    monkeypatch.setattr(
-        wf_gate_module, "lookup_content_pack_workflow_alias", _fake_lookup
-    )
-    fake_session = MagicMock()
-    fake_session.begin_nested.return_value = AsyncMock()
-    service = WorkflowExecutionsService(
-        client=MagicMock(), role=workspace_role, session=fake_session
-    )
-
-    # Looks up only the dispatched wf_id and caches successful lookups.
-    assert (
-        await service._resolve_content_pack_alias(wf_builtin, use_caller_session=True)
-        == "tc_inventory_crowdstrike"
-    )
-    assert (
-        await service._resolve_content_pack_alias(wf_builtin, use_caller_session=True)
-        == "tc_inventory_crowdstrike"
-    )
-    assert (
-        await service._resolve_content_pack_alias(wf_custom, use_caller_session=True)
-        is None
-    )
-    # Lookup failure does NOT block dispatch and is not poisoned into the cache.
-    assert (
-        await service._resolve_content_pack_alias(wf_flaky, use_caller_session=True)
-        is None
-    )
-    assert seen_ids == [wf_builtin, wf_custom, wf_flaky]
-    assert wf_flaky not in service._content_pack_alias_cache
 
 
 # === Item 3: Advisory connection test probes & route ===
@@ -2381,62 +1478,6 @@ def test_evaluate_content_pack_workflow_status_and_schedules() -> None:
     conns = {c.id: c for c in pack.connections}
     assert conns["crowdstrike"].unlocks_workflows == ["tc_inventory_crowdstrike"]
     assert conns["sentinel_one"].unlocks_workflows == ["tc_inventory_sentinelone"]
-
-
-@pytest.mark.anyio
-async def test_managed_table_rls_bypass_restores_on_success_and_skips_restore_on_error(
-    workspace_role: Role,
-) -> None:
-    """_managed_table_rls_bypass runs inside a SAVEPOINT so normal exit restores
-    app.rls_bypass and any error rolls back the savepoint without masking the error."""
-    import contextlib
-
-    from tracecat.content_pack.service import ContentPackService
-
-    class _FakeSession:
-        def __init__(self) -> None:
-            self.set_calls: list[dict[str, Any]] = []
-            self.savepoint_events: list[str] = []
-
-        @contextlib.asynccontextmanager
-        async def begin_nested(self):
-            self.savepoint_events.append("enter")
-            try:
-                yield
-            except BaseException:
-                self.savepoint_events.append("rollback")
-                raise
-            else:
-                self.savepoint_events.append("commit")
-
-        async def scalar(
-            self, _stmt: Any, _params: dict[str, Any] | None = None
-        ) -> str:
-            return "off"
-
-        async def execute(
-            self, _stmt: Any, params: dict[str, Any] | None = None
-        ) -> None:
-            self.set_calls.append(dict(params or {}))
-
-    ok_session = _FakeSession()
-    svc_ok = ContentPackService(cast(Any, ok_session), role=workspace_role)
-    async with svc_ok._managed_table_rls_bypass():
-        assert len(ok_session.set_calls) == 1
-        assert ok_session.set_calls[0]["value"] == "on"
-    assert len(ok_session.set_calls) == 2
-    assert ok_session.set_calls[1]["value"] == "off"
-    assert ok_session.savepoint_events == ["enter", "commit"]
-
-    err_session = _FakeSession()
-    svc_err = ContentPackService(cast(Any, err_session), role=workspace_role)
-    with pytest.raises(RuntimeError, match="original failure"):
-        async with svc_err._managed_table_rls_bypass():
-            raise RuntimeError("original failure")
-    # Savepoint rolls back atomically; no manual set_config restore runs on error.
-    assert len(err_session.set_calls) == 1
-    assert err_session.set_calls[0]["value"] == "on"
-    assert err_session.savepoint_events == ["enter", "rollback"]
 
 
 def test_validation_result_from_dsl_error_handles_dict_detail() -> None:

@@ -2,8 +2,8 @@
 
 import hashlib
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
@@ -57,9 +57,16 @@ async def hold_pg_advisory_xact_lock(
         yield connection if wait or result.scalar() is True else None
 
 
-def _build_lock_holder_check(
-    holder: AsyncConnection, key: int
-) -> Callable[[Session], None]:
+def require_lock_holder_on_commit(
+    session: AsyncSession, holder: AsyncConnection, key: int
+) -> None:
+    """Fail each commit of ``session`` unless ``holder`` still holds the lock.
+
+    If the holder's transaction ends, PostgreSQL releases its lock while this
+    session's connection stays usable. Checking the holder first keeps a
+    commit from landing after another process has taken the lock.
+    """
+
     if not (-(2**63) <= key < 2**63):
         raise ValueError(f"Lock key {key} out of range for PostgreSQL advisory locks")
     if (holder_connection := holder.sync_connection) is None:
@@ -78,38 +85,7 @@ def _build_lock_holder_check(
         if held is not True:
             raise AdvisoryLockLostError("Advisory lock is no longer held")
 
-    return check_holder
-
-
-def require_lock_holder_on_commit(
-    session: AsyncSession, holder: AsyncConnection, key: int
-) -> None:
-    """Fail each commit of ``session`` unless ``holder`` still holds the lock.
-
-    If the holder's transaction ends, PostgreSQL releases its lock while this
-    session's connection stays usable. Checking the holder first keeps a
-    commit from landing after another process has taken the lock.
-    """
-    event.listen(
-        session.sync_session, "before_commit", _build_lock_holder_check(holder, key)
-    )
-
-
-@contextmanager
-def hold_lock_holder_on_commit(
-    session: AsyncSession, holder: AsyncConnection, key: int
-) -> Iterator[None]:
-    """Temporarily guard commits on a shared session while ``holder`` holds ``key``.
-
-    Detaches the ``before_commit`` listener on exit so request-scoped sessions
-    that outlive the advisory lock can still commit later work cleanly.
-    """
-    check_holder = _build_lock_holder_check(holder, key)
     event.listen(session.sync_session, "before_commit", check_holder)
-    try:
-        yield
-    finally:
-        event.remove(session.sync_session, "before_commit", check_holder)
 
 
 async def try_pg_advisory_xact_lock(session: AsyncSession, key: int) -> bool:

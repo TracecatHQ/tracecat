@@ -1265,12 +1265,6 @@ export type AgentPresetToolPolicyRead = {
    * Effective registry actions granted by attached skills.
    */
   skill_actions?: Array<string>
-  /**
-   * Skill-granted registry actions currently hidden at run time because their required connection is missing, mapped to the vendor display name (e.g. 'Jira').
-   */
-  inactive_skill_actions?: {
-    [key: string]: string
-  }
   max_tools?: number | null
   requires_internet_access?: boolean
   has_approvals?: boolean
@@ -5687,7 +5681,6 @@ export type ConnectionRead = {
   name: string
   category: string
   namespace: string
-  action_count?: number | null
   status: ConnectionStatus
   auth: Array<ConnectionAuthRead>
   settings_variable?: string | null
@@ -6838,10 +6831,6 @@ export type DSLRunArgs = {
    * The triggers that led to this run, oldest first. Read only for a run without a parent; a child run takes its parent's chain.
    */
   trigger_chain?: TriggerChain
-  /**
-   * Built-in content pack workflow alias when this run targets a managed content-pack workflow; None for ordinary custom workflows.
-   */
-  content_pack_alias?: string | null
 }
 
 /**
@@ -8805,9 +8794,7 @@ export type InstallStatusRead = {
   installed: boolean
   installed_version?: string | null
   available_version?: string | null
-  can_auto_install?: boolean
   has_managed_target?: boolean
-  collisions?: Array<ResourceCollisionRead>
   agent_ids?: {
     [key: string]: string
   }
@@ -11774,16 +11761,6 @@ export type ResourceBinding = {
 }
 
 /**
- * A workspace resource whose name collides with a built-in content-pack item.
- */
-export type ResourceCollisionRead = {
-  resource_type: SyncResourceType
-  identity: string
-  display_name: string
-  local_id: string
-}
-
-/**
  * Kind of workspace resource an agent can be bound to.
  */
 export type ResourceKind = "table" | "case"
@@ -12362,7 +12339,6 @@ export type RuntimeErrorKind =
   | "workflow.runtime.invariant_violation"
   | "workflow.agent.input_invalid"
   | "workflow.agent.preparation_failed"
-  | "workflow.content_pack.unavailable"
   | "agent.configuration.invalid"
   | "agent.provider.credentials_missing"
   | "agent.preparation.failed"
@@ -13773,6 +13749,7 @@ export type SkillResources = {
 
 export type SkillStatusRead = {
   slug: string
+  title?: string | null
   description: string
   category: string
   connection: string

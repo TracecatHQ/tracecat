@@ -13278,30 +13278,6 @@ class _ContentPackService:
 
 
 @pytest.mark.anyio
-async def test_list_connections_returns_content_pack_connections(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    role = _content_pack_role({"agent:read"})
-
-    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
-        return cast(uuid.UUID, role.workspace_id), role
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(
-        mcp_server.ContentPackService,
-        "with_session",
-        lambda role: _AsyncContext(_ContentPackService()),
-    )
-
-    payload = _payload(
-        await _tool(mcp_server.list_connections)(workspace_id=str(role.workspace_id))
-    )
-    ids = [item["id"] for item in payload["items"]]
-    assert "jira" in ids
-    assert all(item["status"] == "not_connected" for item in payload["items"])
-
-
-@pytest.mark.anyio
 async def test_install_content_pack_requires_agent_create(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -13420,7 +13396,7 @@ async def test_install_content_pack_refuses_managed_rollout_workspace(
 
 
 @pytest.mark.anyio
-async def test_install_content_pack_requires_workflow_create_and_surfaces_collisions(
+async def test_install_content_pack_requires_workflow_create_and_surfaces_conflicts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tracecat.exceptions import TracecatConflictError
@@ -13474,7 +13450,7 @@ async def test_install_content_pack_requires_workflow_create_and_surfaces_collis
 
 
 @pytest.mark.anyio
-async def test_get_content_pack_status_and_list_connections_include_workflows_collisions_and_last_test(
+async def test_get_content_pack_status_includes_workflows_and_last_test(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, datetime
@@ -13486,10 +13462,8 @@ async def test_get_content_pack_status_and_list_connections_include_workflows_co
         ConnectionTestRead,
         InstallStatusRead,
         ModelStatusRead,
-        ResourceCollisionRead,
     )
     from tracecat.content_pack.types import ConnectionFacts
-    from tracecat.workspace_sync.enums import SyncResourceType
 
     role = _content_pack_role({"agent:read"})
     status = evaluate_content_pack(
@@ -13504,17 +13478,7 @@ async def test_get_content_pack_status_and_list_connections_include_workflows_co
             set_variable_keys={},
         ),
         model=ModelStatusRead(ready=True, model_name="m", model_provider="p"),
-        install=InstallStatusRead(
-            installed=False,
-            collisions=[
-                ResourceCollisionRead(
-                    resource_type=SyncResourceType.TABLE,
-                    identity="tc_devices",
-                    display_name="tc_devices",
-                    local_id=uuid.uuid4(),
-                )
-            ],
-        ),
+        install=InstallStatusRead(installed=False),
     )
     cs_conn = next(c for c in status.connections if c.id == "crowdstrike")
     cs_conn.last_test = ConnectionTestRead(
@@ -13550,12 +13514,9 @@ async def test_get_content_pack_status_and_list_connections_include_workflows_co
         "tc_inventory_crowdstrike",
         "tc_inventory_sentinelone",
     }
-    assert pack_payload["install"]["collisions"][0]["identity"] == "tc_devices"
-
-    conn_payload = _payload(
-        await _tool(mcp_server.list_connections)(workspace_id=str(role.workspace_id))
+    cs = next(
+        item for item in pack_payload["connections"] if item["id"] == "crowdstrike"
     )
-    cs = next(item for item in conn_payload["items"] if item["id"] == "crowdstrike")
     assert cs["status"] == "connected"
     assert cs["last_test"]["outcome"] == "auth_failed"
     assert cs["last_test"]["definitive_auth_failure"] is True
