@@ -544,29 +544,66 @@ async def test_invoke_nsjail_offloads_file_prep_scan_and_cleanup(
     loop_thread_id = threading.get_ident()
     observed: dict[str, tuple[int, str]] = {}
     real_temp = nsjail_protocol.tempfile.TemporaryFile
+    real_write_text = Path.write_text
+    real_chmod = Path.chmod
     real_scan = nsjail_protocol.scan_nsjail_log
     real_cleanup = nsjail_protocol._cleanup_executor_file
 
-    def tracked_temp():
-        observed["prep"] = (
+    def _record(stage: str) -> None:
+        observed[stage] = (
             threading.get_ident(),
             threading.current_thread().name,
         )
-        return real_temp()
+
+    class _TrackedLogProxy:
+        def __init__(self, inner: BinaryIO) -> None:
+            self._inner = inner
+
+        def fileno(self) -> int:
+            return self._inner.fileno()
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            return self._inner.seek(offset, whence)
+
+        def read(self, size: int = -1) -> bytes:
+            return self._inner.read(size)
+
+        def __iter__(self):
+            return iter(self._inner)
+
+        def close(self) -> None:
+            _record("log_close")
+            self._inner.close()
+
+    def tracked_temp():
+        _record("temp_file")
+        return _TrackedLogProxy(cast(BinaryIO, real_temp()))
+
+    def tracked_write_text(
+        path: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        if path.name in {"nsjail.cfg", _WORKLOAD_LAUNCHER_NAME}:
+            _record(f"write:{path.name}")
+        return real_write_text(
+            path, data, encoding=encoding, errors=errors, newline=newline
+        )
+
+    def tracked_chmod(path: Path, mode: int, *, follow_symlinks: bool = True) -> None:
+        if path.name in {"nsjail.cfg", _WORKLOAD_LAUNCHER_NAME}:
+            _record(f"chmod:{path.name}")
+        real_chmod(path, mode, follow_symlinks=follow_symlinks)
 
     def tracked_scan(log: BinaryIO):
-        observed["scan"] = (
-            threading.get_ident(),
-            threading.current_thread().name,
-        )
+        _record("scan")
         return real_scan(log)
 
     def tracked_cleanup(path: Path) -> None:
-        if path.name == "nsjail.cfg":
-            observed["cleanup"] = (
-                threading.get_ident(),
-                threading.current_thread().name,
-            )
+        if path.name in {"nsjail.cfg", _WORKLOAD_LAUNCHER_NAME}:
+            _record(f"cleanup:{path.name}")
         real_cleanup(path)
 
     class _FakeProcess:
@@ -583,6 +620,8 @@ async def test_invoke_nsjail_offloads_file_prep_scan_and_cleanup(
         return b"out", _WORKLOAD_STARTED_MARKER + b"err"
 
     monkeypatch.setattr(nsjail_protocol.tempfile, "TemporaryFile", tracked_temp)
+    monkeypatch.setattr(Path, "write_text", tracked_write_text)
+    monkeypatch.setattr(Path, "chmod", tracked_chmod)
     monkeypatch.setattr(nsjail_protocol, "scan_nsjail_log", tracked_scan)
     monkeypatch.setattr(nsjail_protocol, "_cleanup_executor_file", tracked_cleanup)
     monkeypatch.setattr(nsjail_protocol.asyncio, "create_subprocess_exec", fake_spawn)
@@ -605,9 +644,20 @@ async def test_invoke_nsjail_offloads_file_prep_scan_and_cleanup(
     assert completed.stderr == b"err"
     assert not (tmp_path / "nsjail.cfg").exists()
     assert not (tmp_path / _WORKLOAD_LAUNCHER_NAME).exists()
-    for stage in ("prep", "scan", "cleanup"):
+    expected_stages = (
+        "temp_file",
+        f"write:{_WORKLOAD_LAUNCHER_NAME}",
+        f"chmod:{_WORKLOAD_LAUNCHER_NAME}",
+        "write:nsjail.cfg",
+        "chmod:nsjail.cfg",
+        "scan",
+        "log_close",
+        "cleanup:nsjail.cfg",
+        f"cleanup:{_WORKLOAD_LAUNCHER_NAME}",
+    )
+    for stage in expected_stages:
         tid, name = observed[stage]
-        assert tid != loop_thread_id
+        assert tid != loop_thread_id, f"{stage} ran on event loop thread"
         assert name.startswith("tracecat-blocking-io")
 
 

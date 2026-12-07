@@ -1,6 +1,7 @@
 import asyncio
 import contextvars
 import functools
+import os
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import (
@@ -57,6 +58,33 @@ def get_blocking_io_executor() -> ThreadPoolExecutor:
                     thread_name_prefix="tracecat-blocking-io",
                 )
     return _blocking_io_executor
+
+
+def _before_fork_blocking_io_executor() -> None:
+    _blocking_io_executor_lock.acquire()
+
+
+def _after_fork_parent_blocking_io_executor() -> None:
+    _blocking_io_executor_lock.release()
+
+
+def _reset_blocking_io_executor_after_fork() -> None:
+    """Discard any inherited thread pool in a forked child process.
+
+    Worker threads do not survive ``os.fork()``; dropping the stale reference
+    and recreating the lock ensures the child lazily spawns its own pool.
+    """
+    global _blocking_io_executor, _blocking_io_executor_lock
+    _blocking_io_executor = None
+    _blocking_io_executor_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_before_fork_blocking_io_executor,
+        after_in_parent=_after_fork_parent_blocking_io_executor,
+        after_in_child=_reset_blocking_io_executor_after_fork,
+    )
 
 
 async def drain_future_through_cancellation[T](

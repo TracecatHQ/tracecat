@@ -34,15 +34,74 @@ from tracecat.storage.utils import (
 # Offload JSON encode/decode above this size so multi-megabyte payloads do not
 # stall the event loop. Matches _SHA256_OFFLOAD_THRESHOLD_BYTES in storage.utils.
 _JSON_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
+_SMALL_CONTAINER_MAX_ITEMS = 64
+_SMALL_CONTAINER_MAX_DEPTH = 2
 
 
-def _is_small_scalar(data: Any) -> bool:
-    """Return True when ``data`` is known in O(1) to serialize cheaply inline."""
-    if data is None or isinstance(data, bool | int | float):
-        return True
-    if isinstance(data, str | bytes):
-        return len(data) < _JSON_OFFLOAD_THRESHOLD_BYTES
-    return False
+def _conservative_scalar_json_bytes(value: Any) -> int | None:
+    """Return a conservative upper bound on JSON bytes for a scalar, or None."""
+    if value is None or isinstance(value, bool | int | float):
+        return 32
+    if isinstance(value, str):
+        # Worst-case JSON expansion is 6 bytes per code point (\uXXXX), which
+        # also conservatively bounds 4-byte UTF-8 sequences.
+        return len(value) * 6 + 2
+    if isinstance(value, bytes):
+        # serialize_object falls back to str(value); worst-case repr is \xNN.
+        return len(value) * 4 + 5
+    return None
+
+
+def _is_small_for_inline_json(data: Any) -> bool:
+    """Return True when ``data`` is boundedly small enough to serialize inline.
+
+    Bounds traversal to at most ``_SMALL_CONTAINER_MAX_ITEMS`` entries and depth
+    ``_SMALL_CONTAINER_MAX_DEPTH`` so large or deeply nested containers offload
+    immediately without walking them on the event loop, while tiny dicts/lists
+    avoid thread-pool round-trip overhead.
+    """
+    budget_bytes = _JSON_OFFLOAD_THRESHOLD_BYTES
+    remaining_items = _SMALL_CONTAINER_MAX_ITEMS
+    stack: list[tuple[Any, int]] = [(data, 0)]
+
+    while stack:
+        current, depth = stack.pop()
+        scalar_bytes = _conservative_scalar_json_bytes(current)
+        if scalar_bytes is not None:
+            budget_bytes -= scalar_bytes
+            if budget_bytes <= 0:
+                return False
+            continue
+
+        if depth >= _SMALL_CONTAINER_MAX_DEPTH:
+            return False
+
+        budget_bytes -= 2
+        if budget_bytes <= 0:
+            return False
+
+        if isinstance(current, dict):
+            if len(current) > remaining_items:
+                return False
+            remaining_items -= len(current)
+            for key, val in current.items():
+                key_bytes = _conservative_scalar_json_bytes(key)
+                if key_bytes is None:
+                    return False
+                budget_bytes -= key_bytes
+                if budget_bytes <= 0:
+                    return False
+                stack.append((val, depth + 1))
+        elif isinstance(current, list | tuple):
+            if len(current) > remaining_items:
+                return False
+            remaining_items -= len(current)
+            for item in current:
+                stack.append((item, depth + 1))
+        else:
+            return False
+
+    return True
 
 
 class S3ObjectStorage(ObjectStorage):
@@ -72,7 +131,7 @@ class S3ObjectStorage(ObjectStorage):
         data: Any,
     ) -> StoredObject:
         """Store data, externalizing if over threshold."""
-        if _is_small_scalar(data):
+        if _is_small_for_inline_json(data):
             serialized = serialize_object(data)
         else:
             serialized = await run_blocking_rejoin_on_cancel(

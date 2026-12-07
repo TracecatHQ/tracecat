@@ -1318,6 +1318,7 @@ class TestActionRunner:
         runner = ActionRunner(cache_dir=temp_cache_dir)
         cleanup_entered = threading.Event()
         release_cleanup = threading.Event()
+        execute_entered = asyncio.Event()
         seen_job_dirs: list[Path] = []
         real_rmtree = action_runner.shutil.rmtree
 
@@ -1332,6 +1333,7 @@ class TestActionRunner:
             _config: action_runner.ActionSandboxConfig,
         ) -> SandboxResult:
             seen_job_dirs.append(job_dir)
+            execute_entered.set()
             await asyncio.Event().wait()
             raise AssertionError("unreachable")
 
@@ -1364,8 +1366,7 @@ class TestActionRunner:
             )
         )
         try:
-            while not seen_job_dirs:
-                await asyncio.sleep(0)
+            await asyncio.wait_for(execute_entered.wait(), timeout=5)
             task.cancel()
             assert await asyncio.to_thread(cleanup_entered.wait, 5)
             # Deliver a second cancel while cleanup is running on the worker thread.

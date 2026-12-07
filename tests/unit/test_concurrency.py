@@ -9,6 +9,7 @@ import pytest
 
 from tracecat.concurrency import (
     GatheringTaskGroup,
+    _reset_blocking_io_executor_after_fork,
     apartial,
     cooperative,
     cooperative_every,
@@ -468,3 +469,16 @@ async def test_run_blocking_rejoin_on_cancel_waits_for_worker_on_repeated_cancel
     with pytest.raises(asyncio.CancelledError):
         await task
     assert finished.is_set()
+
+
+@pytest.mark.anyio
+async def test_blocking_io_executor_resets_after_fork() -> None:
+    """After-fork reset drops any inherited pool so a child spawns a fresh one."""
+    before = get_blocking_io_executor()
+    _reset_blocking_io_executor_after_fork()
+    after = get_blocking_io_executor()
+
+    assert after is not before
+    result = await run_blocking_rejoin_on_cancel(lambda: 42, executor=after)
+    assert result == 42
+    before.shutdown(wait=False)

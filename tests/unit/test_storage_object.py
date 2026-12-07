@@ -285,12 +285,12 @@ class TestS3ObjectStorageDuplicateAttempts:
             assert name.startswith("tracecat-blocking-io")
 
     @pytest.mark.anyio
-    async def test_store_keeps_small_scalars_inline_and_preserves_integrity_errors(
+    async def test_store_keeps_small_values_inline_and_offloads_multibyte_and_large_containers(
         self,
         blobs: dict[str, bytes],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Small scalars avoid thread hops; integrity checks still raise ValueError."""
+        """Small scalars/containers stay inline; multibyte strings and large containers offload."""
         loop_thread_id = threading.get_ident()
         seen_threads: list[int] = []
         real_serialize = s3_module.serialize_object
@@ -302,10 +302,31 @@ class TestS3ObjectStorageDuplicateAttempts:
         monkeypatch.setattr(s3_module, "serialize_object", tracked_serialize)
 
         storage = S3ObjectStorage(bucket="b", threshold_bytes=64 * 1024)
-        inline = await storage.store("ws/run/small.json", "tiny")
-        assert isinstance(inline, InlineObject)
-        assert inline.data == "tiny"
-        assert seen_threads == [loop_thread_id]
+        inline_scalar = await storage.store("ws/run/small.json", "tiny")
+        assert isinstance(inline_scalar, InlineObject)
+        assert inline_scalar.data == "tiny"
+
+        inline_dict = await storage.store(
+            "ws/run/small_dict.json", {"ok": True, "n": 3}
+        )
+        assert isinstance(inline_dict, InlineObject)
+        assert inline_dict.data == {"ok": True, "n": 3}
+        assert seen_threads == [loop_thread_id, loop_thread_id]
+
+        # Multibyte string whose char length < 64 KB but worst-case encoded size >= 64 KB offloads.
+        seen_threads.clear()
+        multibyte = "\U0001f525" * 12_000
+        stored_multibyte = await storage.store("ws/run/multibyte.json", multibyte)
+        assert isinstance(stored_multibyte, InlineObject)
+        assert len(seen_threads) == 1
+        assert seen_threads[0] != loop_thread_id
+
+        # Container exceeding the bounded item budget offloads without walking everything.
+        seen_threads.clear()
+        wide_list = list(range(100))
+        stored_wide = await storage.store("ws/run/wide.json", wide_list)
+        assert isinstance(stored_wide, InlineObject)
+        assert seen_threads[0] != loop_thread_id
 
         # Integrity mismatch on large external object still raises ValueError.
         large = "y" * (128 * 1024)
