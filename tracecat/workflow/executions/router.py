@@ -702,9 +702,10 @@ async def search_workflow_executions(
         agent_runs = await ResponseActionsService(
             session, role=role
         ).agent_run_sessions(
-            # Not narrowed to runs whose target is an agent today: the target
-            # may have changed since the run
-            [item.id for item in items]
+            # Runs of an action or agent target have no workflow. Not narrowed
+            # to targets that are an agent today: the target may have changed
+            # since the run.
+            [item.id for item in items if item.workflow_id is None]
         )
         for item in items:
             if (agent_run := agent_runs.get(item.id)) is not None:
