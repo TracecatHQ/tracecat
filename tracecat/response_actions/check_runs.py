@@ -104,6 +104,7 @@ async def start_check_run(
             correlation_id=(
                 build_case_task_correlation_id(task.id) if task is not None else None
             ),
+            on_start_failed=service.background_start_cleanup(target),
         )
     await service.record_check(response["wf_exec_id"])
     if target.agent_session_id is not None:

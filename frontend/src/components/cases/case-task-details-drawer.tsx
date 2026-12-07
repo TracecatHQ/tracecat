@@ -49,7 +49,6 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/use-toast"
 import UserAvatar from "@/components/user-avatar"
-import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   useCheckResponseActionRun,
   useRevertResponseActionRun,
@@ -760,24 +759,16 @@ function relativeLabel(timestamp: string): string {
   return formatDistanceToNow(date, { addSuffix: true })
 }
 
-/**
- * Where an agent run opens: its session in the case's Agent sessions tab,
- * which needs the case add-ons. Without them it opens the sessions of the case.
- */
+/** Where an agent run opens: its session in the case's Agent sessions tab. */
 function agentSessionHref({
   workspaceId,
   caseId,
   sessionId,
-  caseAddons,
 }: {
   workspaceId: string
   caseId: string
   sessionId: string | null | undefined
-  caseAddons: boolean
 }): string {
-  if (!caseAddons) {
-    return `/workspaces/${workspaceId}/sessions?caseId=${caseId}`
-  }
   const params = new URLSearchParams({ tab: "agent-sessions" })
   if (sessionId) {
     params.set(CASE_AGENT_SESSION_PARAM, sessionId)
@@ -827,7 +818,6 @@ function WorkflowRunRow({
   /** Opens the results of a workflow or action run. */
   onSelect: SelectRun
 }) {
-  const { hasEntitlement } = useEntitlements()
   const isAgent = run.agent_preset_id != null || run.agent_session_id != null
   // The API names an action run after the action and gives it no workflow
   // ID. A run with no title has nothing in this workspace left to open.
@@ -948,7 +938,6 @@ function WorkflowRunRow({
               workspaceId,
               caseId,
               sessionId: run.agent_session_id,
-              caseAddons: hasEntitlement("case_addons"),
             })}
             aria-label={`Open session: ${title}`}
             className={className}

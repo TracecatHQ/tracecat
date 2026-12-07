@@ -359,23 +359,6 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(screen.queryByRole("link", { name: /open run/i })).toBeNull()
   })
 
-  it("links an agent run to the case's sessions without case add-ons", () => {
-    mockHasEntitlement.mockReturnValue(false)
-    renderDrawer([
-      makeRun({
-        workflow_id: null,
-        workflow_title: null,
-        agent_name: "RDS operator",
-        agent_preset_id: "preset-1",
-        agent_session_id: "session-1",
-      }),
-    ])
-
-    expect(
-      screen.getByRole("link", { name: "Open session: RDS operator" })
-    ).toHaveAttribute("href", "/workspaces/ws-1/sessions?caseId=case-1")
-  })
-
   it("lists the prompt and targets of an agent response action", () => {
     renderDrawer([], {
       id: "ra-1",

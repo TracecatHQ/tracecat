@@ -373,7 +373,7 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 
 ### Agent sessions and saved views
 
-- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`; `case_id` needs the case add-ons entitlement. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind` are populated only when the caller can read the trigger in this workspace, and are null otherwise)
+- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind` are populated only when the caller can read the trigger in this workspace, and are null otherwise)
 
 Saved session and run views are an enterprise feature and need the custom views entitlement. The built-in `approval_required` session view needs no entitlement.
 

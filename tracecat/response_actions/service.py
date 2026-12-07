@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -1206,6 +1206,25 @@ class ResponseActionsService(BaseWorkspaceService):
             if target.agent_session_id is not None:
                 await self._delete_agent_session(target.agent_session_id)
             raise
+
+    def background_start_cleanup(
+        self, target: ResponseActionRunTarget
+    ) -> Callable[[Exception], Awaitable[None]] | None:
+        """What deletes the target's agent session when its run fails to start
+        in the background, after this service's database session is closed."""
+        agent_session_id = target.agent_session_id
+        if agent_session_id is None:
+            return None
+        role = self.role
+
+        async def delete_agent_session(error: Exception) -> None:
+            # The run that holds the execution ID is using the session
+            if isinstance(error, WorkflowAlreadyStartedError):
+                return
+            async with ResponseActionsService.with_session(role=role) as service:
+                await service._delete_agent_session(agent_session_id)
+
+        return delete_agent_session
 
     async def _delete_agent_session(self, agent_session_id: uuid.UUID) -> None:
         sessions = AgentSessionService(self.session, self.role)

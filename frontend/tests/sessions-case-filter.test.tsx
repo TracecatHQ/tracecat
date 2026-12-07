@@ -360,7 +360,7 @@ describe("Sessions case filtering", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("does not request sessions without the scope or entitlement", () => {
+  it("does not request sessions without the scope", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
@@ -370,15 +370,22 @@ describe("Sessions case filtering", () => {
       { wrapper: createWrapper(queryClient) }
     )
     expect(screen.getByRole("status")).toHaveTextContent(/cannot view/)
+    expect(agentSessionsSearchSessions).not.toHaveBeenCalled()
     unmount()
+  })
 
-    mockUseScopeCheck.mockReturnValue(true)
+  it("lists the case's sessions without case add-ons", async () => {
     mockCaseAddonsEnabled = false
     render(
       <CaseAgentSessionsPanel caseId={CASE_ID} workspaceId="workspace-test" />,
-      { wrapper: createWrapper(queryClient) }
+      { wrapper: createWrapper(new QueryClient()) }
     )
-    expect(screen.getByRole("status")).toHaveTextContent(/Enterprise/)
-    expect(agentSessionsSearchSessions).not.toHaveBeenCalled()
+
+    await waitFor(() =>
+      expect(agentSessionsSearchSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ caseId: CASE_ID })
+      )
+    )
+    expect(screen.queryByText(/Enterprise/)).not.toBeInTheDocument()
   })
 })

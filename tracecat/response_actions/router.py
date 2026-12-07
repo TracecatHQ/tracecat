@@ -216,6 +216,7 @@ async def create_response_action_run(
                     if task is not None
                     else None
                 ),
+                on_start_failed=service.background_start_cleanup(target),
             )
         if task is not None:
             await record_case_task_run(session, task, response["wf_exec_id"], run_text)

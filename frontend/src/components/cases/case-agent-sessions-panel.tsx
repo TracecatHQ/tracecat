@@ -37,7 +37,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { useEntitlements } from "@/hooks/use-entitlements"
 import { useCaseAgentSessions } from "@/hooks/use-sessions"
 import { isLiveAgentStatus, type SessionListItem } from "@/lib/agents"
 import { useQuery } from "@/lib/query"
@@ -303,9 +302,7 @@ export function CaseAgentSessionsPanel({
   embedded = false,
 }: CaseAgentSessionsPanelProps) {
   const canReadSessions = useScopeCheck("agent:read")
-  const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
-  const entitled = hasEntitlement("case_addons")
-  const enabled = canReadSessions === true && entitled
+  const enabled = canReadSessions === true
 
   const { sessions, isLoading, error, hasMore, isLoadingMore, loadMore } =
     useCaseAgentSessions({ caseId, workspaceId, enabled })
@@ -428,18 +425,11 @@ export function CaseAgentSessionsPanel({
     [handleOutline, selectedSession]
   )
 
-  if (entitlementsLoading || canReadSessions === undefined || isLoading) {
+  if (canReadSessions === undefined || isLoading) {
     return (
       <div className="p-4" aria-busy="true">
         <Skeleton className="h-5 w-48" />
       </div>
-    )
-  }
-  if (!entitled) {
-    return (
-      <PanelMessage>
-        Agent sessions on cases are available on Enterprise.
-      </PanelMessage>
     )
   }
   if (!canReadSessions) {

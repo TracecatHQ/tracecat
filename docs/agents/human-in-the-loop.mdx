@@ -65,6 +65,9 @@ A denied call does not run, and the agent stops instead of retrying the tool.
 ## Availability
 
 Tool approvals, the `Sessions` page with its filters, sorting, and columns, and the built-in `Approval required` view are open source.
+So is the `Agent sessions` tab on a case, which lists every agent session for that case and opens each transcript in place.
+
+![Agent sessions tab on a case](/img/agents/case-agent-sessions.png)
 
 <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise Edition</Badge>
 
@@ -72,9 +75,6 @@ Enterprise adds:
 
 - Saved views on the `Sessions` and `Runs` pages, which keep a set of filters, a sort order, and columns under a name, stay personal or shared with the workspace, and pin to the sidebar.
 - Chatting with agents and approving tool calls from Slack through [agent channels](/cheatsheets/connection-guides/connect-to-slack-channels).
-- The `Agent sessions` tab on a case, which lists every agent session for that case and opens each transcript in place.
-
-![Agent sessions tab on a case](/img/agents/case-agent-sessions.png)
 
 <Info>
   Agent sessions are the agent's evidence of work. Each session keeps the prompts, tool calls, and replies behind what the agent did on the case.

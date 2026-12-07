@@ -6095,8 +6095,6 @@ export const agentSessionsGetPendingSessionCount = (
 /**
  * Search Sessions
  * Search the sessions shown on the Sessions page, with cursor pagination.
- *
- * Filtering by case requires the case add-ons entitlement.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.limit

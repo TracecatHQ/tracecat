@@ -12720,6 +12720,16 @@ async def test_search_agent_sessions_forwards_filters(
     assert kwargs["order_by"] == "updated_at"
     assert kwargs["case_id"] is None
 
+    # Filtering by case needs no entitlement
+    case_id = uuid.uuid4()
+    assert (
+        await _tool(mcp_server.search_agent_sessions)(
+            workspace_id=workspace_id, case_id=case_id
+        )
+        == page
+    )
+    assert list_items.await_args_list[1].kwargs["case_id"] == case_id
+
 
 @pytest.mark.anyio
 async def test_search_agent_sessions_returns_trigger_summary(

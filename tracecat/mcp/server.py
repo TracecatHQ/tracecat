@@ -378,7 +378,6 @@ from tracecat.tables.schemas import (
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagRead, TagUpdate
 from tracecat.tags.service import TagsService
-from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
@@ -8530,8 +8529,7 @@ async def search_agent_sessions(
         created_before: Only sessions created at or before this time.
         updated_after: Only sessions updated at or after this time.
         updated_before: Only sessions updated at or before this time.
-        case_id: Only sessions of this case. Needs the case add-ons
-            entitlement.
+        case_id: Only sessions of this case.
         order_by: created_at or updated_at. Defaults to created_at.
         sort: asc or desc. Defaults to desc.
 
@@ -8545,8 +8543,6 @@ async def search_agent_sessions(
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with get_async_session_context_manager() as session:
-            if case_id is not None:
-                await check_entitlement(session, role, Entitlement.CASE_ADDONS)
             return await AgentSessionSearchService(session, role).list_items(
                 limit=_normalize_limit(
                     limit,
@@ -8571,10 +8567,6 @@ async def search_agent_sessions(
     except ScopeDeniedError as e:
         raise ToolError(
             f"Missing required scope: {', '.join(e.required_scopes)}"
-        ) from e
-    except EntitlementRequired as e:
-        raise ToolError(
-            "Filtering sessions by case needs the case add-ons entitlement"
         ) from e
     except ValueError as e:
         raise ToolError(str(e)) from e

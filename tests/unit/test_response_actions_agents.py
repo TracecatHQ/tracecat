@@ -1,7 +1,10 @@
 """Response actions that run, check or revert with an agent."""
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select
@@ -302,6 +305,46 @@ async def test_a_run_that_fails_to_start_leaves_no_agent_session(
     async with service.starting(started):
         pass
     assert await session_of(started.agent_session_id) is not None
+
+
+async def test_a_background_start_that_fails_leaves_no_agent_session(
+    service: ResponseActionsService, session: AsyncSession
+) -> None:
+    delete = await _delete_database(service)
+    target = await service.build_run_target(delete)
+    cleanup = service.background_start_cleanup(target)
+    assert cleanup is not None
+
+    @asynccontextmanager
+    async def with_session(role: Role | None = None) -> AsyncIterator[Any]:
+        # The request's database session is closed by then; the test has one
+        assert role == service.role
+        yield service
+
+    with patch.object(ResponseActionsService, "with_session", with_session):
+        # The run that holds the execution ID is using the session
+        await cleanup(WorkflowAlreadyStartedError("wf", "DSLWorkflow"))
+        assert (
+            await session.scalar(
+                select(AgentSession).where(AgentSession.id == target.agent_session_id)
+            )
+            is not None
+        )
+        await cleanup(RuntimeError("Temporal is unreachable"))
+
+    assert (
+        await session.scalar(
+            select(AgentSession).where(AgentSession.id == target.agent_session_id)
+        )
+        is None
+    )
+    # Workflow and action targets have no session to delete
+    plain = await service.create_response_action(
+        ResponseActionCreate(action_name="core.http_request", ref="plain_call")
+    )
+    assert (
+        service.background_start_cleanup(await service.build_run_target(plain)) is None
+    )
 
 
 async def test_agent_run_sessions_report_the_session_of_a_run(

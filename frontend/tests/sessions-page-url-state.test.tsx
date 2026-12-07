@@ -7,25 +7,17 @@ import SessionsPage from "@/app/workspaces/[workspaceId]/sessions/page"
 
 const CASE_ID = "11111111-1111-4111-8111-111111111111"
 const mockUseSessions = jest.fn()
-let mockCaseAddonsEnabled = false
-let mockEntitlementsLoading = false
+const SESSION_ID = "22222222-2222-4222-8222-222222222222"
+let mockSearch: Record<string, string> = { caseId: CASE_ID }
 
 jest.mock("next/navigation", () => ({
   usePathname: () => "/workspaces/workspace-test/sessions",
   useRouter: () => ({ replace: jest.fn() }),
-  useSearchParams: () => new URLSearchParams({ caseId: CASE_ID }),
+  useSearchParams: () => new URLSearchParams(mockSearch),
 }))
 
 jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: () => true,
-}))
-
-jest.mock("@/hooks/use-entitlements", () => ({
-  useEntitlements: () => ({
-    hasEntitlement: (key: string) =>
-      key === "case_addons" && mockCaseAddonsEnabled,
-    isLoading: mockEntitlementsLoading,
-  }),
 }))
 
 jest.mock("@/hooks/use-sessions", () => ({
@@ -75,38 +67,36 @@ jest.mock("@/components/sessions", () => ({
   ),
 }))
 
-describe("Sessions page case filter entitlement", () => {
+describe("Sessions page URL state", () => {
   beforeEach(() => {
     mockUseSessions.mockClear()
-    mockCaseAddonsEnabled = false
-    mockEntitlementsLoading = false
+    mockSearch = { caseId: CASE_ID }
   })
 
-  it("ignores the case filter without case add-ons", () => {
+  it("applies the case filter on every plan", () => {
     const { getByTestId } = render(<SessionsPage />)
 
     expect(mockUseSessions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ caseId: null, enabled: true })
-    )
-    expect(getByTestId("case-filter")).toHaveTextContent("none")
-  })
-
-  it("applies the case filter with case add-ons", () => {
-    mockCaseAddonsEnabled = true
-    const { getByTestId } = render(<SessionsPage />)
-
-    expect(mockUseSessions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ caseId: CASE_ID, enabled: true })
+      expect.objectContaining({ caseId: CASE_ID, initialSelectedId: null })
     )
     expect(getByTestId("case-filter")).toHaveTextContent(CASE_ID)
   })
 
-  it("waits for entitlements before fetching a case-filtered sessions list", () => {
-    mockEntitlementsLoading = true
+  it("opens the session named in the URL", () => {
+    mockSearch = { session: SESSION_ID }
     render(<SessionsPage />)
 
     expect(mockUseSessions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enabled: false })
+      expect.objectContaining({ caseId: null, initialSelectedId: SESSION_ID })
+    )
+  })
+
+  it("ignores a session that is not an ID", () => {
+    mockSearch = { session: "latest" }
+    render(<SessionsPage />)
+
+    expect(mockUseSessions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ initialSelectedId: null })
     )
   })
 })

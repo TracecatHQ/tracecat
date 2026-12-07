@@ -197,6 +197,7 @@ async def start_revert_run(
                 payload=payload,
                 registry_lock=target.registry_lock,
                 correlation_id=correlation_id,
+                on_start_failed=service.background_start_cleanup(target),
             )
     except Exception:
         await service.session.delete(revert)

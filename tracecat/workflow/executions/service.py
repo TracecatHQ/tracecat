@@ -7,7 +7,7 @@ import hashlib
 import json
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -1748,6 +1748,7 @@ class WorkflowExecutionsService:
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
         trigger_chain: Sequence[uuid.UUID] = (),
+        on_start_failed: Callable[[Exception], Awaitable[None]] | None = None,
     ) -> WorkflowExecutionCreateResponse:
         """Create a new workflow execution.
 
@@ -1761,9 +1762,11 @@ class WorkflowExecutionsService:
                   ``TracecatTriggerId`` once the namespace has it.
             trigger_chain: The run's trigger chain (``tracecat.triggers.chain``);
                   empty when no trigger led to the run.
+            on_start_failed: Called when the start fails after this method
+                  returned, to undo what was prepared for the run.
         """
         wf_exec_id = generate_exec_id(wf_id)
-        coro = self._start_workflow(
+        start = self._start_workflow(
             dsl=dsl,
             wf_id=wf_id,
             trigger_type=trigger_type,
@@ -1777,7 +1780,23 @@ class WorkflowExecutionsService:
             trigger_id=trigger_id,
             trigger_chain=trigger_chain,
         )
-        task = asyncio.ensure_future(coro)
+
+        async def start_or_undo() -> None:
+            try:
+                await start
+            except Exception as e:
+                if on_start_failed is not None:
+                    try:
+                        await on_start_failed(e)
+                    except Exception as undo_error:
+                        logger.error(
+                            "Failed to undo a workflow start that failed",
+                            wf_exec_id=wf_exec_id,
+                            error=str(undo_error),
+                        )
+                raise
+
+        task = asyncio.ensure_future(start_or_undo())
         task.add_done_callback(self._handle_background_task_exception)
         return WorkflowExecutionCreateResponse(
             message="Workflow execution started",

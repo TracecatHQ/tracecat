@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   type AgentSessionItemStatus,
   type AgentSessionSearchItem,
@@ -38,6 +38,8 @@ export interface UseSessionsOptions {
   enabled?: boolean
   autoRefresh?: boolean
   caseId?: string | null
+  /** Session to open at first, when the list holds it. */
+  initialSelectedId?: string | null
 }
 
 /** How often the sessions list, and the chats list, poll for new sessions. */
@@ -283,10 +285,11 @@ export function useSessions({
   enabled = true,
   autoRefresh = true,
   caseId = null,
+  initialSelectedId = null,
 }: UseSessionsOptions): UseSessionsResult {
   const workspaceId = useWorkspaceId()
   const { user } = useAuth()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId)
   const [debouncedSearch] = useDebounce(filters.searchQuery, 300)
   const search = debouncedSearch.trim()
 
@@ -398,8 +401,12 @@ export function useSessions({
 
   // A selection from another case must not keep its chat open while the new
   // cursor stream is loading.
+  const selectionCaseId = useRef(caseId)
   useEffect(() => {
-    setSelectedId(null)
+    if (selectionCaseId.current !== caseId) {
+      selectionCaseId.current = caseId
+      setSelectedId(null)
+    }
   }, [caseId])
 
   return {
