@@ -239,6 +239,20 @@ import type {
   AgentListModelsResponse,
   AgentListProviderCredentialConfigsResponse,
   AgentListProvidersResponse,
+  AgentPeerGroupsAddAgentPeerGroupMemberData,
+  AgentPeerGroupsAddAgentPeerGroupMemberResponse,
+  AgentPeerGroupsCreateAgentPeerGroupData,
+  AgentPeerGroupsCreateAgentPeerGroupResponse,
+  AgentPeerGroupsDeleteAgentPeerGroupData,
+  AgentPeerGroupsDeleteAgentPeerGroupResponse,
+  AgentPeerGroupsGetAgentPeerGroupData,
+  AgentPeerGroupsGetAgentPeerGroupResponse,
+  AgentPeerGroupsListAgentPeerGroupMembersData,
+  AgentPeerGroupsListAgentPeerGroupMembersResponse,
+  AgentPeerGroupsListAgentPeerGroupsData,
+  AgentPeerGroupsListAgentPeerGroupsResponse,
+  AgentPeerGroupsRemoveAgentPeerGroupMemberData,
+  AgentPeerGroupsRemoveAgentPeerGroupMemberResponse,
   AgentPresetsAddAgentPresetApproversData,
   AgentPresetsAddAgentPresetApproversResponse,
   AgentPresetsAddPresetTagData,
@@ -5018,6 +5032,197 @@ export const disableModel = (
     url: "/organization/agent-model-access/{access_id}",
     path: {
       access_id: data.accessId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Peer Groups
+ * List the workspace's agent peer groups, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_AgentPeerGroupRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsListAgentPeerGroups = (
+  data: AgentPeerGroupsListAgentPeerGroupsData
+): CancelablePromise<AgentPeerGroupsListAgentPeerGroupsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-peer-groups",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Agent Peer Group
+ * Create an agent peer group.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentPeerGroupRead Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsCreateAgentPeerGroup = (
+  data: AgentPeerGroupsCreateAgentPeerGroupData
+): CancelablePromise<AgentPeerGroupsCreateAgentPeerGroupResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent-peer-groups",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Peer Group
+ * Get an agent peer group.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @returns AgentPeerGroupRead Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsGetAgentPeerGroup = (
+  data: AgentPeerGroupsGetAgentPeerGroupData
+): CancelablePromise<AgentPeerGroupsGetAgentPeerGroupResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Agent Peer Group
+ * Delete an agent peer group. Its sessions stay but can no longer message.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsDeleteAgentPeerGroup = (
+  data: AgentPeerGroupsDeleteAgentPeerGroupData
+): CancelablePromise<AgentPeerGroupsDeleteAgentPeerGroupResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Peer Group Members
+ * List the sessions in an agent peer group, oldest member first.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_AgentPeerGroupMemberRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsListAgentPeerGroupMembers = (
+  data: AgentPeerGroupsListAgentPeerGroupMembersData
+): CancelablePromise<AgentPeerGroupsListAgentPeerGroupMembersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Add Agent Peer Group Member
+ * Add a root agent session you can act on to a peer group.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentPeerGroupMemberRead Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsAddAgentPeerGroupMember = (
+  data: AgentPeerGroupsAddAgentPeerGroupMemberData
+): CancelablePromise<AgentPeerGroupsAddAgentPeerGroupMemberResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Remove Agent Peer Group Member
+ * Remove a session you can act on from a peer group.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsRemoveAgentPeerGroupMember = (
+  data: AgentPeerGroupsRemoveAgentPeerGroupMemberData
+): CancelablePromise<AgentPeerGroupsRemoveAgentPeerGroupMemberResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members/{session_id}",
+    path: {
+      group_id: data.groupId,
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",

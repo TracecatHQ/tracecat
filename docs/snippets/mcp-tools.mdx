@@ -427,6 +427,34 @@
   Needs the custom views entitlement. Built-in views cannot be changed.
 </ResponseField>
 
+<ResponseField name="list_agent_peer_groups" type="tool">
+  List the workspace's agent peer groups, newest first.
+
+  A peer group lets its root agent sessions find each other and send each other messages. Each group has loop budgets within a rolling hour: ``max_turns`` caps how many peer messages the group delivers, and ``max_hops`` refuses a reply chain once its hop count reaches it. Hops count replies to peer messages, so an agent that keeps sending without receiving is bounded by ``max_turns`` alone.
+</ResponseField>
+
+<ResponseField name="create_agent_peer_group" type="tool">
+  Create an empty agent peer group. Needs ``agent:create``.
+
+  Add sessions with add_agent_peer_group_member; agents in the group then get tools to list their peers and send them messages.
+</ResponseField>
+
+<ResponseField name="list_agent_peer_group_members" type="tool">
+  List the agent sessions in a peer group, oldest member first.
+</ResponseField>
+
+<ResponseField name="add_agent_peer_group_member" type="tool">
+  Add a root agent session you can act on to a peer group you own.
+
+  Needs ``agent:execute``. Only the group's owner can add sessions to it. A session is in at most one group, and subagent sessions cannot join. Adding a session to its own group again is a no-op. The session's next turn gets the peer messaging tools.
+</ResponseField>
+
+<ResponseField name="remove_agent_peer_group_member" type="tool">
+  Remove an agent session from a peer group.
+
+  Needs ``agent:execute``. The group's owner can remove any member, and a session's owner can take their own session out. The session stays; it can no longer message the group, and the group can no longer message it. Add it back with add_agent_peer_group_member.
+</ResponseField>
+
 <ResponseField name="list_workflow_run_views" type="tool">
   List saved views of the Runs page you can see.
 

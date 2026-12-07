@@ -77,6 +77,7 @@ from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
+    PEER_INTERNAL_TOOL_NAMES,
 )
 from tracecat.agent.mcp.stdio_probe_types import (
     StdioMCPProbeInput,
@@ -244,6 +245,8 @@ class AgentExecutorInput(BaseModel):
     origin: UserMessageOrigin | None = None
     # The prompt's author when it is not the role's user: a linked channel sender.
     author_id: uuid.UUID | None = None
+    # The agent session that sent the prompt, for a peer agent's message.
+    from_session_id: uuid.UUID | None = None
     config: AgentConfig
     # Role for context
     role: Role
@@ -339,8 +342,14 @@ def prompt_author_id(input: AgentExecutorInput) -> uuid.UUID | None:
     """The prompt's author: a linked channel sender, else the role's user.
 
     A channel message never falls back to the role: its sender may be unlinked.
+    Nor does a peer agent's message: no person wrote it, and authorship would
+    grant the role's user participation in the session.
     """
-    if input.author_id is not None or input.origin == UserMessageOrigin.CHANNEL:
+    if (
+        input.author_id is not None
+        or input.origin == UserMessageOrigin.CHANNEL
+        or input.from_session_id is not None
+    ):
         return input.author_id
     return input.role.user_id if input.role.type == "user" else None
 
@@ -667,12 +676,16 @@ class SandboxedAgentExecutor:
             llm_gateway_auth_token=self.input.llm_gateway_auth_token,
             allowed_actions=self.input.allowed_actions,
             subagents=self.input.subagents,
-            # Plugin tools are root-only; named without loading plugins so a broken one fails closed.
+            # Plugin and peer tools are root-only; plugin tools are named without
+            # loading plugins so a broken one fails closed.
             root_only_actions=sorted(
                 name
                 for name in self.input.allowed_actions or {}
                 if name.startswith(INTERNAL_TOOL_PREFIX)
-                and name not in INTERNAL_TOOL_HANDLERS
+                and (
+                    name not in INTERNAL_TOOL_HANDLERS
+                    or name in PEER_INTERNAL_TOOL_NAMES
+                )
             ),
             sdk_session_id=self.input.sdk_session_id,
             sdk_session_data=self.input.sdk_session_data,

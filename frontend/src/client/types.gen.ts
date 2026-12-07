@@ -903,6 +903,56 @@ export type AgentOutput = {
 }
 
 /**
+ * A new peer group and its loop budgets.
+ */
+export type AgentPeerGroupCreate = {
+  name: string
+  description?: string | null
+  /**
+   * Hop limit for one agent-to-agent reply chain in the budget window: a message whose hop count reaches it is refused. A message's hop count is one more than the highest hop its sender received, so max_turns alone bounds an agent that sends without receiving.
+   */
+  max_hops?: number
+  /**
+   * Most peer messages the group may deliver in the budget window.
+   */
+  max_turns?: number
+}
+
+/**
+ * A root agent session to add to a peer group.
+ */
+export type AgentPeerGroupMemberCreate = {
+  session_id: string
+}
+
+/**
+ * A session in a peer group.
+ */
+export type AgentPeerGroupMemberRead = {
+  group_id: string
+  session_id: string
+  /**
+   * The session's title; null unless you may act on the session.
+   */
+  title?: string | null
+  created_at: string
+}
+
+/**
+ * A peer group.
+ */
+export type AgentPeerGroupRead = {
+  id: string
+  name: string
+  description: string | null
+  max_hops: number
+  max_turns: number
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+/**
  * A user message the model has not read yet.
  */
 export type AgentPendingMessageRead = {
@@ -10541,6 +10591,30 @@ export type PackageResourceEntry = {
 
 export type PackageResourceStatus = "explicit" | "implied" | "excluded"
 
+export type Page_AgentPeerGroupMemberRead_ = {
+  items: Array<AgentPeerGroupMemberRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_AgentPeerGroupRead_ = {
+  items: Array<AgentPeerGroupRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
 export type Page_CaseTypeReadMinimal_ = {
   items: Array<CaseTypeReadMinimal>
   /**
@@ -19186,6 +19260,63 @@ export type DisableModelData = {
 
 export type DisableModelResponse = void
 
+export type AgentPeerGroupsListAgentPeerGroupsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type AgentPeerGroupsListAgentPeerGroupsResponse =
+  Page_AgentPeerGroupRead_
+
+export type AgentPeerGroupsCreateAgentPeerGroupData = {
+  requestBody: AgentPeerGroupCreate
+  workspaceId: string
+}
+
+export type AgentPeerGroupsCreateAgentPeerGroupResponse = AgentPeerGroupRead
+
+export type AgentPeerGroupsGetAgentPeerGroupData = {
+  groupId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsGetAgentPeerGroupResponse = AgentPeerGroupRead
+
+export type AgentPeerGroupsDeleteAgentPeerGroupData = {
+  groupId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsDeleteAgentPeerGroupResponse = void
+
+export type AgentPeerGroupsListAgentPeerGroupMembersData = {
+  cursor?: string | null
+  groupId: string
+  limit?: number
+  workspaceId: string
+}
+
+export type AgentPeerGroupsListAgentPeerGroupMembersResponse =
+  Page_AgentPeerGroupMemberRead_
+
+export type AgentPeerGroupsAddAgentPeerGroupMemberData = {
+  groupId: string
+  requestBody: AgentPeerGroupMemberCreate
+  workspaceId: string
+}
+
+export type AgentPeerGroupsAddAgentPeerGroupMemberResponse =
+  AgentPeerGroupMemberRead
+
+export type AgentPeerGroupsRemoveAgentPeerGroupMemberData = {
+  groupId: string
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsRemoveAgentPeerGroupMemberResponse = void
+
 export type AgentPresetsListAgentPresetsData = {
   useInChat?: boolean | null
   workspaceId: string
@@ -26288,6 +26419,105 @@ export type $OpenApiTs = {
   "/organization/agent-model-access/{access_id}": {
     delete: {
       req: DisableModelData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups": {
+    get: {
+      req: AgentPeerGroupsListAgentPeerGroupsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentPeerGroupRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentPeerGroupsCreateAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentPeerGroupRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}": {
+    get: {
+      req: AgentPeerGroupsGetAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPeerGroupRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentPeerGroupsDeleteAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members": {
+    get: {
+      req: AgentPeerGroupsListAgentPeerGroupMembersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentPeerGroupMemberRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentPeerGroupsAddAgentPeerGroupMemberData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentPeerGroupMemberRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members/{session_id}": {
+    delete: {
+      req: AgentPeerGroupsRemoveAgentPeerGroupMemberData
       res: {
         /**
          * Successful Response
