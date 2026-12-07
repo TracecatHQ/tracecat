@@ -27,13 +27,13 @@ export type DialogPanelSize = keyof typeof DIALOG_PANEL_HEIGHTS
 const DialogPanelContext = React.createContext(false)
 
 /**
- * Props that make a Dialog dismissable only through its top-right close button.
- * Blocks backdrop clicks, outside focus, and Escape.
+ * Props that keep a Dialog open on backdrop clicks and outside focus, so a
+ * stray click cannot drop its state. It still closes through its top-right
+ * close button and Escape.
  */
 export const nonDismissableDialogProps = {
   onPointerDownOutside: (event: Event) => event.preventDefault(),
   onInteractOutside: (event: Event) => event.preventDefault(),
-  onEscapeKeyDown: (event: KeyboardEvent) => event.preventDefault(),
 } as const
 
 const DialogTrigger = DialogPrimitive.Trigger

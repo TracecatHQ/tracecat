@@ -127,14 +127,14 @@ describe("CaseClosureDialog", () => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 
-  it("does not close on Escape", async () => {
+  it("closes on Escape", async () => {
     const user = userEvent.setup()
     const onOpenChange = jest.fn()
     renderClosureDialog(onOpenChange)
 
     await user.keyboard("{Escape}")
 
-    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it("closes through the close button", () => {

@@ -47,11 +47,23 @@ const DRAWER_WIDTH_CLASS: Record<CaseValueDrawerSize, string> = {
   wide: "w-[min(60rem,100vw)]",
 }
 
+const DRAWER_ATTRIBUTE = "data-case-value-drawer"
+
 const CaseValueDrawerContext =
   createContext<CaseValueDrawerContextValue | null>(null)
 
 function preventDismiss(event: Event) {
   event.preventDefault()
+}
+
+/** Keep the drawer open on an Escape pressed outside it. */
+function ignoreOutsideEscape(event: KeyboardEvent) {
+  const inside =
+    event.target instanceof Element &&
+    event.target.closest(`[${DRAWER_ATTRIBUTE}]`) !== null
+  if (!inside) {
+    event.preventDefault()
+  }
 }
 
 interface CaseValueDrawerShellProps {
@@ -70,10 +82,9 @@ interface CaseValueDrawerShellProps {
  * hides nothing from assistive tech, so the rest of the page (the chat on the
  * right in particular) stays fully usable while a value is open.
  *
- * It closes only through its close button, the editor's own Save, or another
- * value taking it over. Nothing outside dismisses it, and neither does Escape:
- * the dialogs this replaced blocked Escape so a draft could not be lost to it,
- * and Escape elsewhere on the page stays that surface's own.
+ * It closes through its close button, the editor's own Save, another value
+ * taking it over, or Escape while focus is inside it. Nothing outside dismisses
+ * it: Escape elsewhere on the page stays that surface's own.
  */
 function CaseValueDrawerShell({
   open,
@@ -101,7 +112,8 @@ function CaseValueDrawerShell({
         onPointerDownOutside={preventDismiss}
         onInteractOutside={preventDismiss}
         onFocusOutside={preventDismiss}
-        onEscapeKeyDown={preventDismiss}
+        onEscapeKeyDown={ignoreOutsideEscape}
+        {...{ [DRAWER_ATTRIBUTE]: "" }}
       >
         <SheetHeader className="shrink-0 space-y-1 border-b px-4 py-3 pr-12 text-left">
           <SheetTitle className="truncate text-sm font-medium">

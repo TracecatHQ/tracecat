@@ -191,7 +191,7 @@ describe.each(drawerCases)("$name", ({ editorLabel, renderDrawer }) => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 
-  it("keeps the draft on Escape while focus is inside the drawer", async () => {
+  it("closes on Escape while focus is inside the drawer", async () => {
     const user = userEvent.setup()
     const onOpenChange = jest.fn()
     renderDrawer(onOpenChange)
@@ -199,10 +199,7 @@ describe.each(drawerCases)("$name", ({ editorLabel, renderDrawer }) => {
     await user.click(screen.getByRole("textbox", { name: editorLabel }))
     await user.keyboard("{Escape}")
 
-    expect(onOpenChange).not.toHaveBeenCalled()
-    expect(
-      screen.getByRole("textbox", { name: editorLabel })
-    ).toBeInTheDocument()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it("closes through the close button", () => {

@@ -7,7 +7,6 @@ Use these rules for work in `frontend/`.
 - Use kebab-case for file names.
 - Use camelCase for functions and variables, and `UPPERCASE_SNAKE_CASE` for
   constants.
-- Prefer `function foo()` over `const foo = () =>`.
 - Prefer named exports over default exports.
 - Avoid `any`; use precise types or `unknown`.
 - Avoid nested ternaries. Use `if`/`else` or `switch`.
@@ -100,7 +99,7 @@ New dialogs follow the flat panel convention in
     </DialogHeader>
     <DialogBody>{/* fields */}</DialogBody>
     <DialogFooter>
-      <Button size="sm" type="submit" form={FORM_ID}>
+      <Button size="sm" onClick={handleCreate}>
         Create
       </Button>
     </DialogFooter>
@@ -116,13 +115,14 @@ New dialogs follow the flat panel convention in
   it is a distinct list or table viewport.
 - Keep `DialogHeader` to the title and description. Put alerts, tabs, and
   fields in `DialogBody`.
-- Put primary actions in `DialogFooter` with `size="sm"` buttons. If the form
-  lives in the body, give it an `id` and point the footer submit button at it
-  with `form={FORM_ID}`. Otherwise, wrap body and footer in one form with
-  `className="flex min-h-0 flex-1 flex-col"`.
+- Put primary actions in `DialogFooter` with `size="sm"` buttons.
 - Do not duplicate dismiss controls. Regular dialogs already render an X, so do
   not add Cancel or Close buttons. `AlertDialog` confirmations have no X and
   keep `AlertDialogCancel`.
+- Every dialog, sheet, and drawer closes on Escape. Do not block it with
+  `onEscapeKeyDown`; `preventDefault` there only when a nested surface (an
+  autocomplete, an inline cell editor, a pinned pane) takes that Escape
+  instead, or, in a non-modal drawer, when focus is outside it.
 - JSON and code editors in a dialog need a minimum height that fills most of
   the body on open (for example `[&_.cm-editor]:min-h-[220px]`). Let them grow
   with content and scroll inside `DialogBody`.
