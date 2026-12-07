@@ -12,10 +12,10 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.change_sets.overrides import OverrideFilters, OverridesService
 from tracecat.change_sets.schemas import OverrideListRead
-from tracecat.change_sets.service import as_utc
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatValidationError
 from tracecat.pagination import PageParams
+from tracecat.tables.common import coerce_optional_to_utc_datetime
 
 router = APIRouter(prefix="/overrides", tags=["overrides"])
 
@@ -72,8 +72,8 @@ async def list_overrides(
                 table_id=table_id,
                 row_id=row_id,
                 agent_preset_version_id=agent_preset_version_id,
-                since=as_utc(since),
-                until=as_utc(until),
+                since=coerce_optional_to_utc_datetime(since),
+                until=coerce_optional_to_utc_datetime(until),
             ),
             PageParams(limit=limit, cursor=cursor),
         )

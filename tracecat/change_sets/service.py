@@ -12,7 +12,6 @@ from __future__ import annotations
 import uuid
 import weakref
 from collections.abc import Callable, Iterable, Sequence
-from datetime import UTC, datetime
 
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import SessionTransaction, load_only
@@ -155,13 +154,6 @@ def is_automated(
 def is_direct_human(change_set: ChangeSet) -> bool:
     """Whether a person made the change set directly: a user, not via a workflow or MCP."""
     return change_set.actor_type == ChangeActorType.USER and change_set.via is None
-
-
-def as_utc(value: datetime | None) -> datetime | None:
-    """A time filter as given, read as UTC if it has no zone."""
-    if value is None or value.tzinfo is not None:
-        return value
-    return value.replace(tzinfo=UTC)
 
 
 def _read_change_set(

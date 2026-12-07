@@ -225,7 +225,6 @@ from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.change_sets.overrides import OverrideFilters, OverridesService
 from tracecat.change_sets.schemas import OverrideListRead
-from tracecat.change_sets.service import as_utc
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
@@ -373,6 +372,7 @@ from tracecat.storage.object import (
     ExternalObject,
     retrieve_stored_object,
 )
+from tracecat.tables.common import coerce_optional_to_utc_datetime
 from tracecat.tables.enums import SqlType
 from tracecat.tables.folders.service import TableFolderService
 from tracecat.tables.row_history import TableRowHistoryService
@@ -11900,8 +11900,8 @@ async def list_overrides(
                 if agent_preset_version_id
                 else None
             ),
-            since=as_utc(since),
-            until=as_utc(until),
+            since=coerce_optional_to_utc_datetime(since),
+            until=coerce_optional_to_utc_datetime(until),
         )
         _, role = await _resolve_workspace_role(workspace_id)
         page = PageParams(
