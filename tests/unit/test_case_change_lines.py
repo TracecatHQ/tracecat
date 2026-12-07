@@ -679,7 +679,7 @@ async def test_deletes_elsewhere_record_what_they_clear_on_cases(
     user_id = user.id
     await cases.update_case(case, CaseUpdate(assignee_id=user_id))
     await tasks.update_task(task_id, CaseTaskUpdate(assignee_id=user_id))
-    await record_user_unassigned(session, user_id)
+    await record_user_unassigned(session, user_id, actor_id=None)
     await session.delete(user)
     await session.commit()
     lines = await _lines(session, case_id)

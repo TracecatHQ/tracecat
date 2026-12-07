@@ -11,6 +11,7 @@ from sqlalchemy.orm import Mapped
 from tracecat.audit.logger import audit_log
 from tracecat.auth.schemas import UserCreate, UserRole
 from tracecat.auth.users import get_user_db_context, get_user_manager_context
+from tracecat.cases.user_removal import record_user_unassigned
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.locks import lock_mcp_refresh_token_users
 from tracecat.db.models import (
@@ -201,6 +202,7 @@ class AdminUserService(BasePlatformService):
         )
         await delete_personal_case_views(self.session, user_id)
         await delete_personal_views(self.session, user_id)
+        await record_user_unassigned(self.session, user_id, actor_id=current_user_id)
 
         await self.session.delete(user)
         try:

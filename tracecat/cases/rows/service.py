@@ -643,6 +643,9 @@ class CaseTableRowsService(BaseWorkspaceService):
                 CaseTableRow.table_id == table.id,
             )
             .order_by(CaseTableRow.case_id, CaseTableRow.row_id)
+            # Waits for a concurrent unlink, then skips the link it removed,
+            # so each link's removal is recorded once.
+            .with_for_update()
         )
         await CaseEventsService(self.session, self.role).record_removed_values(
             [

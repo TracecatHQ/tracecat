@@ -851,8 +851,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
         await self.session.refresh(workflow)
         return workflow
 
-    @require_scope("workflow:delete")
-    @audit_log(resource_type="workflow", action="delete")
     async def _record_task_workflows_cleared(self, workflow_uuid: WorkflowUUID) -> None:
         """Record what deleting a workflow clears on case tasks.
 
@@ -882,6 +880,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 ),
             )
             .order_by(CaseTask.case_id, CaseTask.id)
+            # Held until the delete, so no task changes between this read and
+            # the values the delete clears.
+            .with_for_update()
         )
         items: list[tuple[uuid.UUID, CaseEventVariant]] = []
         for (
@@ -918,6 +919,8 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 )
         await CaseEventsService(self.session, self.role).record_removed_values(items)
 
+    @require_scope("workflow:delete")
+    @audit_log(resource_type="workflow", action="delete")
     async def delete_workflow(self, workflow_id: WorkflowID) -> None:
         """Delete a workflow and clean up associated resources.
 
