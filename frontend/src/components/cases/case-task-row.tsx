@@ -683,7 +683,7 @@ function CaseTaskReadRow({
         <CaseTaskRunConfirmDialog
           open={runConfirmOpen}
           onOpenChange={setRunConfirmOpen}
-          title="Run this action?"
+          title={`Run this ${resolvedResponseAction.kind}?`}
           description={`"${resolvedResponseAction.title}" starts as soon as you confirm.`}
           confirmLabel="Run"
           onConfirm={startActionRun}

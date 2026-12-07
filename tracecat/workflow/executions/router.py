@@ -434,6 +434,15 @@ async def _load_action_run_metadata_map(
     }
 
 
+def _run_workflow_id(wf_exec_id: str) -> WorkflowIDShort | None:
+    """Short ID of the workflow, or response action, an execution ID names."""
+    try:
+        wf_id, _ = exec_id_to_parts(wf_exec_id)
+    except ValueError:
+        return None
+    return wf_id.short()
+
+
 def _call_agent(
     item: WorkflowRunReadMinimal,
     action_metadata: dict[WorkflowIDShort, _ActionRunMetadata],
@@ -702,10 +711,14 @@ async def search_workflow_executions(
         agent_runs = await ResponseActionsService(
             session, role=role
         ).agent_run_sessions(
-            # Runs of an action or agent target have no workflow. Not narrowed
-            # to targets that are an agent today: the target may have changed
-            # since the run.
-            [item.id for item in items if item.workflow_id is None]
+            # Runs of an action or agent target are not runs of a workflow.
+            # Not narrowed to targets that are an agent today: the target may
+            # have changed since the run.
+            [
+                item.id
+                for item in items
+                if _run_workflow_id(item.id) not in workflow_metadata
+            ]
         )
         for item in items:
             if (agent_run := agent_runs.get(item.id)) is not None:
