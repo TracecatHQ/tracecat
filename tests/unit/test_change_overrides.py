@@ -491,4 +491,8 @@ async def test_table_override_cells_too_deep_to_serialize_are_stubbed(
     [item] = page.model_dump(mode="json")["items"]
     stub = item["overridden"]["value"]["detail"]
     assert set(stub) == {"truncated", "sha256", "bytes"}
+    assert stub["truncated"] is True
+    assert len(stub["sha256"]) == 64
+    int(stub["sha256"], 16)
+    assert isinstance(stub["bytes"], int) and stub["bytes"] > 0
     assert item["new"] == {"detail": {"a": 1}}
