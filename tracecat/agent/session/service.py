@@ -3195,7 +3195,8 @@ class AgentSessionService(BaseWorkspaceService):
         turn budgets must allow the message. The message acts as the sending
         session's owner: they must hold ``agent:execute`` and be able to act on
         the peer's session, as the chat API requires, and the peer's turn runs
-        with their access and records them as its author. An idle peer starts a turn with
+        with their access. It has no person author: authorship would grant the
+        owner participation in the peer's session. An idle peer starts a turn with
         it. A busy peer gets it queued behind its running turn, or steered into
         that turn when ``interrupt`` is set; a queue that refuses it because
         the turn is settling sends it as a new turn instead. A queued or steered
@@ -3226,7 +3227,7 @@ class AgentSessionService(BaseWorkspaceService):
         if sender is None:
             raise PeerAccessError("This session is not in a peer group")
         # Act as the sender's owner, so the peer's turn gets that person's tools
-        # and access, never more, and its history names them.
+        # and access, never more.
         acting = await self._peer_sender_service(sender)
         await acting._require_actable_peer(to_session_id)
         ticket = await roster.admit(
@@ -3284,7 +3285,9 @@ class AgentSessionService(BaseWorkspaceService):
                     session_id,
                     text=body,
                     request_id=request_id,
-                    author_id=self.role.user_id,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
                     origin=UserMessageOrigin.TRACECAT,
                     from_session_id=from_session_id,
                     hop_count=ticket.hop_count,
@@ -3355,7 +3358,9 @@ class AgentSessionService(BaseWorkspaceService):
                     curr_run_id,
                     message_run,
                     body,
-                    author_id=self.role.user_id,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
                     origin=UserMessageOrigin.TRACECAT,
                     from_session_id=from_session_id,
                     hop_count=hop_count,
@@ -3366,7 +3371,9 @@ class AgentSessionService(BaseWorkspaceService):
                     curr_run_id,
                     message_run,
                     body,
-                    author_id=self.role.user_id,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
                     origin=UserMessageOrigin.TRACECAT,
                     from_session_id=from_session_id,
                     hop_count=hop_count,

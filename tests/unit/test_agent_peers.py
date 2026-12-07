@@ -496,8 +496,8 @@ async def test_an_idle_peer_starts_a_turn_with_the_attributed_message(
     assert call.args == (delivery.recipient,)
     assert call.kwargs["request_id"] == str(delivery.ticket.message_id)
     assert call.kwargs["origin"] is UserMessageOrigin.TRACECAT
-    # The turn is the sender's owner's: their access, and their name on it.
-    assert call.kwargs["author_id"] == delivery.owner
+    # The turn runs as the sender's owner, but no person authored the message.
+    assert call.kwargs["author_id"] is None
     delivery.require_actable.assert_awaited_once_with(delivery.recipient)
     assert call.kwargs["from_session_id"] == delivery.sender
     assert call.kwargs["hop_count"] == 3
@@ -524,7 +524,7 @@ async def test_a_busy_peer_gets_the_message_queued(
     assert args is not None
     assert args.args[:2] == (delivery.running_run, delivery.message_run)
     assert args.kwargs == {
-        "author_id": delivery.owner,
+        "author_id": None,
         "origin": UserMessageOrigin.TRACECAT,
         "from_session_id": delivery.sender,
         "hop_count": 3,
@@ -657,6 +657,24 @@ async def test_peer_text_that_reads_as_a_command_or_channel_message_is_refused(
     delivery.start.assert_not_awaited()
     delivery.backend.enqueue.assert_not_awaited()
     delivery.backend.steer.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("busy", [False, True])
+async def test_a_runtime_refusal_of_peer_text_gives_the_budget_back(
+    monkeypatch: pytest.MonkeyPatch, busy: bool
+) -> None:
+    """The runtime's own PEER_TEXT_REFUSED backstop surfaces as a validation error."""
+    backend = _Backend()
+    refusal = TracecatValidationError("PEER_TEXT_REFUSED")
+    backend.enqueue.side_effect = refusal
+    delivery = _Delivery(monkeypatch, backend, busy=busy)
+    if not busy:
+        delivery.start.side_effect = refusal
+
+    with pytest.raises(TracecatValidationError):
+        await delivery.deliver()
+    delivery.roster.withdraw.assert_awaited_once_with(delivery.ticket.message_id)
 
 
 @pytest.mark.anyio
@@ -919,6 +937,20 @@ async def test_send_message_tool_tells_the_model_not_to_resend_a_lost_message(
 
     assert result["status"] == "uncertain"
     assert "do not send it again" in result["note"]
+
+
+@pytest.mark.anyio
+async def test_send_message_tool_reports_a_runtime_refusal_as_a_tool_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        AgentSessionService,
+        "deliver_peer_message",
+        AsyncMock(side_effect=TracecatValidationError("PEER_TEXT_REFUSED")),
+    )
+    handler = internal_tools.INTERNAL_TOOL_HANDLERS[PEER_SEND_MESSAGE_TOOL]
+    with pytest.raises(InternalToolError, match="PEER_TEXT_REFUSED"):
+        await handler({"session_id": str(uuid.uuid4()), "message": "hi"}, _claims())
 
 
 @pytest.mark.anyio

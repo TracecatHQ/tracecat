@@ -823,6 +823,27 @@ async def test_preparation_failure_does_not_reserve_or_dispatch():
 
 
 @pytest.mark.anyio
+async def test_a_refused_turn_input_keeps_its_validation_error():
+    """A backend refusing the input (such as peer text) reports it, not a crash."""
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    backend = DefaultBackend()
+    client, rpc = temporal_client()
+    refusal = TracecatValidationError("PEER_TEXT_REFUSED")
+    with (
+        patch("tracecat.agent.backends.base.get_temporal_client", return_value=client),
+        patch.object(backend, "build_workflow_args", side_effect=refusal),
+        pytest.raises(TracecatValidationError) as exc,
+    ):
+        await backend.start_turn(ctx)
+    assert exc.value is refusal
+    assert ctx.session.curr_run_id is None
+    ctx.db.commit.assert_not_awaited()
+    ctx.db.rollback.assert_awaited_once()
+    rpc.assert_not_awaited()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("after_commit", [False, True])
 async def test_dispatch_cancellation_rolls_back_only_before_commit(after_commit):
     ctx = context()
