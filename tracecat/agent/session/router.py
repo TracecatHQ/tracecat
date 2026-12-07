@@ -156,8 +156,8 @@ def _require_session_owner(
 ) -> None:
     """Reject managing sessions owned by another workspace actor."""
     _require_session_access(
-        is_session_owner(role, agent_session.created_by),
-        "Only the session's creator can change it.",
+        is_session_owner(role, agent_session),
+        "Only the session's owner can change it; shared sessions have none.",
     )
 
 

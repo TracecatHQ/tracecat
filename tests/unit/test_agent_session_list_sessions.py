@@ -54,6 +54,7 @@ def _agent_session_row(
         workspace_id=workspace_id,
         title="Child approval chat",
         created_by=user_id,
+        is_shared=False,
         entity_type="approval",
         entity_id=uuid.uuid4(),
         channel_context=None,

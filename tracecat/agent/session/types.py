@@ -5,24 +5,26 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
-from tracecat.identifiers import UserID
+
+if TYPE_CHECKING:
+    from tracecat.db.models import AgentSession
 
 
-def is_session_owner(role: Role, created_by: UserID | None) -> bool:
-    """Return whether an actor owns a session with this creator.
+def is_session_owner(role: Role, session: AgentSession) -> bool:
+    """Return whether an actor owns a session.
 
-    User-backed actors own the sessions they created. Service accounts own
-    sessions without a user creator. Unbound internal services own every
-    session so background execution is not blocked.
+    A user owns the private sessions they created; a shared session has no user
+    owner. Service accounts own shared sessions. Unbound internal services own
+    every session so background execution is not blocked.
     """
     if role.type == "service_account":
-        return created_by is None
+        return session.is_shared
     if role.user_id is not None:
-        return created_by == role.user_id
+        return not session.is_shared and session.created_by == role.user_id
     return True
 
 
@@ -95,6 +97,20 @@ class AgentSessionEntity(StrEnum):
     WORKFLOW = "workflow"
     APPROVAL = "approval"
     EXTERNAL_CHANNEL = "external_channel"
+
+
+def is_shared_at_creation(
+    role: Role, entity_type: AgentSessionEntity | str, *, fork: bool
+) -> bool:
+    """A service's sessions and workflow sessions are shared; a user's fork is theirs."""
+    if role.user_id is None:
+        return True
+    return not fork and entity_type == AgentSessionEntity.WORKFLOW
+
+
+def is_trigger_session(session: AgentSession) -> bool:
+    """A preset session a trigger started: users cannot create shared ones."""
+    return session.is_shared and session.entity_type == AgentSessionEntity.AGENT_PRESET
 
 
 class AgentSessionItemType(StrEnum):

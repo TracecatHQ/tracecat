@@ -143,6 +143,7 @@ from tracecat.agent.session.types import (
     TurnLifecycle,
     TurnLifecycleResult,
     is_session_owner,
+    is_shared_at_creation,
 )
 from tracecat.agent.session.views import build_session_read
 from tracecat.agent.skill.builtin import BUILTIN_WORKSPACE_CHAT_SKILLS
@@ -232,11 +233,6 @@ AGENT_SESSION_EXECUTION_SCOPES: frozenset[str] = frozenset(
 _background_tasks: set[asyncio.Task[None]] = set()
 # Caps both the attempts a message's run lookup walks and a start's retries.
 _MESSAGE_ADMISSION_TRIES = 5
-# Session kinds a service may start with no owning user. Without an owner,
-# anyone in the workspace who may run agents may act on them.
-_SHARED_WHEN_OWNERLESS = frozenset(
-    {AgentSessionEntity.EXTERNAL_CHANNEL, AgentSessionEntity.AGENT_PRESET}
-)
 
 
 def _require_parent_session(agent_session: AgentSession) -> None:
@@ -570,6 +566,7 @@ class AgentSessionService(BaseWorkspaceService):
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
+        created_by: UserID | None = None,
     ) -> AgentSession:
         """Create a new agent session.
 
@@ -581,6 +578,9 @@ class AgentSessionService(BaseWorkspaceService):
                 request body.
             source_wf_exec_id: Execution ID of the workflow run creating the
                 session. Internal; never taken from a request body.
+            created_by: Who started a session a service creates on their
+                behalf; only a service may set it. Internal; never taken from a
+                request body.
             agents_binding: Already-resolved internal subagent binding from the
                 workflow.
             persist_agents_binding: Store legacy session topology. New durable
@@ -593,6 +593,8 @@ class AgentSessionService(BaseWorkspaceService):
             EntitlementRequired: If the backend needs an entitlement the
                 organization lacks.
         """
+        if created_by is not None and self.role.user_id is not None:
+            raise ValueError("Only a service may create a session for someone else")
         # Callers that do not pin a backend get the one selected for the surface.
         if "backend_id" not in args.model_fields_set:
             backend_id = await select_backend_id(
@@ -648,7 +650,8 @@ class AgentSessionService(BaseWorkspaceService):
             workspace_id=self.workspace_id,
             # Metadata
             title=args.title,
-            created_by=self.role.user_id,
+            created_by=created_by if created_by is not None else self.role.user_id,
+            is_shared=is_shared_at_creation(self.role, args.entity_type, fork=False),
             entity_type=args.entity_type.value,
             entity_id=args.entity_id,
             channel_context=channel_context,
@@ -769,9 +772,8 @@ class AgentSessionService(BaseWorkspaceService):
         """What the role may do in each session, in at most one query.
 
         A user may act on a session they own; with ``agent:execute`` they may also
-        act on a workflow session, an ownerless channel or preset session (one a
-        service started, such as a trigger), or one they sent a message in.
-        Deciding approvals is acting with ``agent:execute``.
+        act on a shared session or one they sent a message in. Deciding approvals
+        is acting with ``agent:execute``.
         """
         execute = self.role.scopes is not None and has_scope(
             self.role.scopes, "agent:execute"
@@ -779,16 +781,7 @@ class AgentSessionService(BaseWorkspaceService):
         acting = {
             s.id
             for s in sessions
-            if is_session_owner(self.role, s.created_by)
-            or (
-                execute
-                and (
-                    s.entity_type == AgentSessionEntity.WORKFLOW
-                    or (
-                        s.entity_type in _SHARED_WHEN_OWNERLESS and s.created_by is None
-                    )
-                )
-            )
+            if is_session_owner(self.role, s) or (execute and s.is_shared)
         }
         # Only participation can still grant the rest.
         rest = [s.id for s in sessions if s.id not in acting]
@@ -4566,6 +4559,7 @@ class AgentSessionService(BaseWorkspaceService):
             # Metadata - inherit from parent, except entity_type if overridden
             title=f"{source.title} (continued)",
             created_by=self.role.user_id,
+            is_shared=is_shared_at_creation(self.role, source.entity_type, fork=True),
             entity_type=entity_type.value if entity_type else source.entity_type,
             entity_id=source.entity_id,
             channel_context=source.channel_context,

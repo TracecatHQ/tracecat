@@ -1187,7 +1187,7 @@ class DSLWorkflow:
                     if preset_action_args.channel is not None and workflow.patched(
                         WorkflowPatch.PRESET_AGENT_CHANNEL_REPLY
                     ):
-                        # An ownerless channel session, as if the channel had started it.
+                        # A shared channel session, as if the channel had started it.
                         agent_role = self.role.model_copy(update={"user_id": None})
                         entity_type = AgentSessionEntity.EXTERNAL_CHANNEL
                         entity_id = preset_ref.preset_id

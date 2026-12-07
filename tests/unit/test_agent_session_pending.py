@@ -80,12 +80,14 @@ def _session(
     backend_id: str = "external",
     created_by: uuid.UUID | None = None,
     entity_type: AgentSessionEntity = AgentSessionEntity.WORKSPACE_CHAT,
+    is_shared: bool = False,
 ) -> AgentSession:
     workspace_id = uuid.uuid4()
     return AgentSession(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
         created_by=created_by,
+        is_shared=is_shared,
         title="Test",
         entity_type=entity_type.value,
         entity_id=workspace_id,
@@ -200,24 +202,24 @@ def test_pending_route_lets_the_owner_read_their_pending_messages() -> None:
 
 
 @pytest.mark.parametrize(
-    ("entity_type", "scopes", "participated", "visible"),
+    ("shared", "scopes", "participated", "visible"),
     [
         # A teammate's unread messages stay theirs until the model reads them.
-        (AgentSessionEntity.WORKSPACE_CHAT, EXECUTE, False, False),
+        (False, EXECUTE, False, False),
         # Once they sent a message there, the session is theirs too.
-        (AgentSessionEntity.WORKSPACE_CHAT, EXECUTE, True, True),
-        # A workflow session is shared with members who may act on it.
-        (AgentSessionEntity.WORKFLOW, EXECUTE, False, True),
-        (AgentSessionEntity.WORKFLOW, frozenset({"agent:read"}), False, False),
+        (False, EXECUTE, True, True),
+        # A shared session is open to members who may act.
+        (True, EXECUTE, False, True),
+        (True, frozenset({"agent:read"}), False, False),
     ],
 )
 def test_pending_route_shows_pending_messages_only_on_shared_sessions(
-    entity_type: AgentSessionEntity,
+    shared: bool,
     scopes: frozenset[str],
     participated: bool,
     visible: bool,
 ) -> None:
-    agent_session = _session(created_by=uuid.uuid4(), entity_type=entity_type)
+    agent_session = _session(created_by=uuid.uuid4(), is_shared=shared)
     backend = PendingBackend()
     role = _role(agent_session.workspace_id, user_id=uuid.uuid4(), scopes=scopes)
 

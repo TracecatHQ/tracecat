@@ -90,15 +90,15 @@ async def _turn_backend(
         raise_application_error_from_classification(invalid_agent_configuration())
     if session := await service.get_session(args.agent_args.session_id):
         backend_id = session.backend_id or DEFAULT_AGENT_BACKEND
-        started_by_teammate = (
-            session.created_by is not None
-            and session.created_by != service.role.user_id
+        # A private session is its creator's; with its creator deleted, no one's.
+        private_to_someone_else = not session.is_shared and (
+            session.created_by is None or session.created_by != service.role.user_id
         )
         if backend_id != DEFAULT_AGENT_BACKEND and (
             session.entity_type != args.entity_type.value
             or session.entity_id != args.entity_id
             or session.forked_from_session_id is not None
-            or started_by_teammate
+            or private_to_someone_else
         ):
             raise_application_error_from_classification(invalid_agent_configuration())
         if (
