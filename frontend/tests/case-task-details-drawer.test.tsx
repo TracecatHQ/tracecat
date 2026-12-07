@@ -1,3 +1,4 @@
+import type { ReactElement } from "react"
 /**
  * @jest-environment jsdom
  */
@@ -59,7 +60,8 @@ function makeRun(
 
 function renderDrawer(
   runs: WorkflowRunReadMinimal[],
-  responseAction: ResponseActionRead | null = null
+  responseAction: ResponseActionRead | null = null,
+  rerender?: (ui: ReactElement) => void
 ) {
   mockUseRuns.mockReturnValue({
     runs,
@@ -69,7 +71,7 @@ function renderDrawer(
     isFetchingNextPage: false,
     fetchNextPage: jest.fn(),
   } as unknown as ReturnType<typeof useCaseTaskWorkflowRuns>)
-  render(
+  const drawer = (
     <CaseTaskDetailsDrawer
       task={
         {
@@ -91,6 +93,11 @@ function renderDrawer(
       onOpenChange={jest.fn()}
     />
   )
+  if (rerender) {
+    rerender(drawer)
+    return { rerender }
+  }
+  return render(drawer)
 }
 
 describe("CaseTaskDetailsDrawer", () => {
@@ -133,6 +140,26 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(mockRevert).toHaveBeenCalledWith(
       "wf_abc/exec_123",
       expect.anything()
+    )
+  })
+
+  it("keeps focus on the run row once a started revert removes its control", () => {
+    const { rerender } = renderDrawer([makeRun({ revertible: true })])
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }))
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Revert",
+      })
+    )
+
+    renderDrawer(
+      [makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_4" })],
+      null,
+      rerender
+    )
+
+    expect(document.activeElement).toBe(
+      screen.getByText("Reverted").closest("[tabindex='-1']")
     )
   })
 

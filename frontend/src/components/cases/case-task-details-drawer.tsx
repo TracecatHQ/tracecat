@@ -650,20 +650,31 @@ function WorkflowRunLink({
   )
   const revertRun = useRevertResponseActionRun(workspaceId)
   const [revertConfirmOpen, setRevertConfirmOpen] = useState(false)
-  // A started revert removes the focused Revert control, which would drop
-  // focus to the page behind the drawer: keep it on the row instead.
+  // A started revert re-renders the list and removes the Revert control, and
+  // either drops focus to the page behind the drawer. Until focus moves
+  // elsewhere, hold it on the control, then on the row once the control is gone.
   const rowRef = useRef<HTMLDivElement>(null)
   const revertControlRef = useRef<HTMLButtonElement>(null)
-  const revertHadFocusRef = useRef(false)
-  const canRevert = !run.check && !run.reverts_wf_exec_id && run.revertible
+  const holdFocusRef = useRef(false)
   useEffect(() => {
-    if (!canRevert && revertHadFocusRef.current) {
-      rowRef.current?.focus()
+    if (!holdFocusRef.current) {
+      return
     }
-    revertHadFocusRef.current = false
-  }, [canRevert])
+    const active = document.activeElement
+    if (active && active !== document.body) {
+      // The row has it, or the user moved on
+      holdFocusRef.current =
+        active === revertControlRef.current ||
+        Boolean(active.closest("[role=alertdialog]"))
+      return
+    }
+    const target = revertControlRef.current ?? rowRef.current
+    target?.focus()
+    holdFocusRef.current = target === revertControlRef.current
+  })
 
   function handleRevert() {
+    holdFocusRef.current = true
     revertRun.mutate(run.id, {
       onSuccess: () => toast({ title: "Revert started", description: title }),
       onError: (error) => {
@@ -696,12 +707,6 @@ function WorkflowRunLink({
       <button
         ref={revertControlRef}
         type="button"
-        onFocus={() => {
-          revertHadFocusRef.current = true
-        }}
-        onBlur={() => {
-          revertHadFocusRef.current = false
-        }}
         className="mr-2 flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
         aria-disabled={revertRun.isPending}
         onClick={
