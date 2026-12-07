@@ -5824,7 +5824,18 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
     records = _Records()
     fastmcp_logger = logging.getLogger("fastmcp")
     fastmcp_logger.addHandler(records)
-    # An earlier test may have raised FastMCP's log level; record every level.
+    # An in-process alembic run on this worker (logging ``fileConfig``)
+    # disables every existing logger, FastMCP's children included, so their
+    # records never reach this handler. Re-enable them for the test.
+    fastmcp_loggers = [
+        logger
+        for name, logger in logging.root.manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+        and (name == "fastmcp" or name.startswith("fastmcp."))
+    ]
+    disabled = [logger for logger in fastmcp_loggers if logger.disabled]
+    for logger in disabled:
+        logger.disabled = False
     previous_level = fastmcp_logger.level
     fastmcp_logger.setLevel(logging.DEBUG)
     try:
@@ -5840,6 +5851,8 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
     finally:
         fastmcp_logger.removeHandler(records)
         fastmcp_logger.setLevel(previous_level)
+        for logger in disabled:
+            logger.disabled = True
 
     assert refusal, "the refusal was not logged at all"
     assert max(record.levelno for record in refusal) == logging.WARNING
