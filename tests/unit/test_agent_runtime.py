@@ -9,7 +9,7 @@ import asyncio
 import os
 import tempfile
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -44,6 +44,7 @@ from tracecat.agent.common.types import (
     MCPToolDefinition,
     SandboxAgentConfig,
     SandboxSubagentConfig,
+    SessionLine,
 )
 from tracecat.agent.error_policy import agent_runtime_failure
 from tracecat.agent.llm_routing import (
@@ -146,7 +147,7 @@ def mock_socket_writer() -> MagicMock:
     writer = MagicMock(spec=SocketStreamWriter)
     writer.send_stream_event = AsyncMock()
     writer.send_message = AsyncMock()
-    writer.send_session_line = AsyncMock()
+    writer.send_session_lines = AsyncMock()
     writer.send_result = AsyncMock()
     writer.send_error = AsyncMock()
     writer.send_done = AsyncMock()
@@ -477,10 +478,13 @@ class TestClaudeAgentRuntimeRun:
         ):
             await runtime.run(sample_init_payload)
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            orjson.dumps(session_line).decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=orjson.dumps(session_line).decode("utf-8"), internal=False
+                )
+            ],
         )
         mock_socket_writer.send_stream_event.assert_awaited_once()
 
@@ -522,17 +526,14 @@ class TestClaudeAgentRuntimeRun:
 
         async def slow_session_line(
             _sdk_session_id: str,
-            _line: str,
-            *,
-            internal: bool = False,
+            _lines: Sequence[SessionLine],
         ) -> None:
-            del internal
             order.append("session")
             session_send_started.set()
             await release_session_send.wait()
 
         mock_socket_writer.send_stream_event.side_effect = record_stream_event
-        mock_socket_writer.send_session_line.side_effect = slow_session_line
+        mock_socket_writer.send_session_lines.side_effect = slow_session_line
 
         async def mock_receive() -> Any:
             yield StreamEvent(
@@ -606,11 +607,8 @@ class TestClaudeAgentRuntimeRun:
 
         async def record_session_line(
             _sdk_session_id: str,
-            _line: str,
-            *,
-            internal: bool = False,
+            _lines: Sequence[SessionLine],
         ) -> None:
-            del internal
             order.append("session")
 
         async def record_result(**_kwargs: Any) -> None:
@@ -619,7 +617,7 @@ class TestClaudeAgentRuntimeRun:
         async def record_done() -> None:
             order.append("done")
 
-        mock_socket_writer.send_session_line.side_effect = record_session_line
+        mock_socket_writer.send_session_lines.side_effect = record_session_line
         mock_socket_writer.send_result.side_effect = record_result
         mock_socket_writer.send_done.side_effect = record_done
 
@@ -656,7 +654,7 @@ class TestClaudeAgentRuntimeRun:
         ):
             await runtime.run(sample_init_payload)
 
-        mock_socket_writer.send_session_line.assert_awaited_once()
+        mock_socket_writer.send_session_lines.assert_awaited_once()
         assert order == ["result", "session", "done"]
 
     @pytest.mark.anyio
@@ -774,8 +772,9 @@ class TestClaudeAgentRuntimeRun:
                 background_flush_released.set()
 
         persisted = [
-            (orjson.loads(call.args[1]), call.kwargs["internal"])
-            for call in mock_socket_writer.send_session_line.await_args_list
+            (orjson.loads(line.line), line.internal)
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
         ]
         internal_by_uuid = {
             line["uuid"]: internal
@@ -1988,7 +1987,7 @@ class TestClaudeAgentRuntimeRun:
         mock_claude_sdk_client.query.assert_awaited_once_with(
             sample_init_payload.user_prompt
         )
-        mock_socket_writer.send_session_line.assert_not_awaited()
+        mock_socket_writer.send_session_lines.assert_not_awaited()
         mock_socket_writer.send_result.assert_awaited_once()
 
     @pytest.mark.anyio
@@ -3053,8 +3052,9 @@ class TestClaudeAgentRuntimeInternalSessionLines:
         await runtime._emit_new_session_lines(is_approval_continuation=True)
 
         persisted = [
-            (orjson.loads(call.args[1]), call.kwargs["internal"])
-            for call in mock_socket_writer.send_session_line.await_args_list
+            (orjson.loads(line.line), line.internal)
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
         ]
         internal_by_uuid = {
             line["uuid"]: internal
@@ -3123,7 +3123,7 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         with pytest.raises(SandboxFileSafetyError, match="not safe to read"):
             await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_not_awaited()
+        mock_socket_writer.send_session_lines.assert_not_awaited()
 
     @pytest.mark.anyio
     async def test_emit_new_session_lines_drains_backlog_across_frames(
@@ -3167,8 +3167,9 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         await runtime._emit_new_session_lines()
 
         emitted_uuids = [
-            orjson.loads(call.args[1])["uuid"]
-            for call in mock_socket_writer.send_session_line.await_args_list
+            orjson.loads(line.line)["uuid"]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
         ]
         assert emitted_uuids == [f"line-{index}" for index in range(4)]
         assert runtime._last_seen_byte_offset == len(b"".join(complete_lines))
@@ -3180,10 +3181,10 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> None:
-        """A mid-chunk send failure must not re-send or skip lines on retry.
+        """A failed batch send must not skip lines on retry.
 
-        Both lines fit in a single chunk, so this pins per-line offset
-        advancement: the sent line is committed, the failed line is not.
+        Both lines fit in a single chunk and are sent as one batch, so a failed
+        send leaves the offset at the chunk start and the retry sends both.
         """
         monkeypatch.setattr(runtime_module, "MAX_PAYLOAD_SIZE", 200)
         monkeypatch.setattr(runtime_module, "_SESSION_FRAME_MARGIN", 0)
@@ -3204,15 +3205,24 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         session_file = runtime._get_session_file_path(sdk_session_id)
         session_file.parent.mkdir(parents=True)
         session_file.write_bytes(first_line + second_line)
-        mock_socket_writer.send_session_line.side_effect = [
-            None,
+        mock_socket_writer.send_session_lines.side_effect = [
             RuntimeError("send failed"),
+            None,
         ]
 
         with pytest.raises(RuntimeError, match="send failed"):
             await runtime._emit_new_session_lines()
 
-        assert runtime._last_seen_byte_offset == len(first_line)
+        assert runtime._last_seen_byte_offset == 0
+
+        await runtime._emit_new_session_lines()
+
+        retried = mock_socket_writer.send_session_lines.await_args_list[-1].args[1]
+        assert [orjson.loads(line.line)["uuid"] for line in retried] == [
+            "first",
+            "second",
+        ]
+        assert runtime._last_seen_byte_offset == len(first_line + second_line)
 
     @pytest.mark.anyio
     async def test_emit_new_session_lines_rejects_line_oversized_after_escaping(
@@ -3248,7 +3258,7 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
             await runtime._emit_new_session_lines()
 
         assert runtime._last_seen_byte_offset == 0
-        mock_socket_writer.send_session_line.assert_not_awaited()
+        mock_socket_writer.send_session_lines.assert_not_awaited()
 
     @staticmethod
     def _line_bytes(line: dict[str, Any]) -> bytes:
@@ -3354,10 +3364,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            line_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=line_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
         assert runtime._last_seen_byte_offset == len(line_bytes)
 
@@ -3400,12 +3413,69 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            second_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=second_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
         assert runtime._last_seen_byte_offset == len(first_bytes + second_bytes)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("cap", ["bytes", "lines"])
+    async def test_emit_new_session_lines_splits_batches_at_cap(
+        self,
+        mock_socket_writer: MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        cap: str,
+    ) -> None:
+        """A chunk past either batch cap is sent as several batches."""
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+        )
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime._sdk_session_id = sdk_session_id
+        lines = [
+            self._line_bytes(
+                {
+                    "type": "user",
+                    "uuid": f"line-{i}",
+                    "message": {"role": "user", "content": "x"},
+                }
+            )
+            for i in range(3)
+        ]
+        if cap == "bytes":
+            monkeypatch.setattr(
+                "tracecat.agent.runtime.claude_code.runtime._SESSION_BATCH_MAX_BYTES",
+                len(lines[0]) + len(lines[1]) - 2,
+            )
+        else:
+            monkeypatch.setattr(
+                "tracecat.agent.runtime.claude_code.runtime._SESSION_BATCH_MAX_LINES",
+                2,
+            )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        session_file.write_bytes(b"".join(lines))
+
+        await runtime._emit_new_session_lines()
+
+        batches = [
+            [line.line for line in call.args[1]]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+        ]
+        assert batches == [
+            [lines[0].rstrip(b"\n").decode(), lines[1].rstrip(b"\n").decode()],
+            [lines[2].rstrip(b"\n").decode()],
+        ]
+        assert runtime._last_seen_byte_offset == len(b"".join(lines))
 
     @pytest.mark.anyio
     async def test_emit_new_session_lines_keeps_normal_continue_prompt_visible(
@@ -3438,10 +3508,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            continue_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=continue_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
 
     @pytest.mark.anyio
@@ -3484,13 +3557,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once()
+        mock_socket_writer.send_session_lines.assert_awaited_once()
         assert runtime._last_seen_byte_offset == len(first_bytes)
 
         session_file.write_bytes(first_bytes + second_bytes)
         await runtime._emit_new_session_lines()
 
-        assert mock_socket_writer.send_session_line.await_count == 2
+        assert mock_socket_writer.send_session_lines.await_count == 2
         assert runtime._last_seen_byte_offset == len(first_bytes + second_bytes)
 
     @pytest.mark.anyio
@@ -3575,10 +3648,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             child_sdk_session_id,
-            child_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=child_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
         assert runtime._last_seen_byte_offset == len(child_bytes)
 
