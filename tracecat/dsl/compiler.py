@@ -1,6 +1,7 @@
 """Compile expression dependencies without reading runtime action results."""
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from lark import Token, Tree
@@ -60,4 +61,36 @@ def compile_dsl_dependencies(dsl: DSLInput) -> DSLDependencyPlan:
             for action in dsl.actions
         },
         returns=_action_refs(dsl.returns, valid_refs),
+    )
+
+
+def compile_dsl_dependencies_from_mapping(
+    raw_dsl: Mapping[str, Any],
+) -> DSLDependencyPlan:
+    """Extract direct action dependencies from a decoded DSL payload mapping.
+
+    Skips re-validating ``DSLInput`` (which parses every action expression a
+    second time) when compiling dependencies from an already-validated workflow
+    payload.
+    """
+    actions = raw_dsl.get("actions")
+    if not isinstance(actions, list):
+        raise ValueError("DSL payload must define a list of actions")
+    valid_refs: set[str] = set()
+    parsed_actions: list[tuple[str, Mapping[str, Any]]] = []
+    for action in actions:
+        if not isinstance(action, Mapping):
+            raise ValueError("DSL action entries must be mappings")
+        ref = action.get("ref")
+        if not isinstance(ref, str) or not ref:
+            raise ValueError("DSL action entries must define a non-empty string ref")
+        if ref in valid_refs:
+            raise ValueError(f"Duplicate action ref in DSL payload: {ref!r}")
+        valid_refs.add(ref)
+        parsed_actions.append((ref, action))
+    return DSLDependencyPlan(
+        actions={
+            ref: _action_refs(action, valid_refs) for ref, action in parsed_actions
+        },
+        returns=_action_refs(raw_dsl.get("returns"), valid_refs),
     )
