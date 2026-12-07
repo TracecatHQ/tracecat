@@ -1,10 +1,10 @@
 """Change sets: one receipt per transaction that records who made its changes.
 
-Every change line (today a case event) carries the ID of a change set. The
-change set names its actor, always a user, an agent, a service account or
-Tracecat itself, and how the actor made the change (directly, via a workflow
-or via an MCP client). It also records the person an agent acted for and the
-run, session or triggers that led to it.
+Every change line (a case event, a table row change or a table schema event)
+carries the ID of a change set. The change set names its actor, always a
+user, an agent, a service account or Tracecat itself, and how the actor made
+the change (directly, via a workflow or via an MCP client). It also records
+the person an agent acted for and the run, session or triggers that led to it.
 """
 
 from __future__ import annotations

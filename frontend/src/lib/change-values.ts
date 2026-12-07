@@ -4,7 +4,7 @@ import type { TruncatedValue } from "@/client"
  * Whether a recorded value is the stub history stores in place of a value too
  * large to keep (over 64 KB): its size and a hash, not the value.
  */
-export function isTruncatedValue(value: unknown): value is TruncatedValue {
+function isTruncatedValue(value: unknown): value is TruncatedValue {
   return (
     typeof value === "object" &&
     value !== null &&

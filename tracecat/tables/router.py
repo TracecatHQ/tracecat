@@ -29,10 +29,7 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.logger import logger
-from tracecat.pagination import (
-    CursorPaginatedResponse,
-    CursorPaginationParams,
-)
+from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.tables.common import ColumnHasDuplicateValuesError
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.service import TableFolderService

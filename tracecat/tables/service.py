@@ -40,6 +40,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.references import CaseTypeReferenceKind, ensure_not_referenced
 from tracecat.change_sets.service import ChangeSetService
+from tracecat.change_sets.values import cap_value
 from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import Table, TableColumn
@@ -104,11 +105,7 @@ from tracecat.tables.importer import (
 )
 from tracecat.tables.query import TableFieldResolver
 from tracecat.tables.row_changes import RowAudit, wrap_row_write
-from tracecat.tables.schema_events import (
-    TableSchemaEventsService,
-    changed,
-    column_definition,
-)
+from tracecat.tables.schema_events import TableSchemaEventsService, changed
 from tracecat.tables.schemas import (
     AggregateResponse,
     ColumnSnapshot,
@@ -179,6 +176,13 @@ def column_read(column: TableColumn, *, is_index: bool) -> TableColumnRead:
         default=column.default,
         is_index=is_index,
         options=column.options,
+    )
+
+
+def _column_definition(column: TableColumn, *, is_index: bool) -> TableColumnRead:
+    """A column's definition as schema events store it, with a large default capped."""
+    return column_read(column, is_index=is_index).model_copy(
+        update={"default": cap_value(column.default)}
     )
 
 
@@ -558,15 +562,12 @@ class BaseTablesService(BaseWorkspaceService):
     ) -> sa.Select[Any]:
         """``_with_old_rows`` without the lock: the caller has locked the rows."""
         visible = visible_column_names([column.name for column in table.columns])
-        output = visible if output is None else output
-        if plan is None and audit is None:
-            return wrap_row_write(write, output=output, plan=None, audit=None)
         old_rows = (
             select(*self._visible_columns(table)).select_from(table_obj).where(target)
         )
         return wrap_row_write(
             write,
-            output=output,
+            output=visible if output is None else output,
             plan=plan,
             audit=audit,
             old_rows=old_rows,
@@ -995,7 +996,7 @@ class BaseTablesService(BaseWorkspaceService):
             TableSnapshot(
                 name=table.name,
                 columns=[
-                    column_definition(column, is_index=False) for column in columns
+                    _column_definition(column, is_index=False) for column in columns
                 ],
             ),
         )
@@ -1103,7 +1104,7 @@ class BaseTablesService(BaseWorkspaceService):
             TableSnapshot(
                 name=table.name,
                 columns=[
-                    column_definition(column, is_index=column.name in index_columns)
+                    _column_definition(column, is_index=column.name in index_columns)
                     for column in table.columns
                 ],
             ),
@@ -1177,7 +1178,7 @@ class BaseTablesService(BaseWorkspaceService):
         await self.schema_events.record(
             table.id,
             TableSchemaEventType.COLUMN_CREATED,
-            ColumnSnapshot(column=column_definition(column, is_index=False)),
+            ColumnSnapshot(column=_column_definition(column, is_index=False)),
         )
         if params.is_index:
             await self.session.refresh(table, ["columns"])
@@ -1503,7 +1504,7 @@ class BaseTablesService(BaseWorkspaceService):
             table.id,
             TableSchemaEventType.COLUMN_DELETED,
             ColumnSnapshot(
-                column=column_definition(column, is_index=column.name in index_columns)
+                column=_column_definition(column, is_index=column.name in index_columns)
             ),
         )
 

@@ -8,6 +8,7 @@ import {
   EventActor,
   getFeedActor,
   getOnBehalfOf,
+  usersById,
 } from "@/components/audit/change-actor"
 import {
   CaseDeletedEvent,
@@ -58,7 +59,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
-import { User } from "@/lib/auth"
+import type { User } from "@/lib/auth"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
 import { useCaseEvents } from "@/lib/hooks"
 
@@ -371,15 +372,7 @@ export function CaseFeed({
     workspaceId,
   })
   const events = caseEvents?.events ?? []
-  const users = useMemo(() => {
-    if (!caseEvents || !Array.isArray(caseEvents.users)) {
-      return {}
-    }
-    return caseEvents.users.reduce((acc: Record<string, User>, userRead) => {
-      acc[userRead.id] = new User(userRead)
-      return acc
-    }, {})
-  }, [caseEvents])
+  const users = useMemo(() => usersById(caseEvents?.users ?? []), [caseEvents])
   const caseFieldDisplayNameById = useMemo(
     () => createCaseFieldDisplayNameMap(caseFields),
     [caseFields]

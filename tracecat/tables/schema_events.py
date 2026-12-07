@@ -23,27 +23,13 @@ from tracecat.change_sets.values import cap_value
 from tracecat.db.models import ChangeSet, TableColumn, TableSchemaEvent
 from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
-from tracecat.tables.enums import SqlType, TableSchemaEventType
+from tracecat.tables.enums import TableSchemaEventType
 from tracecat.tables.schemas import (
-    TableColumnRead,
     TableSchemaChange,
     TableSchemaEventData,
     TableSchemaEventRead,
     TableSchemaEventsRead,
 )
-
-
-def column_definition(column: TableColumn, *, is_index: bool) -> TableColumnRead:
-    """A column's definition as schema events store it, with a large default capped."""
-    return TableColumnRead(
-        id=column.id,
-        name=column.name,
-        type=SqlType(column.type),
-        nullable=column.nullable,
-        default=cap_value(column.default),
-        is_index=is_index,
-        options=column.options,
-    )
 
 
 def changed(

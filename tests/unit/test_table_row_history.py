@@ -23,10 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
+from tests.unit.change_actors import create_user, user_role
 from tracecat import config
-from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
-from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.change_sets.values import MAX_VALUE_BYTES
 from tracecat.db.models import Table, TableRowChange, User, Workspace
@@ -60,30 +59,12 @@ def workflow_bucket() -> Iterator[None]:
 
 @pytest.fixture
 async def alice(session: AsyncSession) -> User:
-    user = User(
-        id=uuid.uuid4(),
-        email=f"alice-{uuid.uuid4().hex[:8]}@example.com",
-        hashed_password="hashed",
-        role=UserRole.BASIC,
-        is_active=True,
-        is_superuser=False,
-        is_verified=True,
-    )
-    session.add(user)
-    await session.commit()
-    return user
+    return await create_user(session, "alice")
 
 
 @pytest.fixture
 def role(svc_workspace: Workspace, alice: User) -> Role:
-    return Role(
-        type="user",
-        workspace_id=svc_workspace.id,
-        organization_id=svc_workspace.organization_id,
-        user_id=alice.id,
-        service_id="tracecat-api",
-        scopes=ADMIN_SCOPES,
-    )
+    return user_role(svc_workspace, alice)
 
 
 @pytest.fixture

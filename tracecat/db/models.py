@@ -4503,8 +4503,9 @@ class CaseEventChange(Base):
 class ChangeSet(WorkspaceModel):
     """The receipt for the changes one transaction made: who made them and why.
 
-    Each change line (a case event, later a table row change) points at one
-    change set. Rows are only ever inserted, never updated.
+    Each change line (a case event, a table row change or a table schema
+    event) points at one change set. Rows are only ever inserted, never
+    updated.
     """
 
     __tablename__ = "change_set"

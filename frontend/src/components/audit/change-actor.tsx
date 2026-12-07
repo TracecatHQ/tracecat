@@ -22,7 +22,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
  * An agent or service account that made a change, or a change whose maker
  * is unknown.
  */
-export type AutomationActor = {
+type AutomationActor = {
   id: string
   name: string
   icon: LucideIcon
@@ -132,7 +132,7 @@ export function ChangeActor({
  * The name of an agent or service account with its icon. Agents open their
  * session, for viewers allowed to see it.
  */
-export function AutomationActorName({ actor }: { actor: AutomationActor }) {
+function AutomationActorName({ actor }: { actor: AutomationActor }) {
   const label = (
     <span className="inline-block font-medium">
       <actor.icon className="mr-1 inline size-3 align-[-0.125em]" />

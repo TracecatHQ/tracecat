@@ -219,19 +219,7 @@ class CaseEventsService(BaseWorkspaceService):
             )
 
         if sync_durations:
-            enqueue_case_duration_sync_after_commit(
-                self.session,
-                workspace_id=case.workspace_id,
-                case_id=case.id,
-                event_type=event_type,
-                reason="case_event",
-                inline_fallback=partial(
-                    sync_case_duration,
-                    case.workspace_id,
-                    case.id,
-                    event_types={event_type},
-                ),
-            )
+            self._enqueue_duration_sync(case.id, event_type)
 
         return db_event
 

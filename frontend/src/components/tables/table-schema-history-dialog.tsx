@@ -106,12 +106,8 @@ function describeEvent({ type, data }: TableSchemaEventRead): string {
     : `Changed table: ${changes}`
 }
 
+/** Settings shown under another name; the rest show their key. */
 const SETTING_LABELS: Record<string, string> = {
-  name: "name",
-  type: "type",
-  nullable: "nullable",
-  default: "default",
-  options: "options",
   is_index: "unique index",
   audit_enabled: "audit history",
 }
