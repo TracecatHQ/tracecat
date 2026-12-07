@@ -758,13 +758,13 @@
 <ResponseField name="install_content_pack" type="tool">
   Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
 
-  Single-tenant (OSS) deployments only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default schedules), and tables atomically as managed resources, upgrades pack-owned rows when a newer pack version ships (while preserving customer-added skill bindings and user-enabled schedules), and blocks with zero writes on name collisions with non-pack resources. Single-tenant deployments also apply the pack on API startup. Built-in agents inherit the workspace/organization default model at run time.
+  Single-tenant (OSS) deployments with the `builtin-content-pack` feature flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default schedules), and tables atomically as managed resources, upgrades pack-owned rows when a newer pack version ships (while preserving customer-added skill bindings and user-enabled schedules), and blocks with zero writes on name collisions with non-pack resources. Those deployments also apply the pack on API startup. Built-in agents inherit the workspace/organization default model at run time.
 </ResponseField>
 
 <ResponseField name="test_content_pack_connection" type="tool">
   Run one advisory read-only connection test for a built-in vendor.
 
-  Executes one cheap read-only (or OAuth2 token-exchange) probe against the vendor using the workspace's saved default-environment credentials and settings. Tests are strictly advisory and never change whether a connection is configured or whether built-in skills, agents, or workflows are ready. When `persist` is true (default), records the result as `last_test` on the workspace; set `persist=False` for a non-persisted check. Credential values are never returned.
+  Executes one cheap read-only (or OAuth2 token-exchange) probe against the vendor using the workspace's saved default-environment credentials and settings. Tests are strictly advisory and never change whether a connection is configured or whether built-in skills, agents, or workflows are ready. When `persist` is true (default), records the result as `last_test` on the workspace; set `persist=False` for a non-persisted check. Credential values are never returned. Refused unless the built-in content pack is enabled (single-tenant with the `builtin-content-pack` feature flag).
 </ResponseField>
 
 <ResponseField name="get_variable" type="tool">

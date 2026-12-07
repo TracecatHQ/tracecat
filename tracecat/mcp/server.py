@@ -12372,13 +12372,13 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
 async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
     """Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
 
-    Single-tenant (OSS) deployments only; refuses workspaces owned by managed
-    rollouts. Installs built-in skills, agents, workflows (with paused default
+    Single-tenant (OSS) deployments with the `builtin-content-pack` feature
+    flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default
     schedules), and tables atomically as managed resources, upgrades pack-owned
     rows when a newer pack version ships (while preserving customer-added skill
     bindings and user-enabled schedules), and blocks with zero writes on name
-    collisions with non-pack resources. Single-tenant deployments also apply
-    the pack on API startup. Built-in agents inherit the workspace/organization
+    collisions with non-pack resources. Those deployments also apply the pack
+    on API startup. Built-in agents inherit the workspace/organization
     default model at run time.
     """
     try:
@@ -12423,7 +12423,8 @@ async def test_content_pack_connection(
     is configured or whether built-in skills, agents, or workflows are ready.
     When `persist` is true (default), records the result as `last_test` on
     the workspace; set `persist=False` for a non-persisted check. Credential
-    values are never returned.
+    values are never returned. Refused unless the built-in content pack is
+    enabled (single-tenant with the `builtin-content-pack` feature flag).
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
