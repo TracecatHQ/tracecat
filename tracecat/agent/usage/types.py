@@ -23,6 +23,11 @@ class LLMUsage:
     cache_write_tokens: int = 0
     reported_cost_usd: Decimal | None = None
 
+    @property
+    def is_empty(self) -> bool:
+        """Whether the call reported neither tokens nor a cost."""
+        return self == LLMUsage()
+
 
 @dataclass(frozen=True, slots=True)
 class LLMUsageAttribution:

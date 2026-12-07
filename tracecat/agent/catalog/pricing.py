@@ -16,8 +16,10 @@ import orjson
 from pydantic import ValidationError
 
 from tracecat.agent.bedrock import resolve_foundation_model_id
-from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
-from tracecat.agent.catalog.types import MODEL_REFERENCE_METADATA_KEYS
+from tracecat.agent.catalog.types import (
+    MODEL_REFERENCE_METADATA_KEYS,
+    AgentCatalogTokenRates,
+)
 from tracecat.agent.usage.types import LLMUsage
 from tracecat.logger import logger
 

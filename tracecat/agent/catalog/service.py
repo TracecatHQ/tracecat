@@ -30,11 +30,11 @@ from tracecat.agent.catalog.pricing_service import (
 )
 from tracecat.agent.catalog.schemas import (
     AgentCatalogRead,
-    AgentCatalogTokenRates,
 )
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     UNCHANGED,
+    AgentCatalogTokenRates,
     ModelKey,
     ModelLifecycle,
     ModelReplacement,
@@ -772,15 +772,16 @@ class AgentCatalogService(BaseService):
         if (
             row.model_provider == "bedrock"
             and metadata
-            and any(key in metadata for key in MODEL_REFERENCE_METADATA_KEYS["bedrock"])
+            and not metadata.keys().isdisjoint(reference_keys)
         ):
-            # A retargeted row must be re-resolved on the next Bedrock refresh.
-            current_metadata.pop(BEDROCK_FOUNDATION_MODEL_METADATA_KEY, None)
-            current_metadata.pop(BEDROCK_SUBSCRIPTION_METADATA_KEY, None)
-            # The new reference replaces the old one, which could otherwise win.
-            for key in MODEL_REFERENCE_METADATA_KEYS["bedrock"]:
-                if key not in metadata:
-                    current_metadata.pop(key, None)
+            # The new reference replaces the old one, and the next Bedrock
+            # refresh re-resolves the foundation model and subscription.
+            for key in (
+                *reference_keys,
+                BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+                BEDROCK_SUBSCRIPTION_METADATA_KEY,
+            ):
+                current_metadata.pop(key, None)
         merged_metadata = {**current_metadata, **(metadata or {})}
         retargeted = previous_reference != [
             merged_metadata.get(key) for key in reference_keys

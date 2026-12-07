@@ -119,8 +119,7 @@ class LLMUsageMeter:
             return None
         if not self._streaming:
             self._observe_json_body()
-        # A stream that ended without reporting usage is not counted as zero.
-        if not self._completed or not self._usage:
+        if not self._completed:
             return None
         return _USAGE_PARSERS[self._route_path](self._usage)
 

@@ -98,9 +98,9 @@ from tracecat.agent.authoring_context import (
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminRead,
-    AgentCatalogTokenRates,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.types import AgentCatalogTokenRates
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (

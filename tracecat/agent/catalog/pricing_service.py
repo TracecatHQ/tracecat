@@ -9,9 +9,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 
 from tracecat.agent.catalog.enums import PricingSource
-from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogTokenRates
+from tracecat.agent.catalog.schemas import AgentCatalogAdminRead
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
+    AgentCatalogTokenRates,
     CatalogCallPricing,
     PricingRowValues,
 )

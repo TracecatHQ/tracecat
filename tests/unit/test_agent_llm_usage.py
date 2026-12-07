@@ -25,7 +25,7 @@ from tracecat.agent.catalog.pricing import (
     price_usage,
 )
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
-from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
+from tracecat.agent.catalog.types import AgentCatalogTokenRates
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
@@ -718,7 +718,8 @@ def test_messages_stream_without_usage_is_not_counted() -> None:
     )
     assert meter is not None
     meter.observe(b'event: message_stop\ndata: {"type": "message_stop"}\n\n')
-    assert meter.finish() is None
+    usage = meter.finish()
+    assert usage is not None and usage.is_empty
 
 
 @pytest.mark.anyio
