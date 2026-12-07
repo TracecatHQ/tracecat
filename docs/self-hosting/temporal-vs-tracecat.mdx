@@ -7,11 +7,11 @@ keywords: ["Temporal", "vanilla Temporal", "durable execution", "versioning", "n
 Tracecat builds eight platform layers on top of Temporal to run security and infrastructure workflows and agents at high volume, across tenants, with stable, isolated, and auditable execution:
 
 - Workflow engine: a workflow compiler and expression engine that keep workflow code deterministic.
-- Workload isolation: dedicated task queues and worker pools for orchestration, actions, agents, and background jobs.
+- Workload isolation: five task queues and worker pools for orchestration, actions, agents, and background jobs.
 - Registry and versioning: Git-synced integrations pinned to every published workflow version.
 - Sandboxed execution: an isolated process or sandbox for every action and agent turn.
-- Large payloads and filesystem: large results kept out of workflow history, and integrations loaded without runtime installs.
-- Payload codec: compression and per-workspace encryption of Temporal payloads.
+- Large payloads and filesystem: results above 128 KiB moved to object storage, and integrations loaded without runtime installs.
+- Payload codec: compression and per-workspace AES-256-GCM encryption of Temporal payloads.
 - Secrets management: encrypted secrets, run-time resolution, masking, and bring-your-own secrets managers.
 - Tenancy and scaling: per-organization fairness, admission control, graceful drain, and queue-based autoscaling.
 
@@ -24,11 +24,11 @@ Temporal provides durable workflows, task queues, timers, retries, and an operat
 | Layer | Vanilla Temporal | Tracecat |
 | --- | --- | --- |
 | Workflow authoring | Write workflow code in an SDK. | YAML workflow definitions and a visual builder, compiled to deterministic Temporal workflows. |
-| Workload isolation | One task queue per worker unless you design more. | Dedicated queues and worker pools per workload, each autoscaled on its own backlog. |
+| Workload isolation | One task queue per worker unless you design more. | Five queues with dedicated worker pools, each autoscaled on its own backlog. |
 | Integrations | Import packages into your worker image. | Git-synced registry, with integration versions pinned per workflow version. |
 | Untrusted code | Runs in the worker process. | Isolated process or sandbox per action and agent turn. |
-| Large data | Payloads above 2 MB fail the workflow task. | Large results move to object storage. History keeps a small reference. |
-| Payload security | Plaintext unless you write a codec and codec server. | Per-workspace payload encryption with key rotation. |
+| Large data | Payloads above 2 MB fail the workflow task. | Results above 128 KiB move to object storage, up to 5 GiB per result. History keeps a small reference. |
+| Payload security | Plaintext unless you write a codec and codec server. | Per-workspace AES-256-GCM encryption with key rotation. |
 | Secrets | Arguments land in history. | Run-time resolution, masking, and external secret stores. |
 | Multi-tenancy | Fairness keys if you set them. | Per-organization fairness and admission control on every run. |
 | UI | Event histories and raw payloads for operators. | Workflows, cases, tables, agents, approvals, RBAC, and audit logs. |
@@ -62,7 +62,7 @@ Each workload gets its own task queue and worker pool, so the slowest workload n
 | Agent turns | Minutes per turn, bound by LLM latency. |
 | Background jobs | Bursty. Git sync, indexing, and case triggers. |
 
-- A crashed executor's actions retry on a healthy one.
+- Executors heartbeat every 30 seconds with a 60-second timeout, so a crashed executor's actions retry on a healthy one.
 - CPU-heavy actions cannot starve API-bound actions on the same worker.
 
 <Info>
@@ -110,9 +110,9 @@ Every action runs in an isolated process, and untrusted code runs in an nsjail s
 
 Security alerts and API responses routinely exceed Temporal's 2 MB payload limit. Tracecat keeps large data out of workflow history and keeps package installs off the hot path.
 
-- Large action results move to S3-compatible object storage, with integrity checks. Workflow history keeps a small reference.
+- Action results above 128 KiB move to S3-compatible object storage as JSON, compressed with zstd or gzip, with a SHA-256 digest. Workflow history keeps a small reference.
 - Activities load large results only when an expression needs them.
-- Action results can reach gigabytes without touching Temporal limits.
+- Action results can reach 5 GiB, the single-object upload limit of S3 and MinIO, without touching Temporal limits.
 - Executors load prebuilt integration artifacts from a local cache instead of installing packages at run time.
 
 <Info>
@@ -127,8 +127,9 @@ Security alerts and API responses routinely exceed Temporal's 2 MB payload limit
 
 A Tracecat payload codec runs on every client and worker, so Temporal stores only compressed, encrypted payloads.
 
-- Each workspace's payloads are encrypted with that workspace's own key.
-- Keys rotate without breaking older run histories.
+- Compresses payloads with zstd, gzip, or brotli.
+- Encrypts every payload with AES-256-GCM, using a per-workspace key derived with HKDF-SHA256. One workspace's key cannot decrypt another's history.
+- Stamps each payload with its key ID, so keys rotate without breaking older run histories.
 - The keyring can load from AWS Secrets Manager.
 
 <Warning>
@@ -147,7 +148,7 @@ A Tracecat payload codec runs on every client and worker, so Temporal stores onl
 
 Tracecat keeps credentials out of workflow history and model context.
 
-- Workspace secrets are encrypted at rest, with key rotation.
+- Workspace secrets are encrypted at rest with Fernet by default or AES-256-GCM, with key rotation.
 - Executors resolve secrets when the action runs. Workflow history holds only `${{ SECRETS.* }}` references.
 - Executors mask secret values in results and errors.
 - Secret environments give one workflow different credentials per environment.
@@ -189,9 +190,9 @@ Tracecat keeps credentials out of workflow history and model context.
 | Agents and actions on one queue | `WorkflowTaskTimedOut`, starved actions | Separate agent and action queues | [Forum](https://community.temporal.io/t/understanding-workers-with-long-running-activities-and-avoiding-workflowtasktimedout-on-starttoclose/12019) |
 | Unversioned workflow code | Nondeterminism errors after deploy | Replay-safe upgrades | [Versioning](https://docs.temporal.io/develop/python/versioning) |
 | Unpinned integration code | Running workflows change behavior | Version pinning per workflow version | [Safe deployments](https://docs.temporal.io/develop/safe-deployments) |
-| Large payloads | Workflow task fails at 2 MB | Object storage for large results | [Blob size limit](https://docs.temporal.io/troubleshooting/blob-size-limit-error) |
+| Large payloads | Workflow task fails at 2 MB | Object storage above 128 KiB | [Blob size limit](https://docs.temporal.io/troubleshooting/blob-size-limit-error) |
 | Long histories | Termination at 51,200 events | Subflows and small references | [Event history](https://docs.temporal.io/workflow-execution/event) |
-| Plaintext payloads | Secrets readable in history and UI | Per-workspace payload encryption | [Data encryption](https://docs.temporal.io/production-deployment/data-encryption) |
+| Plaintext payloads | Secrets readable in history and UI | Per-workspace AES-256-GCM codec | [Data encryption](https://docs.temporal.io/production-deployment/data-encryption) |
 | Secrets as arguments | Credentials in history | Run-time resolution and masking | [Payload codec](https://docs.temporal.io/payload-codec) |
 | Connection exhaustion | `too many clients`, blocked requests | Bounded pools and a connection pooler | [Forum](https://community.temporal.io/t/postgres-connection-churn/9612) |
 | Too few history shards | High database CPU, capped throughput | Size shards before first install, or use Temporal Cloud | [Forum](https://community.temporal.io/t/high-db-cpu-utilization-with-sub-optimal-number-of-history-shards/9835) |
@@ -211,7 +212,7 @@ See the Temporal [production checklist](https://docs.temporal.io/self-hosted-gui
   <Accordion title="Why do my workflows fail with a deadlock error?">
     The Python SDK fails a workflow task after 2 seconds without yielding. Move regex, JSONPath, large templates, and any I/O out of workflow code and into activities. Tracecat already evaluates every expression in an activity.
   </Accordion>
-  <Accordion title="Why does Tracecat use multiple task queues?">
+  <Accordion title="Why are there five task queues instead of one?">
     Workflow tasks must respond in seconds, actions run up to their timeout, agent turns run for minutes, and background jobs are bursty. On one queue, the slowest workload blocks the fastest, and queue-based autoscaling cannot tell them apart.
   </Accordion>
   <Accordion title="Why do API-heavy actions slow down when transform-heavy workflows run?">
