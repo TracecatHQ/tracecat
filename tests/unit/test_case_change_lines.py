@@ -39,7 +39,7 @@ from tracecat.cases.enums import (
     CaseSeverity,
     CaseStatus,
 )
-from tracecat.cases.event_schemas import CaseViewedEvent
+from tracecat.cases.event_schemas import CaseViewedEvent, FieldDiff, TaskUpdatedEvent
 from tracecat.cases.events import CaseEventsService
 from tracecat.cases.rows.schemas import CaseTableRowLinkCreate
 from tracecat.cases.rows.service import CaseTableRowsService
@@ -706,22 +706,40 @@ async def test_deeply_nested_payloads_are_recorded_as_stubs(
     )
     created_id = created.id
     snapshot = (await _lines(session, created_id))[0][3]
-    assert snapshot["payload"]["truncated"] is True
+    _assert_stub(snapshot["payload"])
     await cases.delete_case(created)
-    assert (await _lines(session, created_id))[-1][2]["payload"]["truncated"] is True
+    _assert_stub((await _lines(session, created_id))[-1][2]["payload"])
 
     case = await cases.create_case(_case_create())
     await cases.update_case(case, CaseUpdate(payload=deep))
 
     event = (await _events(session, case.id))[-1]
     assert event.type == CaseEventType.PAYLOAD_CHANGED
-    assert event.data["patch"]["truncated"] is True
+    _assert_stub(event.data["patch"])
     # Too deep to serve back through the API, so the line stores the stub too.
     event_type, field_key, old, new = (await _lines(session, case.id))[-1]
     assert (event_type, field_key, old) == ("payload_changed", "payload", None)
-    assert new["truncated"] is True
+    _assert_stub(new)
     # The feed still reads the event.
     listed = await CaseEventsService(
         session=session, role=svc_role
     ).list_events_with_users(case.id)
     assert listed.events[0].root.type == CaseEventType.PAYLOAD_CHANGED
+
+    # Task inputs and custom field values are kept whole in event data, so a
+    # value too deep to serialize becomes the stub there too.
+    task_event = TaskUpdatedEvent(
+        task_id=uuid.uuid4(),
+        title="Contain",
+        changes=[FieldDiff(field="default_trigger_values", old=None, new=deep)],
+    )
+    _assert_stub(task_event.model_dump(mode="json")["changes"][0]["new"])
+
+
+def _assert_stub(value: Any) -> None:
+    """The value is a whole truncation stub: the marker, a SHA-256 and a size."""
+    assert set(value) == {"truncated", "sha256", "bytes"}
+    assert value["truncated"] is True
+    assert len(value["sha256"]) == 64
+    int(value["sha256"], 16)
+    assert isinstance(value["bytes"], int) and value["bytes"] > 0

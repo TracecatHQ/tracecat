@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, Field, RootModel
+from pydantic import ConfigDict, Field, RootModel, field_validator
 
 from tracecat.auth.schemas import UserRead
 from tracecat.cases.enums import (
@@ -19,7 +19,7 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
 from tracecat.change_sets.schemas import ChangeSetRead
-from tracecat.change_sets.values import TruncatedValue
+from tracecat.change_sets.values import TruncatedValue, stub_if_unserializable
 from tracecat.core.json_patch import JsonPatchOperation
 from tracecat.core.schemas import Schema
 from tracecat.identifiers.workflow import AnyWorkflowID
@@ -209,6 +209,12 @@ class FieldDiff(Schema):
     field: str
     old: Any
     new: Any
+
+    @field_validator("old", "new")
+    @classmethod
+    def _servable(cls, value: Any) -> Any:
+        """Stub a value nested too deeply to serialize, so the event can be stored."""
+        return stub_if_unserializable(value)
 
 
 class FieldsChangedEvent(CaseEventBase):

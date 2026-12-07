@@ -26,9 +26,15 @@ class CaseTagsService(BaseWorkspaceService):
         if workspace_id is None:
             raise ValueError("Workspace ID is required")
 
-        stmt = select(Case).where(
-            Case.workspace_id == workspace_id,
-            Case.id == case_id,
+        # Locked so a tag change and a case delete take turns: the delete's
+        # final snapshot then agrees with the tag events before it.
+        stmt = (
+            select(Case)
+            .where(
+                Case.workspace_id == workspace_id,
+                Case.id == case_id,
+            )
+            .with_for_update(key_share=True)
         )
         result = await self.session.execute(stmt)
         case = result.scalar_one_or_none()

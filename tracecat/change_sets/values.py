@@ -55,6 +55,23 @@ def cap_jsonable(value: Any) -> Any:
     return cap_value(jsonable)
 
 
+def stub_if_unserializable(value: Any) -> Any:
+    """Return the value, or its truncation stub if Pydantic cannot serialize it.
+
+    For values kept whole in event data, which Pydantic serializes when the
+    event is written and served. A value nested past its depth limit would
+    fail both.
+
+    Args:
+        value: A JSON-serializable value.
+    """
+    try:
+        to_jsonable_python(value)
+    except ValueError:
+        return truncation_stub(value)
+    return value
+
+
 def truncation_stub(value: Any) -> TruncatedValue:
     """Return the stub ``cap_value`` stores for a value, whatever its size.
 
