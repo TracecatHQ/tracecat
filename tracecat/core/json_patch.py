@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, NotRequired, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -63,7 +63,15 @@ class JsonPatchOperation(BaseModel):
         return data
 
 
-def json_patch(old: Any, new: Any) -> list[JsonPatchOperation]:
+class JsonPatchOperationDict(TypedDict):
+    """One operation ``json_patch`` produces, as plain JSON."""
+
+    op: Literal["add", "remove", "replace"]
+    path: str
+    value: NotRequired[Any]
+
+
+def json_patch(old: Any, new: Any) -> list[JsonPatchOperationDict]:
     """Return the operations that turn ``old`` into ``new``.
 
     Objects are diffed key by key and arrays index by index: changed elements
@@ -71,43 +79,43 @@ def json_patch(old: Any, new: Any) -> list[JsonPatchOperation]:
     removed from the end. Anything else that differs is replaced whole, so
     ``json_patch(None, {"a": 1})`` replaces the document root (path ``""``).
 
+    The operations are plain dicts, not ``JsonPatchOperation`` models: the
+    values already are JSON, and validating a deeply nested one would hit
+    Pydantic's recursion limit.
+
     Args:
         old: The JSON document before the change.
         new: The JSON document after the change.
     """
-    ops: list[JsonPatchOperation] = []
+    ops: list[JsonPatchOperationDict] = []
     _diff(old, new, "", ops)
     return ops
 
 
-def _diff(old: Any, new: Any, path: str, ops: list[JsonPatchOperation]) -> None:
+def _diff(old: Any, new: Any, path: str, ops: list[JsonPatchOperationDict]) -> None:
     if isinstance(old, dict) and isinstance(new, dict):
         for key in old:
             if key not in new:
-                ops.append(JsonPatchOperation(op="remove", path=_child(path, key)))
+                ops.append({"op": "remove", "path": _child(path, key)})
         for key, value in new.items():
             if key in old:
                 _diff(old[key], value, _child(path, key), ops)
             else:
-                ops.append(
-                    JsonPatchOperation(op="add", path=_child(path, key), value=value)
-                )
+                ops.append({"op": "add", "path": _child(path, key), "value": value})
         return
     if isinstance(old, list) and isinstance(new, list):
         common = min(len(old), len(new))
         for index in range(common):
             _diff(old[index], new[index], f"{path}/{index}", ops)
         for index in range(common, len(new)):
-            ops.append(
-                JsonPatchOperation(op="add", path=f"{path}/{index}", value=new[index])
-            )
+            ops.append({"op": "add", "path": f"{path}/{index}", "value": new[index]})
         # Highest index first, so each removal leaves the lower indexes in place.
         for index in range(len(old) - 1, common - 1, -1):
-            ops.append(JsonPatchOperation(op="remove", path=f"{path}/{index}"))
+            ops.append({"op": "remove", "path": f"{path}/{index}"})
         return
     # The type check keeps 1 -> true and 1 -> 1.0 as changes.
     if type(old) is not type(new) or old != new:
-        ops.append(JsonPatchOperation(op="replace", path=path, value=new))
+        ops.append({"op": "replace", "path": path, "value": new})
 
 
 def _child(path: str, key: str) -> str:

@@ -30,13 +30,34 @@ def cap_value(value: Any) -> Any:
     Args:
         value: A JSON-serializable value.
     """
-    try:
-        encoded = orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
-    except TypeError:
-        # orjson rejects integers outside 64 bits, which JSONB accepts.
-        encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    encoded = _encode(value)
     if len(encoded) <= MAX_VALUE_BYTES:
         return value
+    return _stub(encoded)
+
+
+def truncation_stub(value: Any) -> TruncatedValue:
+    """Return the stub ``cap_value`` stores for a value, whatever its size.
+
+    For a value that can be stored but not modeled, such as one nested too
+    deeply for Pydantic to validate.
+
+    Args:
+        value: A JSON-serializable value.
+    """
+    return _stub(_encode(value))
+
+
+def _encode(value: Any) -> bytes:
+    try:
+        return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    except TypeError:
+        # orjson rejects integers outside 64 bits, which JSONB accepts, and
+        # values nested deeper than 255 levels.
+        return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _stub(encoded: bytes) -> TruncatedValue:
     return {
         "truncated": True,
         "sha256": hashlib.sha256(encoded).hexdigest(),

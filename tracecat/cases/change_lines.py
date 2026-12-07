@@ -7,6 +7,7 @@ listed on ``tracecat.db.models.CaseEventChange``.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, assert_never
 
@@ -76,7 +77,13 @@ def change_lines(event: CaseEventVariant) -> list[ChangeLine]:
 
 
 def _json(value: Any) -> Any:
-    return cap_value(to_jsonable_python(value))
+    try:
+        jsonable = to_jsonable_python(value)
+    except ValueError:
+        # Pydantic stops at a nesting depth that JSON payloads can exceed.
+        # The standard encoder goes deeper and still converts IDs and enums.
+        jsonable = json.loads(json.dumps(value, default=to_jsonable_python))
+    return cap_value(jsonable)
 
 
 def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:

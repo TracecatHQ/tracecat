@@ -146,7 +146,7 @@ from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.cases.versions.schemas import CaseVersionRestoreRead
 from tracecat.cases.versions.service import CaseVersionsService
-from tracecat.change_sets.values import cap_value
+from tracecat.change_sets.values import cap_value, truncation_stub
 from tracecat.core.json_patch import json_patch
 from tracecat.custom_fields import CustomFieldsService
 from tracecat.custom_fields.schemas import CustomFieldUpdate
@@ -272,6 +272,20 @@ def _parse_case_ref(case_ref: str) -> uuid.UUID | int:
             f"Case ID {case_ref!r} must be a UUID or a short ID like CASE-0042"
         )
     return case_number
+
+
+def _payload_changed_event(old: Any, new: Any) -> PayloadChangedEvent:
+    """A payload change event, with the JSON Patch from ``old`` to ``new``.
+
+    A patch too deeply nested for its model to validate is stored as a
+    truncation stub, like one that is too large: storing it whole would make
+    the event unreadable. The payload change line keeps both whole payloads.
+    """
+    patch = json_patch(old, new)
+    try:
+        return PayloadChangedEvent(patch=cap_value(patch), old=old, new=new)
+    except ValidationError:
+        return PayloadChangedEvent(patch=truncation_stub(patch), old=old, new=new)
 
 
 class CasesService(BaseWorkspaceService):
@@ -1279,20 +1293,7 @@ class CasesService(BaseWorkspaceService):
             elif key == "payload":
                 # Only record event if payload actually changed
                 if old != value:
-                    events.append(
-                        PayloadChangedEvent(
-                            patch=cap_value(
-                                [
-                                    op.model_dump(
-                                        mode="json", by_alias=True, exclude_unset=True
-                                    )
-                                    for op in json_patch(old, value)
-                                ]
-                            ),
-                            old=old,
-                            new=value,
-                        )
-                    )
+                    events.append(_payload_changed_event(old, value))
 
         # If there are any remaining changed fields, record a general update activity
         for event in events:

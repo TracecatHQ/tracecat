@@ -687,3 +687,32 @@ async def test_deletes_elsewhere_record_what_they_clear_on_cases(
         ("assignee_changed", "assignee", str(user_id), None),
         ("task_assignee_changed", f"task:{task_id}:assignee", str(user_id), None),
     ]
+
+
+async def test_deeply_nested_payload_updates_record_a_patch_stub(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A payload too deep to model as a patch still updates, with a stub patch."""
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(_case_create())
+    deep: Any = 1
+    for _ in range(260):
+        deep = {"a": deep}
+
+    await cases.update_case(case, CaseUpdate(payload=deep))
+
+    event = (await _events(session, case.id))[-1]
+    assert event.type == CaseEventType.PAYLOAD_CHANGED
+    assert event.data["patch"]["truncated"] is True
+    # The change line keeps the whole payload, so replay loses nothing.
+    assert (await _lines(session, case.id))[-1] == (
+        "payload_changed",
+        "payload",
+        None,
+        deep,
+    )
+    # The feed still reads the event.
+    listed = await CaseEventsService(
+        session=session, role=svc_role
+    ).list_events_with_users(case.id)
+    assert listed.events[0].root.type == CaseEventType.PAYLOAD_CHANGED
