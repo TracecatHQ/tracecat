@@ -4,7 +4,7 @@ description: "Architecture of self-hosted Tracecat: services, data flows, networ
 keywords: ["architecture", "services", "Temporal", "task queues", "networking", "KEDA", "autoscaling", "self-hosting"]
 ---
 
-Tracecat is a stateless app tier, five Temporal worker pools, and four stateful dependencies. This page applies to every deployment method.
+Tracecat has 10 services: `ui`, `api`, `mcp`, `worker`, `executor`, `agent-worker`, `agent-executor`, `background-worker`, `litellm`, and `migrations`. They depend on Temporal, PostgreSQL, Redis, and S3-compatible object storage. This page applies to every deployment method.
 
 - See [Temporal vs Tracecat](/self-hosting/temporal-vs-tracecat) for what Tracecat builds on top of Temporal and the footguns of running Temporal directly.
 - See [Docker Compose](/self-hosting/docker-compose#services-and-networking), [Kubernetes](/self-hosting/kubernetes), or [AWS ECS Fargate](/self-hosting/aws-fargate) for deployment-specific configuration.
@@ -17,7 +17,7 @@ flowchart TB
     ide["IDE and MCP clients"]
   end
 
-  subgraph app["Stateless app tier"]
+  subgraph app["App services"]
     ui["ui"]
     api["api"]
     mcp["mcp"]
@@ -39,7 +39,7 @@ flowchart TB
     bg["background-worker<br/>Git sync, case triggers, indexing"]
   end
 
-  subgraph data["Stateful dependencies"]
+  subgraph data["Dependencies"]
     pg["PostgreSQL"]
     redis["Redis"]
     s3["S3-compatible storage"]
