@@ -12,6 +12,7 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.change_sets.overrides import OverrideFilters, OverridesService
 from tracecat.change_sets.schemas import OverrideListRead
+from tracecat.change_sets.service import as_utc
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatValidationError
 from tracecat.pagination import PageParams
@@ -38,10 +39,12 @@ async def list_overrides(
         description="Only overrides of changes an agent made with this preset version.",
     ),
     since: datetime | None = Query(
-        None, description="Only overrides made at or after this time."
+        None,
+        description="Only overrides made at or after this time. UTC if it has no zone.",
     ),
     until: datetime | None = Query(
-        None, description="Only overrides made before this time."
+        None,
+        description="Only overrides made before this time. UTC if it has no zone.",
     ),
     limit: int = Query(
         config.TRACECAT__LIMIT_DEFAULT,
@@ -69,8 +72,8 @@ async def list_overrides(
                 table_id=table_id,
                 row_id=row_id,
                 agent_preset_version_id=agent_preset_version_id,
-                since=since,
-                until=until,
+                since=as_utc(since),
+                until=as_utc(until),
             ),
             PageParams(limit=limit, cursor=cursor),
         )

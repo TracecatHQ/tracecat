@@ -34682,19 +34682,12 @@ export const $OverriddenChangeRead = {
       title: "Created At",
     },
     actor: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ChangeSetRead",
-        },
-        {
-          type: "null",
-        },
-      ],
+      $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made it, and how.",
     },
   },
   type: "object",
-  required: ["id", "created_at"],
+  required: ["id", "created_at", "actor"],
   title: "OverriddenChangeRead",
   description:
     "The change an override replaced, made by an agent or via a workflow.",
@@ -34814,7 +34807,7 @@ export const $OverrideRead = {
       ],
       title: "Field Key",
       description:
-        "For a case, the field: status, severity, field:<ref>, tag:<ref> and so on (the keys of case change lines).",
+        "For a case, the field: status, severity, field:<ref>, tag:<tag_id> and so on (the keys of case change lines).",
     },
     table_id: {
       anyOf: [
@@ -34856,7 +34849,7 @@ export const $OverrideRead = {
       ],
       title: "Columns",
       description:
-        "For a table row, the columns the person changed that the replaced change also set (for a delete, every column it set).",
+        "For a table row, the columns the person changed (for a delete, every column) whose previous change was the replaced one.",
     },
     old: {
       title: "Old",
@@ -34875,14 +34868,7 @@ export const $OverrideRead = {
       description: "When the person changed it.",
     },
     actor: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ChangeSetRead",
-        },
-        {
-          type: "null",
-        },
-      ],
+      $ref: "#/components/schemas/ChangeSetRead",
       description: "The person who changed it.",
     },
     overridden: {
@@ -34890,7 +34876,7 @@ export const $OverrideRead = {
     },
   },
   type: "object",
-  required: ["id", "kind", "created_at", "overridden"],
+  required: ["id", "kind", "created_at", "actor", "overridden"],
   title: "OverrideRead",
   description:
     "A person's direct change that replaced a value an agent or a workflow set.",
@@ -48299,7 +48285,14 @@ export const $TableRowChangeRead = {
         },
       ],
       description:
-        "For a change an agent made, or one made via a workflow: the person whose direct change replaced it, meaning the next change to one of its columns (or the row's delete). Null if the next change was not a person's direct change, or there is none yet.",
+        "For a change an agent made, or one made via a workflow: the first person whose direct change replaced one of its values, meaning that change was the next one to that column (a delete replaces every column). Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",

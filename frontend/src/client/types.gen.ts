@@ -10924,7 +10924,7 @@ export type OverriddenChangeRead = {
   /**
    * Who made it, and how.
    */
-  actor?: ChangeSetRead | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -10977,7 +10977,7 @@ export type OverrideRead = {
    */
   case_id?: string | null
   /**
-   * For a case, the field: status, severity, field:<ref>, tag:<ref> and so on (the keys of case change lines).
+   * For a case, the field: status, severity, field:<ref>, tag:<tag_id> and so on (the keys of case change lines).
    */
   field_key?: string | null
   /**
@@ -10989,7 +10989,7 @@ export type OverrideRead = {
    */
   row_id?: string | null
   /**
-   * For a table row, the columns the person changed that the replaced change also set (for a delete, every column it set).
+   * For a table row, the columns the person changed (for a delete, every column) whose previous change was the replaced one.
    */
   columns?: Array<string> | null
   /**
@@ -11007,7 +11007,7 @@ export type OverrideRead = {
   /**
    * The person who changed it.
    */
-  actor?: ChangeSetRead | null
+  actor: ChangeSetRead
   overridden: OverriddenChangeRead
 }
 
@@ -15239,9 +15239,13 @@ export type TableRowChangeRead = {
    */
   actor?: ChangeSetRead | null
   /**
-   * For a change an agent made, or one made via a workflow: the person whose direct change replaced it, meaning the next change to one of its columns (or the row's delete). Null if the next change was not a person's direct change, or there is none yet.
+   * For a change an agent made, or one made via a workflow: the first person whose direct change replaced one of its values, meaning that change was the next one to that column (a delete replaces every column). Null if none.
    */
   overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -22812,7 +22816,7 @@ export type OverridesListOverridesData = {
    */
   rowId?: string | null
   /**
-   * Only overrides made at or after this time.
+   * Only overrides made at or after this time. UTC if it has no zone.
    */
   since?: string | null
   /**
@@ -22820,7 +22824,7 @@ export type OverridesListOverridesData = {
    */
   tableId?: string | null
   /**
-   * Only overrides made before this time.
+   * Only overrides made before this time. UTC if it has no zone.
    */
   until?: string | null
   workspaceId: string

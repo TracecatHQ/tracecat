@@ -94,9 +94,7 @@ class OverriddenChangeRead(Schema):
         ),
     )
     created_at: datetime
-    actor: ChangeSetRead | None = Field(
-        default=None, description="Who made it, and how."
-    )
+    actor: ChangeSetRead = Field(..., description="Who made it, and how.")
 
 
 class OverrideRead(Schema):
@@ -108,8 +106,8 @@ class OverrideRead(Schema):
     field_key: str | None = Field(
         default=None,
         description=(
-            "For a case, the field: status, severity, field:<ref>, tag:<ref> "
-            "and so on (the keys of case change lines)."
+            "For a case, the field: status, severity, field:<ref>, "
+            "tag:<tag_id> and so on (the keys of case change lines)."
         ),
     )
     table_id: uuid.UUID | None = Field(default=None, description="For a table row.")
@@ -117,8 +115,8 @@ class OverrideRead(Schema):
     columns: list[str] | None = Field(
         default=None,
         description=(
-            "For a table row, the columns the person changed that the "
-            "replaced change also set (for a delete, every column it set)."
+            "For a table row, the columns the person changed (for a delete, "
+            "every column) whose previous change was the replaced one."
         ),
     )
     old: Any = Field(
@@ -136,9 +134,7 @@ class OverrideRead(Schema):
         ),
     )
     created_at: datetime = Field(..., description="When the person changed it.")
-    actor: ChangeSetRead | None = Field(
-        default=None, description="The person who changed it."
-    )
+    actor: ChangeSetRead = Field(..., description="The person who changed it.")
     overridden: OverriddenChangeRead
 
 

@@ -75,7 +75,7 @@ def change_lines(event: CaseEventVariant) -> list[ChangeLine]:
     ]
 
 
-_UNKNOWN_DEFAULTS = frozenset({"status", "priority", "severity"})
+_UNKNOWN_DEFAULTS = frozenset({"priority", "severity"})
 
 
 def created_lines(
@@ -86,16 +86,17 @@ def created_lines(
     They go with the ``case_created`` event besides its ``case`` snapshot
     line, so a later change to one of these values finds the line it
     supersedes. A fixed field with no value gets no line: null or empty, and
-    for status, priority and severity also ``unknown`` (what the create case
-    action sets when they are omitted). The payload gets none, and neither does a custom
-    field the creator did not pass, even if it got a default.
+    for priority and severity also ``unknown`` (what the create case action
+    sets when they are omitted). Status gets none: moving a case along its
+    workflow is progress, not a correction of its creator. The payload gets
+    none either, and neither does a custom field the creator did not pass,
+    even if it got a default.
 
     Args:
         snapshot: The case as created.
         field_names: The custom fields the creator passed.
     """
     fixed: dict[str, Any] = {
-        "status": snapshot.status,
         "priority": snapshot.priority,
         "severity": snapshot.severity,
         "verdict": snapshot.verdict,
@@ -107,8 +108,8 @@ def created_lines(
         ChangeLine(key, None, _json(value))
         for key, value in fixed.items()
         if value not in (None, "")
-        # The create-case action defaults an omitted status, priority or
-        # severity to "unknown"; that is not a value the creator chose.
+        # The create-case action defaults an omitted priority or severity to
+        # "unknown"; that is not a value the creator chose.
         and not (key in _UNKNOWN_DEFAULTS and value == "unknown")
     ]
     lines.extend(

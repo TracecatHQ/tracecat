@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
-from sqlalchemy import exists, select, tuple_
+from sqlalchemy import exists, false, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -41,6 +41,7 @@ from tracecat.cases.event_schemas import (
 from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_triggers
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.overrides import select_overrides
 from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.change_sets.service import ChangeSetService, is_automated
 from tracecat.change_sets.types import AgentActor
@@ -133,11 +134,9 @@ class CaseEventsService(BaseWorkspaceService):
         if not rows and not await self._case_exists(case_id):
             raise TracecatNotFoundError(f"Case with ID {case_id} not found")
         overrides = await self._overrides(case_id)
+        # An override's change set is its event's, so it is among these.
         actors = await self.change_sets.named_actors(
-            [
-                *(change_set for _, change_set in rows if change_set is not None),
-                *overrides.overriders.values(),
-            ]
+            [change_set for _, change_set in rows if change_set is not None]
         )
         user_ids: set[uuid.UUID] = set()
         event_actors: list[ChangeSetRead] = []
@@ -148,8 +147,10 @@ class CaseEventsService(BaseWorkspaceService):
                 if change_set is not None
                 else _legacy_event_actor(db_evt)
             )
-            overrider = overrides.overriders.get(db_evt.id)
-            overridden_by = actors[overrider.id] if overrider is not None else None
+            overrider_id = overrides.overriders.get(db_evt.id)
+            overridden_by = (
+                actors.get(overrider_id) if overrider_id is not None else None
+            )
             evt = CaseEventRead.model_validate(
                 {
                     "type": db_evt.type,
@@ -180,42 +181,25 @@ class CaseEventsService(BaseWorkspaceService):
         return case is not None
 
     async def _overrides(self, case_id: uuid.UUID) -> _CaseOverrides:
-        """Which of a case's events were overridden, by whom, and which overrode.
-
-        One query over the case's lines that supersede another line made by
-        an agent or via a workflow.
-        """
+        """Which of a case's events were overridden, by whom, and which overrode."""
         overridden = aliased(CaseEventChange)
-        overridden_change_set = aliased(ChangeSet)
         rows = await self.session.execute(
-            select(CaseEventChange.event_id, overridden.event_id, ChangeSet)
-            .join(
+            select_overrides(
+                self.workspace_id,
+                CaseEventChange,
                 overridden,
-                (overridden.id == CaseEventChange.supersedes_change_id)
-                & (overridden.workspace_id == CaseEventChange.workspace_id),
+                CaseEventChange.event_id,
+                overridden.event_id,
+                CaseEventChange.change_set_id,
             )
-            .join(
-                overridden_change_set,
-                (overridden_change_set.id == overridden.change_set_id)
-                & (overridden_change_set.workspace_id == overridden.workspace_id),
-            )
-            .join(
-                ChangeSet,
-                (ChangeSet.id == CaseEventChange.change_set_id)
-                & (ChangeSet.workspace_id == CaseEventChange.workspace_id),
-            )
-            .where(
-                CaseEventChange.workspace_id == self.workspace_id,
-                CaseEventChange.case_id == case_id,
-                CaseEventChange.supersedes_change_id.is_not(None),
-                is_automated(overridden_change_set),
-            )
+            .where(CaseEventChange.case_id == case_id)
             .order_by(CaseEventChange.created_at, CaseEventChange.id)
         )
         result = _CaseOverrides(overriders={}, override_event_ids=set())
-        for event_id, overridden_event_id, change_set in rows.tuples():
+        for event_id, overridden_event_id, change_set_id in rows.tuples():
             result.override_event_ids.add(event_id)
-            result.overriders.setdefault(overridden_event_id, change_set)
+            if change_set_id is not None:
+                result.overriders.setdefault(overridden_event_id, change_set_id)
         return result
 
     async def create_event(
@@ -435,9 +419,12 @@ class CaseEventsService(BaseWorkspaceService):
         """Point each of a person's lines at the line it replaces, in one query.
 
         The replaced line is the latest line of the same case and field from
-        another change set. Lines of this transaction's own change set are
+        another change set; the line is an override (``is_override``) when
+        that one is automated. Lines of this transaction's own change set are
         skipped, so changing a field twice in one request still points at the
-        value from before the request.
+        value from before the request. The ``case`` line of a create or a
+        delete supersedes nothing: deleting a case an agent created is not an
+        override.
 
         Flushing first writes the change itself, which locks the row it
         changes (the case, its fields row, a comment, a task). A concurrent
@@ -447,17 +434,26 @@ class CaseEventsService(BaseWorkspaceService):
         table rows, sub-cases) take no shared lock, so a concurrent write to
         the same key can be missed; the line then points at the one before.
         """
-        if not lines:
+        keys = {
+            (line.case_id, line.field_key) for line in lines if line.field_key != "case"
+        }
+        if not keys:
             return
         await self.session.flush()
-        keys = {(line.case_id, line.field_key) for line in lines}
+        automated = func.coalesce(is_automated(ChangeSet), false())
         rows = await self.session.execute(
             select(
                 CaseEventChange.case_id,
                 CaseEventChange.field_key,
                 CaseEventChange.id,
+                automated,
             )
             .distinct(CaseEventChange.case_id, CaseEventChange.field_key)
+            .outerjoin(
+                ChangeSet,
+                (ChangeSet.id == CaseEventChange.change_set_id)
+                & (ChangeSet.workspace_id == CaseEventChange.workspace_id),
+            )
             .where(
                 CaseEventChange.workspace_id == self.workspace_id,
                 tuple_(CaseEventChange.case_id, CaseEventChange.field_key).in_(keys),
@@ -471,11 +467,12 @@ class CaseEventsService(BaseWorkspaceService):
             )
         )
         superseded = {
-            (case_id, field_key): line_id
-            for case_id, field_key, line_id in rows.tuples()
+            (case_id, field_key): (line_id, is_override)
+            for case_id, field_key, line_id, is_override in rows.tuples()
         }
         for line in lines:
-            line.supersedes_change_id = superseded.get((line.case_id, line.field_key))
+            if (found := superseded.get((line.case_id, line.field_key))) is not None:
+                line.supersedes_change_id, line.is_override = found
 
     async def create_case_viewed_event(
         self,
@@ -513,8 +510,8 @@ class CaseEventsService(BaseWorkspaceService):
 
 @dataclass(frozen=True, slots=True)
 class _CaseOverrides:
-    overriders: dict[uuid.UUID, ChangeSet]
-    """The first person to override each overridden event, by event ID."""
+    overriders: dict[uuid.UUID, uuid.UUID]
+    """The change set of the first person to override each event, by event ID."""
     override_event_ids: set[uuid.UUID]
     """The events that overrode another."""
 

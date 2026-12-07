@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 import weakref
 from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, datetime
 
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import SessionTransaction, load_only
@@ -125,6 +126,16 @@ def _uuid_or_none(value: str) -> uuid.UUID | None:
         return None
 
 
+# Overrides sort change sets three ways:
+#
+# - direct person (``is_direct_human``): a user, not via a workflow or MCP.
+#   Only these lines look up the line they supersede.
+# - automated (``is_automated``): an agent (MCP clients included), or anyone
+#   via a workflow. A direct person's line that supersedes one is an override.
+# - neither: a service account or Tracecat itself acting directly. Their
+#   lines neither override nor can be overridden.
+
+
 def is_automated(
     change_set: type[ChangeSet] | AliasedClass[ChangeSet],
 ) -> ColumnElement[bool]:
@@ -139,6 +150,18 @@ def is_automated(
         change_set.actor_type == ChangeActorType.AGENT,
         change_set.via == ChangeVia.WORKFLOW,
     )
+
+
+def is_direct_human(change_set: ChangeSet) -> bool:
+    """Whether a person made the change set directly: a user, not via a workflow or MCP."""
+    return change_set.actor_type == ChangeActorType.USER and change_set.via is None
+
+
+def as_utc(value: datetime | None) -> datetime | None:
+    """A time filter as given, read as UTC if it has no zone."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=UTC)
 
 
 def _read_change_set(
@@ -246,11 +269,7 @@ class ChangeSetService(BaseWorkspaceService):
         change_set.id = uuid.uuid4()
         change_set.workspace_id = self.workspace_id
         self.session.add(change_set)
-        result = CurrentChangeSet(
-            id=change_set.id,
-            human=change_set.actor_type == ChangeActorType.USER
-            and change_set.via is None,
-        )
+        result = CurrentChangeSet(id=change_set.id, human=is_direct_human(change_set))
         if current is not None:
             cache.setdefault(current, {})[key] = result
         return result
@@ -345,6 +364,24 @@ class ChangeSetService(BaseWorkspaceService):
             change_set.id: _read_change_set(change_set, names)
             for change_set in change_sets
         }
+
+    async def named_actors_by_id(
+        self, ids: Iterable[uuid.UUID]
+    ) -> dict[uuid.UUID, ChangeSetRead]:
+        """``named_actors`` for change sets given by ID, read in one query.
+
+        IDs of change sets outside the workspace are left out.
+        """
+        unique_ids = set(ids)
+        if not unique_ids:
+            return {}
+        change_sets = await self.session.scalars(
+            select(ChangeSet).where(
+                ChangeSet.workspace_id == self.workspace_id,
+                ChangeSet.id.in_(unique_ids),
+            )
+        )
+        return await self.named_actors(change_sets.all())
 
     async def users_named(
         self, actors: Iterable[ChangeSetRead], extra_ids: Iterable[uuid.UUID] = ()

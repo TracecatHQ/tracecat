@@ -8,8 +8,7 @@ the ``GET /overrides`` route, the case feed and a row's history.
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -17,30 +16,22 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.auth.schemas import UserRole
+from tests.unit.change_actors import (
+    as_agent,
+    create_agent_session,
+    create_user,
+    user_role,
+    via_workflow,
+)
 from tracecat.auth.types import Role
-from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseFieldCreate, CaseUpdate
 from tracecat.cases.service import CaseFieldsService, CasesService
 from tracecat.change_sets import router as overrides_router
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.schemas import OverrideListRead
-from tracecat.contexts import (
-    ExecutorProvenance,
-    ctx_agent_session_id,
-    ctx_executor_provenance,
-)
-from tracecat.db.models import (
-    AgentPreset,
-    AgentPresetVersion,
-    AgentSession,
-    Table,
-    User,
-    Workspace,
-)
+from tracecat.db.models import AgentSession, Table, User, Workspace
 from tracecat.exceptions import ScopeDeniedError
-from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.tables import history_router
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableRowInsert
@@ -66,95 +57,19 @@ def no_after_commit_work() -> Iterator[None]:
 
 @pytest.fixture
 async def alice(session: AsyncSession) -> User:
-    user = User(
-        id=uuid.uuid4(),
-        email=f"alice-{uuid.uuid4().hex[:8]}@example.com",
-        hashed_password="hashed",
-        role=UserRole.BASIC,
-        is_active=True,
-        is_superuser=False,
-        is_verified=True,
-    )
-    session.add(user)
-    await session.commit()
-    return user
+    return await create_user(session, "alice")
 
 
 @pytest.fixture
 def role(svc_workspace: Workspace, alice: User) -> Role:
-    return Role(
-        type="user",
-        workspace_id=svc_workspace.id,
-        organization_id=svc_workspace.organization_id,
-        user_id=alice.id,
-        service_id="tracecat-api",
-        scopes=ADMIN_SCOPES,
-    )
+    return user_role(svc_workspace, alice)
 
 
 @pytest.fixture
 async def agent_session(
     session: AsyncSession, svc_workspace: Workspace
-) -> AsyncIterator[AgentSession]:
-    """An agent session on version 1 of a "Triage" preset."""
-    preset = AgentPreset(
-        workspace_id=svc_workspace.id,
-        name="Triage",
-        slug=f"triage-{uuid.uuid4().hex[:8]}",
-        model_name="claude-sonnet-4-5",
-        model_provider="anthropic",
-    )
-    session.add(preset)
-    await session.flush()
-    version = AgentPresetVersion(
-        workspace_id=svc_workspace.id,
-        preset_id=preset.id,
-        version=1,
-        model_name="claude-sonnet-4-5",
-        model_provider="anthropic",
-    )
-    session.add(version)
-    await session.flush()
-    agent = AgentSession(
-        id=uuid.uuid4(),
-        workspace_id=svc_workspace.id,
-        title="Triage session",
-        entity_type="workflow",
-        entity_id=uuid.uuid4(),
-        agent_preset_id=preset.id,
-        agent_preset_version_id=version.id,
-    )
-    session.add(agent)
-    await session.commit()
-    yield agent
-
-
-@contextmanager
-def as_agent(agent: AgentSession) -> Iterator[None]:
-    """Run as the agent's tool call."""
-    token = ctx_agent_session_id.set(agent.id)
-    try:
-        yield
-    finally:
-        ctx_agent_session_id.reset(token)
-
-
-@contextmanager
-def via_workflow() -> Iterator[None]:
-    """Run as a workflow action (acting as the role's user)."""
-    workflow = WorkflowUUID.new(uuid.uuid4())
-    token = ctx_executor_provenance.set(
-        ExecutorProvenance(
-            wf_id=str(workflow),
-            wf_exec_id=f"{workflow.short()}/exec_{'w' * 22}",
-            service_account_id=None,
-            tool_call_id=None,
-        )
-    )
-    try:
-        yield
-    finally:
-        ctx_executor_provenance.reset(token)
+) -> AgentSession:
+    return await create_agent_session(session, svc_workspace)
 
 
 async def _overrides(
@@ -191,7 +106,11 @@ async def _update_case(
 
 
 async def test_case_overrides(
-    session: AsyncSession, role: Role, alice: User, agent_session: AgentSession
+    session: AsyncSession,
+    role: Role,
+    alice: User,
+    agent_session: AgentSession,
+    table: Table,
 ) -> None:
     cases = CasesService(session=session, role=role)
     mcp_client = CasesService(
@@ -233,19 +152,15 @@ async def test_case_overrides(
     ]
     assert all(item.case_id == case_id for item in page.items)
     overridden = [item.overridden.actor for item in page.items]
-    assert [
-        (actor.actor_type, actor.via) for actor in overridden if actor is not None
-    ] == [
+    assert [(actor.actor_type, actor.via) for actor in overridden] == [
         (ChangeActorType.AGENT, ChangeVia.MCP),
         (ChangeActorType.USER, ChangeVia.WORKFLOW),
         (ChangeActorType.AGENT, None),
     ]
     agent_actor = overridden[2]
-    assert agent_actor is not None
     assert agent_actor.actor_id == agent_session.id
     assert agent_actor.actor_name == "Triage"
     for item in page.items:
-        assert item.actor is not None
         assert (item.actor.actor_type, item.actor.actor_id, item.actor.via) == (
             ChangeActorType.USER,
             alice.id,
@@ -264,6 +179,10 @@ async def test_case_overrides(
     middle = page.items[1].created_at
     since = await _overrides(session, role, case_id=case_id, since=middle)
     assert [item.field_key for item in since.items] == ["status", "priority"]
+    # A time without a zone is UTC.
+    naive = middle.astimezone(UTC).replace(tzinfo=None)
+    naive_since = await _overrides(session, role, case_id=case_id, since=naive)
+    assert [item.id for item in naive_since.items] == [item.id for item in since.items]
     until = await _overrides(session, role, case_id=case_id, until=middle)
     assert [item.field_key for item in until.items] == ["severity"]
     later = datetime.now(UTC) + timedelta(days=1)
@@ -295,6 +214,38 @@ async def test_case_overrides(
     ]
     assert alice.id in {user.id for user in feed.users}
 
+    # Table rows are listed with cases, newest first.
+    tables = TablesService(session=session, role=role)
+    with as_agent(agent_session):
+        row = await tables.insert_row(table, TableRowInsert(data={"key": "a"}))
+        await session.commit()
+    await tables.update_row(table, row["id"], {"key": "b"})
+    await session.commit()
+    page = await _overrides(session, role)
+    assert [item.kind for item in page.items] == [
+        OverrideKind.TABLE_ROW,
+        OverrideKind.CASE,
+        OverrideKind.CASE,
+        OverrideKind.CASE,
+    ]
+
+    # A viewer of cases only sees case overrides, and can't ask for a table's.
+    case_reader = role.model_copy(update={"scopes": frozenset({"case:read"})})
+    page = await _overrides(session, case_reader)
+    assert {item.kind for item in page.items} == {OverrideKind.CASE}
+    with pytest.raises(ScopeDeniedError):
+        await _overrides(session, case_reader, table_id=table.id)
+    nobody = role.model_copy(update={"scopes": frozenset({"workflow:read"})})
+    with pytest.raises(ScopeDeniedError):
+        await _overrides(session, nobody)
+
+    with pytest.raises(HTTPException) as both:
+        await _overrides(session, role, case_id=case_id, table_id=table.id)
+    assert both.value.status_code == 400
+    with pytest.raises(HTTPException) as row_only:
+        await _overrides(session, role, row_id=row["id"])
+    assert row_only.value.status_code == 400
+
 
 async def test_overriding_values_an_agent_created_the_case_with(
     session: AsyncSession, role: Role, alice: User, agent_session: AgentSession
@@ -317,16 +268,23 @@ async def test_overriding_values_an_agent_created_the_case_with(
         )
     case_id = case.id
 
-    # Alice changes values the agent set, and ones it didn't.
+    # Alice changes values the agent set, and ones it didn't. Moving the
+    # case along from the status it was created with is progress, not an
+    # override.
     await _update_case(
         cases,
         case_id,
         CaseUpdate(
+            status=CaseStatus.IN_PROGRESS,
             severity=CaseSeverity.LOW,
             priority=CasePriority.HIGH,
             fields={"hostname": "web-2", "owner": "alice"},
         ),
     )
+    # Deleting the case the agent created is not an override either.
+    case = await cases.get_case(case_id)
+    assert case is not None
+    await cases.delete_case(case)
 
     page = await _overrides(session, role, case_id=case_id)
     assert sorted(
@@ -337,9 +295,7 @@ async def test_overriding_values_an_agent_created_the_case_with(
         ("severity", "high", "low", "high"),
     ]
     for item in page.items:
-        assert item.overridden.actor is not None
         assert item.overridden.actor.actor_id == agent_session.id
-        assert item.actor is not None
         assert item.actor.actor_id == alice.id
 
     # The agent's case created event shows who overrode it.
@@ -356,9 +312,11 @@ async def test_overriding_values_an_agent_created_the_case_with(
     }
     assert marks == {
         "case_created": (alice.id, False),
+        "status_changed": (None, False),
         "severity_changed": (None, True),
         "priority_changed": (None, False),
         "fields_changed": (None, True),
+        "case_deleted": (None, False),
     }
 
 
@@ -399,14 +357,17 @@ async def test_table_row_overrides(
         await tables.update_row(table, row_id, values)
         await session.commit()
 
-    # Each of Alice's updates overrides the agent's value for its column.
+    # Alice overrides the agent's score.
     await update({"score": 2})
-    await update({"severity": "high"})
+    # Each column's previous change counts, not the row's latest change: her
+    # own score does not hide the agent's severity.
+    await update({"severity": "high", "score": 3})
     # Her own earlier score is not an override.
-    await update({"score": 3})
+    await update({"score": 4})
     with via_workflow():
         await update({"severity": "medium"})
-    # A delete overrides the row's latest line: every column it set.
+    # A delete changes every column. The workflow's severity and the agent's
+    # key are both automated; only the most recent, the workflow's, counts.
     await tables.delete_row(table, row_id)
     await session.commit()
 
@@ -420,13 +381,13 @@ async def test_table_row_overrides(
         (OverrideKind.TABLE_ROW, row_id, ["score"], {"score": 1}),
     ]
     assert [(item.old, item.new) for item in page.items[1:]] == [
-        ({"severity": "low"}, {"severity": "high"}),
+        ({"severity": "low", "score": 2}, {"severity": "high", "score": 3}),
         ({"score": 1}, {"score": 2}),
     ]
     assert page.items[0].new is None
-    overridden = [item.overridden.actor for item in page.items]
     assert [
-        (actor.actor_type, actor.via) for actor in overridden if actor is not None
+        (item.overridden.actor.actor_type, item.overridden.actor.via)
+        for item in page.items
     ] == [
         (ChangeActorType.USER, ChangeVia.WORKFLOW),
         (ChangeActorType.AGENT, None),
@@ -437,7 +398,8 @@ async def test_table_row_overrides(
     other_row = await _overrides(session, role, table_id=table.id, row_id=uuid.uuid4())
     assert other_row.items == []
 
-    # The row's history marks the agent's and the workflow's lines.
+    # The row's history marks the agent's and the workflow's lines, and the
+    # lines that overrode them.
     history = await history_router.list_row_history(
         role=role,
         session=session,
@@ -450,65 +412,14 @@ async def test_table_row_overrides(
         (
             line.operation.value,
             line.overridden_by.actor_id if line.overridden_by is not None else None,
+            line.is_override,
         )
         for line in reversed(history.items)
     ] == [
-        ("insert", alice.id),
-        ("update", None),
-        ("update", None),
-        ("update", None),
-        ("update", alice.id),
-        ("delete", None),
+        ("insert", alice.id, False),
+        ("update", None, True),
+        ("update", None, True),
+        ("update", None, False),
+        ("update", alice.id, False),
+        ("delete", None, True),
     ]
-
-
-async def test_overrides_need_the_scope_of_each_kind(
-    session: AsyncSession,
-    role: Role,
-    agent_session: AgentSession,
-    table: Table,
-) -> None:
-    cases = CasesService(session=session, role=role)
-    tables = TablesService(session=session, role=role)
-    case = await cases.create_case(
-        CaseCreate(
-            summary="Malware",
-            description="EDR alert",
-            status=CaseStatus.NEW,
-            priority=CasePriority.LOW,
-            severity=CaseSeverity.LOW,
-        )
-    )
-    with as_agent(agent_session):
-        await _update_case(cases, case.id, CaseUpdate(severity=CaseSeverity.HIGH))
-        row = await tables.insert_row(table, TableRowInsert(data={"key": "a"}))
-        await session.commit()
-    await _update_case(cases, case.id, CaseUpdate(severity=CaseSeverity.LOW))
-    await tables.update_row(table, row["id"], {"key": "b"})
-    await session.commit()
-
-    # Both kinds, newest first.
-    page = await _overrides(session, role)
-    mine = [
-        item.kind
-        for item in page.items
-        if item.case_id == case.id or item.table_id == table.id
-    ]
-    assert mine == [OverrideKind.TABLE_ROW, OverrideKind.CASE]
-
-    # A viewer of cases only sees case overrides, and can't ask for a table's.
-    case_reader = role.model_copy(update={"scopes": frozenset({"case:read"})})
-    page = await _overrides(session, case_reader)
-    assert {item.kind for item in page.items} == {OverrideKind.CASE}
-    with pytest.raises(ScopeDeniedError):
-        await _overrides(session, case_reader, table_id=table.id)
-    nobody = role.model_copy(update={"scopes": frozenset({"workflow:read"})})
-    with pytest.raises(ScopeDeniedError):
-        await _overrides(session, nobody)
-
-    with pytest.raises(HTTPException) as both:
-        await _overrides(session, role, case_id=case.id, table_id=table.id)
-    assert both.value.status_code == 400
-    with pytest.raises(HTTPException) as row_only:
-        await _overrides(session, role, row_id=row["id"])
-    assert row_only.value.status_code == 400

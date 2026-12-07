@@ -19,8 +19,8 @@ A line is:
 - delete: ``old`` is the whole visible row, ``new`` is null.
 
 A person's direct write also sets each line's ``supersedes_change_id`` to
-the line it replaced (see ``_superseded``), in the same statement; automated
-writes skip that lookup.
+the line it replaced, and ``is_override`` when that line is automated (see
+``_superseded``), in the same statement; other writes skip that lookup.
 
 An upsert writes an insert or an update line per row, by the row's ``xmax``.
 Update and upsert paths lock their rows first (``triggers.lock_rows``), so the
@@ -42,10 +42,13 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import LateralFromClause
 
+from tracecat.change_sets.service import is_automated
 from tracecat.change_sets.values import MAX_VALUE_BYTES
-from tracecat.db.models import TableRowChange
+from tracecat.db.models import ChangeSet, TableRowChange
 from tracecat.tables.enums import RowChangeOperation
 from tracecat.tables.triggers import TableTriggerPlan, queue_trigger_events
 
@@ -61,7 +64,10 @@ _OLD_ROWS = "__tc_old_rows"
 _LINES = "__tc_lines"
 _EACH = "__tc_each"
 _PRIOR = "__tc_prior"
-_KEY = "__tc_key"
+_PRIOR_CHANGE_SET = "__tc_prior_change_set"
+_KEYS = "__tc_keys"
+_LATEST = "__tc_latest"
+_SUPERSEDED = "__tc_superseded"
 
 _MAX_BYTES = sa.literal_column(str(MAX_VALUE_BYTES))
 _NULL_JSON = sa.cast(sa.null(), JSONB)
@@ -74,7 +80,7 @@ class RowAudit:
     workspace_id: uuid.UUID
     table_id: uuid.UUID
     change_set_id: uuid.UUID
-    human: bool = False
+    human: bool
     """A person's direct write: each line records the line it supersedes."""
 
 
@@ -261,11 +267,14 @@ def _changed_values(
 
 def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
     """``INSERT INTO table_row_change`` the lines, with large values capped."""
-    supersedes: ColumnElement[Any] = (
-        _superseded(audit, lines)
-        if audit.human
-        else sa.cast(sa.null(), UUID(as_uuid=True))
-    )
+    source: sa.FromClause = lines
+    supersedes: ColumnElement[Any] = sa.cast(sa.null(), UUID(as_uuid=True))
+    is_override: ColumnElement[bool] = sa.false()
+    if audit.human:
+        superseded = _superseded(audit, lines)
+        source = lines.outerjoin(superseded, sa.true())
+        supersedes = superseded.c.id
+        is_override = sa.func.coalesce(superseded.c.automated, sa.false())
     return (
         sa.insert(TableRowChange)
         .from_select(
@@ -278,6 +287,7 @@ def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
                 "new",
                 "change_set_id",
                 "supersedes_change_id",
+                "is_override",
                 "created_at",
             ],
             sa.select(
@@ -289,24 +299,30 @@ def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
                 _capped(lines.c.new),
                 sa.literal(audit.change_set_id, UUID(as_uuid=True)),
                 supersedes,
+                is_override,
                 # Read as each line is written, after the write took its row
                 # locks: a write that waited for another on the same row is
                 # later than it, and lines of one transaction keep their order.
                 sa.func.clock_timestamp(),
-            ).select_from(lines),
+            ).select_from(source),
             include_defaults=False,
         )
         .cte("__tc_audited")
     )
 
 
-def _superseded(audit: RowAudit, lines: sa.Subquery) -> ColumnElement[Any]:
-    """The line each of a person's lines supersedes, looked up in the same statement.
+def _superseded(audit: RowAudit, lines: sa.Subquery) -> LateralFromClause:
+    """The line each of a person's lines supersedes, and whether it is automated.
 
-    That is the row's latest line from another change set that touched one of
-    the columns this update changed (an insert touches every column it wrote,
-    and a delete every column). For an insert or a delete, any earlier line
-    of the row counts. Lines of this transaction's own change set are skipped,
+    A lateral subquery, so the lookup runs in the same statement as the write.
+    Each column the line touches (the changed columns of an update, every
+    column of an insert or a delete) has a predecessor: the row's latest line
+    from another change set that touched that column. The line supersedes
+    the most recent automated predecessor if there is one, else the most
+    recent. So a column a person last wrote does not hide another column an
+    agent last wrote. If two different automated lines are predecessors, only
+    the most recent is credited; the override lists the columns whose
+    predecessor it is. Lines of this transaction's own change set are skipped,
     so a row changed twice in one request still points at the value from
     before it.
 
@@ -318,14 +334,13 @@ def _superseded(audit: RowAudit, lines: sa.Subquery) -> ColumnElement[Any]:
     new key, and the history lines themselves stay correct.
     """
     prior = TableRowChange.__table__.alias(_PRIOR)
-    key = sa.func.jsonb_object_keys(lines.c.new).column_valued(_KEY)
-    shares_column = (
-        sa.select(key)
-        .where(sa.or_(prior.c.new.has_key(key), prior.c.old.has_key(key)))
-        .exists()
+    keys = (
+        sa.func.jsonb_object_keys(sa.func.coalesce(lines.c.new, lines.c.old))
+        .table_valued("key")
+        .render_derived(name=_KEYS)
     )
-    return (
-        sa.select(prior.c.id)
+    latest = (
+        sa.select(prior.c.id, prior.c.created_at, prior.c.change_set_id)
         .where(
             # Leads the (workspace_id, table_id, row_id, created_at) index.
             prior.c.workspace_id == sa.literal(audit.workspace_id, UUID(as_uuid=True)),
@@ -334,14 +349,31 @@ def _superseded(audit: RowAudit, lines: sa.Subquery) -> ColumnElement[Any]:
             prior.c.change_set_id.is_distinct_from(
                 sa.literal(audit.change_set_id, UUID(as_uuid=True))
             ),
-            sa.or_(
-                lines.c.operation != RowChangeOperation.UPDATE.value,
-                shares_column,
-            ),
+            sa.or_(prior.c.new.has_key(keys.c.key), prior.c.old.has_key(keys.c.key)),
         )
         .order_by(prior.c.created_at.desc(), prior.c.id.desc())
         .limit(1)
-        .scalar_subquery()
+        # Two levels down from the lines, so not correlated automatically.
+        .correlate(lines, keys)
+        .lateral(_LATEST)
+    )
+    change_set = aliased(ChangeSet, name=_PRIOR_CHANGE_SET)
+    automated = sa.func.coalesce(is_automated(change_set), sa.false())
+    return (
+        sa.select(latest.c.id, automated.label("automated"))
+        .select_from(keys)
+        .join(latest, sa.true())
+        .outerjoin(
+            change_set,
+            (change_set.id == latest.c.change_set_id)
+            & (
+                change_set.workspace_id
+                == sa.literal(audit.workspace_id, UUID(as_uuid=True))
+            ),
+        )
+        .order_by(automated.desc(), latest.c.created_at.desc(), latest.c.id.desc())
+        .limit(1)
+        .lateral(_SUPERSEDED)
     )
 
 

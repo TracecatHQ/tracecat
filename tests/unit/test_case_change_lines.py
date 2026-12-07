@@ -214,13 +214,12 @@ async def test_case_changes_write_old_and_new_values(
     created = [line for line in lines if line[0] == "case_created"]
     [snapshot] = [new for _, key, old, new in created if key == "case" and old is None]
     # Besides the snapshot, a line per value the creator set: not the
-    # payload, and not the verdict or assignee it left empty.
+    # payload or status, and not the verdict or assignee it left empty.
     assert [line[1:] for line in created if line[1] != "case"] == [
         ("description", None, "First draft"),
         ("field:hostname", None, "web-1"),
         ("priority", None, "low"),
         ("severity", None, "low"),
-        ("status", None, "new"),
         ("summary", None, "Phishing"),
     ]
     assert snapshot["summary"] == "Phishing"

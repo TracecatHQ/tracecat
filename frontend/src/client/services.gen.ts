@@ -12880,8 +12880,8 @@ export const organizationSecretsDeleteOrgSecretById = (
  * @param data.tableId Only this table's row overrides. Needs table:read.
  * @param data.rowId Only this row's overrides. Needs table_id.
  * @param data.agentPresetVersionId Only overrides of changes an agent made with this preset version.
- * @param data.since Only overrides made at or after this time.
- * @param data.until Only overrides made before this time.
+ * @param data.since Only overrides made at or after this time. UTC if it has no zone.
+ * @param data.until Only overrides made before this time. UTC if it has no zone.
  * @param data.limit Maximum items per page
  * @param data.cursor Cursor for pagination
  * @returns OverrideListRead Successful Response

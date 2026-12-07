@@ -225,6 +225,7 @@ from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.change_sets.overrides import OverrideFilters, OverridesService
 from tracecat.change_sets.schemas import OverrideListRead
+from tracecat.change_sets.service import as_utc
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
@@ -10045,8 +10046,9 @@ async def list_case_events(
 
     An event an agent made, or one made via a workflow, has ``overridden_by``:
     the first person whose direct change replaced one of its values (the next
-    change to that value). That
-    person's event has ``is_override`` true. See ``list_overrides``.
+    change to that value). That person's event has ``is_override`` true.
+    Deleting a case, or changing the status an agent created it with, is not
+    an override. See ``list_overrides``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including user actors and
@@ -11879,8 +11881,10 @@ async def list_overrides(
         row_id: Only this row's overrides; needs table_id.
         agent_preset_version_id: Only overrides of changes an agent made with
             this preset version.
-        since: Only overrides made at or after this time (ISO 8601).
-        until: Only overrides made before this time (ISO 8601).
+        since: Only overrides made at or after this time (ISO 8601; UTC
+            if it has no zone).
+        until: Only overrides made before this time (ISO 8601; UTC if it
+            has no zone).
         limit: Maximum overrides per page.
         cursor: Pass ``next_cursor`` from the previous page while ``has_more``
             is true.
@@ -11896,8 +11900,8 @@ async def list_overrides(
                 if agent_preset_version_id
                 else None
             ),
-            since=since,
-            until=until,
+            since=as_utc(since),
+            until=as_utc(until),
         )
         _, role = await _resolve_workspace_role(workspace_id)
         page = PageParams(
