@@ -255,6 +255,90 @@ def test_compile_activity_lru_cache_evicts_oldest_entries(
         assert calls == 4
 
 
+def test_compile_activity_cache_enforces_byte_budget_and_skips_oversized_plans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_dsl_dependency_plan_cache()
+    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}"))
+    raw_b = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}"))
+
+    plan_a = DSLActivities.compile_dsl_dependencies_activity(raw_a)
+    plan_b = DSLActivities.compile_dsl_dependencies_activity(raw_b)
+    assert plan_a is not None
+    assert plan_b is not None
+    size_a = action_module._estimate_dependency_plan_bytes(plan_a)
+    size_b = action_module._estimate_dependency_plan_bytes(plan_b)
+    budget = max(size_a, size_b)
+    clear_dsl_dependency_plan_cache()
+
+    # Budget fits either plan individually, not both: inserting raw_b must evict raw_a.
+    monkeypatch.setattr(action_module, "_DSL_DEPENDENCY_PLAN_CACHE_MAX_BYTES", budget)
+    calls = 0
+
+    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
+        nonlocal calls
+        calls += 1
+        return compile_dsl_dependencies_from_mapping(raw)
+
+    with patch(
+        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        side_effect=_counting_compile,
+    ):
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_b) is not None
+        assert calls == 2
+        assert len(action_module._DSL_DEPENDENCY_PLAN_CACHE) == 1
+        assert action_module._DSL_DEPENDENCY_PLAN_CACHE_BYTES <= budget
+        # raw_a was evicted by byte budget -> recomputed.
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
+        assert calls == 3
+
+    # Oversized plans bypass caching completely.
+    clear_dsl_dependency_plan_cache()
+    monkeypatch.setattr(
+        action_module, "_DSL_DEPENDENCY_PLAN_MAX_ENTRY_BYTES", size_a - 1
+    )
+    with patch(
+        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        side_effect=_counting_compile,
+    ):
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
+    assert calls == 5
+    assert len(action_module._DSL_DEPENDENCY_PLAN_CACHE) == 0
+    assert action_module._DSL_DEPENDENCY_PLAN_CACHE_BYTES == 0
+
+
+def test_compile_activity_cache_expires_entries_after_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_dsl_dependency_plan_cache()
+    raw_dsl = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}"))
+    clock = [100.0]
+    monkeypatch.setattr(action_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(action_module, "_DSL_DEPENDENCY_PLAN_CACHE_TTL_SECONDS", 60.0)
+
+    calls = 0
+
+    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
+        nonlocal calls
+        calls += 1
+        return compile_dsl_dependencies_from_mapping(raw)
+
+    with patch(
+        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        side_effect=_counting_compile,
+    ):
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is not None
+        clock[0] = 159.0
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is not None
+        assert calls == 1
+        # Past TTL -> recomputes and refreshes entry.
+        clock[0] = 161.0
+        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is not None
+        assert calls == 2
+
+
 def test_compile_activity_falls_back_on_unsupported_encoding_or_malformed_json() -> (
     None
 ):
