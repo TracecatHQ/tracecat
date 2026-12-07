@@ -23,7 +23,6 @@ from tracecat.agent.mcp.plugin_tools import (
     SessionPluginTools,
     agent_plugin_tools,
     is_superseded,
-    plugin_internal_tools,
     session_plugin_grant,
 )
 from tracecat.agent.preset.service import AgentPresetService
@@ -158,7 +157,7 @@ def test_a_plugin_that_fails_to_load_or_misnames_a_tool_is_skipped(
         _Plugin([_tool(WRITE)]),
     )
 
-    assert sorted(plugin_internal_tools()) == [READ, WRITE]
+    assert sorted(plugin_tools._loaded_plugins().tools) == [READ, WRITE]
     assert plugin_tools._loaded_plugins().failed == ("p0", "p2", "p3", "p4", "p5", "p6")
 
 
