@@ -127,14 +127,27 @@ def _index_states(engine: Engine) -> dict[str, tuple[int, bool]]:
 
 
 def test_offline_sql_generation() -> None:
-    sql = _alembic(
+    upgrade_sql = _alembic(
         "postgresql+psycopg://postgres:postgres@localhost:5432/postgres",
         "upgrade",
         f"{PREVIOUS_REVISION}:{MIGRATION_REVISION}",
         "--sql",
     )
+    assert "SET lock_timeout = '10s';" in upgrade_sql
+    assert "RESET lock_timeout;" in upgrade_sql
     for name in INDEX_NAMES:
-        assert f'CREATE INDEX CONCURRENTLY IF NOT EXISTS "{name}"' in sql
+        assert f'CREATE INDEX CONCURRENTLY IF NOT EXISTS "{name}"' in upgrade_sql
+
+    downgrade_sql = _alembic(
+        "postgresql+psycopg://postgres:postgres@localhost:5432/postgres",
+        "downgrade",
+        f"{MIGRATION_REVISION}:{PREVIOUS_REVISION}",
+        "--sql",
+    )
+    assert "SET lock_timeout = '10s';" in downgrade_sql
+    assert "RESET lock_timeout;" in downgrade_sql
+    for name in INDEX_NAMES:
+        assert f'DROP INDEX CONCURRENTLY IF EXISTS "{name}"' in downgrade_sql
 
 
 def test_upgrade_matches_model_recovers_invalid_index_and_downgrades(
