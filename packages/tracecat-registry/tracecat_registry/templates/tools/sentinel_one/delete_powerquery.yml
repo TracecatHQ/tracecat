@@ -22,13 +22,13 @@ definition:
       default: 60
     base_url:
       type: str | None
-      description: SentinelOne tenant URL. /sdl is appended automatically.
+      description: SentinelOne tenant URL. /sdl is appended automatically. Used only when the `sentinel_one.base_url` workspace variable is not set.
       default: null
   steps:
     - ref: delete_query
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.sentinel_one.base_url }}/sdl/v2/api/queries/${{ inputs.query_id }}
+        url: ${{ VARS.sentinel_one.base_url || inputs.base_url }}/sdl/v2/api/queries/${{ inputs.query_id }}
         method: DELETE
         headers:
           Authorization: Bearer ${{ SECRETS.sentinel_one.SENTINEL_ONE_API_TOKEN }}

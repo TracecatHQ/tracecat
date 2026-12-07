@@ -197,7 +197,7 @@ async def upload_csv_to_kv_collection(
         str | None,
         Doc(
             "Splunk base URL (e.g. https://localhost:8089 or https://example.splunkcloud.com:8089). "
-            "If not provided, falls back to the workspace variable `splunk.base_url`."
+            "Used only when the `splunk.base_url` workspace variable is not set."
         ),
     ] = None,
     verify_ssl: Annotated[
@@ -207,12 +207,10 @@ async def upload_csv_to_kv_collection(
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
 
-    # Resolve base_url: parameter takes precedence, then workspace variable
-    resolved_base_url = base_url
-    if not resolved_base_url:
-        resolved_base_url = await ctx.variables.aio.get_or_default(
-            "splunk", "base_url", None
-        )
+    # The workspace variable takes precedence over the base_url parameter.
+    resolved_base_url = (
+        await ctx.variables.aio.get_or_default("splunk", "base_url", None) or base_url
+    )
     if not resolved_base_url:
         raise SplunkKVStoreError(
             "Splunk base_url is required. Either pass it directly as a parameter "
