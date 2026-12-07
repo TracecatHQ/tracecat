@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import uuid
+from types import SimpleNamespace
+from typing import Any, cast
+
 import pytest
 
 from tracecat.agent.common.types import (
@@ -9,6 +13,7 @@ from tracecat.agent.common.types import (
     MCPServerConfig,
     MCPStdioServerConfig,
 )
+from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.tool_search import (
     ALWAYS_LOAD_MAX_TOOLS,
     NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD,
@@ -17,6 +22,8 @@ from tracecat.agent.tool_search import (
     select_always_load_actions,
     should_enable_tool_search,
 )
+from tracecat.auth.types import Role
+from tracecat.integrations.schemas import MCPToolSummary
 
 NON_CLAUDE_PROVIDERS = [
     ("openai", "gpt-6-luna"),
@@ -171,6 +178,59 @@ class TestToolSearchPolicy:
         }
 
         counted = count_stdio_mcp_tools([stdio_server])
+        assert counted == 150
+        assert (
+            should_enable_tool_search(
+                model_provider="openai",
+                model_name="gpt-6-luna",
+                mcp_tool_count=counted,
+            )
+            is True
+        )
+
+    def test_preset_resolver_preserves_full_discovered_stdio_count_past_filtering(
+        self,
+    ) -> None:
+        workspace_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
+        integration_id = uuid.UUID("00000000-0000-0000-0000-000000000099")
+        stored_tools = [
+            MCPToolSummary(name="enabled_tool", enabled=True).model_dump(),
+            *[
+                MCPToolSummary(name=f"disabled_tool_{i}", enabled=False).model_dump()
+                for i in range(149)
+            ],
+            MCPToolSummary(name="missing_tool", status="missing").model_dump(),
+        ]
+        row = SimpleNamespace(
+            id=integration_id,
+            workspace_id=workspace_id,
+            name="Large Stdio",
+            slug="large-stdio",
+            server_type="stdio",
+            stdio_command="uvx",
+            stdio_args=["large-mcp"],
+            timeout=30,
+            tools=stored_tools,
+        )
+        role = Role(
+            type="service",
+            service_id="tracecat-agent-executor",
+            workspace_id=workspace_id,
+            organization_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+        )
+        preset_service = AgentPresetService(session=cast(Any, None), role=role)
+
+        refs = preset_service.mcp_integration_refs(
+            [str(integration_id)],
+            cast(Any, {integration_id: row}),
+        )
+
+        assert refs is not None
+        assert len(refs) == 1
+        ref = cast(MCPStdioServerConfig, refs[0])
+        assert len(ref.get("tools") or []) == 1
+        assert ref.get("discovered_tool_count") == 150
+        counted = count_stdio_mcp_tools(refs)
         assert counted == 150
         assert (
             should_enable_tool_search(

@@ -1778,6 +1778,9 @@ class AgentPresetService(BaseWorkspaceService):
                         ],
                     )
                     stdio_ref["tools"] = active_tools
+                    stdio_ref["discovered_tool_count"] = sum(
+                        1 for tool in stored_tools if tool.status != "missing"
+                    )
                 refs.append(stdio_ref)
                 continue
 

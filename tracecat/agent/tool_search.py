@@ -97,14 +97,20 @@ def count_stdio_mcp_tools(mcp_servers: Sequence[MCPServerConfig] | None) -> int 
         if config.get("type", "http") != "stdio":
             continue
         stdio_config = cast(MCPStdioServerConfig, config)
-        if "tools" not in stdio_config or stdio_config["tools"] is None:
+        discovered_count = stdio_config.get("discovered_tool_count")
+        tools = stdio_config.get("tools")
+        if discovered_count is None and tools is None:
             return None
-        for tool in stdio_config["tools"]:
-            if not tool.get("name"):
-                continue
-            if tool.get("status", "available") == "missing":
-                continue
-            total += 1
+        tool_list_count = (
+            sum(
+                1
+                for tool in tools
+                if tool.get("name") and tool.get("status", "available") != "missing"
+            )
+            if tools is not None
+            else 0
+        )
+        total += max(discovered_count or 0, tool_list_count)
     return total
 
 

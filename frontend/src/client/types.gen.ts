@@ -9599,6 +9599,7 @@ export type MCPStdioServerConfig = {
   timeout?: number
   id?: string
   tools?: Array<MCPServerToolSummary>
+  discovered_tool_count?: number
 }
 
 /**

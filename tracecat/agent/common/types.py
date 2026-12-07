@@ -127,6 +127,12 @@ class MCPStdioServerConfig(TypedDict):
     verification. Used by runtimes that cannot rediscover stdio tools cheaply
     before the server process is available."""
 
+    discovered_tool_count: NotRequired[int]
+    """Optional count of all non-missing tools advertised on the latest
+    successful probe (including disabled tools filtered out of ``tools``).
+    Used by the tool-search count gate because the CLI receives the stdio
+    server's full ``tools/list`` when tool search is disabled."""
+
 
 MCPServerConfig = MCPHttpServerConfig | MCPStdioServerConfig
 
