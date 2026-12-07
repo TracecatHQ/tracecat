@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -743,3 +744,51 @@ def _assert_stub(value: Any) -> None:
     assert len(value["sha256"]) == 64
     int(value["sha256"], 16)
     assert isinstance(value["bytes"], int) and value["bytes"] > 0
+
+
+async def test_batch_delete_keeps_a_sub_cases_parent_when_the_parent_delete_fails(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A parent whose delete rolls back leaves its sub-case's snapshot alone.
+
+    The batch deletes the parent first, then the sub-case. The parent's delete
+    fails, so the sub-case still has its parent when it is deleted, and its
+    final snapshot must say so.
+    """
+    cases = CasesService(session=session, role=svc_role)
+    parent = await cases.create_case(_case_create())
+    child = await cases.create_case(
+        _case_create().model_copy(update={"parent_id": parent.id})
+    )
+    parent_id, child_id = parent.id, child.id
+
+    execute = session.execute
+
+    async def failing_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        is_parent_delete = (
+            isinstance(statement, sa.Delete)
+            and isinstance(statement.table, sa.Table)
+            and statement.table.name == "case"
+            and parent_id in statement.compile().params.values()
+        )
+        if is_parent_delete:
+            raise DBAPIError("DELETE", {}, Exception("lock timeout"))
+        return await execute(statement, *args, **kwargs)
+
+    with patch.object(session, "execute", side_effect=failing_execute):
+        result = await cases.batch_delete_cases([parent_id, child_id])
+
+    assert [item.success for item in result.results] == [False, True]
+    assert (
+        await session.scalar(sa.select(Case.id).where(Case.id == parent_id))
+        == parent_id
+    )
+    child_lines = await _lines(session, child_id)
+    event_type, field_key, deleted_snapshot, _ = child_lines[-1]
+    assert (event_type, field_key) == ("case_deleted", "case")
+    assert deleted_snapshot["parent_id"] == str(parent_id)
+    # The parent's delete rolled back, and with it the line clearing the
+    # sub-case's parent; only the line from creating it under the parent stays.
+    assert [line for line in child_lines if line[0] == "parent_changed"] == [
+        ("parent_changed", "parent", None, str(parent_id))
+    ]
