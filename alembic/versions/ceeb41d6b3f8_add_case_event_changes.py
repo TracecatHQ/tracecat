@@ -93,6 +93,11 @@ def upgrade() -> None:
         ["case_id", "field_key", "created_at"],
     )
     op.create_index(
+        "ix_case_event_change_workspace_field_created",
+        "case_event_change",
+        ["workspace_id", "field_key", "created_at"],
+    )
+    op.create_index(
         "ix_case_event_change_created_at_brin",
         "case_event_change",
         ["created_at"],
@@ -132,6 +137,10 @@ def downgrade() -> None:
     )
     op.drop_index(
         "ix_case_event_change_case_field_created", table_name="case_event_change"
+    )
+    op.drop_index(
+        "ix_case_event_change_workspace_field_created",
+        table_name="case_event_change",
     )
     op.drop_table("case_event_change")
     # PostgreSQL cannot drop enum values, so the new caseeventtype values stay.

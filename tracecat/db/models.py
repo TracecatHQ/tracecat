@@ -4465,6 +4465,14 @@ class CaseEventChange(Base):
             "field_key",
             "created_at",
         ),
+        # One field across a workspace's cases, e.g. every change to a
+        # custom field or a dropdown.
+        Index(
+            "ix_case_event_change_workspace_field_created",
+            "workspace_id",
+            "field_key",
+            "created_at",
+        ),
         Index(
             "ix_case_event_change_created_at_brin",
             "created_at",
