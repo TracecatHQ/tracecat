@@ -8,6 +8,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,8 +18,11 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.change_sets.overrides import select_overrides
 from tracecat.change_sets.service import ChangeSetService, as_of, with_change_set
+from tracecat.change_sets.values import (
+    stub_if_unserializable,
+    stub_unserializable_cells,
+)
 from tracecat.db.models import ChangeSet, TableRowChange, TableSchemaEvent
-from tracecat.change_sets.values import stub_unserializable_cells
 from tracecat.exceptions import TracecatConflictError, TracecatNotFoundError
 from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
@@ -177,7 +181,7 @@ class TableRowHistoryService(BaseWorkspaceService):
                     row_id=row_id,
                     as_of=at,
                     deleted=True,
-                    row=line.old if line.old is not None else row,
+                    row=_servable(line.old if line.old is not None else row),
                     inserted_at=inserted.created_at,
                     deleted_at=line.created_at,
                     applied_change_ids=applied,
@@ -200,7 +204,7 @@ class TableRowHistoryService(BaseWorkspaceService):
             row_id=row_id,
             as_of=at,
             deleted=False,
-            row=row,
+            row=_servable(row),
             inserted_at=inserted.created_at,
             applied_change_ids=applied,
         )
@@ -289,3 +293,8 @@ class TableRowHistoryService(BaseWorkspaceService):
             if change_set_id is not None:
                 overriders.setdefault(overridden_id, change_set_id)
         return overriders
+
+
+def _servable(row: dict[str, Any]) -> dict[str, Any]:
+    """The row with each cell too deeply nested to serialize stubbed."""
+    return {column: stub_if_unserializable(value) for column, value in row.items()}

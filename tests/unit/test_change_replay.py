@@ -663,3 +663,37 @@ async def test_table_row_state_at_a_moment(
         "key"
     ] == "d"
     assert (await _row_state(session, role, table, row_id, None)).deleted
+
+
+async def test_table_row_state_stubs_cells_too_deep_to_serialize(
+    session: AsyncSession, role: Role
+) -> None:
+    """A rebuilt row serves a deeply nested JSONB cell as a stub."""
+    tables = TablesService(session=session, role=role)
+    table = await tables.create_table(
+        TableCreate(
+            name=f"deep_{uuid.uuid4().hex[:8]}",
+            columns=[
+                TableColumnCreate(name="key", type=SqlType.TEXT),
+                TableColumnCreate(name="detail", type=SqlType.JSONB),
+            ],
+        )
+    )
+    await session.commit()
+    deep: Any = 1
+    for _ in range(260):
+        deep = {"a": deep}
+    row = await tables.insert_row(
+        table, TableRowInsert(data={"key": "a", "detail": deep})
+    )
+    await session.commit()
+
+    state = await _row_state(session, role, table, row["id"], None)
+    dumped = state.model_dump(mode="json")
+    stub = dumped["row"]["detail"]
+    assert set(stub) == {"truncated", "sha256", "bytes"}
+    assert stub["truncated"] is True
+    assert len(stub["sha256"]) == 64
+    int(stub["sha256"], 16)
+    assert isinstance(stub["bytes"], int) and stub["bytes"] > 0
+    assert dumped["row"]["key"] == "a"
