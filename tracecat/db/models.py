@@ -68,6 +68,7 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.catalog.enums import PricingSource
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -5768,11 +5769,6 @@ class AgentCatalog(Base, TimestampMixin):
         back_populates="catalog",
         cascade="all, delete-orphan",
     )
-    pricing_rows: Mapped[list[AgentCatalogPricing]] = relationship(
-        "AgentCatalogPricing",
-        back_populates="catalog",
-        cascade="all, delete-orphan",
-    )
 
 
 class AgentCatalogPricing(Base, TimestampMixin):
@@ -5788,10 +5784,6 @@ class AgentCatalogPricing(Base, TimestampMixin):
 
     __tablename__ = "agent_catalog_pricing"
     __table_args__ = (
-        CheckConstraint(
-            "source IN ('list', 'customer')",
-            name="source",
-        ),
         CheckConstraint(
             "source = 'list' OR organization_id IS NOT NULL",
             name="customer_requires_org",
@@ -5840,10 +5832,7 @@ class AgentCatalogPricing(Base, TimestampMixin):
         ForeignKey("agent_catalog.id", ondelete="CASCADE"),
         nullable=False,
     )
-    source: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-    )
+    source: Mapped[PricingSource] = mapped_column(String(32), nullable=False)
     input_cost_per_token: Mapped[Decimal] = mapped_column(
         Numeric(20, 12),
         nullable=False,
@@ -5859,11 +5848,6 @@ class AgentCatalogPricing(Base, TimestampMixin):
     cache_creation_input_token_cost: Mapped[Decimal | None] = mapped_column(
         Numeric(20, 12),
         nullable=True,
-    )
-
-    catalog: Mapped[AgentCatalog] = relationship(
-        "AgentCatalog",
-        back_populates="pricing_rows",
     )
 
 

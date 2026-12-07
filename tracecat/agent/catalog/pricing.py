@@ -1,19 +1,16 @@
 """Per-token rates of agent catalog rows.
 
-Both list rates (``source="list"``) and customer overrides (``source="customer"``)
-live in ``agent_catalog_pricing``. First-party rows populate list rates during
-platform catalog sync; cloud rows resolve list rates from LiteLLM's bundled cost
-map on their first priced call and persist them to ``agent_catalog_pricing``.
+Rates are stored in ``agent_catalog_pricing``. First-party list rates ship in
+``platform_catalog.json`` and are synced there; cloud rows resolve theirs from
+LiteLLM's bundled cost map on their first priced call.
 """
 
 import importlib.util
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping
 from decimal import Decimal
-from enum import StrEnum
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import orjson
 from pydantic import ValidationError
@@ -23,35 +20,6 @@ from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
 from tracecat.agent.catalog.types import MODEL_REFERENCE_METADATA_KEYS
 from tracecat.agent.usage.types import LLMUsage
 from tracecat.logger import logger
-
-if TYPE_CHECKING:
-    from tracecat.db.models import AgentCatalogPricing
-
-
-class PricingSource(StrEnum):
-    """Origin of an ``agent_catalog_pricing`` row."""
-
-    LIST = "list"
-    CUSTOMER = "customer"
-
-
-@dataclass(frozen=True, slots=True)
-class CatalogPricing:
-    """List and customer-override rates for a catalog entry."""
-
-    list_rates: AgentCatalogTokenRates | None = None
-    customer_rates: AgentCatalogTokenRates | None = None
-
-
-def rate_decimal(value: float) -> Decimal:
-    """Convert a float USD per-token rate to an exact ``Decimal``."""
-    return Decimal(str(value))
-
-
-def optional_rate_decimal(value: float | None) -> Decimal | None:
-    """Convert an optional float USD per-token rate to an exact ``Decimal``."""
-    return Decimal(str(value)) if value is not None else None
-
 
 # Shipped with the pinned LiteLLM; read as a file so the API never imports LiteLLM.
 _LITELLM_COST_MAP_FILENAME = "model_prices_and_context_window_backup.json"
@@ -172,33 +140,3 @@ def price_usage(
         + usage.cache_read_tokens * Decimal(str(cache_read))
         + usage.cache_write_tokens * Decimal(str(cache_write))
     )
-
-
-def token_rates_from_pricing_row(row: "AgentCatalogPricing") -> AgentCatalogTokenRates:
-    """Convert an ``AgentCatalogPricing`` ORM row to ``AgentCatalogTokenRates``."""
-    return AgentCatalogTokenRates(
-        input_cost_per_token=float(row.input_cost_per_token),
-        output_cost_per_token=float(row.output_cost_per_token),
-        cache_read_input_token_cost=(
-            float(row.cache_read_input_token_cost)
-            if row.cache_read_input_token_cost is not None
-            else None
-        ),
-        cache_creation_input_token_cost=(
-            float(row.cache_creation_input_token_cost)
-            if row.cache_creation_input_token_cost is not None
-            else None
-        ),
-    )
-
-
-def split_pricing_rows(rows: Sequence["AgentCatalogPricing"]) -> CatalogPricing:
-    """Split a catalog entry's pricing rows into list and customer rates."""
-    list_rates: AgentCatalogTokenRates | None = None
-    customer_rates: AgentCatalogTokenRates | None = None
-    for row in rows:
-        if row.source == PricingSource.CUSTOMER:
-            customer_rates = token_rates_from_pricing_row(row)
-        elif row.source == PricingSource.LIST:
-            list_rates = token_rates_from_pricing_row(row)
-    return CatalogPricing(list_rates=list_rates, customer_rates=customer_rates)

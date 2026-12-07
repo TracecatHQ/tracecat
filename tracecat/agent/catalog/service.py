@@ -3,7 +3,6 @@
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum, auto
 from typing import Any, Literal, TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -24,14 +23,12 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog.bundled import get_retired_platform_models
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
-from tracecat.agent.catalog.pricing import PricingSource, parse_token_rates
-from tracecat.agent.catalog.pricing_store import (
-    PricingRowValues,
-    build_pricing_row_values,
-    delete_list_rates,
-    get_customer_rates_map,
-    set_customer_rates,
-    upsert_pricing_rows,
+from tracecat.agent.catalog.pricing import parse_token_rates
+from tracecat.agent.catalog.pricing_service import (
+    CUSTOMER_RATES_SCOPE,
+    UNCHANGED,
+    AgentCatalogPricingService,
+    Unchanged,
 )
 from tracecat.agent.catalog.schemas import (
     AgentCatalogRead,
@@ -63,18 +60,6 @@ from tracecat.settings.service import _deserialize_setting_value
 from tracecat.sync import CatalogMappingCandidate
 
 AUTO_MIGRATE_RETIRED_MODELS_SETTING_KEY = "agent_auto_migrate_retired_models"
-
-
-class Unchanged(Enum):
-    """Sentinel for an update that leaves a row's customer rates as they are."""
-
-    TOKEN = auto()
-
-
-UNCHANGED = Unchanged.TOKEN
-
-# Reserved to org roles, so workspace roles granted org-wide never hold it.
-CUSTOMER_RATES_SCOPE = "org:update"
 
 
 class _CatalogRowValues(TypedDict):
@@ -154,47 +139,19 @@ class AgentCatalogService(BaseService):
             AgentCatalog.model_provider,
             AgentCatalog.model_name,
         )
-        upserted_rows = (await self.session.execute(stmt)).tuples().all()
-        catalog_id_by_key = {
-            (provider, name): catalog_id for catalog_id, provider, name in upserted_rows
+        upserted = (await self.session.execute(stmt)).tuples().all()
+        list_rates_by_key = {
+            (entry.model_provider, entry.model_name): parse_token_rates(entry.metadata)
+            for entry in entries
         }
-        pricing_values: list[PricingRowValues] = []
-        unpriced_catalog_ids: list[UUID] = []
-        for entry in entries:
-            catalog_id = catalog_id_by_key.get((entry.model_provider, entry.model_name))
-            if catalog_id is None:
-                continue
-            list_rates = parse_token_rates(entry.metadata)
-            if list_rates is None:
-                unpriced_catalog_ids.append(catalog_id)
-                continue
-            pricing_values.append(
-                build_pricing_row_values(
-                    catalog_id=catalog_id,
-                    organization_id=None,
-                    source=PricingSource.LIST,
-                    rates=list_rates,
-                )
-            )
-        await upsert_pricing_rows(self.session, pricing_values)
-        await delete_list_rates(
-            self.session,
-            catalog_ids=unpriced_catalog_ids,
-            organization_id=None,
+        await AgentCatalogPricingService(self.session).sync_platform_list_rates(
+            {
+                catalog_id: list_rates_by_key[(provider, name)]
+                for catalog_id, provider, name in upserted
+            }
         )
         await self.session.commit()
         return len(values)
-
-    async def get_customer_rates_map(
-        self,
-        *,
-        org_id: UUID,
-        catalog_ids: Sequence[UUID],
-    ) -> dict[UUID, AgentCatalogTokenRates]:
-        """Return an organization's customer rates keyed by ``catalog_id``."""
-        return await get_customer_rates_map(
-            self.session, org_id=org_id, catalog_ids=catalog_ids
-        )
 
     async def get_catalog_entry(
         self,
@@ -762,13 +719,10 @@ class AgentCatalogService(BaseService):
         )
         self.session.add(row)
         try:
-            await self.session.flush()
             if customer_rates is not None:
-                await set_customer_rates(
-                    self.session,
-                    org_id=org_id,
-                    catalog_id=row.id,
-                    customer_rates=customer_rates,
+                await self.session.flush()
+                await AgentCatalogPricingService(self.session).set_customer_rates(
+                    org_id=org_id, catalog_id=row.id, customer_rates=customer_rates
                 )
             await self.session.commit()
         except IntegrityError as err:
@@ -828,27 +782,16 @@ class AgentCatalogService(BaseService):
                 for key in MODEL_REFERENCE_METADATA_KEYS.get(row.model_provider, ())
             )
         )
-        if retargeted:
-            # Strip any legacy metadata list-rate keys from pre-table rows.
-            for key in AgentCatalogTokenRates.model_fields:
-                current_metadata.pop(key, None)
         row.model_metadata = {**current_metadata, **(metadata or {})}
         row.last_refreshed_at = datetime.now(UTC)
+        pricing_service = AgentCatalogPricingService(self.session)
         if retargeted:
-            # Flush agent_catalog before deleting pricing rows so both retargets
-            # and usage write-backs lock agent_catalog before agent_catalog_pricing.
+            # Lock agent_catalog before agent_catalog_pricing, as usage write-backs do.
             await self.session.flush()
-            await delete_list_rates(
-                self.session,
-                catalog_ids=[row.id],
-                organization_id=org_id,
-            )
+            await pricing_service.delete_list_rates(org_id=org_id, catalog_id=row.id)
         if customer_rates is not UNCHANGED:
-            await set_customer_rates(
-                self.session,
-                org_id=org_id,
-                catalog_id=row.id,
-                customer_rates=customer_rates,
+            await pricing_service.set_customer_rates(
+                org_id=org_id, catalog_id=row.id, customer_rates=customer_rates
             )
         await self.session.commit()
         await self.session.refresh(row)
