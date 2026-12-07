@@ -559,7 +559,13 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
     scoped_role = workspace_role.model_copy(
         update={
             "scopes": frozenset(
-                {"agent:create", "agent:update", "table:create", "workflow:create"}
+                {
+                    "agent:create",
+                    "agent:update",
+                    "table:create",
+                    "workflow:create",
+                    "schedule:create",
+                }
             )
         }
     )
@@ -1520,6 +1526,7 @@ def test_shipped_workflow_expressions_evaluate_cleanly_for_populated_empty_and_n
                 },
                 "get_hosts": {
                     "result": {
+                        "status_code": 200,
                         "body": {
                             "resources": [
                                 {
@@ -1531,7 +1538,7 @@ def test_shipped_workflow_expressions_evaluate_cleanly_for_populated_empty_and_n
                                     "last_seen": "2026-12-06T00:00:00Z",
                                 }
                             ]
-                        }
+                        },
                     }
                 },
                 "normalize_devices": {
@@ -1807,20 +1814,23 @@ def test_crowdstrike_inventory_fails_when_falcon_rejects_the_request() -> None:
     workflow = next(
         wf for wf in load_manifest().workflows if wf.alias == "tc_inventory_crowdstrike"
     )
-    check = next(
-        a
-        for a in load_workflow_spec(workflow).definition.actions
-        if a.ref == "check_list_hosts"
-    )
-    assert check.action == "core.require"
-
-    def _conditions(status_code: int) -> Any:
-        context = {"ACTIONS": {"list_hosts": {"result": {"status_code": status_code}}}}
-        return eval_templated_object(check.args["conditions"], operand=context)
-
-    assert require(conditions=_conditions(200)) is True
-    with pytest.raises(ValueError, match="must evaluate to true"):
-        require(conditions=_conditions(401))
+    actions = {a.ref: a for a in load_workflow_spec(workflow).definition.actions}
+    for check_ref, source_ref in (
+        ("check_list_hosts", "list_hosts"),
+        ("check_get_hosts", "get_hosts"),
+    ):
+        check = actions[check_ref]
+        assert check.action == "core.require"
+        ok, rejected = (
+            eval_templated_object(
+                check.args["conditions"],
+                operand={"ACTIONS": {source_ref: {"result": {"status_code": code}}}},
+            )
+            for code in (200, 401)
+        )
+        assert require(conditions=ok) is True
+        with pytest.raises(ValueError, match="must evaluate to true"):
+            require(conditions=rejected)
 
 
 def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_non_upstream_refs() -> (
@@ -1844,7 +1854,8 @@ def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_n
         "list_hosts": [],
         "check_list_hosts": ["list_hosts"],
         "get_hosts": ["check_list_hosts"],
-        "normalize_devices": ["get_hosts"],
+        "check_get_hosts": ["get_hosts"],
+        "normalize_devices": ["check_get_hosts"],
         "write_devices": ["normalize_devices"],
     }
     s1_deps = {

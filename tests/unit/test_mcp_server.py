@@ -13337,7 +13337,13 @@ async def test_install_content_pack_disabled_in_multi_tenant(
     from tracecat.content_pack.service import ContentPackDisabledError
 
     role = _content_pack_role(
-        {"agent:create", "agent:update", "table:create", "workflow:create"}
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "workflow:create",
+            "schedule:create",
+        }
     )
 
     class _DisabledContentPackService:
@@ -13369,7 +13375,13 @@ async def test_install_content_pack_refuses_managed_rollout_workspace(
     from tracecat.exceptions import TracecatConflictError
 
     role = _content_pack_role(
-        {"agent:create", "agent:update", "table:create", "workflow:create"}
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "workflow:create",
+            "schedule:create",
+        }
     )
 
     class _ManagedConflictService:
@@ -13424,7 +13436,13 @@ async def test_install_content_pack_requires_workflow_create_and_surfaces_confli
 
     # With all required scopes, name-collision conflicts surface clearly via ToolError.
     full_role = _content_pack_role(
-        {"agent:create", "agent:update", "table:create", "workflow:create"}
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "workflow:create",
+            "schedule:create",
+        }
     )
 
     class _CollisionService:

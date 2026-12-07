@@ -115,6 +115,7 @@ def _oss_role(workspace: Workspace, scopes: set[str] | None = None) -> Role:
                 "workflow:create",
                 "workflow:update",
                 "schedule:read",
+                "schedule:create",
                 "schedule:update",
                 "secret:create",
                 "secret:update",

@@ -94,6 +94,7 @@ function ResourcesView({
   const canUpdateAgents = useScopeCheck("agent:update")
   const canCreateTables = useScopeCheck("table:create")
   const canCreateWorkflows = useScopeCheck("workflow:create")
+  const canCreateSchedules = useScopeCheck("schedule:create")
   const canUpdateSchedules = useScopeCheck("schedule:update") === true
   const canCreateSecrets = useScopeCheck("secret:create")
   const canUpdateSecrets = useScopeCheck("secret:update")
@@ -104,7 +105,8 @@ function ResourcesView({
     canCreateAgents === true &&
     canUpdateAgents === true &&
     canCreateTables === true &&
-    canCreateWorkflows === true
+    canCreateWorkflows === true &&
+    canCreateSchedules === true
   const canConnectTools =
     ossSetupEnabled &&
     canCreateSecrets === true &&

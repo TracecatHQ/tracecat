@@ -584,14 +584,16 @@ class ContentPackService(BaseWorkspaceService):
                     content_sha,
                     incoming_keys,
                 )
+            await self._sync_preset_descriptions(workspace.id, manifest)
+            async with self._managed_table_rls_bypass():
+                await self._record_package_skills(workspace.id, prepared.snapshot)
+            # Schedule sync queues Temporal calls on AfterCommitQueue. Releasing a
+            # SAVEPOINT fires after_commit, so no savepoint may close after this.
             await self._sync_workflow_schedules(
                 workspace.id,
                 prepared.snapshot,
                 existing_workflow_source_ids=existing_workflow_source_ids,
             )
-            await self._sync_preset_descriptions(workspace.id, manifest)
-            async with self._managed_table_rls_bypass():
-                await self._record_package_skills(workspace.id, prepared.snapshot)
             await self.session.commit()
 
         await audit_managed_event(

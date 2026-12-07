@@ -32,11 +32,19 @@ definition:
       run_if: ${{ FN.not_empty(ACTIONS.list_hosts.result.body.resources || '') }}
       args:
         ids: ${{ ACTIONS.list_hosts.result.body.resources }}
+    - ref: check_get_hosts
+      action: core.require
+      description: Fail the run when CrowdStrike rejects the host details request.
+      depends_on:
+        - get_hosts
+      run_if: ${{ FN.not_empty(ACTIONS.list_hosts.result.body.resources || '') }}
+      args:
+        conditions: ${{ ACTIONS.get_hosts.result.status_code == 200 }}
     - ref: normalize_devices
       action: core.transform.apply
       description: Normalize CrowdStrike host details into tc_devices rows.
       depends_on:
-        - get_hosts
+        - check_get_hosts
       run_if: ${{ FN.not_empty(ACTIONS.get_hosts.result.body.resources || '') }}
       args:
         value: ${{ ACTIONS.get_hosts.result.body.resources }}

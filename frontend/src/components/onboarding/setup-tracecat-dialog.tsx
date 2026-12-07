@@ -1810,7 +1810,7 @@ function DoneStep({
           </div>
         )}
       </DialogBody>
-      <Footer note="Every built-in skill, agent, workflow and table lives on the Resources page.">
+      <Footer note="Every built-in skill, agent and workflow lives on the Resources page.">
         <Button size="sm" className={BTN} asChild>
           <Link href={`/workspaces/${workspaceId}/resources`}>
             Open Resources
