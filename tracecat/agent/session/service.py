@@ -198,6 +198,7 @@ from tracecat.chat.tools import (
     get_default_tools,
 )
 from tracecat.concurrency import rejoin_future_on_cancel
+from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentSession,
     AgentSessionHistory,
@@ -3238,13 +3239,19 @@ class AgentSessionService(BaseWorkspaceService):
         )
         try:
             body = _peer_message_text(from_session_id, sender.title, text)
-            delivery, run_id = await acting._dispatch_peer_message(
-                to_session_id,
-                ticket=ticket,
-                from_session_id=from_session_id,
-                body=body,
-                interrupt=interrupt,
-            )
+            # Scope checks read the context role: make it the sender's, not the
+            # gateway's, for the whole dispatch and the tasks it spawns.
+            role_token = ctx_role.set(acting.role)
+            try:
+                delivery, run_id = await acting._dispatch_peer_message(
+                    to_session_id,
+                    ticket=ticket,
+                    from_session_id=from_session_id,
+                    body=body,
+                    interrupt=interrupt,
+                )
+            finally:
+                ctx_role.reset(role_token)
         except (SessionDispatchUncertain, AgentControlUncertain):
             # The peer may have the message: keep its ledger entry, and say so
             # instead of failing, so the sender doesn't send it again under a
@@ -3484,11 +3491,13 @@ class AgentSessionService(BaseWorkspaceService):
     async def _require_peers(
         self, from_session_id: uuid.UUID, to_session_id: uuid.UUID
     ) -> None:
-        """Re-check both sessions share a group, then commit before any control call."""
+        """Re-check both sessions share a group and this role may still message the
+        peer, then commit before any control call."""
         roster = AgentPeerRosterService(self.session, self.role)
         await roster.shared_group(
             from_session_id=from_session_id, to_session_id=to_session_id
         )
+        await self._require_actable_peer(to_session_id)
         await self.session.commit()
 
     async def _load_message_session(

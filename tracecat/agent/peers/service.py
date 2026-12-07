@@ -11,6 +11,7 @@ from tracecat.agent.peers.schemas import (
 )
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import is_session_owner
+from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import AgentPeerGroup, AgentPeerGroupMember, AgentSession
@@ -33,6 +34,7 @@ class AgentPeerGroupService(BaseWorkspaceService):
     service_name = "agent_peer_groups"
 
     @require_scope("agent:create")
+    @audit_log(resource_type="agent_peer_group", action="create")
     async def create_group(self, params: AgentPeerGroupCreate) -> AgentPeerGroup:
         """Create an empty peer group.
 
@@ -91,6 +93,9 @@ class AgentPeerGroupService(BaseWorkspaceService):
         return group
 
     @require_scope("agent:delete")
+    @audit_log(
+        resource_type="agent_peer_group", action="delete", resource_id_attr="group_id"
+    )
     async def delete_group(self, group_id: uuid.UUID) -> None:
         """Delete a peer group; its sessions stay and can no longer message.
 
@@ -157,6 +162,11 @@ class AgentPeerGroupService(BaseWorkspaceService):
         return result.model_copy(update={"items": items})
 
     @require_scope("agent:execute")
+    @audit_log(
+        resource_type="agent_peer_group_member",
+        action="create",
+        resource_id_attr="session_id",
+    )
     async def add_member(
         self, group_id: uuid.UUID, session_id: uuid.UUID
     ) -> AgentPeerGroupMemberRead:
@@ -212,6 +222,11 @@ class AgentPeerGroupService(BaseWorkspaceService):
         )
 
     @require_scope("agent:execute")
+    @audit_log(
+        resource_type="agent_peer_group_member",
+        action="delete",
+        resource_id_attr="session_id",
+    )
     async def remove_member(self, group_id: uuid.UUID, session_id: uuid.UUID) -> None:
         """Remove a session from a group the caller owns, or take out their own session.
 

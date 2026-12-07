@@ -2072,6 +2072,7 @@ async def test_default_backend_caps_sessions_at_agent_default(
         21600,
     )
     workspace_id = uuid4()
+    sender = uuid4()
     args = await DefaultBackend().build_workflow_args(
         SessionWorkflowContext(
             session_id=uuid4(),
@@ -2096,7 +2097,10 @@ async def test_default_backend_caps_sessions_at_agent_default(
             prompt="hello",
             run_id=uuid4(),
             stream_id=uuid4(),
+            from_session_id=sender,
         )
     )
 
     assert args.agent_args.timeout_seconds == AGENT_TIMEOUT_SECONDS_DEFAULT
+    # A peer's prompt keeps its sender, so the executor writes it with no author.
+    assert args.agent_args.from_session_id == sender

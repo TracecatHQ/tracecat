@@ -244,6 +244,8 @@ class AgentExecutorInput(BaseModel):
     origin: UserMessageOrigin | None = None
     # The prompt's author when it is not the role's user: a linked channel sender.
     author_id: uuid.UUID | None = None
+    # The agent session that sent the prompt, for a peer agent's message.
+    from_session_id: uuid.UUID | None = None
     config: AgentConfig
     # Role for context
     role: Role
@@ -339,8 +341,14 @@ def prompt_author_id(input: AgentExecutorInput) -> uuid.UUID | None:
     """The prompt's author: a linked channel sender, else the role's user.
 
     A channel message never falls back to the role: its sender may be unlinked.
+    Nor does a peer agent's message: no person wrote it, and authorship would
+    grant the role's user participation in the session.
     """
-    if input.author_id is not None or input.origin == UserMessageOrigin.CHANNEL:
+    if (
+        input.author_id is not None
+        or input.origin == UserMessageOrigin.CHANNEL
+        or input.from_session_id is not None
+    ):
         return input.author_id
     return input.role.user_id if input.role.type == "user" else None
 

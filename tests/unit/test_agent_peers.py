@@ -18,7 +18,11 @@ from tracecat.agent.backends.types import (
 )
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
-from tracecat.agent.executor.activity import AgentExecutorInput, SandboxedAgentExecutor
+from tracecat.agent.executor.activity import (
+    AgentExecutorInput,
+    SandboxedAgentExecutor,
+    prompt_author_id,
+)
 from tracecat.agent.mcp import internal_tools, plugin_tools
 from tracecat.agent.mcp.internal_tools import (
     PEER_INTERNAL_TOOL_NAMES,
@@ -49,6 +53,7 @@ from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
 from tracecat.chat.enums import MessageKind
+from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentPeerGroupMember,
     AgentPeerMessage,
@@ -538,7 +543,13 @@ class _Delivery:
             if busy
             else [RunStarted(run_id=self.message_run)]
         )
-        service.start_message = self.start
+        self.dispatch_roles: list[Role | None] = []
+
+        async def start_message(*args: Any, **kwargs: Any) -> RunStarted:
+            self.dispatch_roles.append(ctx_role.get())
+            return await self.start(*args, **kwargs)
+
+        service.start_message = start_message
         # The recipient is the owner's own session unless a test says otherwise.
         self.recipient_row = SimpleNamespace(
             curr_run_id=self.running_run, created_by=self.owner
@@ -585,7 +596,13 @@ async def test_an_idle_peer_starts_a_turn_with_the_attributed_message(
     # The turn runs as the sending turn's person, but no person authored it.
     delivery.sender_service.assert_awaited_once_with(delivery.owner)
     assert call.kwargs["author_id"] is None
-    delivery.require_actable.assert_awaited_once_with(delivery.recipient)
+    # Checked before admission and again before the start.
+    assert [c.args for c in delivery.require_actable.await_args_list] == [
+        (delivery.recipient,),
+        (delivery.recipient,),
+    ]
+    # Scope checks during the dispatch saw the sender's role, not the gateway's.
+    assert delivery.dispatch_roles == [delivery.service.role]
     assert call.kwargs["from_session_id"] == delivery.sender
     assert call.kwargs["hop_count"] == 3
     assert str(delivery.sender) in call.kwargs["text"]
@@ -811,6 +828,48 @@ async def test_membership_is_checked_again_before_a_queue_or_steer(
     backend.enqueue.assert_not_awaited()
     backend.steer.assert_not_awaited()
     delivery.roster.withdraw.assert_awaited_once_with(delivery.ticket.message_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("interrupt", [False, True])
+async def test_access_is_checked_again_before_a_queue_or_steer(
+    monkeypatch: pytest.MonkeyPatch, interrupt: bool
+) -> None:
+    """Revoked access, a builder's agent:update or Workspace Chat, stops a retry."""
+    backend = _Backend()
+    delivery = _Delivery(monkeypatch, backend, busy=True)
+    # At admission and before the refused start, then revoked before the control call.
+    delivery.require_actable.side_effect = [None, None, PeerAccessError("revoked")]
+
+    with pytest.raises(PeerAccessError):
+        await delivery.deliver(interrupt=interrupt)
+
+    backend.enqueue.assert_not_awaited()
+    backend.steer.assert_not_awaited()
+    delivery.roster.withdraw.assert_awaited_once_with(delivery.ticket.message_id)
+
+
+def test_a_peer_prompt_is_written_with_no_author() -> None:
+    """The executor's role fallback would name the sender as the prompt's author."""
+    user = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+
+    def author(**fields: Any) -> uuid.UUID | None:
+        base = {
+            "author_id": None,
+            "origin": UserMessageOrigin.TRACECAT,
+            "from_session_id": None,
+            "role": user,
+        }
+        return prompt_author_id(cast(Any, SimpleNamespace(**(base | fields))))
+
+    assert author() == user.user_id
+    assert author(from_session_id=uuid.uuid4()) is None
 
 
 @pytest.mark.anyio
