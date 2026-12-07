@@ -121,14 +121,15 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         # The admission gate reads loop lag to tell overload from a Redis outage.
         loop_lag.start()
 
-        # LIFO teardown: storage cache, then runtime services, then metrics and
-        # tracing. The stack still runs later callbacks when an earlier one raises.
+        # LIFO teardown: loop lag, storage cache, runtime services, lease store,
+        # then metrics and tracing. The stack still runs later callbacks when an
+        # earlier one raises.
         async with AsyncExitStack() as cleanup:
             cleanup.callback(shutdown_platform_tracing)
             cleanup.callback(shutdown_platform_metrics)
+            cleanup.push_async_callback(shutdown_lease_store)
             cleanup.push_async_callback(_stop_runtime_services)
             cleanup.push_async_callback(close_storage_client_cache)
-            cleanup.push_async_callback(shutdown_lease_store)
             cleanup.push_async_callback(loop_lag.stop)
 
             client = await _start_runtime_services()

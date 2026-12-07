@@ -608,10 +608,11 @@ async def test_gate_acquires_against_real_redis_while_main_loop_is_blocked(
     await shutdown_lease_store()
 
     entered = threading.Event()
+    observed_threads: list[str] = []
     real_try_acquire = LeaseStore.try_acquire
 
     async def tracked_try_acquire(self: LeaseStore, *args: Any, **kwargs: Any) -> Any:
-        assert threading.current_thread().name == IO_THREAD_NAME
+        observed_threads.append(threading.current_thread().name)
         entered.set()
         await asyncio.sleep(0.05)
         return await real_try_acquire(self, *args, **kwargs)
@@ -637,6 +638,7 @@ async def test_gate_acquires_against_real_redis_while_main_loop_is_blocked(
             blocker_task = asyncio.create_task(block_main_loop())
             lease, _ = await asyncio.gather(acquire_task, blocker_task)
 
+        assert observed_threads == [IO_THREAD_NAME]
         assert lease is not None
         assert gate._breaker_open_until == 0.0
         store = await LeaseStore.create()

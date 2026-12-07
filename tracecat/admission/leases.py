@@ -208,7 +208,7 @@ class LeaseStore:
     @classmethod
     async def create(cls) -> ThreadedLeaseStore:
         """Return a thread-bridging handle to the process's cached lease store."""
-        return ThreadedLeaseStore(get_lease_store_runtime())
+        return ThreadedLeaseStore(await ensure_lease_store_runtime())
 
     def pool_exhausted(self) -> bool:
         """Whether every connection in the client's pool is checked out.
@@ -616,6 +616,13 @@ def get_lease_store_runtime() -> LeaseStoreRuntime:
         runtime.start()
         _runtime = runtime
         return runtime
+
+
+async def ensure_lease_store_runtime() -> LeaseStoreRuntime:
+    """Return the process-wide runtime without blocking the caller's loop on cold start."""
+    if (runtime := _runtime) is not None and not runtime.closed:
+        return runtime
+    return await asyncio.to_thread(get_lease_store_runtime)
 
 
 def current_io_loop_lag_seconds() -> float | None:

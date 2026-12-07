@@ -15,13 +15,14 @@ import pytest
 import redis.asyncio as redis
 
 from tracecat import config
-from tracecat.admission import gate, leases, limits
-from tracecat.admission.io_thread import IO_THREAD_NAME
+from tracecat.admission import gate, io_thread, leases, limits
+from tracecat.admission.io_thread import IO_THREAD_NAME, BackgroundLoopThread
 from tracecat.admission.leases import (
     LEASE_STORE_MAX_CONNECTIONS,
     LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS,
     LEASE_STORE_SOCKET_TIMEOUT_SECONDS,
     LeaseStore,
+    ensure_lease_store_runtime,
     get_lease_store_runtime,
     shutdown_lease_store,
 )
@@ -447,3 +448,63 @@ async def test_slow_redis_url_arn_lookup_is_shielded_across_attempt_timeouts(
     assert lookup_calls == 1
     assert create_mock.call_count == 1
     assert gate._breaker_open_until == 0.0
+
+
+@pytest.mark.anyio
+async def test_ensure_lease_store_runtime_does_not_block_caller_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cold runtime startup runs off the caller's event loop so sibling tasks tick."""
+    real_get = leases.get_lease_store_runtime
+    ticks = 0
+
+    def slow_get_runtime() -> leases.LeaseStoreRuntime:
+        time.sleep(0.1)
+        return real_get()
+
+    monkeypatch.setattr(leases, "get_lease_store_runtime", slow_get_runtime)
+
+    async def ticker(done: asyncio.Event) -> None:
+        nonlocal ticks
+        while not done.is_set():
+            ticks += 1
+            await asyncio.sleep(0.01)
+
+    done = asyncio.Event()
+    tick_task = asyncio.create_task(ticker(done))
+    try:
+        runtime = await ensure_lease_store_runtime()
+    finally:
+        done.set()
+        await tick_task
+
+    assert runtime.is_alive()
+    assert ticks >= 2
+
+
+def test_startup_timeout_stops_thread_without_leaking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If startup times out, the background thread is stopped and never leaked."""
+    monkeypatch.setattr(io_thread, "STARTUP_TIMEOUT_SECONDS", 0.02)
+    release_loop = threading.Event()
+    real_new_loop = asyncio.new_event_loop
+
+    def delayed_new_loop() -> asyncio.AbstractEventLoop:
+        release_loop.wait(timeout=2.0)
+        return real_new_loop()
+
+    monkeypatch.setattr(io_thread.asyncio, "new_event_loop", delayed_new_loop)
+    bg = BackgroundLoopThread(name="test-startup-timeout-io")
+    try:
+        with pytest.raises(RuntimeError, match="did not start in time"):
+            bg.start()
+    finally:
+        release_loop.set()
+        bg._thread.join(timeout=2.0)
+
+    assert not bg.is_alive()
+    assert bg.closed
+    assert [
+        t for t in threading.enumerate() if t.name == "test-startup-timeout-io"
+    ] == []

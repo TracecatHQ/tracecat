@@ -62,15 +62,32 @@ class BackgroundLoopThread:
         """Start the background thread and wait until its event loop is ready."""
         self._thread.start()
         if not self._started.wait(timeout=STARTUP_TIMEOUT_SECONDS):
+            with self._state_lock:
+                self._closed = True
+                loop = self._loop
+            if loop is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(loop.stop)
+                except RuntimeError:
+                    pass
+            self._thread.join(timeout=1.0)
             raise RuntimeError(
                 f"Background asyncio thread {self._name!r} did not start in time"
             )
         if self._startup_error is not None:
+            self._thread.join(timeout=1.0)
             raise RuntimeError(
                 f"Background asyncio thread {self._name!r} failed during startup"
             ) from self._startup_error
 
     def _on_loop_started(self) -> None:
+        with self._state_lock:
+            closed = self._closed
+            loop = self._loop
+        if closed:
+            if loop is not None and not loop.is_closed():
+                loop.stop()
+            return
         self._loop_lag.start()
         self._started.set()
 
@@ -79,7 +96,10 @@ class BackgroundLoopThread:
         try:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
-            self._loop = loop
+            with self._state_lock:
+                if self._closed:
+                    return
+                self._loop = loop
             loop.call_soon(self._on_loop_started)
             loop.run_forever()
         except BaseException as exc:

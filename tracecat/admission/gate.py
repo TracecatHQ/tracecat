@@ -43,7 +43,7 @@ from tracecat.admission.leases import (
     ThreadedLeaseStore,
     Waiter,
     current_io_loop_lag_seconds,
-    get_lease_store_runtime,
+    ensure_lease_store_runtime,
 )
 from tracecat.admission.limits import LimitUnavailableError, resolve_limit
 from tracecat.admission.metrics import AdmissionOutcome, record_outcome
@@ -244,7 +244,6 @@ async def _try_admit(
 ) -> tuple[_AttemptResult, Lease | None]:
     units = min(units, limit)
     ttl_seconds = _ttl_seconds(deadline)
-    runtime = get_lease_store_runtime()
 
     async def _attempt(
         get_store: Callable[[], Awaitable[LeaseStore]],
@@ -280,12 +279,13 @@ async def _try_admit(
         return _AttemptResult(admission=admission)
 
     try:
+        runtime = await ensure_lease_store_runtime()
         result = await runtime.run(_attempt)
     except Exception as e:
         return (
             _AttemptResult(
                 admission=Unenforced(error=e),
-                io_loop_lag_seconds=runtime.current_io_loop_lag_seconds(),
+                io_loop_lag_seconds=current_io_loop_lag_seconds(),
             ),
             None,
         )
@@ -309,7 +309,7 @@ async def _release_quietly(
     It never pops a waiter: nothing here can deliver the wake.
     """
     try:
-        store = ThreadedLeaseStore(get_lease_store_runtime())
+        store = ThreadedLeaseStore(await ensure_lease_store_runtime())
         await store.release(
             org_id,
             resource,

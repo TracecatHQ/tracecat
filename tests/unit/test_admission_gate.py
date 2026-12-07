@@ -109,7 +109,9 @@ def _patch_runtime(
     )
     runtime = _FakeRuntime(get_store, io_lag=io_lag)
     with (
-        patch.object(gate, "get_lease_store_runtime", return_value=runtime),
+        patch.object(
+            gate, "ensure_lease_store_runtime", new=AsyncMock(return_value=runtime)
+        ),
         patch.object(
             gate,
             "current_io_loop_lag_seconds",
@@ -253,6 +255,25 @@ async def test_breaker_failure_counter_resets_on_redis_response(
             assert gate._breaker_open_until == 0.0
             assert await _admit() is None
             assert gate._breaker_open_until > 0.0
+
+
+@pytest.mark.anyio
+async def test_runtime_startup_failure_fails_open_without_propagating() -> None:
+    """A failed I/O-thread startup fails open instead of crashing the activity."""
+    ensure = AsyncMock(side_effect=RuntimeError("thread failed to start"))
+    log = MagicMock()
+    with (
+        patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
+        patch.object(gate, "ensure_lease_store_runtime", new=ensure),
+        patch.object(gate, "logger", new=log),
+    ):
+        assert await _admit() is None
+    assert ensure.await_count >= 2
+    fail_open_calls = [
+        c for c in log.warning.call_args_list if c.args[0] == "concurrency.fail_open"
+    ]
+    assert len(fail_open_calls) == 1
+    assert fail_open_calls[0].kwargs["reason"] == "store_unavailable"
 
 
 @pytest.mark.anyio

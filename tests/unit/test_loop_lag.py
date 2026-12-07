@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from unittest.mock import MagicMock
 
@@ -79,3 +80,48 @@ async def test_gauge_reports_a_stall_in_progress() -> None:
     finally:
         await sampler.stop()
     assert list(sampler._observe(MagicMock())) == []
+
+
+@pytest.mark.anyio
+async def test_current_lag_seconds_reads_stall_from_another_thread() -> None:
+    """Another thread sees the live stall via current_lag_seconds while loop is blocked."""
+    sampler = LoopLagSampler(tick_seconds=0.01, window_seconds=0.5)
+    sampler.start()
+    observed: list[float | None] = []
+    ready_to_block = threading.Event()
+    sampled = threading.Event()
+
+    def reader() -> None:
+        ready_to_block.wait(timeout=2.0)
+        time.sleep(0.25)
+        observed.append(sampler.current_lag_seconds())
+        sampled.set()
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    try:
+        await asyncio.sleep(0.05)
+        ready_to_block.set()
+        time.sleep(0.35)
+        sampled.wait(timeout=2.0)
+    finally:
+        thread.join(timeout=2.0)
+        await sampler.stop()
+
+    assert len(observed) == 1
+    assert observed[0] is not None
+    assert observed[0] >= 0.2
+
+
+def test_current_lag_seconds_returns_none_after_loop_closed() -> None:
+    """Closing the sampler's loop while the task is still open yields None."""
+    sampler = LoopLagSampler(tick_seconds=0.01, window_seconds=0.5)
+    closed_loop = asyncio.new_event_loop()
+    closed_loop.close()
+    pending_task = MagicMock()
+    pending_task.done.return_value = False
+    pending_task.get_loop.return_value = closed_loop
+    sampler._task = pending_task
+    sampler._last_tick = 1.0
+
+    assert sampler.current_lag_seconds() is None
