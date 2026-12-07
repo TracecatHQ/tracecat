@@ -6,8 +6,7 @@ Derives required Connections from:
 - Registry template steps and Python registry action secret declarations
 - Literal ``core.workflow.execute`` child workflows (recursively)
 
-Checked in both directions by CI and by
-``scripts/extract_content_pack_dependencies.py``:
+Checked in both directions by ``tests/unit/test_content_pack_release.py``:
 - Drift between derived dependencies and committed ``requires``
 - Derived-but-undeclared connections (unless waived with a reason)
 - Declared-but-not-derived connections (unless marked in ``extra_requires``)
@@ -571,7 +570,7 @@ def analyze_content_pack_workflows(
             report.errors.append(
                 f"workflow {workflow.alias!r}: requires drift — committed "
                 f"{list(workflow.requires)!r} != expected {expected!r} "
-                "(run scripts/extract_content_pack_dependencies.py --write)"
+                "(set requires to the expected list)"
             )
 
         # Built-in workflows stay one vendor each (unless extra/override expands intentionally;
