@@ -541,6 +541,8 @@ import type {
   CasesDeleteTaskResponse,
   CasesGetCaseData,
   CasesGetCaseResponse,
+  CasesGetCaseStateData,
+  CasesGetCaseStateResponse,
   CasesInsertCaseRowData,
   CasesInsertCaseRowResponse,
   CasesLinkCaseRowData,
@@ -1172,6 +1174,8 @@ import type {
   TablesDeleteTableResponse,
   TablesGetRowData,
   TablesGetRowResponse,
+  TablesGetRowStateData,
+  TablesGetRowStateResponse,
   TablesGetTableCsvData,
   TablesGetTableCsvResponse,
   TablesGetTableData,
@@ -9765,6 +9769,44 @@ export const casesListEventsWithUsers = (
 }
 
 /**
+ * Get Case State
+ * Rebuild a case as it was at a moment from its change lines.
+ *
+ * Starts from the snapshot taken when the case was created and applies the
+ * latest recorded change of each field (fixed fields, custom fields, tags,
+ * dropdowns, payload) up to ``at``. A case deleted by then reads as
+ * ``deleted`` with its last state. Works for deleted cases, by ID.
+ *
+ * Returns 404 when the case has no history or was created after ``at``, and
+ * 409 when its history can't be rebuilt: the case was created before change
+ * lines were recorded, or its snapshot was too large to store.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @param data.at The moment to rebuild the case at (ISO 8601). Defaults to now; a time without a zone is UTC.
+ * @returns CaseStateRead Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseState = (
+  data: CasesGetCaseStateData
+): CancelablePromise<CasesGetCaseStateResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/state",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      at: data.at,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Tasks
  * List all tasks for a case.
  * @param data The data for the request.
@@ -17894,6 +17936,46 @@ export const tablesListRowHistory = (
     query: {
       limit: data.limit,
       cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Row State
+ * Rebuild a row as it was at a moment from its history.
+ *
+ * Starts from the row's latest insert up to ``at`` and applies each later
+ * update. A row deleted by then reads as ``deleted`` with its last values.
+ * Works for deleted rows and for rows of deleted tables, by ID, while
+ * retention keeps their history.
+ *
+ * Returns 404 when the row has no history or was inserted after ``at``, and
+ * 409 when its insert isn't in its history (the row predates history,
+ * history was off for the table, or retention removed it).
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @param data.at The moment to rebuild the row at (ISO 8601). Defaults to now; a time without a zone is UTC.
+ * @returns TableRowStateRead Successful Response
+ * @throws ApiError
+ */
+export const tablesGetRowState = (
+  data: TablesGetRowStateData
+): CancelablePromise<TablesGetRowStateResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/state",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      at: data.at,
     },
     errors: {
       422: "Validation Error",

@@ -115,6 +115,67 @@ class CaseSnapshot(Schema):
     )
 
 
+class CaseState(Schema):
+    """A case rebuilt from its change lines: a ``CaseSnapshot`` at a past moment.
+
+    The keys match ``CaseSnapshot``. A summary or description over 64 KB was
+    stored as a truncation stub, so it reads as one here.
+    """
+
+    id: uuid.UUID
+    case_number: int | None = None
+    summary: str | TruncatedValue
+    description: str | TruncatedValue
+    status: CaseStatus
+    priority: CasePriority
+    severity: CaseSeverity
+    verdict: CaseVerdict | None = None
+    assignee_id: uuid.UUID | None = None
+    parent_id: uuid.UUID | None = None
+    case_type_version_id: uuid.UUID | None = None
+    payload: Any = Field(
+        default=None, description="The payload, or a truncation stub if too large."
+    )
+    fields: dict[str, Any] = Field(
+        default_factory=dict,
+        description=("Custom field values by ref. Fields with no value are left out."),
+    )
+    tags: list[str] = Field(default_factory=list, description="Tag refs, sorted.")
+    dropdowns: dict[str, str | None] = Field(
+        default_factory=dict, description="Option ID by dropdown definition ref."
+    )
+
+
+class CaseStateRead(Schema):
+    """A case as it was at a moment, rebuilt from its change lines."""
+
+    case_id: uuid.UUID
+    as_of: datetime = Field(..., description="The moment the state is for.")
+    deleted: bool = Field(
+        ...,
+        description="The case had been deleted by as_of; case is its last state.",
+    )
+    case: CaseState
+    created_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the case was created. Null for a deleted case created "
+            "before change lines were recorded."
+        ),
+    )
+    deleted_at: datetime | None = Field(
+        default=None, description="When the case was deleted, if by as_of."
+    )
+    applied_change_ids: list[uuid.UUID] = Field(
+        ...,
+        description=(
+            "The change lines the state was built from, oldest first: the "
+            "creation snapshot (or the deletion's last state), then the latest "
+            "line of each field up to as_of."
+        ),
+    )
+
+
 class CaseTaskSnapshot(Schema):
     """A task's state when it was created or deleted."""
 

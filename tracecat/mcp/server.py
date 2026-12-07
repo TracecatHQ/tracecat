@@ -192,8 +192,9 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
-from tracecat.cases.event_schemas import CaseEventsWithUsers
+from tracecat.cases.event_schemas import CaseEventsWithUsers, CaseStateRead
 from tracecat.cases.events import CaseEventsService
+from tracecat.cases.replay import CaseStateService
 from tracecat.cases.schemas import (
     DEFAULT_CASE_TYPE,
     CaseBatchResponse,
@@ -384,6 +385,7 @@ from tracecat.tables.schemas import (
     TableCreate,
     TableRowHistoryRead,
     TableRowInsert,
+    TableRowStateRead,
     TableSchemaEventsRead,
     TableUpdate,
 )
@@ -10076,6 +10078,49 @@ async def list_case_events(
         raise ToolError(f"Failed to list case events: {e}") from None
 
 
+@mcp.tool()
+async def get_case_state_at(
+    workspace_id: uuid.UUID,
+    case_id: uuid.UUID,
+    at: datetime | None = None,
+) -> CaseStateRead:
+    """Rebuild a case as it was at a moment from its recorded changes.
+
+    Starts from the snapshot taken when the case was created and applies the
+    latest recorded change of each field up to ``at``: status, priority,
+    severity, verdict, assignee, summary, description, payload, parent,
+    custom ``fields``, ``tags`` and ``dropdowns`` (option IDs). Comments,
+    tasks and attachments are not part of the state. Works for deleted cases
+    by ID; a case deleted by ``at`` has ``deleted`` true and its last state.
+    ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
+
+    Fails when the case was created after ``at``, or when its history can't
+    be rebuilt: cases created before change lines were recorded, or whose
+    snapshot was too large to store.
+
+    Args:
+        workspace_id: The workspace ID.
+        case_id: Case UUID.
+        at: The moment (ISO 8601). Defaults to now; a time without a zone is UTC.
+    """
+
+    try:
+        case_id = _coerce_uuid_arg(case_id, "case_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CaseStateService.with_session(role=role) as svc:
+            return await svc.state_at(case_id, at)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatNotFoundError, TracecatConflictError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to rebuild case state", error=str(e))
+        raise ToolError(f"Failed to rebuild case state: {e}") from None
+
+
 # ---------------------------------------------------------------------------
 # Case types
 # ---------------------------------------------------------------------------
@@ -11848,6 +11893,51 @@ async def list_table_row_history(
     except Exception as e:
         logger.error("Failed to list table row history", error=str(e))
         raise ToolError(f"Failed to list table row history: {e}") from None
+
+
+@mcp.tool()
+async def get_table_row_state_at(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    row_id: uuid.UUID,
+    at: datetime | None = None,
+) -> TableRowStateRead:
+    """Rebuild a table row as it was at a moment from its history. Needs `table:read`.
+
+    Starts from the row's latest insert up to `at` and applies each later
+    update's new values in order. A row deleted by `at` has `deleted` true and
+    its last values. `row` holds the visible columns; `updated_at` keeps its
+    value from the insert. `applied_change_ids` lists the history lines used.
+    Works for deleted rows and rows of deleted tables while retention keeps
+    their history.
+
+    Fails when the row was inserted after `at`, or when its insert isn't in
+    its history (the row predates history, history was off for the table, or
+    retention removed it).
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID.
+        row_id: The row ID.
+        at: The moment (ISO 8601). Defaults to now; a time without a zone is UTC.
+    """
+
+    try:
+        table_id = _coerce_uuid_arg(table_id, "table_id")
+        row_id = _coerce_uuid_arg(row_id, "row_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with TableRowHistoryService.with_session(role=role) as svc:
+            return await svc.row_state_at(table_id, row_id, at)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatNotFoundError, TracecatConflictError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to rebuild table row state", error=str(e))
+        raise ToolError(f"Failed to rebuild table row state: {e}") from None
 
 
 @mcp.tool()

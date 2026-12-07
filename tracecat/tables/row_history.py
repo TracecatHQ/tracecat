@@ -1,9 +1,13 @@
-"""Read a table row's history: its ``table_row_change`` lines, newest first."""
+"""Read a table row's history: its ``table_row_change`` lines.
+
+Lists them newest first, and rebuilds the row as it was at a past moment.
+"""
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,12 +16,18 @@ from sqlalchemy.orm import aliased
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.change_sets.overrides import select_overrides
-from tracecat.change_sets.service import ChangeSetService, with_change_set
+from tracecat.change_sets.service import ChangeSetService, as_of, with_change_set
 from tracecat.change_sets.values import stub_unserializable_cells
 from tracecat.db.models import ChangeSet, TableRowChange
+from tracecat.exceptions import TracecatConflictError, TracecatNotFoundError
 from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
-from tracecat.tables.schemas import TableRowChangeRead, TableRowHistoryRead
+from tracecat.tables.enums import RowChangeOperation
+from tracecat.tables.schemas import (
+    TableRowChangeRead,
+    TableRowHistoryRead,
+    TableRowStateRead,
+)
 
 
 class TableRowHistoryService(BaseWorkspaceService):
@@ -99,6 +109,97 @@ class TableRowHistoryService(BaseWorkspaceService):
             has_more=result.has_more,
             has_previous=result.has_previous,
             users=users,
+        )
+
+    @require_scope("table:read")
+    async def row_state_at(
+        self, table_id: uuid.UUID, row_id: uuid.UUID, at: datetime | None = None
+    ) -> TableRowStateRead:
+        """The row as it was at ``at``, from its history.
+
+        Starts from the row's latest insert line up to ``at``, then applies
+        each later update line's new values in order. A delete line by then
+        means the row was gone; its state is the row's last values. Reads by
+        ID, so it works for deleted rows and rows of deleted tables while
+        retention keeps their history.
+
+        Args:
+            table_id: The table the row is (or was) in.
+            row_id: The row.
+            at: The moment; the database's clock now by default, which line
+                times come from. A time without a zone is taken as UTC.
+
+        Raises:
+            TracecatNotFoundError: The row has no history, or was inserted
+                after ``at``.
+            TracecatConflictError: The row's insert before ``at`` isn't in
+                its history: the row predates history, history was off for
+                the table, or retention dropped it.
+        """
+        at = await as_of(self.session, at)
+        row_lines = select(TableRowChange).where(
+            TableRowChange.workspace_id == self.workspace_id,
+            TableRowChange.table_id == table_id,
+            TableRowChange.row_id == row_id,
+        )
+        inserted = await self.session.scalar(
+            row_lines.where(
+                TableRowChange.operation == RowChangeOperation.INSERT,
+                TableRowChange.created_at <= at,
+            )
+            .order_by(TableRowChange.created_at.desc(), TableRowChange.id.desc())
+            .limit(1)
+        )
+        if inserted is None:
+            first = await self.session.scalar(
+                row_lines.order_by(TableRowChange.created_at, TableRowChange.id).limit(
+                    1
+                )
+            )
+            if first is None:
+                raise TracecatNotFoundError(f"Row {row_id} has no recorded history")
+            if first.operation == RowChangeOperation.INSERT and first.created_at > at:
+                raise TracecatNotFoundError(
+                    f"Row {row_id} did not exist at {at.isoformat()}: it was "
+                    f"inserted at {first.created_at.isoformat()}."
+                )
+            raise TracecatConflictError(
+                f"Row {row_id} can't be rebuilt at {at.isoformat()}: its "
+                f"history starts at {first.created_at.isoformat()} without "
+                "its insert. The row predates history, history was off for "
+                "the table, or retention removed it."
+            )
+
+        later = await self.session.scalars(
+            row_lines.where(
+                TableRowChange.created_at > inserted.created_at,
+                TableRowChange.created_at <= at,
+            ).order_by(TableRowChange.created_at, TableRowChange.id)
+        )
+        row = dict(inserted.new or {})
+        applied = [inserted.id]
+        for line in later:
+            applied.append(line.id)
+            if line.operation == RowChangeOperation.DELETE:
+                return TableRowStateRead(
+                    table_id=table_id,
+                    row_id=row_id,
+                    as_of=at,
+                    deleted=True,
+                    row=line.old if line.old is not None else row,
+                    inserted_at=inserted.created_at,
+                    deleted_at=line.created_at,
+                    applied_change_ids=applied,
+                )
+            row.update(line.new or {})
+        return TableRowStateRead(
+            table_id=table_id,
+            row_id=row_id,
+            as_of=at,
+            deleted=False,
+            row=row,
+            inserted_at=inserted.created_at,
+            applied_change_ids=applied,
         )
 
     async def _overriders(

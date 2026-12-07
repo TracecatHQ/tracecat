@@ -1,8 +1,9 @@
-"""End to end: export overrides as dataset records.
+"""End to end: export overrides as dataset records, and rebuild cases and rows at a moment.
 
 Drives the real cases and tables services against Postgres as an agent, a
-workflow, an MCP client and a person, then reads back through
-``GET /overrides/export`` (NDJSON).
+workflow, an MCP client and a person, then reads back through the routes:
+``GET /overrides/export`` (NDJSON), ``GET /cases/{id}/state`` and
+``GET /tables/{id}/rows/{row_id}/state``.
 """
 
 from __future__ import annotations
@@ -10,10 +11,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,9 +24,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases import router as cases_router
+from tracecat.cases.dropdowns.schemas import (
+    CaseDropdownDefinitionCreate,
+    CaseDropdownOptionCreate,
+    CaseDropdownValueInput,
+)
+from tracecat.cases.dropdowns.service import (
+    CaseDropdownDefinitionsService,
+    CaseDropdownValuesService,
+)
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
-from tracecat.cases.schemas import CaseCreate, CaseUpdate
-from tracecat.cases.service import CasesService
+from tracecat.cases.event_schemas import CaseStateRead
+from tracecat.cases.schemas import CaseCreate, CaseFieldCreate, CaseUpdate
+from tracecat.cases.service import CaseFieldsService, CasesService
+from tracecat.cases.tags.service import CaseTagsService
 from tracecat.change_sets import overrides as overrides_module
 from tracecat.change_sets import router as overrides_router
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
@@ -37,16 +52,20 @@ from tracecat.db.models import (
     AgentPreset,
     AgentPresetVersion,
     AgentSession,
+    CaseEventChange,
     Table,
+    TableRowChange,
     User,
     Workspace,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.tables import history_router
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableCreate,
     TableRowInsert,
+    TableRowStateRead,
 )
 from tracecat.tables.service import TablesService
 
@@ -170,6 +189,13 @@ def via_workflow() -> Iterator[None]:
         yield
     finally:
         ctx_executor_provenance.reset(token)
+
+
+async def _now(session: AsyncSession) -> datetime:
+    """The database's clock, which line timestamps come from."""
+    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert isinstance(now, datetime)
+    return now
 
 
 async def _export(
@@ -366,3 +392,228 @@ async def test_export_overrides_as_ndjson_records(
     monkeypatch.setattr(overrides_module, "EXPORT_MAX_RECORDS", 2)
     capped = await _export(session, role, case_id=case_id)
     assert [record.field_key for record in capped] == ["status", "priority"]
+
+
+async def _case_state(
+    session: AsyncSession, role: Role, case_id: uuid.UUID, at: datetime | None
+) -> CaseStateRead:
+    return await cases_router.get_case_state(
+        role=role, session=session, case_id=case_id, at=at
+    )
+
+
+async def _live_case(cases: CasesService, case_id: uuid.UUID) -> dict[str, Any]:
+    """The live case in the shape of a rebuilt state."""
+    case = await cases.get_case(case_id)
+    assert case is not None
+    snapshot = (await cases._snapshots([case]))[case_id]
+    return snapshot.model_dump(mode="json")
+
+
+async def test_case_state_at_a_moment(
+    session: AsyncSession, role: Role, alice: User, agent_session: AgentSession
+) -> None:
+    fields = CaseFieldsService(session=session, role=role)
+    await fields.create_field(CaseFieldCreate(name="hostname", type=SqlType.TEXT))
+    await fields.create_field(CaseFieldCreate(name="hits", type=SqlType.INTEGER))
+    definitions = CaseDropdownDefinitionsService(session=session, role=role)
+    source = await definitions.create_definition(
+        CaseDropdownDefinitionCreate(
+            name="Source", ref="source", is_ordered=False, options=[]
+        )
+    )
+    await definitions.add_option(
+        source.id, CaseDropdownOptionCreate(label="Email", ref="email")
+    )
+    await definitions.add_option(
+        source.id, CaseDropdownOptionCreate(label="EDR", ref="edr")
+    )
+    cases = CasesService(session=session, role=role)
+    tags = CaseTagsService(session=session, role=role)
+    dropdowns = CaseDropdownValuesService(session=session, role=role)
+
+    before_creation = await _now(session)
+    with as_agent(agent_session):
+        case = await cases.create_case(
+            CaseCreate(
+                summary="Phishing",
+                description="First draft",
+                status=CaseStatus.NEW,
+                priority=CasePriority.LOW,
+                severity=CaseSeverity.LOW,
+                payload={"ips": ["10.0.0.1"]},
+                fields={"hostname": "web-1"},
+                dropdown_values=[
+                    CaseDropdownValueInput(definition_ref="source", option_ref="email")
+                ],
+            ),
+            tags=["triage"],
+            create_missing_tags=True,
+        )
+    case_id = case.id
+    await _update_case(
+        cases,
+        case_id,
+        CaseUpdate(
+            status=CaseStatus.IN_PROGRESS,
+            description="Second draft",
+            payload={"ips": ["10.0.0.1", "10.0.0.2"]},
+            fields={"hits": 3},
+        ),
+    )
+    await tags.add_case_tag(case_id, "phish", create_if_missing=True)
+    middle_case = await _live_case(cases, case_id)
+    middle = await _now(session)
+
+    await _update_case(
+        cases,
+        case_id,
+        CaseUpdate(
+            severity=CaseSeverity.HIGH,
+            assignee_id=alice.id,
+            summary="Credential phishing",
+            fields={"hostname": "web-2", "hits": None},
+        ),
+    )
+    await tags.remove_case_tag(case_id, "triage")
+    await dropdowns.set_value_from_input(
+        case_id, CaseDropdownValueInput(definition_ref="source", option_ref="edr")
+    )
+    await _update_case(
+        cases,
+        case_id,
+        CaseUpdate(description="Final", payload={"ips": [], "user": "bob"}),
+    )
+    live_case = await _live_case(cases, case_id)
+
+    # Now, the rebuilt case is the live case.
+    now = await _case_state(session, role, case_id, None)
+    assert not now.deleted
+    assert now.case.model_dump(mode="json") == live_case
+    assert now.created_at is not None and now.deleted_at is None
+    assert len(now.applied_change_ids) == len(set(now.applied_change_ids)) > 1
+    # Earlier, it is the case as it was then.
+    then = await _case_state(session, role, case_id, middle)
+    assert then.as_of == middle
+    assert then.case.model_dump(mode="json") == middle_case
+    assert then.case.tags == ["phish", "triage"]
+    assert then.case.fields == {"hostname": "web-1", "hits": 3}
+
+    # Before it was created, it did not exist.
+    with pytest.raises(HTTPException) as early:
+        await _case_state(session, role, case_id, before_creation)
+    assert early.value.status_code == 404
+
+    # A deleted case reads as deleted from then on, and as it was before.
+    live = await cases.get_case(case_id)
+    assert live is not None
+    await cases.delete_case(live)
+    gone = await _case_state(session, role, case_id, None)
+    assert gone.deleted and gone.deleted_at is not None
+    assert gone.case.model_dump(mode="json") == live_case
+    assert gone.created_at == now.created_at
+    assert (await _case_state(session, role, case_id, middle)).case == then.case
+    with pytest.raises(HTTPException) as unknown:
+        await _case_state(session, role, uuid.uuid4(), None)
+    assert unknown.value.status_code == 404
+
+    # A case with no creation snapshot (created before lines were recorded)
+    # can't be rebuilt.
+    old = await cases.create_case(
+        CaseCreate(
+            summary="Old",
+            description="Before history",
+            status=CaseStatus.NEW,
+            priority=CasePriority.LOW,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    await session.execute(
+        sa.delete(CaseEventChange).where(CaseEventChange.case_id == old.id)
+    )
+    await session.commit()
+    with pytest.raises(HTTPException) as legacy:
+        await _case_state(session, role, old.id, None)
+    assert legacy.value.status_code == 409
+
+
+async def _row_state(
+    session: AsyncSession,
+    role: Role,
+    table: Table,
+    row_id: uuid.UUID,
+    at: datetime | None,
+) -> TableRowStateRead:
+    return await history_router.get_row_state(
+        role=role, session=session, table_id=table.id, row_id=row_id, at=at
+    )
+
+
+async def test_table_row_state_at_a_moment(
+    session: AsyncSession, role: Role, agent_session: AgentSession, table: Table
+) -> None:
+    tables = TablesService(session=session, role=role)
+    user_columns = ("key", "severity", "score")
+
+    async def live(row_id: uuid.UUID) -> dict[str, Any]:
+        row = await tables.get_row(table, row_id)
+        return {name: row[name] for name in user_columns}
+
+    async def update(row_id: uuid.UUID, values: dict[str, Any]) -> None:
+        await tables.update_row(table, row_id, values)
+        await session.commit()
+
+    before_insert = await _now(session)
+    with as_agent(agent_session):
+        row = await tables.insert_row(
+            table, TableRowInsert(data={"key": "a", "severity": "low", "score": 1})
+        )
+        await session.commit()
+    row_id = row["id"]
+    await update(row_id, {"score": 2})
+    await update(row_id, {"severity": "high", "score": 3})
+    middle_row = await live(row_id)
+    middle = await _now(session)
+    await update(row_id, {"severity": None})
+    await update(row_id, {"key": "b"})
+    live_row = await live(row_id)
+
+    now = await _row_state(session, role, table, row_id, None)
+    assert not now.deleted
+    assert {name: now.row[name] for name in user_columns} == live_row
+    assert now.row["id"] == str(row_id)
+    assert len(now.applied_change_ids) == 5
+    then = await _row_state(session, role, table, row_id, middle)
+    assert {name: then.row[name] for name in user_columns} == middle_row
+    assert then.applied_change_ids == now.applied_change_ids[:3]
+    with pytest.raises(HTTPException) as early:
+        await _row_state(session, role, table, row_id, before_insert)
+    assert early.value.status_code == 404
+
+    # After a delete, the row reads as deleted with its last values.
+    await tables.delete_row(table, row_id)
+    await session.commit()
+    gone = await _row_state(session, role, table, row_id, None)
+    assert gone.deleted and gone.deleted_at is not None
+    assert {name: gone.row[name] for name in user_columns} == live_row
+    assert gone.applied_change_ids[:5] == now.applied_change_ids
+    assert (await _row_state(session, role, table, row_id, middle)).row == then.row
+    with pytest.raises(HTTPException) as unknown:
+        await _row_state(session, role, table, uuid.uuid4(), None)
+    assert unknown.value.status_code == 404
+
+    # Without its insert line (retention dropped it, or it predates
+    # history), a row can't be rebuilt.
+    other = await tables.insert_row(table, TableRowInsert(data={"key": "c"}))
+    await session.commit()
+    await update(other["id"], {"score": 7})
+    await session.execute(
+        sa.delete(TableRowChange).where(
+            TableRowChange.row_id == other["id"],
+            TableRowChange.operation == "insert",
+        )
+    )
+    await session.commit()
+    with pytest.raises(HTTPException) as dropped:
+        await _row_state(session, role, table, other["id"], None)
+    assert dropped.value.status_code == 409

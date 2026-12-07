@@ -15125,6 +15125,211 @@ export const $CaseSnapshotTag = {
     "A tag on a case: its ID, which never changes, and its ref at the time.",
 } as const
 
+export const $CaseState = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    case_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Number",
+    },
+    summary: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          $ref: "#/components/schemas/TruncatedValue",
+        },
+      ],
+      title: "Summary",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          $ref: "#/components/schemas/TruncatedValue",
+        },
+      ],
+      title: "Description",
+    },
+    status: {
+      $ref: "#/components/schemas/CaseStatus",
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+    },
+    severity: {
+      $ref: "#/components/schemas/CaseSeverity",
+    },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    assignee_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee Id",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+    },
+    case_type_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Type Version Id",
+    },
+    payload: {
+      title: "Payload",
+      description: "The payload, or a truncation stub if too large.",
+    },
+    fields: {
+      additionalProperties: true,
+      type: "object",
+      title: "Fields",
+      description:
+        "Custom field values by ref. Fields with no value are left out.",
+    },
+    tags: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tags",
+      description: "Tag refs, sorted.",
+    },
+    dropdowns: {
+      additionalProperties: {
+        anyOf: [
+          {
+            type: "string",
+          },
+          {
+            type: "null",
+          },
+        ],
+      },
+      type: "object",
+      title: "Dropdowns",
+      description: "Option ID by dropdown definition ref.",
+    },
+  },
+  type: "object",
+  required: ["id", "summary", "description", "status", "priority", "severity"],
+  title: "CaseState",
+  description: `A case rebuilt from its change lines: a \`\`CaseSnapshot\`\` at a past moment.
+
+The keys match \`\`CaseSnapshot\`\`. A summary or description over 64 KB was
+stored as a truncation stub, so it reads as one here.`,
+} as const
+
+export const $CaseStateRead = {
+  properties: {
+    case_id: {
+      type: "string",
+      format: "uuid",
+      title: "Case Id",
+    },
+    as_of: {
+      type: "string",
+      format: "date-time",
+      title: "As Of",
+      description: "The moment the state is for.",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description:
+        "The case had been deleted by as_of; case is its last state.",
+    },
+    case: {
+      $ref: "#/components/schemas/CaseState",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created At",
+      description:
+        "When the case was created. Null for a deleted case created before change lines were recorded.",
+    },
+    deleted_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Deleted At",
+      description: "When the case was deleted, if by as_of.",
+    },
+    applied_change_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "Applied Change Ids",
+      description:
+        "The change lines the state was built from, oldest first: the creation snapshot (or the deletion's last state), then the latest line of each field up to as_of.",
+    },
+  },
+  type: "object",
+  required: ["case_id", "as_of", "deleted", "case", "applied_change_ids"],
+  title: "CaseStateRead",
+  description: "A case as it was at a moment, rebuilt from its change lines.",
+} as const
+
 export const $CaseStatus = {
   type: "string",
   enum: [
@@ -48547,6 +48752,79 @@ export const $TableRowRead = {
   required: ["id", "created_at", "updated_at"],
   title: "TableRowRead",
   description: "Read model for a table row.",
+} as const
+
+export const $TableRowStateRead = {
+  properties: {
+    table_id: {
+      type: "string",
+      format: "uuid",
+      title: "Table Id",
+    },
+    row_id: {
+      type: "string",
+      format: "uuid",
+      title: "Row Id",
+    },
+    as_of: {
+      type: "string",
+      format: "date-time",
+      title: "As Of",
+      description: "The moment the state is for.",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description: "The row had been deleted by as_of; row is its last values.",
+    },
+    row: {
+      additionalProperties: true,
+      type: "object",
+      title: "Row",
+      description: `The row's visible columns. Update lines hold only the columns a write set, so updated_at keeps its value from the insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.`,
+    },
+    inserted_at: {
+      type: "string",
+      format: "date-time",
+      title: "Inserted At",
+      description: "When the row was inserted.",
+    },
+    deleted_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Deleted At",
+      description: "When the row was deleted, if by as_of.",
+    },
+    applied_change_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "Applied Change Ids",
+      description:
+        "The history lines the state was built from, oldest first: the insert, then each update and the delete up to as_of.",
+    },
+  },
+  type: "object",
+  required: [
+    "table_id",
+    "row_id",
+    "as_of",
+    "deleted",
+    "row",
+    "inserted_at",
+    "applied_change_ids",
+  ],
+  title: "TableRowStateRead",
+  description: "A table row as it was at a moment, rebuilt from its history.",
 } as const
 
 export const $TableRowUnlinkedEventRead = {

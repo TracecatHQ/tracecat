@@ -4342,6 +4342,74 @@ export type CaseSnapshotTag = {
 }
 
 /**
+ * A case rebuilt from its change lines: a ``CaseSnapshot`` at a past moment.
+ *
+ * The keys match ``CaseSnapshot``. A summary or description over 64 KB was
+ * stored as a truncation stub, so it reads as one here.
+ */
+export type CaseState = {
+  id: string
+  case_number?: number | null
+  summary: string | TruncatedValue
+  description: string | TruncatedValue
+  status: CaseStatus
+  priority: CasePriority
+  severity: CaseSeverity
+  verdict?: CaseVerdict | null
+  assignee_id?: string | null
+  parent_id?: string | null
+  case_type_version_id?: string | null
+  /**
+   * The payload, or a truncation stub if too large.
+   */
+  payload?: unknown
+  /**
+   * Custom field values by ref. Fields with no value are left out.
+   */
+  fields?: {
+    [key: string]: unknown
+  }
+  /**
+   * Tag refs, sorted.
+   */
+  tags?: Array<string>
+  /**
+   * Option ID by dropdown definition ref.
+   */
+  dropdowns?: {
+    [key: string]: string | null
+  }
+}
+
+/**
+ * A case as it was at a moment, rebuilt from its change lines.
+ */
+export type CaseStateRead = {
+  case_id: string
+  /**
+   * The moment the state is for.
+   */
+  as_of: string
+  /**
+   * The case had been deleted by as_of; case is its last state.
+   */
+  deleted: boolean
+  case: CaseState
+  /**
+   * When the case was created. Null for a deleted case created before change lines were recorded.
+   */
+  created_at?: string | null
+  /**
+   * When the case was deleted, if by as_of.
+   */
+  deleted_at?: string | null
+  /**
+   * The change lines the state was built from, oldest first: the creation snapshot (or the deletion's last state), then the latest line of each field up to as_of.
+   */
+  applied_change_ids: Array<string>
+}
+
+/**
  * Case status values aligned with OCSF Incident Finding status.
  */
 export type CaseStatus =
@@ -15355,6 +15423,40 @@ export type TableRowRead = {
 }
 
 /**
+ * A table row as it was at a moment, rebuilt from its history.
+ */
+export type TableRowStateRead = {
+  table_id: string
+  row_id: string
+  /**
+   * The moment the state is for.
+   */
+  as_of: string
+  /**
+   * The row had been deleted by as_of; row is its last values.
+   */
+  deleted: boolean
+  /**
+   * The row's visible columns. Update lines hold only the columns a write set, so updated_at keeps its value from the insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
+   */
+  row: {
+    [key: string]: unknown
+  }
+  /**
+   * When the row was inserted.
+   */
+  inserted_at: string
+  /**
+   * When the row was deleted, if by as_of.
+   */
+  deleted_at?: string | null
+  /**
+   * The history lines the state was built from, oldest first: the insert, then each update and the delete up to as_of.
+   */
+  applied_change_ids: Array<string>
+}
+
+/**
  * Event for when a table row is unlinked from a case.
  */
 export type TableRowUnlinkedEventRead = {
@@ -21854,6 +21956,17 @@ export type CasesListEventsWithUsersData = {
 
 export type CasesListEventsWithUsersResponse = CaseEventsWithUsers
 
+export type CasesGetCaseStateData = {
+  /**
+   * The moment to rebuild the case at (ISO 8601). Defaults to now; a time without a zone is UTC.
+   */
+  at?: string | null
+  caseId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseStateResponse = CaseStateRead
+
 export type CasesListTasksData = {
   caseId: string
   workspaceId: string
@@ -24299,6 +24412,18 @@ export type TablesListRowHistoryData = {
 }
 
 export type TablesListRowHistoryResponse = TableRowHistoryRead
+
+export type TablesGetRowStateData = {
+  /**
+   * The moment to rebuild the row at (ISO 8601). Defaults to now; a time without a zone is UTC.
+   */
+  at?: string | null
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetRowStateResponse = TableRowStateRead
 
 export type TagsListTagsData = {
   workspaceId: string
@@ -30067,6 +30192,21 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/cases/{case_id}/state": {
+    get: {
+      req: CasesGetCaseStateData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseStateRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/cases/{case_id}/tasks": {
     get: {
       req: CasesListTasksData
@@ -34636,6 +34776,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: TableRowHistoryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/state": {
+    get: {
+      req: TablesGetRowStateData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowStateRead
         /**
          * Validation Error
          */
