@@ -2047,11 +2047,6 @@ TRACECAT__AGENT_MAX_TOOLS = int(os.environ.get("TRACECAT__AGENT_MAX_TOOLS") or 1
 TRACECAT__AGENT_MAX_RETRIES = int(os.environ.get("TRACECAT__AGENT_MAX_RETRIES") or 20)
 """The maximum number of retries that can be made per agent run."""
 
-TRACECAT__AGENT_DEFAULT_CONTEXT_LIMIT = int(
-    os.environ.get("TRACECAT__AGENT_DEFAULT_CONTEXT_LIMIT") or 128_000
-)
-"""Default character limit for agent message history when truncating context."""
-
 TRACECAT__AGENT_TOOL_OUTPUT_LIMIT = int(
     os.environ.get("TRACECAT__AGENT_TOOL_OUTPUT_LIMIT") or 80_000
 )

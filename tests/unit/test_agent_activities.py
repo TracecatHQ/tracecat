@@ -5153,7 +5153,9 @@ async def test_llm_socket_proxy_gets_session_usage_attribution(
     monkeypatch.setattr(executor_activity, "LLMSocketProxy", _capture_proxy)
 
     executor = SandboxedAgentExecutor(input=executor_input)
-    await executor._create_llm_socket_proxy(tmp_path / "llm.sock")
+    await executor._create_llm_socket_proxy(
+        tmp_path / "llm.sock", executor._build_runtime_init_payload()
+    )
 
     organization_id = executor_input.role.organization_id
     assert captured["usage_attribution"] == (

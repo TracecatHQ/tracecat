@@ -19,6 +19,10 @@ from sqlalchemy.orm import load_only, selectinload
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
+from tracecat.agent.catalog.model_lookup import (
+    MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    require_context_window,
+)
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
@@ -691,6 +695,19 @@ class AgentPresetService(BaseWorkspaceService):
         catalog_entry: AgentCatalog | None = None
         if params.catalog_id is not None:
             catalog_entry = await self._get_enabled_catalog_entry(params.catalog_id)
+        model_name = (
+            catalog_entry.model_name if catalog_entry is not None else params.model_name
+        )
+        model_provider = (
+            catalog_entry.model_provider
+            if catalog_entry is not None
+            else params.model_provider
+        )
+        await self._require_model_context_window(
+            catalog_id=params.catalog_id,
+            model_provider=model_provider,
+            model_name=model_name,
+        )
         preset = AgentPreset(
             workspace_id=self.workspace_id,
             slug=slug,
@@ -698,16 +715,8 @@ class AgentPresetService(BaseWorkspaceService):
             description=params.description,
             use_in_chat=params.use_in_chat,
             instructions=params.instructions,
-            model_name=(
-                catalog_entry.model_name
-                if catalog_entry is not None
-                else params.model_name
-            ),
-            model_provider=(
-                catalog_entry.model_provider
-                if catalog_entry is not None
-                else params.model_provider
-            ),
+            model_name=model_name,
+            model_provider=model_provider,
             catalog_id=params.catalog_id,
             base_url=params.base_url,
             output_type=params.output_type,
@@ -817,6 +826,28 @@ class AgentPresetService(BaseWorkspaceService):
             raise TracecatValidationError(
                 f"{len(missing_actions)} actions were not found in the registry: {sorted(missing_actions)}"
             )
+
+    async def _require_model_context_window(
+        self,
+        *,
+        catalog_id: uuid.UUID | None,
+        model_provider: str,
+        model_name: str,
+    ) -> None:
+        """Reject a model whose catalog window no agent runtime can run in.
+
+        The runtime is chosen per session, so this checks the smallest runtime
+        minimum; each runtime checks its own when a run starts.
+        """
+        facts = await AgentCatalogService(self.session).get_selected_model_facts(
+            org_id=self.organization_id,
+            catalog_id=catalog_id,
+            model_provider=model_provider,
+            model_name=model_name,
+        )
+        require_context_window(
+            model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
+        )
 
     async def _get_enabled_catalog_entry(self, catalog_id: uuid.UUID) -> AgentCatalog:
         """Return an org-visible catalog row after validating workspace access."""
@@ -1023,6 +1054,12 @@ class AgentPresetService(BaseWorkspaceService):
             catalog_entry = await self._get_enabled_catalog_entry(effective_catalog_id)
             set_fields["model_name"] = catalog_entry.model_name
             set_fields["model_provider"] = catalog_entry.model_provider
+        if set_fields.keys() & {"catalog_id", "model_name", "model_provider"}:
+            await self._require_model_context_window(
+                catalog_id=set_fields.get("catalog_id", preset.catalog_id),
+                model_provider=set_fields.get("model_provider", preset.model_provider),
+                model_name=set_fields.get("model_name", preset.model_name),
+            )
 
         if set_fields.get("tool_tunnels") or (
             "tool_tunnels" not in set_fields and preset.tool_tunnels

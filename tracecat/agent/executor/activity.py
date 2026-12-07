@@ -10,7 +10,7 @@ import uuid
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -43,6 +43,13 @@ from tracecat.agent.cancellation import (
     TURN_CANCEL_POLL_INTERVAL_SECONDS,
     read_turn_cancel_signal,
 )
+from tracecat.agent.catalog.model_lookup import (
+    MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    ModelContextWindowTooSmallError,
+    load_selected_model_facts,
+    require_context_window,
+)
+from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.config import (
     TRACECAT__AGENT_SANDBOX_MEMORY_MB,
     TRACECAT__EXECUTOR_BACKEND,
@@ -66,6 +73,7 @@ from tracecat.agent.diagnostics import LLMErrorDiagnostics
 from tracecat.agent.error_policy import (
     agent_executor_protocol_failed,
     agent_executor_timed_out,
+    agent_model_context_window_too_small,
     agent_runtime_failure,
     invalid_agent_configuration,
 )
@@ -544,6 +552,20 @@ async def _cancel_task_with_timeout(
         )
 
 
+def _config_with_catalog_facts(
+    config: SandboxAgentConfig, facts: CatalogModelFacts
+) -> SandboxAgentConfig:
+    require_context_window(
+        config.model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
+    )
+    return config.model_copy(
+        update={
+            "max_input_tokens": facts.max_input_tokens,
+            "max_output_tokens": facts.max_output_tokens,
+        }
+    )
+
+
 @dataclass
 class SandboxedAgentExecutor:
     """Executes an agent turn through the worker-global runtime broker.
@@ -588,14 +610,18 @@ class SandboxedAgentExecutor:
             **extra,
         )
 
-    async def _create_llm_socket_proxy(self, socket_path: Path) -> LLMSocketProxy:
+    async def _create_llm_socket_proxy(
+        self, socket_path: Path, init_payload: RuntimeInitPayload
+    ) -> LLMSocketProxy:
         """Create the host-side LiteLLM transport proxy for this execution."""
 
         def on_error(error: LLMProxyError) -> None:
             self._fatal_error = error
             self._fatal_error_event.set()
 
-        routing_plan = build_llm_routing_plan(self.input.config, self.input.subagents)
+        routing_plan = build_llm_routing_plan(
+            init_payload.config, init_payload.subagents
+        )
         runtime_routing_plan = await routing_plan.materialize(self.input.role)
 
         logger.info(
@@ -718,6 +744,35 @@ class SandboxedAgentExecutor:
             is_fork=self.input.is_fork,
         )
 
+    async def _with_catalog_model_facts(
+        self, payload: RuntimeInitPayload
+    ) -> RuntimeInitPayload:
+        """Return the payload with each agent's catalog token limits.
+
+        Raises:
+            ModelContextWindowTooSmallError: An agent's model window is below
+                the Claude runtime's minimum.
+        """
+        if (org_id := self.input.role.organization_id) is None:
+            return payload
+        root_facts, *subagent_facts = await load_selected_model_facts(
+            org_id, [payload.config, *(s.config for s in payload.subagents)]
+        )
+        return replace(
+            payload,
+            config=_config_with_catalog_facts(payload.config, root_facts),
+            subagents=[
+                subagent.model_copy(
+                    update={
+                        "config": _config_with_catalog_facts(subagent.config, facts)
+                    }
+                )
+                for subagent, facts in zip(
+                    payload.subagents, subagent_facts, strict=True
+                )
+            ],
+        )
+
     async def run(self) -> AgentExecutorResult:
         """Execute the agent through the brokered runtime.
 
@@ -740,6 +795,7 @@ class SandboxedAgentExecutor:
                 job_dir=str(self._job_dir),
                 socket_dir=str(socket_dir),
             )
+            init_payload = await self._with_catalog_model_facts(init_payload)
 
             # Resolve Agent OTel config inside the activity (org settings + headers
             # decryption stay trusted-side, never cross Temporal payload boundary).
@@ -792,7 +848,9 @@ class SandboxedAgentExecutor:
             handler = LoopbackHandler(input=loopback_input)
 
             llm_socket_path = socket_dir / LLM_SOCKET_NAME
-            self._llm_proxy = await self._create_llm_socket_proxy(llm_socket_path)
+            self._llm_proxy = await self._create_llm_socket_proxy(
+                llm_socket_path, init_payload
+            )
             artifact_working_set = await self._load_artifact_working_set()
 
             await self._run_with_broker(
@@ -805,6 +863,9 @@ class SandboxedAgentExecutor:
                 otel_socket_path=otel_socket_path,
             )
 
+        except ModelContextWindowTooSmallError as e:
+            logger.error("Agent model context window is too small", error=str(e))
+            _record_failure(result, str(e), agent_model_context_window_too_small(e))
         except AgentSandboxValidationError as e:
             logger.error("Agent configuration is invalid", error=str(e))
             _record_failure(result, str(e), invalid_agent_configuration(e))

@@ -1,10 +1,11 @@
 """Domain types for the agent model catalog."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import Enum, auto
-from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
+from typing import Any, Literal, NamedTuple, NotRequired, Self, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -183,6 +184,43 @@ class ModelProfile(AgentCatalogTokenRates):
     max_input_tokens: int = Field(gt=0)
     max_output_tokens: int = Field(gt=0)
     reasoning_levels: tuple[ReasoningLevel, ...] = Field(min_length=1)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CatalogModelFacts:
+    """What a model's catalog row says of it: its limits, and whether it reasons
+    and reads images.
+
+    Unlike ``ModelProfile``, which first-party rows must satisfy, this reads any
+    row: each fact is None when the row does not state it.
+    """
+
+    max_input_tokens: int | None = None
+    max_output_tokens: int | None = None
+    supports_reasoning: bool | None = None
+    supports_vision: bool | None = None
+
+    @classmethod
+    def from_metadata(cls, metadata: Mapping[str, Any] | None) -> Self:
+        row = metadata or {}
+
+        def positive_int(key: str) -> int | None:
+            match row.get(key):
+                case int(value) if not isinstance(value, bool) and value > 0:
+                    return value
+                case _:
+                    return None
+
+        def flag(key: str) -> bool | None:
+            value = row.get(key)
+            return value if isinstance(value, bool) else None
+
+        return cls(
+            max_input_tokens=positive_int("max_input_tokens"),
+            max_output_tokens=positive_int("max_output_tokens"),
+            supports_reasoning=flag("supports_reasoning"),
+            supports_vision=flag("supports_vision"),
+        )
 
 
 @dataclass(frozen=True, slots=True)
