@@ -4,6 +4,7 @@ Covers the Okta, Jira, Splunk, Elastic Security, Datadog, SentinelOne and
 CrowdStrike templates, plus the Python actions they call.
 """
 
+import contextlib
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -98,10 +99,12 @@ def test_template_reads_workspace_variable_before_base_url(
 
 def _host_expression(relative: str) -> str:
     definition = yaml.safe_load((TEMPLATES / relative).read_text())["definition"]
-    url = definition["steps"][0]["args"]["url"]
-    match = EXPRESSION.match(url)
-    assert match is not None
-    return match.group(0)
+    for step in definition["steps"]:
+        url = (step.get("args") or {}).get("url")
+        if isinstance(url, str) and (match := EXPRESSION.match(url)):
+            if "inputs.base_url" in match.group(1):
+                return match.group(0)
+    raise AssertionError(f"no step URL reads base_url in {relative}")
 
 
 @pytest.mark.parametrize(
@@ -184,8 +187,9 @@ class _Stop(Exception):
     pass
 
 
-@pytest.fixture
+@contextlib.contextmanager
 def registry_secrets() -> Iterator[None]:
+    # Set inside the async test: a sync fixture's context doesn't reach it.
     token = secrets.set_context(
         {
             "CROWDSTRIKE_CLIENT_ID": "id",
@@ -210,7 +214,6 @@ PRECEDENCE_CASES = [
 @pytest.mark.parametrize(("variables", "base_url", "expected"), PRECEDENCE_CASES)
 async def test_falconpy_base_url_precedence(
     monkeypatch: pytest.MonkeyPatch,
-    registry_secrets: None,
     variables: bool,
     base_url: str | None,
     expected: str,
@@ -226,7 +229,7 @@ async def test_falconpy_base_url_precedence(
 
     monkeypatch.setattr(crowdstrike_falconpy, "APIHarnessV2", FakeHarness)
 
-    with pytest.raises(_Stop):
+    with registry_secrets(), pytest.raises(_Stop):
         await crowdstrike_falconpy.call_command(
             operation_id="GetDeviceDetailsV2", base_url=base_url
         )
@@ -237,7 +240,6 @@ async def test_falconpy_base_url_precedence(
 @pytest.mark.parametrize(("variables", "base_url", "expected"), PRECEDENCE_CASES)
 async def test_splunk_kv_upload_base_url_precedence(
     monkeypatch: pytest.MonkeyPatch,
-    registry_secrets: None,
     variables: bool,
     base_url: str | None,
     expected: str,
@@ -256,7 +258,7 @@ async def test_splunk_kv_upload_base_url_precedence(
     monkeypatch.setattr(splunk, "_download_csv", fake_download)
     monkeypatch.setattr(splunk, "_collection_exists", fake_exists)
 
-    with pytest.raises(_Stop):
+    with registry_secrets(), pytest.raises(_Stop):
         await splunk.upload_csv_to_kv_collection(
             csv_url="https://files.example.com/data.csv",
             collection="lookup",
