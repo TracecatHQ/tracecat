@@ -39,6 +39,7 @@ import tracecat.mcp.auth as mcp_auth
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -8777,7 +8778,7 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
                 tool_approvals=params.tool_approvals,
                 mcp_integrations=params.mcp_integrations,
                 retries=params.retries,
-                enable_thinking=params.enable_thinking,
+                reasoning_effort=params.reasoning_effort,
                 enable_internet_access=params.enable_internet_access,
                 current_version_id=None,
                 created_at=now,
@@ -8812,7 +8813,7 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
         tool_approvals={"tools.slack.post_message": False},
         mcp_integration_ids=[str(uuid.uuid4())],
         retries=5,
-        enable_thinking=False,
+        reasoning_effort=ReasoningLevel.OFF,
         enable_internet_access=True,
         use_in_chat=True,
     )
@@ -8824,11 +8825,11 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
     assert params.model_provider == "openai"
     assert params.catalog_id == catalog_id
     assert params.mcp_integrations is not None
-    assert params.enable_thinking is False
+    assert params.reasoning_effort == ReasoningLevel.OFF
     assert params.enable_internet_access is True
     assert payload["model_name"] == "gpt-4o-mini"
     assert payload["output_type"]["type"] == "object"
-    assert payload["enable_thinking"] is False
+    assert payload["reasoning_effort"] == "off"
 
 
 @pytest.mark.anyio
@@ -8857,7 +8858,7 @@ async def test_update_agent_preset_clear_output_type_sets_explicit_none(
         mcp_integrations=None,
         agents={},
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,
@@ -8943,7 +8944,7 @@ async def test_update_agent_preset_resolves_explicit_model(
         tool_approvals=None,
         mcp_integrations=None,
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,
@@ -8996,14 +8997,133 @@ async def test_update_agent_preset_resolves_explicit_model(
         preset_slug="security-triage",
         model_name="gpt-5-mini",
         model_provider="openai",
+        reasoning_effort=ReasoningLevel.HIGH,
     )
 
     payload = _payload(result)
     params = captured["params"]
     assert params.model_name == "gpt-5-mini"
     assert params.model_provider == "openai"
+    assert params.reasoning_effort == ReasoningLevel.HIGH
     assert payload["model_name"] == "gpt-5-mini"
     assert payload["model_provider"] == "openai"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("thinking_args", "expected"),
+    [
+        ({"enable_thinking": True}, ReasoningLevel.HIGH),
+        ({"enable_thinking": False}, ReasoningLevel.OFF),
+        (
+            {"enable_thinking": False, "reasoning_effort": ReasoningLevel.MEDIUM},
+            ReasoningLevel.MEDIUM,
+        ),
+    ],
+    ids=["legacy-on", "legacy-off", "explicit-level-wins"],
+)
+async def test_create_agent_preset_maps_legacy_enable_thinking(
+    monkeypatch: pytest.MonkeyPatch,
+    thinking_args: dict[str, Any],
+    expected: ReasoningLevel,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    created: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    async def _resolve_model(
+        _role: Any, *, model_name: str | None, model_provider: str | None
+    ) -> tuple[str, str, uuid.UUID | None]:
+        return "gpt-5-mini", "openai", None
+
+    class _PresetService(_PresetReadBuilder):
+        async def create_preset(self, params: Any) -> SimpleNamespace:
+            created["params"] = params
+            now = datetime.now(UTC)
+            return SimpleNamespace(
+                **params.model_dump(exclude={"skills", "resource_bindings"}),
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                current_version_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_resolve_agent_preset_model", _resolve_model)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    result = await _tool(mcp_server.create_agent_preset)(
+        workspace_id=str(workspace_id), name="Triage", slug="triage", **thinking_args
+    )
+
+    payload = _payload(result)
+    assert created["params"].reasoning_effort == expected
+    assert payload["reasoning_effort"] == expected.value
+    assert payload["enable_thinking"] is (expected != ReasoningLevel.OFF)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("thinking_args", "current", "expected"),
+    [
+        # Legacy true keeps a level above off and turns off up to high.
+        ({"enable_thinking": True}, ReasoningLevel.MEDIUM, ReasoningLevel.MEDIUM),
+        ({"enable_thinking": True}, ReasoningLevel.OFF, ReasoningLevel.HIGH),
+        ({"enable_thinking": False}, ReasoningLevel.MAX, ReasoningLevel.OFF),
+        (
+            {"enable_thinking": True, "reasoning_effort": ReasoningLevel.LOW},
+            ReasoningLevel.OFF,
+            ReasoningLevel.LOW,
+        ),
+    ],
+    ids=["legacy-on-keeps", "legacy-on-from-off", "legacy-off", "explicit-wins"],
+)
+async def test_update_agent_preset_maps_legacy_enable_thinking(
+    monkeypatch: pytest.MonkeyPatch,
+    thinking_args: dict[str, Any],
+    current: ReasoningLevel,
+    expected: ReasoningLevel,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    captured: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _PresetService:
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            return SimpleNamespace(reasoning_effort=current)
+
+        async def update_preset(self, _preset: Any, params: Any) -> SimpleNamespace:
+            captured["params"] = params
+            return SimpleNamespace()
+
+        async def build_preset_read(self, _preset: Any) -> SimpleNamespace:
+            return SimpleNamespace()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    await _tool(mcp_server.update_agent_preset)(
+        workspace_id=str(workspace_id), preset_slug="triage", **thinking_args
+    )
+
+    params = captured["params"]
+    applied = params.thinking_level_for(current) or params.reasoning_effort or current
+    assert applied == expected
 
 
 @pytest.mark.anyio
@@ -9422,7 +9542,7 @@ async def test_create_agent_preset_resolves_catalog_id_for_custom_provider(
                 tool_approvals=params.tool_approvals,
                 mcp_integrations=params.mcp_integrations,
                 retries=params.retries,
-                enable_thinking=params.enable_thinking,
+                reasoning_effort=params.reasoning_effort,
                 enable_internet_access=params.enable_internet_access,
                 current_version_id=None,
                 created_at=now,
@@ -9482,7 +9602,7 @@ async def test_update_agent_preset_can_clear_skill_bindings(
         mcp_integrations=None,
         agents={},
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,
@@ -13893,7 +14013,7 @@ async def test_update_agent_preset_passes_resource_bindings(
         mcp_integrations=None,
         agents={},
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,

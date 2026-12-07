@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from unittest.mock import Mock
 
 import httpx
@@ -24,6 +24,7 @@ from opentelemetry.trace import SpanKind, StatusCode
 from tenacity import AsyncRetrying, RetryCallState
 
 from tracecat import config as app_config
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.diagnostics import (
     MAX_LLM_ERROR_BODY_BYTES,
@@ -3622,3 +3623,77 @@ async def test_upstream_span_joins_the_trace_the_proxy_started_in(
     assert span.parent.span_id == parent.get_span_context().span_id
     assert span.context is not None
     assert span.context.trace_id == parent.get_span_context().trace_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "expected_effort"),
+    [("/v1/messages", "minimal"), ("/v1/messages/count_tokens", "high")],
+)
+async def test_forward_request_restates_agent_reasoning_level_on_messages(
+    tmp_path: Path, path: str, expected_effort: str
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        received.append(orjson.loads(request.content))
+        return _ok(request)
+
+    plan = replace(
+        _routing_plan(managed_local_provider_cleanup=False),
+        reasoning_effort_by_model={"gpt-5": ReasoningLevel.MINIMAL},
+    )
+    await _forward(
+        tmp_path,
+        handler,
+        _request(
+            {
+                "model": "gpt-5",
+                "messages": _HELLO,
+                "thinking": {"type": "adaptive"},
+                # The CLI's default effort, since it has no minimal effort.
+                "output_config": {"effort": "high"},
+            },
+            path=path,
+            headers=_LLM_HEADERS,
+        ),
+        routing_plan=plan,
+    )
+
+    [payload] = received
+    assert payload["thinking"] == {"type": "adaptive"}
+    assert payload["output_config"] == {"effort": expected_effort}
+
+
+@pytest.mark.anyio
+async def test_forward_request_keeps_thinking_off_on_side_requests(
+    tmp_path: Path,
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        received.append(orjson.loads(request.content))
+        return _ok(request)
+
+    plan = replace(
+        _routing_plan(managed_local_provider_cleanup=False),
+        reasoning_effort_by_model={"gpt-5": ReasoningLevel.HIGH},
+    )
+    # The CLI's web search request forces its tool, which thinking would reject.
+    web_search: dict[str, object] = {
+        "model": "gpt-5",
+        "messages": _HELLO,
+        "thinking": {"type": "disabled"},
+        "tool_choice": {"type": "tool", "name": "web_search"},
+    }
+    await _forward(
+        tmp_path,
+        handler,
+        _request(web_search, path="/v1/messages", headers=_LLM_HEADERS),
+        routing_plan=plan,
+    )
+
+    [payload] = received
+    assert payload["thinking"] == {"type": "disabled"}
+    assert payload["tool_choice"] == {"type": "tool", "name": "web_search"}
+    assert "output_config" not in payload

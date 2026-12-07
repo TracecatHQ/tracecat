@@ -172,7 +172,8 @@ function toDuplicateSourcePreset(
     mcp_integrations: preset.mcp_integrations ?? null,
     agents: preset.agents,
     retries: preset.retries,
-    enable_thinking: preset.enable_thinking,
+    reasoning_effort: preset.reasoning_effort,
+    enable_thinking: preset.reasoning_effort !== "off",
     enable_internet_access: preset.enable_internet_access,
   }
 }

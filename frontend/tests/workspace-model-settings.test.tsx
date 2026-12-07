@@ -47,6 +47,7 @@ const ACCESS: WorkspaceAgentModelAccessRead = {
       model_name: "model-one",
       model_metadata: {},
       lifecycle: null,
+      reasoning_levels: null,
     },
     {
       id: "catalog-two",
@@ -56,6 +57,7 @@ const ACCESS: WorkspaceAgentModelAccessRead = {
       model_name: "model-two",
       model_metadata: {},
       lifecycle: null,
+      reasoning_levels: null,
       custom_provider_name: "Synthetic gateway",
     },
   ],

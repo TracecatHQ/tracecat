@@ -22,6 +22,7 @@ import pytest
 from temporalio.exceptions import ApplicationError
 from tracecat_ee.agent.schemas import AgentActionArgs, PresetAgentActionArgs
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPStdioServerConfig
 from tracecat.auth.types import Role
 from tracecat.dsl.action import (
@@ -366,12 +367,28 @@ class TestBuildAgentArgsActivity:
         assert result.environment == "default"
 
     @pytest.mark.anyio
-    async def test_preserves_enable_thinking_flag(self, role: Role):
+    @pytest.mark.parametrize(
+        ("thinking_args", "expected"),
+        [
+            ({"reasoning_effort": "max"}, ReasoningLevel.MAX),
+            ({}, ReasoningLevel.HIGH),
+            # Saved workflows still carry the deprecated flag.
+            ({"enable_thinking": False}, ReasoningLevel.OFF),
+            ({"enable_thinking": True}, ReasoningLevel.HIGH),
+        ],
+        ids=["explicit", "default", "legacy-off", "legacy-on"],
+    )
+    async def test_reads_reasoning_effort(
+        self,
+        role: Role,
+        thinking_args: dict[str, object],
+        expected: ReasoningLevel,
+    ):
         args = {
             "user_prompt": "Hello",
             "model_name": "claude-sonnet-4-5-20250929",
             "model_provider": "anthropic",
-            "enable_thinking": False,
+            **thinking_args,
         }
         input = BuildAgentArgsActivityInput(
             args=args,
@@ -383,7 +400,7 @@ class TestBuildAgentArgsActivity:
 
         result = await DSLActivities.build_agent_args_activity(input)
 
-        assert result.enable_thinking is False
+        assert result.reasoning_effort == expected
 
     @pytest.mark.anyio
     async def test_preserves_explicit_reasoning_effort_in_model_settings(
@@ -393,7 +410,7 @@ class TestBuildAgentArgsActivity:
             "user_prompt": "Hello",
             "model_name": "claude-sonnet-4-5-20250929",
             "model_provider": "anthropic",
-            "enable_thinking": True,
+            "reasoning_effort": "low",
             "model_settings": {"reasoning_effort": "medium"},
         }
         input = BuildAgentArgsActivityInput(

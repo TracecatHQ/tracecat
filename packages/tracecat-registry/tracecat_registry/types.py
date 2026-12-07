@@ -9,6 +9,8 @@ from uuid import UUID
 from datetime import datetime
 from typing import Any, Literal, NotRequired, TypedDict
 
+from tracecat_registry.sdk.agents import ReasoningEffort
+
 
 # ============================================================================
 # Common Types
@@ -960,7 +962,9 @@ class AgentPresetRead(TypedDict):
     mcp_integrations: list[str] | None
     agents: dict[str, Any]
     retries: int
-    enable_thinking: bool
+    reasoning_effort: ReasoningEffort
+    enable_thinking: NotRequired[bool]
+    """Deprecated: true unless ``reasoning_effort`` is off."""
     enable_internet_access: bool
     skills: list[dict[str, Any]]
     current_version_id: UUID | None

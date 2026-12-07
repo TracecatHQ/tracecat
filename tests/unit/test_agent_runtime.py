@@ -32,6 +32,7 @@ from claude_agent_sdk.types import (
 )
 
 import tracecat.agent.runtime.claude_code.runtime as runtime_module
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.model_lookup import MIN_AGENT_CONTEXT_WINDOW_TOKENS
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
@@ -1063,15 +1064,25 @@ class TestClaudeAgentRuntimeRun:
                 {},
                 {
                     "max_buffer_size": CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
-                    "effort": None,
+                    "effort": "high",
                     "thinking": {"type": "enabled", "budget_tokens": 1024},
                 },
                 id="defaults",
             ),
             pytest.param(
-                {"enable_thinking": False},
+                {"reasoning_effort": ReasoningLevel.OFF},
                 {"effort": None, "thinking": {"type": "disabled"}},
                 id="thinking-disabled",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "openai",
+                    "model_name": "gpt-5",
+                    "reasoning_effort": ReasoningLevel.MINIMAL,
+                },
+                # The CLI has no minimal effort; the host LLM proxy sends it.
+                {"thinking": {"type": "adaptive"}, "effort": None},
+                id="gateway-reasoning-effort",
             ),
             pytest.param(
                 {"model_provider": "custom-model-provider"},
@@ -1106,6 +1117,40 @@ class TestClaudeAgentRuntimeRun:
                 assert options.env[key.removeprefix("env.")] == value
             else:
                 assert getattr(options, key) == value
+
+    @pytest.mark.anyio
+    async def test_root_at_off_keeps_thinking_on_for_a_thinking_subagent(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        # Subagents inherit the root's thinking; the host proxy turns the root's off.
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Use for enrichment analysis.",
+            prompt="Analyze enrichment data.",
+            config=sample_init_payload.config.model_copy(
+                update={"reasoning_effort": ReasoningLevel.LOW}
+            ),
+            mcp_auth_token="child-mcp-token",
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"reasoning_effort": ReasoningLevel.OFF}
+            ),
+            subagents=[child],
+        )
+
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        [options, *_] = captured_options
+        assert options.thinking == {"type": "enabled", "budget_tokens": 1024}
+        assert options.effort == "low"
 
     @pytest.mark.parametrize(
         ("config_update", "present", "absent"),

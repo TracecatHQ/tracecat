@@ -49,6 +49,7 @@ from tracecat.agent.catalog.model_lookup import (
     load_selected_model_facts,
     require_context_window,
 )
+from tracecat.agent.catalog.reasoning import resolve_reasoning_effort
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.config import (
     TRACECAT__AGENT_SANDBOX_MEMORY_MB,
@@ -111,6 +112,7 @@ from tracecat.agent.runtime.claude_code.broker import (
     ClaudeTurnRequest,
     ConcurrentSessionTurnError,
 )
+from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_levels
 from tracecat.agent.runtime.session_paths import build_agent_sandbox_path_mapping
 from tracecat.agent.runtime_services import (
     get_claude_runtime_broker,
@@ -558,10 +560,19 @@ def _config_with_catalog_facts(
     require_context_window(
         config.model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
     )
+    reasoning_effort = resolve_reasoning_effort(
+        config.reasoning_effort,
+        facts.reasoning_levels,
+        model_name=config.model_name,
+        runtime_supported=claude_code_reasoning_levels(
+            model_provider=config.model_provider, model_name=config.model_name
+        ),
+    )
     return config.model_copy(
         update={
             "max_input_tokens": facts.max_input_tokens,
             "max_output_tokens": facts.max_output_tokens,
+            "reasoning_effort": reasoning_effort,
         }
     )
 
@@ -747,7 +758,8 @@ class SandboxedAgentExecutor:
     async def _with_catalog_model_facts(
         self, payload: RuntimeInitPayload
     ) -> RuntimeInitPayload:
-        """Return the payload with each agent's catalog token limits.
+        """Return the payload with each agent's catalog token limits, and its
+        reasoning effort rounded to what its model and runtime accept.
 
         Raises:
             ModelContextWindowTooSmallError: An agent's model window is below

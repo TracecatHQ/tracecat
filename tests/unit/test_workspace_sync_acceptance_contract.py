@@ -28,6 +28,7 @@ from tracecat_ee.secrets.references.service import SecretReferencesService
 
 from tests.support.fake_vcs import FakeVcsServer
 from tracecat import config
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import (
@@ -946,6 +947,8 @@ async def test_import_selected_fixture_reconciles_supported_non_workflow_resourc
     assert parent_preset.namespaces == ["tools.qa_enrichment"]
     assert parent_preset.mcp_integrations == ["qa-mcp"]
     assert parent_preset.retries == 4
+    # The spec's legacy enable_thinking key still imports.
+    assert parent_preset.reasoning_effort == ReasoningLevel.OFF
     assert parent_preset.enable_thinking is False
     assert parent_preset.enable_internet_access is True
     first_parent_version_id = parent_preset.current_version_id

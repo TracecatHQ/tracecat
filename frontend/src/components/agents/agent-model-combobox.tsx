@@ -11,6 +11,7 @@ import {
 import type {
   AgentCatalogRead,
   ModelLifecycleRead,
+  ReasoningLevel,
   WorkspaceAgentModelRead,
 } from "@/client"
 import { LogoTile } from "@/components/agents/agent-preset-rail-primitives"
@@ -44,6 +45,8 @@ export interface EnabledModelOption {
   sourceType: string
   baseUrl?: string | null
   lifecycle: ModelLifecycleRead | null
+  /** Reasoning efforts the model accepts; null when unknown. */
+  reasoningLevels: ReasoningLevel[] | null
 }
 
 /** Stored fields used to resolve an enabled or legacy model. */
@@ -113,6 +116,7 @@ export function buildEnabledModelOptions(
         sourceType: getSourceType(model),
         baseUrl: model.custom_provider_base_url ?? null,
         lifecycle: model.lifecycle ?? null,
+        reasoningLevels: model.reasoning_levels ?? null,
       }
     })
     .sort(

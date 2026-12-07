@@ -63,12 +63,13 @@ from sqlalchemy.orm import (
     QueryableAttribute,
     mapped_column,
     relationship,
+    validates,
 )
 
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
-from tracecat.agent.catalog.enums import PricingSource
+from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -6654,8 +6655,22 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel] = mapped_column(
+        String(16),
+        default=ReasoningLevel.HIGH,
+        server_default=text("'high'"),
+        nullable=False,
+        doc="Reasoning effort agent runs request",
+    )
+
+    @validates("reasoning_effort")
+    def _sync_enable_thinking(self, _key: str, value: ReasoningLevel) -> ReasoningLevel:
+        # Older app versions still read enable_thinking during the rollout.
+        self.enable_thinking = value != ReasoningLevel.OFF
+        return value
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -6805,8 +6820,22 @@ class AgentPresetVersion(WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel] = mapped_column(
+        String(16),
+        default=ReasoningLevel.HIGH,
+        server_default=text("'high'"),
+        nullable=False,
+        doc="Reasoning effort agent runs request",
+    )
+
+    @validates("reasoning_effort")
+    def _sync_enable_thinking(self, _key: str, value: ReasoningLevel) -> ReasoningLevel:
+        # Older app versions still read enable_thinking during the rollout.
+        self.enable_thinking = value != ReasoningLevel.OFF
+        return value
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

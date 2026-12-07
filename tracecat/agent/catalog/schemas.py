@@ -5,7 +5,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
+from tracecat.agent.catalog.reasoning import read_reasoning_levels
 from tracecat.agent.catalog.types import (
     AgentCatalogTokenRates,
     ModelLifecycle,
@@ -42,6 +44,13 @@ class AgentCatalogRead(BaseModel):
         return ModelLifecycleRead(
             **lifecycle.model_dump(), status=lifecycle.status_on()
         )
+
+    @computed_field
+    @property
+    def reasoning_levels(self) -> list[ReasoningLevel] | None:
+        """Reasoning efforts the model accepts; ``None`` when unknown."""
+        levels = read_reasoning_levels(self.model_metadata)
+        return list(levels) if levels is not None else None
 
 
 class AgentCatalogListResponse(BaseModel):

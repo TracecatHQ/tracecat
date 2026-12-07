@@ -3,9 +3,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.types import (
     MCPServerConfig,
-    read_reasoning_effort_as_enable_thinking,
+    read_enable_thinking_as_reasoning_effort,
 )
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.agent.types import OutputType
@@ -67,7 +68,7 @@ class AgentActionArgs(BaseModel):
         description="The maximum number of model requests per agent run. None is unlimited.",
     )
     retries: int = 3
-    enable_thinking: bool = True
+    reasoning_effort: ReasoningLevel = ReasoningLevel.HIGH
     base_url: str | None = None
     tool_approvals: dict[str, bool] | None = None
     tool_tunnels: dict[str, str] | None = None
@@ -75,9 +76,9 @@ class AgentActionArgs(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def read_reasoning_effort(cls, data: Any) -> Any:
-        """Accept activity results that a newer worker wrote."""
-        return read_reasoning_effort_as_enable_thinking(data)
+    def read_enable_thinking(cls, data: Any) -> Any:
+        """Accept workflow args and activity results that older callers wrote."""
+        return read_enable_thinking_as_reasoning_effort(data)
 
     @field_validator("agents", mode="before")
     @classmethod

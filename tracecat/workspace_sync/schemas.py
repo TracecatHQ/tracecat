@@ -16,6 +16,8 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.common.types import read_enable_thinking_as_reasoning_effort
 from tracecat.case_types.schemas import (
     CaseTypeDefinition,
     CaseTypeTask,
@@ -428,9 +430,9 @@ class AgentPresetResourceSpec(BaseModel):
         ge=0,
         description="Maximum agent run retries.",
     )
-    enable_thinking: bool = Field(
-        default=True,
-        description="Whether extended thinking is enabled.",
+    reasoning_effort: ReasoningLevel = Field(
+        default=ReasoningLevel.HIGH,
+        description="Reasoning effort agent runs request.",
     )
     enable_internet_access: bool = Field(
         default=False,
@@ -444,6 +446,12 @@ class AgentPresetResourceSpec(BaseModel):
         if isinstance(data, dict) and "library_skills" in data:
             return {k: v for k, v in data.items() if k != "library_skills"}
         return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: Any) -> Any:
+        """Import specs written before ``reasoning_effort`` replaced the flag."""
+        return read_enable_thinking_as_reasoning_effort(data)
 
     @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:

@@ -25,6 +25,11 @@ type OutputType = (
     | dict[str, object]
 )
 
+type ReasoningEffort = Literal[
+    "off", "minimal", "low", "medium", "high", "xhigh", "max"
+]
+"""Reasoning effort levels, mirroring ``tracecat.agent.catalog.enums.ReasoningLevel``."""
+
 
 class CursorPage(TypedDict):
     items: list[dict[str, Any]]
@@ -214,6 +219,7 @@ class AgentsClient:
         mcp_integrations: list[str] | Unset = UNSET,
         agents: dict[str, Any] | Unset = UNSET,
         retries: int | Unset = UNSET,
+        reasoning_effort: ReasoningEffort | Unset = UNSET,
         enable_thinking: bool | Unset = UNSET,
         enable_internet_access: bool | Unset = UNSET,
         skills: list[AgentPresetSkillBinding] | Unset = UNSET,
@@ -271,6 +277,8 @@ class AgentsClient:
             data["agents"] = agents
         if is_set(retries):
             data["retries"] = retries
+        if is_set(reasoning_effort):
+            data["reasoning_effort"] = reasoning_effort
         if is_set(enable_thinking):
             data["enable_thinking"] = enable_thinking
         if is_set(enable_internet_access):
@@ -312,6 +320,7 @@ class AgentsClient:
         mcp_integrations: list[str] | Unset = UNSET,
         agents: dict[str, Any] | Unset = UNSET,
         retries: int | Unset = UNSET,
+        reasoning_effort: ReasoningEffort | Unset = UNSET,
         enable_thinking: bool | Unset = UNSET,
         enable_internet_access: bool | Unset = UNSET,
         skills: list[AgentPresetSkillBinding] | Unset = UNSET,
@@ -373,6 +382,8 @@ class AgentsClient:
             data["agents"] = agents
         if is_set(retries):
             data["retries"] = retries
+        if is_set(reasoning_effort):
+            data["reasoning_effort"] = reasoning_effort
         if is_set(enable_thinking):
             data["enable_thinking"] = enable_thinking
         if is_set(enable_internet_access):

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from tests.database import TEST_DB_CONFIG
 from tests.support.managed_resources import mark_managed
 from tracecat import config
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
     ModelContextWindowTooSmallError,
@@ -332,7 +333,7 @@ def agent_preset_create_params() -> AgentPresetCreate:
         tool_approvals=None,
         mcp_integrations=None,
         retries=3,
-        enable_thinking=True,
+        reasoning_effort=ReasoningLevel.HIGH,
     )
 
 
@@ -447,6 +448,7 @@ class TestAgentPresetService:
         assert (
             created_preset.model_provider == agent_preset_create_params.model_provider
         )
+        assert created_preset.reasoning_effort == ReasoningLevel.HIGH
         assert created_preset.enable_thinking is True
         assert created_preset.workspace_id == agent_preset_service.workspace_id
 
@@ -1105,10 +1107,22 @@ class TestAgentPresetService:
         assert duplicated.folder_id is None
         assert duplicated.tags == []
 
-    async def test_update_preset_enable_thinking_creates_new_version(
+    @pytest.mark.parametrize(
+        ("update", "expected"),
+        [
+            ({"reasoning_effort": "off"}, ReasoningLevel.OFF),
+            ({"reasoning_effort": "max"}, ReasoningLevel.MAX),
+            # Older callers still send the deprecated flag.
+            ({"enable_thinking": False}, ReasoningLevel.OFF),
+        ],
+        ids=["off", "max", "legacy-flag"],
+    )
+    async def test_update_preset_reasoning_effort_creates_new_version(
         self,
         agent_preset_service: AgentPresetService,
         agent_preset_create_params: AgentPresetCreate,
+        update: dict[str, object],
+        expected: ReasoningLevel,
     ) -> None:
         created_preset = await agent_preset_service.create_preset(
             agent_preset_create_params
@@ -1116,10 +1130,12 @@ class TestAgentPresetService:
 
         updated_preset = await agent_preset_service.update_preset(
             created_preset,
-            AgentPresetUpdate(enable_thinking=False),
+            AgentPresetUpdate.model_validate(update),
         )
 
-        assert updated_preset.enable_thinking is False
+        assert updated_preset.reasoning_effort == expected
+        # Older app versions read the flag during the rollout.
+        assert updated_preset.enable_thinking is (expected != ReasoningLevel.OFF)
         versions = await agent_preset_service.list_versions(
             created_preset.id,
             CursorPaginationParams(limit=10),
@@ -1127,11 +1143,45 @@ class TestAgentPresetService:
         assert [version.version for version in versions.items] == [2, 1]
         latest_version = await agent_preset_service.get_version(versions.items[0].id)
         assert latest_version is not None
-        assert latest_version.enable_thinking is False
+        assert latest_version.reasoning_effort == expected
+        assert latest_version.enable_thinking is (expected != ReasoningLevel.OFF)
         preset_read = await agent_preset_service.build_preset_read(updated_preset)
         version_read = await agent_preset_service.build_version_read(latest_version)
-        assert preset_read.enable_thinking is False
-        assert version_read.enable_thinking is False
+        assert preset_read.reasoning_effort == expected
+        assert version_read.reasoning_effort == expected
+        # Readers written before reasoning_effort still get the flag.
+        assert version_read.model_dump()["enable_thinking"] is (
+            expected != ReasoningLevel.OFF
+        )
+
+    @pytest.mark.parametrize(
+        ("current", "expected"),
+        [
+            (ReasoningLevel.HIGH, ReasoningLevel.HIGH),
+            (ReasoningLevel.OFF, ReasoningLevel.HIGH),
+        ],
+        ids=["keeps-level", "turns-on"],
+    )
+    async def test_update_preset_legacy_thinking_on_keeps_current_level(
+        self,
+        agent_preset_service: AgentPresetService,
+        agent_preset_create_params: AgentPresetCreate,
+        current: ReasoningLevel,
+        expected: ReasoningLevel,
+    ) -> None:
+        agent_preset_create_params.reasoning_effort = current
+        preset = await agent_preset_service.create_preset(agent_preset_create_params)
+
+        # Builders loaded before reasoning_effort send the flag on every save.
+        updated = await agent_preset_service.update_preset(
+            preset,
+            AgentPresetUpdate.model_validate(
+                {"enable_thinking": True, "description": "Edited"}
+            ),
+        )
+
+        assert updated.reasoning_effort == expected
+        assert updated.description == "Edited"
 
     @pytest.mark.parametrize("enabled", [None, False])
     async def test_publishing_existing_head_normalizes_enabled(

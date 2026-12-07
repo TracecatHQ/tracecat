@@ -15,7 +15,7 @@ from tracecat_registry.fields import (
     ModelSelection,
     TextArea,
 )
-from tracecat_registry.sdk.agents import OutputType
+from tracecat_registry.sdk.agents import OutputType, ReasoningEffort
 
 LEGACY_MODEL_FIELD_DEPRECATION_MESSAGE = "Use `model` instead."
 """Deprecation message for raw model selection fields."""
@@ -101,10 +101,18 @@ async def agent(
         Doc("Maximum number of requests for the agent. Unlimited by default."),
     ] = None,
     retries: Annotated[int, Doc("Number of retries for the agent.")] = 3,
+    reasoning_effort: Annotated[
+        ReasoningEffort,
+        Doc(
+            "Reasoning effort for the run. A level the model does not support "
+            "runs as the nearest lower supported level."
+        ),
+    ] = "high",
     enable_thinking: Annotated[
-        bool,
-        Doc("Whether to enable high thinking for agent runs."),
-    ] = True,
+        bool | None,
+        Doc("Deprecated. Use `reasoning_effort` instead: true is high, false is off."),
+        Field(deprecated=True),
+    ] = None,
     # Paid feature
     tool_approvals: Annotated[
         dict[str, bool] | None,
@@ -253,10 +261,18 @@ async def action(
         Doc("Maximum number of requests for the agent. Unlimited by default."),
     ] = None,
     retries: Annotated[int, Doc("Number of retries for the agent.")] = 3,
+    reasoning_effort: Annotated[
+        ReasoningEffort,
+        Doc(
+            "Reasoning effort for the run. A level the model does not support "
+            "runs as the nearest lower supported level."
+        ),
+    ] = "high",
     enable_thinking: Annotated[
-        bool,
-        Doc("Whether to enable high thinking for agent runs."),
-    ] = True,
+        bool | None,
+        Doc("Deprecated. Use `reasoning_effort` instead: true is high, false is off."),
+        Field(deprecated=True),
+    ] = None,
 ) -> dict[str, Any]:
     """Call an LLM with a given prompt and model (no tools)."""
     raise ActionIsInterfaceError()
