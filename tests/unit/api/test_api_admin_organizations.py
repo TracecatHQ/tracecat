@@ -43,8 +43,8 @@ def _org_invitation_read(
         "created_by_platform_admin": True,
     }
     if token is not None:
-        return AdminOrgInvitationCreateResponse(**invitation_data, token=token)
-    return AdminOrgInvitationRead(**invitation_data)
+        return AdminOrgInvitationCreateResponse(**invitation_data, token=token)  # ty: ignore[invalid-argument-type]
+    return AdminOrgInvitationRead(**invitation_data)  # ty: ignore[invalid-argument-type]
 
 
 _ORG_ID = uuid.uuid4()

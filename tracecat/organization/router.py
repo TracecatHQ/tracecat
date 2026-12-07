@@ -254,12 +254,12 @@ async def get_current_org_member(
         select(User)
         .join(
             OrganizationMembership,
-            OrganizationMembership.user_id == User.id,  # pyright: ignore[reportArgumentType]
+            OrganizationMembership.user_id == User.id,
         )
         .where(
             and_(
-                User.id == role.user_id,  # pyright: ignore[reportArgumentType]
-                OrganizationMembership.organization_id == role.organization_id,  # pyright: ignore[reportArgumentType]
+                User.id == role.user_id,  # ty: ignore[invalid-argument-type]
+                OrganizationMembership.organization_id == role.organization_id,
             )
         )
     )
@@ -268,9 +268,7 @@ async def get_current_org_member(
 
     if user is None and role.is_platform_superuser:
         # Superusers have implicit owner access to all organizations
-        user_result = await session.execute(
-            select(User).where(User.id == role.user_id)  # pyright: ignore[reportArgumentType]
-        )
+        user_result = await session.execute(select(User).where(User.id == role.user_id))  # ty: ignore[invalid-argument-type]
         user = user_result.scalar_one_or_none()
 
     if user is None:

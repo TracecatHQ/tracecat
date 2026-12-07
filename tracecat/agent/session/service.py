@@ -3965,9 +3965,7 @@ class AgentSessionService(BaseWorkspaceService):
         author_ids = {entry.author_id for entry in entries if entry.author_id}
         if not author_ids:
             return {}
-        users = await self.session.scalars(
-            select(User).where(User.id.in_(author_ids))  # pyright: ignore[reportAttributeAccessIssue]
-        )
+        users = await self.session.scalars(select(User).where(User.id.in_(author_ids)))  # ty: ignore[missing-attribute]
         return {user.id: MessageAuthor.model_validate(user) for user in users}
 
     async def _name_linked_channel_senders(self, messages: list[ChatMessage]) -> None:

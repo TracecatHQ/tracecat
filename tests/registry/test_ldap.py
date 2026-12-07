@@ -108,7 +108,7 @@ def live_ldap_server() -> Iterator[dict[str, Any]]:
 def _assert_ldap_result(
     conn: ldap3.Connection, *, ok_codes: set[int], operation: str
 ) -> None:
-    result_code = conn.result.get("result")
+    result_code = conn.result.get("result")  # ty: ignore[missing-union-attribute]
     if result_code not in ok_codes:
         raise RuntimeError(
             f"LDAP {operation} failed with result={result_code}, detail={conn.result}"

@@ -19,12 +19,12 @@ __all__ = [
     "CaseDurationCreate",
     "CaseDurationDefinitionCreate",
     "CaseDurationDefinitionRead",
-    "CaseDurationDefinitionService",  # pyright: ignore[reportUnsupportedDunderAll]
+    "CaseDurationDefinitionService",
     "CaseDurationDefinitionUpdate",
     "CaseDurationEventAnchor",
     "CaseDurationEventFilters",
     "CaseDurationRead",
-    "CaseDurationService",  # pyright: ignore[reportUnsupportedDunderAll]
+    "CaseDurationService",
     "CaseDurationUpdate",
 ]
 

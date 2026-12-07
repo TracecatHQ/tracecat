@@ -99,7 +99,7 @@ def _observe_path(path: JSONPath, masks: SecretMaskCollector) -> JSONPath:
                 observed.left = _observe_path(path.left, masks)
             if isinstance(path.right, JSONPath):
                 observed.right = _observe_path(path.right, masks)
-            observed.op = _observe_operation(path.op, masks)
+            observed.op = _observe_operation(path.op, masks)  # ty: ignore[invalid-assignment]
             return observed
         case Filter():
             observed = copy(path)

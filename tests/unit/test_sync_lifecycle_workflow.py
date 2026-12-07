@@ -164,7 +164,7 @@ async def test_confirmation_survives_worker_replacement_and_is_idempotent():
             assert current.state == preview.state
             wrong = SyncCommand(uuid.uuid4(), 999, current.state.revision)
             with pytest.raises(WorkflowUpdateFailedError):
-                await handle.execute_update(WorkspaceSyncLifecycleWorkflow.apply, wrong)
+                await handle.execute_update(WorkspaceSyncLifecycleWorkflow.apply, wrong)  # ty: ignore[no-matching-overload]
             with pytest.raises(WorkflowUpdateFailedError):
                 await handle.execute_update(
                     WorkspaceSyncLifecycleWorkflow.apply,
@@ -173,7 +173,7 @@ async def test_confirmation_survives_worker_replacement_and_is_idempotent():
                         current.state.preview_revision,
                         current.state.revision - 1,
                     ),
-                )
+                )  # ty: ignore[no-matching-overload]
             command = SyncCommand(
                 uuid.uuid4(), current.state.preview_revision, current.state.revision
             )
@@ -181,14 +181,14 @@ async def test_confirmation_survives_worker_replacement_and_is_idempotent():
                 WorkspaceSyncLifecycleWorkflow.apply,
                 command,
                 id=str(command.command_id),
-            )
+            )  # ty: ignore[no-matching-overload]
             assert accepted.status == "applying"
             # The same Temporal Update identity returns its original result.
             again = await handle.execute_update(
                 WorkspaceSyncLifecycleWorkflow.apply,
                 command,
                 id=str(command.command_id),
-            )
+            )  # ty: ignore[no-matching-overload]
             assert again == accepted
             await handle.result()
             final = await handle.query(WorkspaceSyncLifecycleWorkflow.snapshot)
@@ -238,7 +238,7 @@ async def test_lost_commit_response_finishes_receipt_without_user_retry():
             await handle.execute_update(
                 WorkspaceSyncLifecycleWorkflow.apply,
                 SyncCommand(uuid.uuid4(), state.preview_revision, state.revision),
-            )
+            )  # ty: ignore[no-matching-overload]
             await handle.result()
             assert (
                 await handle.query(WorkspaceSyncLifecycleWorkflow.snapshot)
@@ -266,7 +266,7 @@ async def test_delayed_history_never_blocks_confirmation():
             await handle.execute_update(
                 WorkspaceSyncLifecycleWorkflow.apply,
                 SyncCommand(uuid.uuid4(), state.preview_revision, state.revision),
-            )
+            )  # ty: ignore[no-matching-overload]
             await handle.result()
             assert (
                 await handle.query(WorkspaceSyncLifecycleWorkflow.snapshot)
@@ -303,17 +303,17 @@ async def test_retry_requires_current_failure_revision_and_stays_in_same_executi
                 await handle.execute_update(
                     WorkspaceSyncLifecycleWorkflow.retry,
                     SyncCommand(uuid.uuid4(), 0, failed.revision - 1),
-                )
+                )  # ty: ignore[no-matching-overload]
             command = SyncCommand(uuid.uuid4(), 0, failed.revision)
             await handle.execute_update(
                 WorkspaceSyncLifecycleWorkflow.retry,
                 command,
                 id=str(command.command_id),
-            )
+            )  # ty: ignore[no-matching-overload]
             state = (await ready(handle)).state
             await handle.execute_update(
                 WorkspaceSyncLifecycleWorkflow.apply,
                 SyncCommand(uuid.uuid4(), state.preview_revision, state.revision),
-            )
+            )  # ty: ignore[no-matching-overload]
             await handle.result()
             assert tasks.applies == 1

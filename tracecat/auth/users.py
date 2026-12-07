@@ -611,7 +611,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             return False
         return await self._any_org_saml_enforced(org_ids)
 
-    async def oauth_callback(  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def oauth_callback(
         self,
         oauth_name: str,
         access_token: str,
@@ -623,7 +623,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         *,
         associate_by_email: bool = False,
         is_verified_by_default: bool = False,
-    ) -> User:
+    ) -> User:  # ty: ignore[incompatible-method-override]
         await self.validate_email(account_email)
         if await self._is_saml_enforced_for_oauth(account_email):
             self.logger.info(
@@ -638,7 +638,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
                     "message": "SAML authentication is enforced for this organization",
                 },
             )
-        user = await super().oauth_callback(  # pyright: ignore[reportAttributeAccessIssue]
+        user = await super().oauth_callback(
             oauth_name,
             access_token,
             account_id,
@@ -648,7 +648,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             request,
             associate_by_email=associate_by_email,
             is_verified_by_default=is_verified_by_default,
-        )
+        )  # ty: ignore[invalid-argument-type]
         await self._enforce_login_ip_allowlist(user)
         return user
 
@@ -1206,7 +1206,7 @@ class FastAPIUserWithLogoutRouter(FastAPIUsers[models.UP, models.ID]):
         @router.post(
             "/logout", name=f"auth:{backend.name}.logout", responses=logout_responses
         )
-        async def logout(  # pyright: ignore[reportUnusedFunction] - registered as FastAPI route handler
+        async def logout(
             user_token: tuple[models.UP, str] = Depends(get_current_user_token),
             strategy: Strategy[models.UP, models.ID] = Depends(backend.get_strategy),
         ) -> Response:
@@ -1253,7 +1253,7 @@ async def search_users(
 ) -> Sequence[User]:
     statement = select(User)
     if user_ids:
-        statement = statement.where(User.id.in_(user_ids))  # pyright: ignore[reportAttributeAccessIssue]
+        statement = statement.where(User.id.in_(user_ids))  # ty: ignore[missing-attribute]
     result = await session.execute(statement)
     return result.scalars().all()
 
@@ -1278,6 +1278,6 @@ async def lookup_user_by_email(*, session: AsyncSession, email: str) -> User | N
     Returns:
         User | None: The user object if found, None otherwise.
     """
-    statement = select(User).where(User.email == email)  # pyright: ignore[reportArgumentType]
+    statement = select(User).where(User.email == email)  # ty: ignore[invalid-argument-type]
     result = await session.execute(statement)
     return result.scalars().first()

@@ -16,11 +16,11 @@ from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_engine
 from tracecat.db.rls import (
-    _RLS_CONTEXT_INFO_KEY,  # pyright: ignore[reportPrivateUsage]
+    _RLS_CONTEXT_INFO_KEY,
     RLS_BYPASS_OFF,
     RLS_BYPASS_ON,
     RLS_UNSET_VALUE,
-    _RLSContext,  # pyright: ignore[reportPrivateUsage]
+    _RLSContext,
     set_rls_context,
     set_rls_context_from_role,
 )

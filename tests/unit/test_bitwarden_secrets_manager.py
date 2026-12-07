@@ -515,7 +515,7 @@ async def test_entitlement_off_fails_before_any_sdk_call(
     monkeypatch.setattr(SecretsService, "with_session", lambda *, role: _Ctx())
 
     with pytest.raises(EntitlementRequired):
-        async with auth_sandbox.AuthSandbox(role=role, secrets=["bw_ref"]):
+        async with auth_sandbox.AuthSandbox(role=role, secrets=["bw_ref"]):  # ty: ignore[invalid-context-manager]
             pass
     assert calls == []
 

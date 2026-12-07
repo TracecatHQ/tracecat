@@ -164,7 +164,7 @@ async def _turn_instructions(
         ),
     ):
         await service.run_turn(agent_session.id, request, is_first_prompt=False)
-    return backend.start_turn.await_args.args[0].config.instructions
+    return backend.start_turn.await_args.args[0].config.instructions  # ty: ignore[missing-union-attribute]
 
 
 @pytest.mark.parametrize(

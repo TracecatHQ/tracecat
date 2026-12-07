@@ -34,7 +34,7 @@ async def test_lifecycle_updates_on_configured_local_temporal_server():
             await handle.execute_update(
                 WorkspaceSyncLifecycleWorkflow.apply,
                 SyncCommand(uuid.uuid4(), state.preview_revision, state.revision),
-            )
+            )  # ty: ignore[no-matching-overload]
             await asyncio.wait_for(handle.result(), timeout=30)
             final = await handle.query(WorkspaceSyncLifecycleWorkflow.snapshot)
             assert final.state.status == "completed"

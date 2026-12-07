@@ -3237,7 +3237,7 @@ async def test_executor_classifies_revoked_passthrough_catalog_as_invalid_config
     class _RevokedCatalogService(_FakeAgentManagementService):
         async def get_catalog_credentials(
             self, requested_catalog_id: uuid.UUID
-        ) -> dict[str, str]:
+        ) -> dict[str, str]:  # ty: ignore[lost-keyword-for-regular-parameter]
             assert requested_catalog_id == catalog_id
             raise TracecatAuthorizationError("catalog access revoked")
 

@@ -470,7 +470,7 @@ class BaseOAuthProvider(ABC):
         registration_auth_method = self._dynamic_registration_auth_method()
         registration_payload = build_dcr_payload(
             client_name=self.metadata.name,
-            redirect_uris=[self.__class__.redirect_uri()],  # pyright: ignore[reportAttributeAccessIssue]
+            redirect_uris=[self.__class__.redirect_uri()],  # ty: ignore[missing-attribute]
             token_endpoint_auth_method=registration_auth_method,
             requested_scopes=self.requested_scopes,
         )

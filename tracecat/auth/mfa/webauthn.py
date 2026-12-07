@@ -91,7 +91,7 @@ def build_server() -> Fido2Server:
         attestation=AttestationConveyancePreference.NONE,
         verify_origin=lambda origin: origin == rp.origin,
     )
-    server.timeout = CHALLENGE_TIMEOUT_MS  # pyright: ignore[reportAttributeAccessIssue]
+    server.timeout = CHALLENGE_TIMEOUT_MS
     server.allowed_algorithms = [
         alg for alg in server.allowed_algorithms if alg.alg in ALLOWED_COSE_ALGORITHMS
     ]

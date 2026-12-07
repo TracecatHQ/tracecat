@@ -294,7 +294,7 @@ async def test_upload_follows_the_workspace_policy_and_the_form_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # "extras" has no accept, and a conditional field takes uploads too.
-    await _upload(files, form, "extras", **TEXT_FILE)
+    await _upload(files, form, "extras", **TEXT_FILE)  # ty: ignore[invalid-argument-type]
     await _upload(files, form, "conditional")
     policy = {
         "allowed_attachment_extensions": [".pdf"],
@@ -685,7 +685,7 @@ async def test_submit_checks_files_against_the_fields_current_accept(
     temporal: FakeTemporal,
     form: Form,
 ) -> None:
-    notes = await _upload(files, form, "extras", **TEXT_FILE)
+    notes = await _upload(files, form, "extras", **TEXT_FILE)  # ty: ignore[invalid-argument-type]
     # The builder narrows the field after the upload.
     form.layout = [
         entry | {"accept": [".pdf"]} if entry.get("field") == "extras" else entry
@@ -718,7 +718,7 @@ async def test_submit_checks_files_against_the_workspaces_current_policy(
     settings: dict[str, Any],
     max_size: int | None,
 ) -> None:
-    notes = await _upload(files, form, "extras", **TEXT_FILE)
+    notes = await _upload(files, form, "extras", **TEXT_FILE)  # ty: ignore[invalid-argument-type]
     # An admin narrows the workspace's attachment settings after the upload.
     await _set_workspace_settings(session, svc_workspace, settings)
     if max_size is not None:

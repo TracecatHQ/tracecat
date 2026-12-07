@@ -79,7 +79,7 @@ def install_outbound_http_policy() -> None:
     would take precedence over the guarded default transport.
     This compatibility shim is covered against the pinned LiteLLM version.
     """
-    AsyncHTTPHandler._create_async_transport = staticmethod(_create_guarded_transport)
-    AsyncHTTPHandler._create_httpx_proxy_mounts = staticmethod(
+    AsyncHTTPHandler._create_async_transport = staticmethod(_create_guarded_transport)  # ty: ignore[invalid-assignment]
+    AsyncHTTPHandler._create_httpx_proxy_mounts = staticmethod(  # ty: ignore[invalid-assignment]
         _create_guarded_proxy_mounts
     )

@@ -89,7 +89,7 @@ class SizedMemoryCache:
     """Thread-safe byte-aware memory cache with TTL and LRU eviction."""
 
     def __init__(self, max_bytes: int, ttl: float = 300.0):
-        self._cache: TTLCache[str, bytes] = TTLCache(
+        self._cache: TTLCache[str, bytes] = TTLCache(  # ty: ignore[invalid-type-form]
             maxsize=max_bytes,
             ttl=ttl if ttl > 0 else math.inf,
             timer=time.monotonic,

@@ -1234,7 +1234,8 @@ class TestRegistryArtifactCache:
             pytest.raises(RegistryArtifactCacheLeaseContentionError),
         ):
             await cache._materialize_candidates(
-                cache._context_for(cache_key), candidates
+                cache._context_for(cache_key),
+                candidates,  # ty: ignore[invalid-argument-type]
             )
         tarball_materialize.assert_not_called()
 

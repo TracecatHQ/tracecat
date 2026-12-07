@@ -333,7 +333,7 @@ async def test_resolve_lock_shared_origin_precedence(
 
     service = RegistryLockService(session, role=svc_role)
     if not custom_registry_enabled:
-        service.has_entitlement = AsyncMock(return_value=False)  # pyright: ignore[reportAttributeAccessIssue]
+        service.has_entitlement = AsyncMock(return_value=False)
 
     lock = await service.resolve_lock_with_bindings({action_name})
 
@@ -357,7 +357,7 @@ async def test_resolve_lock_requires_entitlement_for_custom_only_action(
     await session.commit()
 
     service = RegistryLockService(session, role=svc_role)
-    service.has_entitlement = AsyncMock(return_value=False)  # pyright: ignore[reportAttributeAccessIssue]
+    service.has_entitlement = AsyncMock(return_value=False)
 
     with pytest.raises(EntitlementRequired, match="custom_registry") as exc_info:
         await service.resolve_lock_with_bindings({"tools.custom.only_action"})

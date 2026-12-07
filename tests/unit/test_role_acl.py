@@ -61,7 +61,7 @@ def test_role_acl_extracts_internal_service_key_for_service_only_route(
     )
 
     @role_acl_app.get("/service")
-    async def service_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def service_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_service=True,
@@ -103,7 +103,7 @@ def test_role_acl_threads_tracecat_api_key_and_workspace_query(
     monkeypatch.setattr(credentials, "_authenticate_api_key", authenticate_api_key)
 
     @role_acl_app.get("/api-key")
-    async def api_key_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def api_key_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_api_key=True,
@@ -141,7 +141,7 @@ def test_role_acl_rejects_legacy_tracecat_api_key_header(
     monkeypatch.setattr(credentials, "_authenticate_api_key", authenticate_api_key)
 
     @role_acl_app.get("/api-key-legacy")
-    async def api_key_legacy_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def api_key_legacy_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_api_key=True,
@@ -177,7 +177,7 @@ def test_role_acl_auto_workspace_uses_path_context(
     monkeypatch.setattr(credentials, "_authenticate_api_key", authenticate_api_key)
 
     @role_acl_app.get("/workspaces/{workspace_id}/api-key")
-    async def api_key_path_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def api_key_path_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_api_key=True,
@@ -217,7 +217,7 @@ def test_role_acl_auto_workspace_rejects_path_query_conflict(
     monkeypatch.setattr(credentials, "_authenticate_api_key", authenticate_api_key)
 
     @role_acl_app.get("/workspaces/{workspace_id}/api-key-conflict")
-    async def api_key_conflict_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def api_key_conflict_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_api_key=True,
@@ -246,7 +246,7 @@ def test_role_acl_auto_workspace_requires_workspace_context(
     monkeypatch.setattr(credentials, "_authenticate_api_key", authenticate_api_key)
 
     @role_acl_app.get("/api-key-missing-workspace")
-    async def api_key_missing_workspace_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def api_key_missing_workspace_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_api_key=True,
@@ -281,7 +281,7 @@ def test_role_acl_combined_service_and_api_key_route_uses_service_key_fallback(
     monkeypatch.setattr(credentials, "_authenticate_api_key", authenticate_api_key)
 
     @role_acl_app.get("/either")
-    async def either_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def either_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_service=True,
@@ -325,7 +325,7 @@ def test_role_acl_prefers_tracecat_api_key_when_both_headers_are_present(
     monkeypatch.setattr(credentials, "_authenticate_service", authenticate_service)
 
     @role_acl_app.get("/either-priority")
-    async def either_priority_route(  # pyright: ignore[reportUnusedFunction] - route handler
+    async def either_priority_route(
         role: Role = RoleACL(
             allow_user=False,
             allow_service=True,

@@ -345,7 +345,7 @@ async def _authenticate_service(
         if user_id is not None:
             raise HTTP_EXC("Service account role must not include user_id")
         role_type = "service_account"
-    service_id: InternalServiceID = service_role_id  # type: ignore[assignment]
+    service_id: InternalServiceID = service_role_id  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     return Role(
         type=role_type,
         service_id=service_id,

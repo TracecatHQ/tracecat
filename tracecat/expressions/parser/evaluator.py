@@ -252,7 +252,7 @@ class ExprEvaluator(Transformer[Token, Any]):
         fn = functions.FUNCTION_MAPPING.get(fn_name)
         if fn is None:
             raise TracecatExpressionError(f"Unknown function {fn_name!r}")
-        final_fn = fn.map if is_mapped else fn  # pyright: ignore[reportFunctionMemberAccess] # type: ignore[possibly-missing-attribute]
+        final_fn = fn.map if is_mapped else fn  # type: ignore[possibly-missing-attribute]  # ty: ignore[missing-attribute]
         result = final_fn(*fn_args)
         self.logger.trace(
             "Function returned",

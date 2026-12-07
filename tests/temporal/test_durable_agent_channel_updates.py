@@ -281,12 +281,12 @@ async def test_approval_updates_ride_the_approval_activities(
         if cancel:
             await handle.execute_update(
                 DurableAgentWorkflow.request_cancel, WorkflowCancelRequest()
-            )
+            )  # ty: ignore[no-matching-overload]
         else:
             await handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 WorkflowApprovalSubmission(approvals={TOOL_CALL_ID: False}),
-            )
+            )  # ty: ignore[no-matching-overload]
         await handle.result()
         history = await handle.fetch_history()
 

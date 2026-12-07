@@ -104,7 +104,7 @@ def _make_auth_code_data(
 
 
 @pytest.fixture(autouse=True)
-def _setup_config(monkeypatch: pytest.MonkeyPatch):  # pyright: ignore[reportUnusedFunction]
+def _setup_config(monkeypatch: pytest.MonkeyPatch):
     """Set config values and clear signing caches for each test."""
     monkeypatch.setattr(
         "tracecat.mcp.oidc.signing.get_user_auth_secret",
@@ -1055,7 +1055,7 @@ def _make_refresh_context(**overrides) -> RefreshTokenContext:
         "client_id": oidc_config.INTERNAL_CLIENT_ID,
         "metadata": metadata,
     }
-    return RefreshTokenContext(**(defaults | overrides))
+    return RefreshTokenContext(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio
@@ -1544,7 +1544,7 @@ def _selection_txn(
         "created_at": time.time(),
         "bound_ip": _TESTCLIENT_IP_HASH,
     }
-    return OrganizationSelectionTransaction(**(defaults | overrides))
+    return OrganizationSelectionTransaction(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 def _patch_selection_store(

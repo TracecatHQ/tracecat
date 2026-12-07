@@ -595,7 +595,6 @@ class _PendingTurn:
 @workflow.defn
 class DurableAgentWorkflow:
     # Instance variables initialized in run() before _run_with_agent_executor()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
 

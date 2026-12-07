@@ -25,7 +25,7 @@ from tracecat.db.models import (
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.git.types import GitUrl
 from tracecat.managed_resources.rollout import (
-    _without_triggers,  # pyright: ignore[reportPrivateUsage]
+    _without_triggers,
 )
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseOrgService

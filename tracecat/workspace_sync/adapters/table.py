@@ -178,7 +178,7 @@ class TableAdapter(DirectoryManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.name for source_id, spec in tables.items()},
-            model=Table,
+            model=Table,  # ty: ignore[invalid-argument-type]
             name_column=Table.name,
             noun="name",
             kind_label="Table",
@@ -323,7 +323,7 @@ class TableAdapter(DirectoryManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=Table,
+            model=Table,  # ty: ignore[invalid-argument-type]
             options=(selectinload(Table.columns),),
         )
 

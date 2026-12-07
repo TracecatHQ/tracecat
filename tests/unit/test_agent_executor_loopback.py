@@ -194,7 +194,7 @@ async def test_emit_terminal_error_bounds_stalled_stream_sink(
     handler = LoopbackHandler(input=loopback_input)
     fake_stream = _FakeStream()
     fake_stream.error.side_effect = stalled_error
-    handler._stream_sink = fake_stream
+    handler._stream_sink = fake_stream  # ty: ignore[invalid-assignment]
 
     classification = agent_executor_unclassified()
     emitted = await handler.emit_terminal_error(
@@ -218,7 +218,7 @@ async def test_emit_terminal_error_retains_state_when_stream_sink_fails(
     handler = LoopbackHandler(input=loopback_input)
     fake_stream = _FakeStream()
     fake_stream.error.side_effect = OSError("stream unavailable")
-    handler._stream_sink = fake_stream
+    handler._stream_sink = fake_stream  # ty: ignore[invalid-assignment]
     classification = agent_executor_unclassified()
 
     emitted = await handler.emit_terminal_error(
@@ -495,7 +495,7 @@ async def test_interrupted_tool_call_ids_collected_from_cancel_state() -> None:
     unresolved calls - never from inspecting error text."""
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
 
     def _tool_start(tool_call_id: str) -> UnifiedStreamEvent:
         return UnifiedStreamEvent(
@@ -535,7 +535,7 @@ async def test_interrupted_tool_call_ids_collected_from_cancel_state() -> None:
         )
     )
 
-    await handler._emit_interrupt_notice_if_cancelled(stream)
+    await handler._emit_interrupt_notice_if_cancelled(stream)  # ty: ignore[invalid-argument-type]
 
     result = handler.build_result()
     assert result.interrupted_tool_call_ids == ["tool-aborted", "tool-unresolved"]
@@ -565,7 +565,7 @@ def test_interrupted_tool_call_ids_empty_without_cancellation() -> None:
 async def test_tool_result_emits_artifact_side_effect_from_tracked_call() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
 
     async def persist_passthrough(
         effects: list[ArtifactSideEffect],
@@ -685,7 +685,7 @@ async def test_terminal_success_closes_only_external_sink() -> None:
         sinks=(
             AgentStreamSink(stream=cast(AgentStream, redis_stream)),
             external_stream,
-        )
+        )  # ty: ignore[invalid-argument-type]
     )
 
     await handler.send_result(output={"status": "done"})
@@ -707,7 +707,7 @@ async def test_terminal_error_streams_error_and_closes_only_external_sink() -> N
         sinks=(
             AgentStreamSink(stream=cast(AgentStream, redis_stream)),
             external_stream,
-        )
+        )  # ty: ignore[invalid-argument-type]
     )
 
     await handler.send_error("runtime failed")
@@ -811,7 +811,7 @@ async def test_close_external_stream_is_deduplicated_on_approval_pause() -> None
         sinks=(
             AgentStreamSink(stream=cast(AgentStream, redis_stream)),
             external_stream,
-        )
+        )  # ty: ignore[invalid-argument-type]
     )
     handler._result.approval_requested = True
 
@@ -829,7 +829,7 @@ async def test_process_runtime_events_emits_failed_compaction_on_runtime_error()
 ):
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_stream_event(
             UnifiedStreamEvent.compaction_event(phase="started")
@@ -874,7 +874,7 @@ async def test_process_runtime_events_emits_failed_compaction_on_done_without_bo
 ):
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_stream_event(
             UnifiedStreamEvent.compaction_event(phase="started")
@@ -905,7 +905,7 @@ async def test_process_runtime_events_emits_failed_compaction_on_done_without_bo
 async def test_process_runtime_events_fails_when_done_arrives_without_result() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(RuntimeEventEnvelope.done())
 
     await handler._process_runtime_events(reader)
@@ -925,7 +925,7 @@ async def test_process_runtime_events_fails_when_done_arrives_without_result() -
 async def test_process_runtime_events_fails_zero_work_completion() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_result(
             usage={
@@ -962,7 +962,7 @@ async def test_process_runtime_events_classifies_disconnect_and_marks_streamed(
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
 
     receipt = PlatformErrorCapture.for_error("a" * 32, agent_executor_unclassified())
     capture = MagicMock(return_value=receipt)
@@ -1019,7 +1019,7 @@ async def test_handle_connection_classifies_invalid_runtime_envelope_as_protocol
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(build_message(MessageType.EVENT, payload))
     reader.feed_eof()
@@ -1056,7 +1056,7 @@ async def test_handle_connection_classifies_invalid_runtime_frame_as_protocol_fa
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(frame)
     reader.feed_eof()
@@ -1094,7 +1094,7 @@ async def test_handle_connection_bounds_protocol_error_stream_emission(
     handler = _make_handler()
     stream = _FakeStream()
     stream.error.side_effect = stalled_error
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(build_message(MessageType.EVENT, b"{"))
     reader.feed_eof()
@@ -1122,7 +1122,7 @@ async def test_handle_connection_preserves_protocol_error_when_stream_sink_fails
     handler = _make_handler()
     stream = _FakeStream()
     stream.error.side_effect = ConnectionError("stream unavailable")
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(build_message(MessageType.EVENT, b"{"))
     reader.feed_eof()
@@ -1345,7 +1345,7 @@ async def test_handle_connection_classifies_malformed_session_line_as_protocol_f
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_session_line(
             "sdk-session",
@@ -1375,7 +1375,7 @@ async def test_handle_connection_classifies_malformed_session_line_as_protocol_f
 async def test_send_done_preserves_existing_error_state() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     handler._result.error = "runtime failed"
 
     await handler.send_done()
@@ -1393,7 +1393,7 @@ async def test_emit_terminal_error_preserves_state_when_runtime_sends_done(
     """A runtime cleanup ``send_done`` must preserve an earlier terminal error."""
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     capture = MagicMock()
     monkeypatch.setattr(loopback_module, "capture_activity_failure", capture)
     error = "provider request failed"
@@ -1424,7 +1424,7 @@ async def test_executor_error_survives_concurrent_runtime_error(
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     capture = MagicMock()
     monkeypatch.setattr(loopback_module, "capture_activity_failure", capture)
     stream_entered = asyncio.Event()
@@ -1494,7 +1494,7 @@ async def test_executor_error_overrides_in_flight_runtime_error(
     """Executor failure arriving mid runtime stream delivery wins without duplicates."""
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     capture = MagicMock()
     monkeypatch.setattr(loopback_module, "capture_activity_failure", capture)
     stream_entered = asyncio.Event()
@@ -1540,7 +1540,7 @@ async def test_executor_error_overrides_in_flight_runtime_error(
 async def test_parallel_approval_requests_accumulate_across_events() -> None:
     """N parallel gated tool calls arrive as N approval events; keep them all."""
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
 
     first = UnifiedStreamEvent.approval_request_event(
         [ToolCallContent(id="call-1", name="core.http_request", input={"n": 1})]
@@ -1561,7 +1561,7 @@ async def test_parallel_approval_requests_accumulate_across_events() -> None:
 @pytest.mark.anyio
 async def test_accumulated_approval_request_copies_input() -> None:
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
     original_input = {"n": 1, "nested": {"flag": True}}
 
     event = UnifiedStreamEvent.approval_request_event(
@@ -1586,7 +1586,7 @@ async def test_accumulated_approval_request_copies_input() -> None:
 @pytest.mark.anyio
 async def test_duplicate_approval_request_events_are_deduped() -> None:
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
 
     event = UnifiedStreamEvent.approval_request_event(
         [ToolCallContent(id="call-1", name="core.http_request", input={"n": 1})]
@@ -1617,7 +1617,7 @@ async def test_first_token_at_marks_first_model_output_only(
     first_output: UnifiedStreamEvent,
 ) -> None:
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
 
     await handler._handle_stream_event(
         UnifiedStreamEvent(type=StreamEventType.MESSAGE_START)

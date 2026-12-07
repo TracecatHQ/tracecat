@@ -873,7 +873,7 @@ async def test_service_dispatches_resolved_config_and_propagates_uncertainty():
             is_first_prompt=False,
         )
     resolve.assert_called_once_with("external", harness_type="claude_code")
-    submitted = provider.start_turn.await_args.args[0]
+    submitted = provider.start_turn.await_args.args[0]  # ty: ignore[missing-union-attribute]
     assert submitted.prompt == "Hello"
     assert submitted.stream_id == ctx.stream_id
     # A copilot session's replies render case mentions, so it learns the format.
@@ -1259,7 +1259,7 @@ async def test_fork_delegates_to_required_backend_operation(preparation_fails):
             assert fork.spawned_by_session_id is None
             assert fork.forked_from_session_id == ctx.session.id
             ctx.db.commit.assert_awaited_once()
-            submitted = provider.prepare_fork.await_args.args[0]
+            submitted = provider.prepare_fork.await_args.args[0]  # ty: ignore[missing-union-attribute]
             assert submitted.db is ctx.db
             assert submitted.parent is ctx.session
             assert submitted.fork is fork
@@ -1519,7 +1519,7 @@ async def test_local_encoding_failure_rolls_back_preparation(error):
         **{
             **client.config(),
             "data_converter": replace(client.data_converter, payload_codec=codec),
-        }
+        }  # ty: ignore[invalid-argument-type]
     )
     with (
         patch("tracecat.agent.backends.base.get_temporal_client", return_value=client),

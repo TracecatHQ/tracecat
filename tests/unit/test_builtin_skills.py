@@ -187,7 +187,7 @@ class TestResolveBuiltinWorkspaceChatSkills:
         resolve = AgentSessionService._resolve_builtin_workspace_chat_skills.__get__(
             svc
         )
-        result = await resolve()
+        result = await resolve()  # ty: ignore[invalid-argument-type]
         assert result == list(BUILTIN_WORKSPACE_CHAT_SKILLS)
         assert result[0] == "tracecat-workspace-chat"
         assert "tracecat-automation-best-practices" in result
@@ -208,7 +208,7 @@ class TestResolveBuiltinWorkspaceChatSkills:
         resolve = AgentSessionService._resolve_builtin_workspace_chat_skills.__get__(
             svc
         )
-        assert await resolve() is None
+        assert await resolve() is None  # ty: ignore[invalid-argument-type]
 
 
 class TestStageBuiltinSkills:

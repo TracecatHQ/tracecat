@@ -71,7 +71,7 @@ async def test_authenticate_user_membership_check_is_not_done_under_deny_default
     session = AsyncMock()
     session.sync_session = MagicMock()
     session.sync_session.info = {
-        rls_module._RLS_CONTEXT_INFO_KEY: rls_module._RLSContext(  # pyright: ignore[reportPrivateUsage]
+        rls_module._RLS_CONTEXT_INFO_KEY: rls_module._RLSContext(
             org_id=None,
             workspace_id=None,
             user_id=None,
@@ -93,12 +93,10 @@ async def test_authenticate_user_membership_check_is_not_done_under_deny_default
 
     async def _assert_authenticate_user_context(**kwargs) -> Role:  # noqa: ANN003
         auth_session = kwargs["session"]
-        context = auth_session.sync_session.info.get(
-            rls_module._RLS_CONTEXT_INFO_KEY  # pyright: ignore[reportPrivateUsage]
-        )
+        context = auth_session.sync_session.info.get(rls_module._RLS_CONTEXT_INFO_KEY)
         assert isinstance(
             context,
-            rls_module._RLSContext,  # pyright: ignore[reportPrivateUsage]
+            rls_module._RLSContext,
         )
         # Auth should not run under deny-default (no tenant + bypass off).
         assert (
@@ -143,7 +141,7 @@ def test_rls_after_begin_reapplies_cached_context_when_feature_flag_is_off(
     connection = MagicMock()
 
     session.info = {
-        rls_module._RLS_CONTEXT_INFO_KEY: rls_module._RLSContext(  # pyright: ignore[reportPrivateUsage]
+        rls_module._RLS_CONTEXT_INFO_KEY: rls_module._RLSContext(
             org_id=str(uuid.uuid4()),
             workspace_id=str(uuid.uuid4()),
             user_id=str(uuid.uuid4()),
@@ -153,7 +151,7 @@ def test_rls_after_begin_reapplies_cached_context_when_feature_flag_is_off(
 
     monkeypatch.setattr("tracecat.db.rls.is_rls_enabled", lambda: False)
 
-    rls_module._reapply_rls_context_after_begin(  # pyright: ignore[reportPrivateUsage]
+    rls_module._reapply_rls_context_after_begin(
         session=session,
         transaction=MagicMock(),
         connection=connection,

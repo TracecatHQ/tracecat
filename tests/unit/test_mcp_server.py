@@ -159,7 +159,7 @@ from tracecat.workspace_sync.enums import SyncResourceType
 
 _original_create_mcp_auth = mcp_auth.create_mcp_auth
 try:
-    mcp_auth.create_mcp_auth = lambda: None
+    mcp_auth.create_mcp_auth = lambda: None  # ty: ignore[invalid-assignment]
     from tracecat.mcp import server as mcp_server  # noqa: E402
 finally:
     mcp_auth.create_mcp_auth = _original_create_mcp_auth

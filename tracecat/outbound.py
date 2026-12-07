@@ -221,7 +221,7 @@ class OutboundHTTPTransport(httpx.AsyncHTTPTransport):
         # Set it before any connection exists, keeping HTTPX's TLS setup,
         # streaming adapter and exception mapping. Covered by socket-level tests.
         if tunnel_proxy is None:
-            self._pool._network_backend = OutboundNetworkBackend()
+            self._pool._network_backend = OutboundNetworkBackend()  # ty: ignore[invalid-assignment]
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         _validate_url(request.url)

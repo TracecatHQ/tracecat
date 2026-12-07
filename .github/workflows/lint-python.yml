@@ -46,7 +46,7 @@ jobs:
           version-file: "pyproject.toml"
           args: format --diff
 
-  pyright:
+  typecheck:
     runs-on: blacksmith-4vcpu-ubuntu-2204
     timeout-minutes: 10
     steps:
@@ -64,5 +64,5 @@ jobs:
       - name: Install dependencies
         run: uv sync --no-install-project --group lint --group admin
 
-      - name: Run basedpyright
-        run: uv run --no-sync basedpyright --warnings --threads 4
+      - name: Run ty
+        run: uv run --no-sync ty check
