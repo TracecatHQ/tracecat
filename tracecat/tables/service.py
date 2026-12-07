@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError, IntegrityError, NoResultFound, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import flag_modified
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -1436,6 +1437,11 @@ class BaseTablesService(BaseWorkspaceService):
             await self.search.column_changed(collection, column)
         change = changed(before, _column_settings(column), column=column)
         if change is not None:
+            # The ORM compares JSON with ==, which takes 1 and true as equal,
+            # so save the JSON settings JSON says changed.
+            for key in ("default", "options"):
+                if key in change.new:
+                    flag_modified(column, key)
             await self.schema_events.record(
                 column.table_id, TableSchemaEventType.COLUMN_UPDATED, change
             )
