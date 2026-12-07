@@ -97,7 +97,14 @@ describe("PermissionsEditor", () => {
     )
     await user.click(screen.getByRole("menuitemradio", { name: /Admin/ }))
 
-    expect(latest.current).toContain("workflow:terminate")
+    expect([...latest.current].sort()).toEqual([
+      "workflow:create",
+      "workflow:delete",
+      "workflow:execute",
+      "workflow:read",
+      "workflow:terminate",
+      "workflow:update",
+    ])
     expect(
       screen.getByRole("button", { name: "Workflows access: Admin" })
     ).toBeInTheDocument()
@@ -131,6 +138,40 @@ describe("PermissionsEditor", () => {
 
     expect([...latest.current].sort()).toEqual([
       "action:tools.okta.list_users:execute",
+      "action:tools.okta.suspend_user:execute",
+    ])
+  })
+
+  it("keeps All when the picker closes with nothing picked", async () => {
+    const user = userEvent.setup()
+    const latest = renderEditor(["action:*:execute"])
+
+    await user.click(
+      screen.getByRole("button", { name: "Actions access: All actions" })
+    )
+    await user.click(screen.getByRole("menuitemradio", { name: /Selected/ }))
+    const picker = await screen.findByRole("dialog", { name: "Choose actions" })
+    await user.click(within(picker).getByRole("button", { name: "Done" }))
+
+    expect([...latest.current]).toEqual(["action:*:execute"])
+  })
+
+  it("selects only the actions a search shows", async () => {
+    const user = userEvent.setup()
+    const latest = renderEditor()
+
+    await user.click(
+      screen.getByRole("button", { name: "Actions access: None" })
+    )
+    await user.click(screen.getByRole("menuitemradio", { name: /Selected/ }))
+    const picker = await screen.findByRole("dialog", { name: "Choose actions" })
+    await user.type(within(picker).getByLabelText("Search actions"), "suspend")
+    await user.click(
+      within(picker).getByRole("checkbox", { name: "All tools.okta actions" })
+    )
+    await user.click(within(picker).getByRole("button", { name: "Done" }))
+
+    expect([...latest.current]).toEqual([
       "action:tools.okta.suspend_user:execute",
     ])
   })

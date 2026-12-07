@@ -132,8 +132,10 @@ export function PermissionsEditor({
     actionScopes.length > 0 &&
     (!query ||
       "actions".includes(query) ||
-      pickableActionScopes.some((scope) =>
-        getActionScopeKey(scope)?.toLowerCase().includes(query)
+      actionScopes.some(
+        (scope) =>
+          scope.name.toLowerCase().includes(query) ||
+          getActionScopeKey(scope)?.toLowerCase().includes(query)
       ))
 
   const toggleScope = useCallback(
@@ -314,7 +316,11 @@ export function PermissionsEditor({
         onOpenChange={setPickerOpen}
         actionScopes={pickableActionScopes}
         selectedScopeIds={selectedScopeIds}
-        onDone={replaceActionScopes}
+        onDone={(actionScopeIds) => {
+          // Done with nothing picked keeps All rather than revoking every action.
+          if (actionScopeIds.size === 0 && actionMode === "all") return
+          replaceActionScopes(actionScopeIds)
+        }}
       />
     </div>
   )

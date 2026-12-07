@@ -44,7 +44,7 @@ interface ActionGroup {
 }
 
 type PickerRow =
-  | { kind: "header"; group: ActionGroup }
+  | { kind: "header"; group: ActionGroup; visibleIds: string[] }
   | { kind: "item"; item: ActionItem }
 
 type Source =
@@ -126,7 +126,11 @@ function PickerContent({
         return !deferredQuery || item.key.toLowerCase().includes(deferredQuery)
       })
       if (items.length === 0) continue
-      result.push({ kind: "header", group })
+      result.push({
+        kind: "header",
+        group,
+        visibleIds: items.map((item) => item.scope.id),
+      })
       for (const item of items) result.push({ kind: "item", item })
     }
     return result
@@ -153,7 +157,7 @@ function PickerContent({
 
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
+      <div className="flex h-11 shrink-0 items-center gap-3 border-b px-4 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring">
         <SearchIcon className="size-4 text-muted-foreground" />
         <input
           aria-label="Search actions"
@@ -229,6 +233,7 @@ function PickerContent({
                     {row.kind === "header" ? (
                       <GroupHeader
                         group={row.group}
+                        visibleIds={row.visibleIds}
                         draft={draft}
                         onToggleAll={setMany}
                       />
@@ -309,14 +314,20 @@ function RailButton({
 function GroupHeader({
   group,
   draft,
+  visibleIds,
   onToggleAll,
 }: {
   group: ActionGroup
+  /** Rows shown under the current filter; select all never reaches hidden ones. */
+  visibleIds: string[]
   draft: Set<string>
   onToggleAll: (ids: string[], checked: boolean) => void
 }) {
-  const ids = group.items.map((item) => item.scope.id)
+  const ids = visibleIds
   const selected = ids.filter((id) => draft.has(id)).length
+  const groupSelected = group.items.filter((item) =>
+    draft.has(item.scope.id)
+  ).length
   const allSelected = selected === ids.length
   let checkedState: boolean | "indeterminate" = allSelected
   if (!allSelected && selected > 0) checkedState = "indeterminate"
@@ -330,7 +341,7 @@ function GroupHeader({
       {getIcon(group.id, { inline: true, className: "size-4" })}
       <span className="truncate font-mono font-medium">{group.id}</span>
       <span className="ml-auto shrink-0 text-muted-foreground">
-        {selected} of {ids.length}
+        {groupSelected} of {group.items.length}
       </span>
     </div>
   )
