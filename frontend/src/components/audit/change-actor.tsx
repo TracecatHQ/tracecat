@@ -183,15 +183,22 @@ function AgentLink({
   children: React.ReactNode
 }) {
   const canViewSessions = useScopeCheck("agent:read")
+  // The chat page also needs agent:execute; read-only viewers stay on the page.
+  const canOpenChatPage = useScopeCheck("agent:execute")
   const { openChatSession } = useCaseChatSession()
   const workspaceId = useWorkspaceId()
   const pathname = usePathname()
   if (!sessionId || !canViewSessions) {
     return children
   }
-  // Only the case panel's chat sidebar opens a session by ID; elsewhere (table
-  // history) link to the session's own page.
-  if (!pathname?.includes("/cases/")) {
+  // Case pages (the case list's drawer and a case's own page) open the session
+  // in the case chat sidebar. Elsewhere, such as table history, link to the
+  // session's chat page.
+  const onCaseSurface = /\/cases(\/|$)/.test(pathname ?? "")
+  if (!onCaseSurface) {
+    if (!canOpenChatPage) {
+      return children
+    }
     return (
       <Link
         href={`/workspaces/${workspaceId}/chat/${sessionId}`}
