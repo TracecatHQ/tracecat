@@ -9773,7 +9773,8 @@ async def list_case_events(
         case_id: Case UUID.
 
     Each event has an ``actor`` saying who made it (``user``, ``agent``,
-    ``service_account``, ``system``, or ``unknown`` for older events) and how
+    ``service_account`` or ``system``; older events read as ``user`` when they
+    recorded a user, otherwise ``unknown``) and how
     (``via``: ``workflow``, ``mcp`` or null for directly); see the ``actor``
     field descriptions. Needs ``case:read``.
 
