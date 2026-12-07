@@ -10094,7 +10094,9 @@ async def get_case_state_at(
     verdict, assignee, summary, description, payload, parent, custom
     ``fields``, ``tags`` (each ``id`` and ``ref``) and ``dropdowns`` (by
     definition ID, each ``ref`` and ``option_id``). Tags and dropdowns are
-    matched by ID, so renames don't split them. Comments,
+    matched by ID, so renames don't split them. Custom fields are matched by
+    name and field renames are not recorded, so a field renamed since keeps
+    its old name in the result. Comments,
     tasks and attachments are not part of the state. Works for deleted cases
     by ID; a case deleted by ``at`` has ``deleted`` true and its last state.
     ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
