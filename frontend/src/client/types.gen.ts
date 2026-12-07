@@ -4257,8 +4257,10 @@ export type CaseSeverity =
 /**
  * A case's state at one moment, as a case created or deleted event records it.
  *
- * Tags are refs, and dropdowns map each definition ref to its option ID, the
- * same values the ``tag:<ref>`` and ``dropdown:<ref>`` change lines use.
+ * Tags and dropdowns are identified by ID, the same IDs the ``tag:<tag_id>``
+ * and ``dropdown:<definition_id>`` change lines use, so a snapshot still
+ * matches its lines after a tag or definition is renamed. Each also keeps
+ * its ref at the time, for display.
  */
 export type CaseSnapshot = {
   id: string
@@ -4282,10 +4284,29 @@ export type CaseSnapshot = {
   fields?: {
     [key: string]: unknown
   }
-  tags?: Array<string>
+  tags?: Array<CaseSnapshotTag>
+  /**
+   * Each dropdown's value, by definition ID.
+   */
   dropdowns?: {
-    [key: string]: string | null
+    [key: string]: CaseSnapshotDropdown
   }
+}
+
+/**
+ * A dropdown's value on a case, with the definition's ref at the time.
+ */
+export type CaseSnapshotDropdown = {
+  ref: string
+  option_id?: string | null
+}
+
+/**
+ * A tag on a case: its ID, which never changes, and its ref at the time.
+ */
+export type CaseSnapshotTag = {
+  id: string
+  ref: string
 }
 
 /**

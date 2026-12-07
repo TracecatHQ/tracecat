@@ -24,6 +24,7 @@ from tracecat.cases.agent_invocations.completion import (
 )
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
+    CaseDropdownDefinitionUpdate,
     CaseDropdownOptionCreate,
     CaseDropdownValueInput,
 )
@@ -67,7 +68,7 @@ from tracecat.db.models import (
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.pagination import PageParams
 from tracecat.tables.enums import SqlType
-from tracecat.tags.schemas import TagCreate
+from tracecat.tags.schemas import TagCreate, TagUpdate
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -191,11 +192,15 @@ async def test_case_changes_write_old_and_new_values(
     assert snapshot["summary"] == "Phishing"
     assert snapshot["payload"] == {"ips": ["10.0.0.1"], "user": "alice"}
     assert snapshot["fields"] == {"hostname": "web-1"}
-    # The tag and dropdown follow as their own lines in the same change.
-    assert ("tag_added", "tag:triage", False, True) in lines
+    # The tag and dropdown follow as their own lines in the same change,
+    # keyed by ID.
+    triage = await CaseTagsService(session=session, role=svc_role).get_tag_by_ref(
+        "triage"
+    )
+    assert ("tag_added", f"tag:{triage.id}", False, True) in lines
     assert (
         "dropdown_value_changed",
-        "dropdown:source",
+        f"dropdown:{definition.id}",
         None,
         str(email.id),
     ) in lines
@@ -266,11 +271,71 @@ async def test_case_changes_write_old_and_new_values(
     )
 
 
+async def test_tag_and_dropdown_keys_survive_renames(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    dropdowns = CaseDropdownDefinitionsService(session=session, role=svc_role)
+    definition = await dropdowns.create_definition(
+        CaseDropdownDefinitionCreate(
+            name="Source", ref="source", is_ordered=False, options=[]
+        )
+    )
+    email = await dropdowns.add_option(
+        definition.id, CaseDropdownOptionCreate(label="Email", ref="email")
+    )
+    tags = CaseTagsService(session=session, role=svc_role)
+    tag = await tags.create_tag(TagCreate(name="Triage"))
+    tag_id = tag.id
+
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(
+        CaseCreate(
+            summary="Case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.LOW,
+            severity=CaseSeverity.LOW,
+            dropdown_values=[
+                CaseDropdownValueInput(definition_ref="source", option_ref="email")
+            ],
+        ),
+        tags=[tag.ref],
+    )
+    case_id = case.id
+
+    # Renaming changes the refs but not the IDs the lines are keyed by.
+    tag = await tags.update_tag(tag, TagUpdate(name="Needs review"))
+    renamed_ref = tag.ref
+    assert renamed_ref != "triage"
+    await dropdowns.update_definition(
+        definition, CaseDropdownDefinitionUpdate(ref="origin")
+    )
+    await tags.remove_case_tag(case_id, str(tag_id))
+    await tags.add_case_tag(case_id, str(tag_id))
+    await cases.delete_case(case)
+
+    lines = await _lines(session, case_id)
+    assert [line[2:] for line in lines if line[1] == f"tag:{tag_id}"] == [
+        (False, True),
+        (True, False),
+        (False, True),
+    ]
+    [deleted] = [line for line in lines if line[0] == "case_deleted"]
+    snapshot = deleted[2]
+    # The snapshot names tags and dropdowns by the same IDs, with the refs
+    # they had at the time.
+    assert snapshot["tags"] == [{"id": str(tag_id), "ref": renamed_ref}]
+    assert snapshot["dropdowns"] == {
+        str(definition.id): {"ref": "origin", "option_id": str(email.id)}
+    }
+
+
 async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> None:
     fields = CaseFieldsService(session=session, role=svc_role)
     await fields.create_field(CaseFieldCreate(name="host", type=SqlType.TEXT))
     tags = CaseTagsService(session=session, role=svc_role)
     tag = await tags.create_tag(TagCreate(name="Noisy"))
+    tag_id = tag.id
 
     cases = CasesService(session=session, role=svc_role)
     created: list[Case] = []
@@ -298,7 +363,7 @@ async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> No
     for case_id, summary in zip(ids, ("one", "two", "three"), strict=True):
         lines = await _lines(session, case_id)
         assert lines[-2:] == [
-            ("tag_removed", "tag:noisy", True, False),
+            ("tag_removed", f"tag:{tag_id}", True, False),
             ("fields_changed", "field:host", f"{summary}-host", None),
         ]
     # One change set per request, shared by every case it touched.

@@ -120,13 +120,13 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
         case FieldsChangedEvent(changes=changes):
             return [(f"field:{diff.field}", diff.old, diff.new) for diff in changes]
         case DropdownValueChangedEvent(
-            definition_ref=ref, old_option_id=old, new_option_id=new
+            definition_id=definition_id, old_option_id=old, new_option_id=new
         ):
-            return [(f"dropdown:{ref}", old, new)]
-        case TagAddedEvent(tag_ref=ref):
-            return [(f"tag:{ref}", False, True)]
-        case TagRemovedEvent(tag_ref=ref):
-            return [(f"tag:{ref}", True, False)]
+            return [(f"dropdown:{definition_id}", old, new)]
+        case TagAddedEvent(tag_id=tag_id):
+            return [(f"tag:{tag_id}", False, True)]
+        case TagRemovedEvent(tag_id=tag_id):
+            return [(f"tag:{tag_id}", True, False)]
         case CommentCreatedEvent(comment_id=comment_id, content=content) | (
             CommentReplyCreatedEvent(comment_id=comment_id, content=content)
         ):

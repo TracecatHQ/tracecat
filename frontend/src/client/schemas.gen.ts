@@ -14980,24 +14980,18 @@ export const $CaseSnapshot = {
     },
     tags: {
       items: {
-        type: "string",
+        $ref: "#/components/schemas/CaseSnapshotTag",
       },
       type: "array",
       title: "Tags",
     },
     dropdowns: {
       additionalProperties: {
-        anyOf: [
-          {
-            type: "string",
-          },
-          {
-            type: "null",
-          },
-        ],
+        $ref: "#/components/schemas/CaseSnapshotDropdown",
       },
       type: "object",
       title: "Dropdowns",
+      description: "Each dropdown's value, by definition ID.",
     },
   },
   type: "object",
@@ -15005,8 +14999,54 @@ export const $CaseSnapshot = {
   title: "CaseSnapshot",
   description: `A case's state at one moment, as a case created or deleted event records it.
 
-Tags are refs, and dropdowns map each definition ref to its option ID, the
-same values the \`\`tag:<ref>\`\` and \`\`dropdown:<ref>\`\` change lines use.`,
+Tags and dropdowns are identified by ID, the same IDs the \`\`tag:<tag_id>\`\`
+and \`\`dropdown:<definition_id>\`\` change lines use, so a snapshot still
+matches its lines after a tag or definition is renamed. Each also keeps
+its ref at the time, for display.`,
+} as const
+
+export const $CaseSnapshotDropdown = {
+  properties: {
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    option_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Option Id",
+    },
+  },
+  type: "object",
+  required: ["ref"],
+  title: "CaseSnapshotDropdown",
+  description:
+    "A dropdown's value on a case, with the definition's ref at the time.",
+} as const
+
+export const $CaseSnapshotTag = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+  },
+  type: "object",
+  required: ["id", "ref"],
+  title: "CaseSnapshotTag",
+  description:
+    "A tag on a case: its ID, which never changes, and its ref at the time.",
 } as const
 
 export const $CaseStatus = {

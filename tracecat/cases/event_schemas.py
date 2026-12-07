@@ -50,11 +50,27 @@ class CaseEventBase(Schema):
     )
 
 
+class CaseSnapshotTag(Schema):
+    """A tag on a case: its ID, which never changes, and its ref at the time."""
+
+    id: uuid.UUID
+    ref: str
+
+
+class CaseSnapshotDropdown(Schema):
+    """A dropdown's value on a case, with the definition's ref at the time."""
+
+    ref: str
+    option_id: str | None = None
+
+
 class CaseSnapshot(Schema):
     """A case's state at one moment, as a case created or deleted event records it.
 
-    Tags are refs, and dropdowns map each definition ref to its option ID, the
-    same values the ``tag:<ref>`` and ``dropdown:<ref>`` change lines use.
+    Tags and dropdowns are identified by ID, the same IDs the ``tag:<tag_id>``
+    and ``dropdown:<definition_id>`` change lines use, so a snapshot still
+    matches its lines after a tag or definition is renamed. Each also keeps
+    its ref at the time, for display.
     """
 
     id: uuid.UUID
@@ -75,8 +91,10 @@ class CaseSnapshot(Schema):
         default=None, description="The payload, or a truncation stub if too large."
     )
     fields: dict[str, Any] = Field(default_factory=dict)
-    tags: list[str] = Field(default_factory=list)
-    dropdowns: dict[str, str | None] = Field(default_factory=dict)
+    tags: list[CaseSnapshotTag] = Field(default_factory=list)
+    dropdowns: dict[str, CaseSnapshotDropdown] = Field(
+        default_factory=dict, description="Each dropdown's value, by definition ID."
+    )
 
 
 class CaseTaskSnapshot(Schema):

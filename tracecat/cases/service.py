@@ -66,6 +66,8 @@ from tracecat.cases.event_schemas import (
     CaseDeletedEvent,
     CaseEventVariant,
     CaseSnapshot,
+    CaseSnapshotDropdown,
+    CaseSnapshotTag,
     CaseTaskSnapshot,
     ClosedEvent,
     CommentCreatedEvent,
@@ -1733,19 +1735,20 @@ class CasesService(BaseWorkspaceService):
         """
         case_ids = [case.id for case in cases]
         fields = await self.fields.batch_get_all_fields(case_ids)
-        tags: dict[uuid.UUID, list[str]] = {}
+        tags: dict[uuid.UUID, list[CaseSnapshotTag]] = {}
         tag_rows = await self.session.execute(
-            select(CaseTagLink.case_id, CaseTag.ref)
+            select(CaseTagLink.case_id, CaseTag.id, CaseTag.ref)
             .join(CaseTag, CaseTag.id == CaseTagLink.tag_id)
             .where(CaseTagLink.case_id.in_(case_ids))
             .order_by(CaseTag.ref)
         )
-        for case_id, ref in tag_rows.tuples():
-            tags.setdefault(case_id, []).append(ref)
-        dropdowns: dict[uuid.UUID, dict[str, str | None]] = {}
+        for case_id, tag_id, ref in tag_rows.tuples():
+            tags.setdefault(case_id, []).append(CaseSnapshotTag(id=tag_id, ref=ref))
+        dropdowns: dict[uuid.UUID, dict[str, CaseSnapshotDropdown]] = {}
         dropdown_rows = await self.session.execute(
             select(
                 CaseDropdownValue.case_id,
+                CaseDropdownDefinition.id,
                 CaseDropdownDefinition.ref,
                 CaseDropdownValue.option_id,
             )
@@ -1755,9 +1758,12 @@ class CasesService(BaseWorkspaceService):
             )
             .where(CaseDropdownValue.case_id.in_(case_ids))
         )
-        for case_id, ref, option_id in dropdown_rows.tuples():
-            dropdowns.setdefault(case_id, {})[ref] = (
-                str(option_id) if option_id is not None else None
+        for case_id, definition_id, ref, option_id in dropdown_rows.tuples():
+            dropdowns.setdefault(case_id, {})[str(definition_id)] = (
+                CaseSnapshotDropdown(
+                    ref=ref,
+                    option_id=str(option_id) if option_id is not None else None,
+                )
             )
         return {
             case.id: CaseSnapshot(

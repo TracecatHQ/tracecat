@@ -4438,8 +4438,10 @@ class CaseEventChange(Base):
       ``summary``, ``description``, ``payload``, ``parent``: fixed fields.
     - ``case``: the whole case (a snapshot), new on create and old on delete.
     - ``field:<ref>``: a custom field.
-    - ``dropdown:<ref>``: a dropdown's option ID.
-    - ``tag:<ref>``: whether the tag is on the case (true or false).
+    - ``dropdown:<definition_id>``: a dropdown's option ID. Keyed by ID, not
+      ref, so the key survives a rename of the definition.
+    - ``tag:<tag_id>``: whether the tag is on the case (true or false). Keyed
+      by ID, not ref, so the key survives a rename of the tag.
     - ``sub_case:<case_id>``: whether that case is a sub-case of this one.
     - ``comment:<comment_id>``: the comment's text; null before it is created
       and after it is deleted.
