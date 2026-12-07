@@ -3,6 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import TypedDict
 
 from tracecat.identifiers import OrganizationID, WorkspaceID
 
@@ -30,3 +31,10 @@ class LLMUsageAttribution:
     session_id: uuid.UUID
     workspace_id: WorkspaceID
     organization_id: OrganizationID
+
+
+class LLMUsageRoute(TypedDict):
+    """Route-dependent fields of an LLM call's usage, stashed for its success log."""
+
+    provider: str
+    catalog_id: str | None
