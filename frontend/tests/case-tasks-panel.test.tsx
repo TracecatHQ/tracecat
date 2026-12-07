@@ -2,7 +2,13 @@
  * @jest-environment jsdom
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { CaseRead, CaseTaskRead, ResponseActionRead } from "@/client"
 import { CaseTasksPanel } from "@/components/cases/case-tasks-panel"
@@ -22,9 +28,11 @@ jest.mock("@/lib/hooks", () => ({
   useDeleteCaseTask: jest.fn(),
 }))
 
+const mockRunAction = jest.fn()
+
 jest.mock("@/hooks/use-response-actions", () => ({
   useAllResponseActions: jest.fn(),
-  useRunResponseAction: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  useRunResponseAction: () => ({ mutate: mockRunAction, isPending: false }),
   useCheckResponseActionRun: () => ({ mutate: jest.fn(), isPending: false }),
 }))
 
@@ -544,6 +552,39 @@ describe("CaseTasksPanel", () => {
     expect(screen.getByTestId("workflow-trigger-dialog")).toHaveAttribute(
       "data-open",
       "true"
+    )
+  })
+
+  it("confirms before running an action, which has no trigger dialog", () => {
+    mockRunAction.mockClear()
+    mockUseAllResponseActions.mockReturnValue({
+      responseActions: [
+        {
+          id: "ta-2",
+          kind: "action",
+          title: "Block IP",
+          action_name: "core.http_request",
+        },
+      ] as ResponseActionRead[],
+      isLoading: false,
+      error: null,
+    })
+    setTasks([makeTask({ response_action_id: "ta-2" })])
+
+    renderPanel()
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /run action: block ip/i })
+    )
+    expect(mockRunAction).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Run",
+      })
+    )
+    expect(mockRunAction).toHaveBeenCalledWith(
+      { responseActionId: "ta-2", caseTaskId: expect.any(String) },
+      expect.anything()
     )
   })
 

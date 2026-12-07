@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import type {
   CaseTaskRead,
   ResponseActionRead,
@@ -185,9 +185,16 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(screen.getByText("Check target")).toBeInTheDocument()
     expect(screen.getByText("Non-reversible")).toBeInTheDocument()
     expect(screen.getByRole("listitem")).toHaveTextContent(/Check · /)
+    // The whole row is the control, not a nested button.
     const run = screen.getByRole("button", { name: "Run" })
-    expect(run.querySelector("svg")).toBeNull()
+    expect(run).toHaveTextContent("Isolate endpoint")
     fireEvent.click(screen.getByRole("button", { name: "Check" }))
+    expect(mockCheck).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Check",
+      })
+    )
 
     expect(mockCheck).toHaveBeenCalledWith(
       { responseActionId: "ra-1", caseTaskId: "task-1" },

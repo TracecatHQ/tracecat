@@ -41,6 +41,7 @@ import {
   TASK_ICON_TRIGGER_CLASS,
   toAssigneeDisplay,
 } from "@/components/cases/case-task-fields"
+import { CaseTaskRunConfirmDialog } from "@/components/cases/case-task-run-confirm-dialog"
 import {
   CASE_TASK_STATUS_VALUES,
   CASE_TASK_STATUSES,
@@ -194,6 +195,7 @@ function CaseTaskReadRow({
 }: CaseTaskReadRowProps) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const [runDialogOpen, setRunDialogOpen] = useState(false)
+  const [runConfirmOpen, setRunConfirmOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
 
   const { updateTask } = useUpdateCaseTask({
@@ -334,6 +336,14 @@ function CaseTaskReadRow({
     }
     if (resolvedResponseAction.kind === "workflow") {
       setRunDialogOpen(true)
+      return
+    }
+    // An action has no trigger dialog, so confirm before it starts.
+    setRunConfirmOpen(true)
+  }
+
+  function startActionRun() {
+    if (!resolvedResponseAction) {
       return
     }
     runResponseAction.mutate(
@@ -662,6 +672,16 @@ function CaseTaskReadRow({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      {resolvedResponseAction ? (
+        <CaseTaskRunConfirmDialog
+          open={runConfirmOpen}
+          onOpenChange={setRunConfirmOpen}
+          title="Run this action?"
+          description={`"${resolvedResponseAction.title}" starts as soon as you confirm.`}
+          confirmLabel="Run"
+          onConfirm={startActionRun}
+        />
+      ) : null}
       <CaseTaskDetailsDrawer
         task={task}
         status={status}

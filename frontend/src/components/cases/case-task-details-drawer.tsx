@@ -1,9 +1,9 @@
 "use client"
 
 import { formatDistanceToNow } from "date-fns"
-import { CircleAlert, Undo2, Workflow } from "lucide-react"
+import { CircleAlert, CircleCheck, Undo2, Workflow, Zap } from "lucide-react"
 import Link from "next/link"
-import type { ReactNode } from "react"
+import { type ReactNode, useState } from "react"
 import type {
   CasePriority,
   CaseTaskRead,
@@ -15,6 +15,7 @@ import type {
 import { PRIORITIES } from "@/components/cases/case-categories"
 import { CaseCommentViewer } from "@/components/cases/case-description-editor"
 import type { CaseTaskAssigneeDisplay } from "@/components/cases/case-task-fields"
+import { CaseTaskRunConfirmDialog } from "@/components/cases/case-task-run-confirm-dialog"
 import {
   CASE_TASK_STATUSES,
   CaseTaskStatusIcon,
@@ -220,6 +221,7 @@ function ResponseActionSection({
   "responseAction" | "onRun" | "runPending" | "workspaceId"
 > & { taskId: string }) {
   const checkRun = useCheckResponseActionRun(workspaceId)
+  const [checkConfirmOpen, setCheckConfirmOpen] = useState(false)
 
   function handleCheck() {
     if (!responseAction) return
@@ -260,7 +262,13 @@ function ResponseActionSection({
   ).length
   return (
     <DetailCard title="Response action" count={1 + slots}>
-      <div className="flex items-center gap-3 px-3 py-2.5">
+      <button
+        type="button"
+        aria-label="Run"
+        disabled={runPending}
+        onClick={onRun}
+        className={cn(SLOT_ROW_CLASS, "px-3 py-2.5")}
+      >
         <IconTile>
           <ResponseActionIcon
             responseAction={responseAction}
@@ -269,7 +277,7 @@ function ResponseActionSection({
             fallback={<Workflow className="size-4 text-muted-foreground" />}
           />
         </IconTile>
-        <div className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-xs font-medium">
             {responseAction.title}
           </span>
@@ -290,16 +298,18 @@ function ResponseActionSection({
               {responseAction.revertible ? "Reversible" : "Non-reversible"}
             </span>
           </span>
-        </div>
-        <SlotButton disabled={runPending} onClick={onRun}>
-          Run
-        </SlotButton>
-      </div>
+        </span>
+        <SlotHint icon={<Zap className="size-3" />}>Run</SlotHint>
+      </button>
       {responseAction.check ? (
-        <CallRow label="Check target" call={responseAction.check}>
-          <SlotButton disabled={checkRun.isPending} onClick={handleCheck}>
-            Check
-          </SlotButton>
+        <CallRow
+          label="Check target"
+          call={responseAction.check}
+          actionLabel="Check"
+          disabled={checkRun.isPending}
+          onClick={() => setCheckConfirmOpen(true)}
+        >
+          <SlotHint icon={<CircleCheck className="size-3" />}>Check</SlotHint>
         </CallRow>
       ) : null}
       {responseAction.revert ? (
@@ -314,6 +324,14 @@ function ResponseActionSection({
           {responseAction.description}
         </p>
       ) : null}
+      <CaseTaskRunConfirmDialog
+        open={checkConfirmOpen}
+        onOpenChange={setCheckConfirmOpen}
+        title="Run this check?"
+        description={`The check for "${responseAction.title}" starts as soon as you confirm.`}
+        confirmLabel="Check"
+        onConfirm={handleCheck}
+      />
     </DetailCard>
   )
 }
@@ -327,26 +345,23 @@ function IconTile({ children }: { children: ReactNode }) {
   )
 }
 
-/** The one button a response action row starts a run with. */
-function SlotButton({
-  disabled,
-  onClick,
+/** A whole response action row that starts a run when clicked. */
+const SLOT_ROW_CLASS =
+  "group/slot flex w-full items-center gap-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+
+/** The muted icon and verb at a clickable row's right edge. */
+function SlotHint({
+  icon,
   children,
 }: {
-  disabled: boolean
-  onClick: () => void
+  icon: ReactNode
   children: ReactNode
 }) {
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-6 shrink-0 px-2.5 text-xs"
-      disabled={disabled}
-      onClick={onClick}
-    >
+    <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground transition-colors group-hover/slot:text-foreground group-focus-visible/slot:text-foreground">
+      {icon}
       {children}
-    </Button>
+    </span>
   )
 }
 
@@ -354,18 +369,25 @@ function SlotButton({
 function CallRow({
   label,
   call,
+  actionLabel,
+  disabled,
+  onClick,
   children,
 }: {
   label: string
   call: ResponseActionCallRead
+  /** Set with `onClick` to make the whole row start a run. */
+  actionLabel?: string
+  disabled?: boolean
+  onClick?: () => void
   children: ReactNode
 }) {
   const isAction = call.action_name != null
   const name = isAction
     ? call.action_name
     : (call.workflow_title ?? call.workflow_alias ?? "Workflow")
-  return (
-    <div className="flex items-center gap-3 border-t px-3 py-2">
+  const content = (
+    <>
       <IconTile>
         {isAction ? (
           getIcon(call.action_name ?? "", {
@@ -376,14 +398,30 @@ function CallRow({
           <Workflow className="size-4 text-muted-foreground" />
         )}
       </IconTile>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-[11px] text-muted-foreground">{label}</span>
         <span className={cn("truncate text-xs", isAction && "font-mono")}>
           {name}
         </span>
-      </div>
+      </span>
       {children}
-    </div>
+    </>
+  )
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        aria-label={actionLabel}
+        disabled={disabled}
+        onClick={onClick}
+        className={cn(SLOT_ROW_CLASS, "border-t px-3 py-2")}
+      >
+        {content}
+      </button>
+    )
+  }
+  return (
+    <div className="flex items-center gap-3 border-t px-3 py-2">{content}</div>
   )
 }
 
@@ -633,15 +671,15 @@ function WorkflowRunLink({
     revertState = null
   } else if (run.revertible) {
     revertState = (
-      <Button
-        variant="outline"
-        size="sm"
-        className="mr-3 h-6 shrink-0 px-2.5 text-xs"
+      <button
+        type="button"
+        className="mr-2 flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
         disabled={revertRun.isPending}
         onClick={handleRevert}
       >
+        <Undo2 className="size-3" />
         {run.reverted_by_wf_exec_id ? "Retry revert" : "Revert"}
-      </Button>
+      </button>
     )
   } else if (run.reverted_by_wf_exec_id) {
     revertState = (
