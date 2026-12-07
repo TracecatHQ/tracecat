@@ -1513,7 +1513,10 @@ def test_shipped_workflow_expressions_evaluate_cleanly_for_populated_empty_and_n
         "tc_inventory_crowdstrike": {
             "ACTIONS": {
                 "list_hosts": {
-                    "result": {"body": {"resources": ["qa-aid-0001", "qa-aid-0002"]}}
+                    "result": {
+                        "status_code": 200,
+                        "body": {"resources": ["qa-aid-0001", "qa-aid-0002"]},
+                    }
                 },
                 "get_hosts": {
                     "result": {
@@ -1794,6 +1797,32 @@ async def test_update_schedule_role_refreshes_embedded_role_without_touching_spe
         assert wf_service.update_calls == writes_before
 
 
+def test_crowdstrike_inventory_fails_when_falcon_rejects_the_request() -> None:
+    """FalconPy returns a 401 as data, so the workflow guards it with core.require."""
+    from tracecat_registry.core.require import require
+
+    from tracecat.content_pack.manifest import load_workflow_spec
+    from tracecat.expressions.eval import eval_templated_object
+
+    workflow = next(
+        wf for wf in load_manifest().workflows if wf.alias == "tc_inventory_crowdstrike"
+    )
+    check = next(
+        a
+        for a in load_workflow_spec(workflow).definition.actions
+        if a.ref == "check_list_hosts"
+    )
+    assert check.action == "core.require"
+
+    def _conditions(status_code: int) -> Any:
+        context = {"ACTIONS": {"list_hosts": {"result": {"status_code": status_code}}}}
+        return eval_templated_object(check.args["conditions"], operand=context)
+
+    assert require(conditions=_conditions(200)) is True
+    with pytest.raises(ValueError, match="must evaluate to true"):
+        require(conditions=_conditions(401))
+
+
 def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_non_upstream_refs() -> (
     None
 ):
@@ -1813,7 +1842,8 @@ def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_n
     }
     assert cs_deps == {
         "list_hosts": [],
-        "get_hosts": ["list_hosts"],
+        "check_list_hosts": ["list_hosts"],
+        "get_hosts": ["check_list_hosts"],
         "normalize_devices": ["get_hosts"],
         "write_devices": ["normalize_devices"],
     }

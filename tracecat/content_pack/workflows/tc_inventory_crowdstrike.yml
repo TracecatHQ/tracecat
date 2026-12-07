@@ -15,11 +15,20 @@ definition:
       description: List CrowdStrike Falcon host IDs.
       args:
         limit: 500
+    - ref: check_list_hosts
+      action: core.require
+      description: >-
+        Fail the run when CrowdStrike rejects the request. FalconPy returns
+        errors such as a 401 as data instead of raising.
+      depends_on:
+        - list_hosts
+      args:
+        conditions: ${{ ACTIONS.list_hosts.result.status_code == 200 }}
     - ref: get_hosts
       action: tools.crowdstrike.get_hosts
       description: Fetch device details for returned host IDs.
       depends_on:
-        - list_hosts
+        - check_list_hosts
       run_if: ${{ FN.not_empty(ACTIONS.list_hosts.result.body.resources || '') }}
       args:
         ids: ${{ ACTIONS.list_hosts.result.body.resources }}
