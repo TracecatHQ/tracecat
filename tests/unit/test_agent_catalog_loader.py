@@ -4,8 +4,9 @@ import orjson
 import pytest
 
 from tracecat.agent.catalog import bundled, loader
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.service import PlatformCatalogEntry
-from tracecat.agent.catalog.types import ModelKey
+from tracecat.agent.catalog.types import ModelKey, ModelProfile
 
 
 class _CatalogResource:
@@ -80,6 +81,13 @@ def test_bundled_platform_catalog_loads() -> None:
     entries = loader.get_platform_catalog_models()
 
     assert {entry.model_provider for entry in entries} >= {"openai", "anthropic"}
+
+
+def test_bundled_platform_rows_carry_a_profile_with_ordered_levels() -> None:
+    for entry in loader.get_platform_catalog_models():
+        levels = ModelProfile.model_validate(entry.metadata).reasoning_levels
+        ordered = [level for level in ReasoningLevel if level in levels]
+        assert list(levels) == ordered, entry.model_name
 
 
 def test_parse_retired_models_keeps_valid_entries_only() -> None:
