@@ -323,6 +323,8 @@ def _superseded(audit: RowAudit, lines: sa.Subquery) -> ColumnElement[Any]:
     return (
         sa.select(prior.c.id)
         .where(
+            # Leads the (workspace_id, table_id, row_id, created_at) index.
+            prior.c.workspace_id == sa.literal(audit.workspace_id, UUID(as_uuid=True)),
             prior.c.table_id == sa.literal(audit.table_id, UUID(as_uuid=True)),
             prior.c.row_id == lines.c.row_id,
             prior.c.change_set_id.is_distinct_from(
