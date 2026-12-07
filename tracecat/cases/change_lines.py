@@ -7,6 +7,7 @@ listed on ``tracecat.db.models.CaseEventChange``.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, assert_never
@@ -18,6 +19,7 @@ from tracecat.cases.event_schemas import (
     CaseDeletedEvent,
     CaseEventVariant,
     CaseSnapshot,
+    CaseTaskSnapshot,
     CaseViewedEvent,
     ClosedEvent,
     CommentCreatedEvent,
@@ -216,7 +218,10 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
         case TableRowUnlinkedEvent(table_id=table_id, row_id=row_id):
             return [(f"row:{table_id}:{row_id}", True, False)]
         case TaskCreatedEvent(task_id=task_id, title=title, task=task):
-            return [(f"task:{task_id}", None, task or {"title": title})]
+            return [
+                (f"task:{task_id}", None, task or {"title": title}),
+                *_task_created_fields(task_id, task),
+            ]
         case TaskDeletedEvent(task_id=task_id, title=title, task=task):
             return [(f"task:{task_id}", task or {"title": title}, None)]
         case TaskStatusChangedEvent(task_id=task_id, old=old, new=new):
@@ -237,3 +242,33 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
             return []
         case _:
             assert_never(event)
+
+
+def _task_created_fields(
+    task_id: uuid.UUID, task: CaseTaskSnapshot | None
+) -> list[tuple[str, Any, Any]]:
+    """The values a new task was created with, one line each, with ``old`` null.
+
+    Later edits use the same keys, so a person's first correction of a task
+    an agent created finds the line it replaces. Status is left out (task
+    progress isn't a correction) and so is the workflow (its changes are
+    recorded as workflow IDs, not the snapshot's UUID); empty values get no
+    line.
+    """
+    if task is None:
+        return []
+    values: dict[str, Any] = {
+        "title": task.title,
+        "description": task.description,
+        "priority": task.priority,
+        "assignee": task.assignee_id,
+        "response_action_id": task.response_action_id,
+        "default_trigger_values": task.default_trigger_values,
+    }
+    return [
+        (f"task:{task_id}:{name}", None, value)
+        for name, value in values.items()
+        if value not in (None, "", {})
+        # The create task default, like the case's: not a value it chose.
+        and not (name == "priority" and value == "unknown")
+    ]

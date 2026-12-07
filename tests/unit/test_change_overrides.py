@@ -25,8 +25,14 @@ from tests.unit.change_actors import (
 )
 from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
-from tracecat.cases.schemas import CaseCreate, CaseFieldCreate, CaseUpdate
-from tracecat.cases.service import CaseFieldsService, CasesService
+from tracecat.cases.schemas import (
+    CaseCreate,
+    CaseFieldCreate,
+    CaseTaskCreate,
+    CaseTaskUpdate,
+    CaseUpdate,
+)
+from tracecat.cases.service import CaseFieldsService, CasesService, CaseTasksService
 from tracecat.change_sets import router as overrides_router
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.schemas import OverrideListRead
@@ -318,6 +324,37 @@ async def test_overriding_values_an_agent_created_the_case_with(
         "fields_changed": (None, True),
         "case_deleted": (None, False),
     }
+
+
+async def test_overriding_a_task_an_agent_created(
+    session: AsyncSession, role: Role, alice: User, agent_session: AgentSession
+) -> None:
+    cases = CasesService(session=session, role=role)
+    case = await cases.create_case(
+        CaseCreate(
+            summary="Phishing",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.LOW,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    tasks = CaseTasksService(session=session, role=role)
+    with as_agent(agent_session):
+        task = await tasks.create_task(
+            case.id, CaseTaskCreate(title="Isolate host", priority=CasePriority.HIGH)
+        )
+    await tasks.update_task(
+        task.id,
+        CaseTaskUpdate(title="Isolate web-1", priority=CasePriority.MEDIUM),
+    )
+
+    page = await _overrides(session, role, case_id=case.id)
+    assert sorted((item.field_key, item.overridden.value) for item in page.items) == [
+        (f"task:{task.id}:priority", "high"),
+        (f"task:{task.id}:title", "Isolate host"),
+    ]
+    assert all(item.actor.actor_id == alice.id for item in page.items)
 
 
 @pytest.fixture
