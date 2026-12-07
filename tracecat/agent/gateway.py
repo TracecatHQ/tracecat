@@ -62,7 +62,7 @@ from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMUsageAttribution
+from tracecat.agent.usage.types import LLMUsageAttribution, LLMUsageRoute
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.exceptions import AgentModelNotEnabledError
@@ -93,13 +93,6 @@ class LLMRouteMetadata(TypedDict):
     base_url: str | None
     model_settings: dict[str, Any]
     use_workspace_credentials: bool
-
-
-class LLMUsageRoute(TypedDict):
-    """Route-dependent fields of an LLM call's usage, stashed for its success log."""
-
-    provider: str
-    catalog_id: str | None
 
 
 _USAGE_ROUTE_METADATA_KEY = "tracecat_usage_route"
