@@ -8,37 +8,38 @@ import {
   WorkflowIcon,
 } from "lucide-react"
 import Link from "next/link"
-import type { CaseEventRead, ChangeSetRead } from "@/client"
+import { usePathname } from "next/navigation"
+import type { ChangeSetRead, UserRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { UserHoverCard } from "@/components/user-hover-card"
 import { useCaseChatSession } from "@/hooks/use-case-chat-session"
-import { SYSTEM_USER, type User } from "@/lib/auth"
+import { SYSTEM_USER, User } from "@/lib/auth"
 import { getWorkflowExecutionUrl, tryExecutionId } from "@/lib/event-history"
 import { useAppInfo } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
- * An agent or service account that made a case change, or a change whose
- * maker is unknown.
+ * An agent or service account that made a change, or a change whose maker
+ * is unknown.
  */
-export type AutomationActor = {
+type AutomationActor = {
   id: string
   name: string
   icon: LucideIcon
   actor: ChangeSetRead
 }
 
-/** Who a feed row names as making the change: a person or an automation. */
+/** Who a history entry names as making the change: a person or an automation. */
 export type FeedActor = User | AutomationActor
 
 /**
- * The actor a feed row leads with: always a person, an agent, a service
+ * The actor a history entry leads with: always a person, an agent, a service
  * account or Tracecat. Workflows and MCP clients are how the actor acted.
  */
 export function getFeedActor(
-  event: CaseEventRead,
+  actor: ChangeSetRead,
   users: Record<string, User>
 ): FeedActor {
-  const actor = event.actor
   function named(fallback: string, icon: LucideIcon): AutomationActor {
     return {
       id: actor.actor_id ?? actor.actor_type,
@@ -69,18 +70,76 @@ export function getFeedActor(
 
 /** The person an agent acted for, if any. */
 export function getOnBehalfOf(
-  event: CaseEventRead,
+  actor: ChangeSetRead,
   users: Record<string, User>
 ): User | null {
-  const personId = event.actor.on_behalf_of_user_id
+  const personId = actor.on_behalf_of_user_id
   return (personId && users[personId]) || null
+}
+
+/**
+ * A person's name with their hover card, or an automation's name and icon.
+ * A person no longer in the workspace, such as a deleted user an event still
+ * names as assignee, reads "Deleted user".
+ */
+export function EventActor({ user }: { user: FeedActor | undefined }) {
+  if (user === undefined) {
+    return <span className="font-medium">Deleted user</span>
+  }
+  if (!(user instanceof User)) {
+    return <AutomationActorName actor={user} />
+  }
+  return (
+    <UserHoverCard user={user}>
+      <span
+        // Focusable, so the hover card also opens from the keyboard.
+        tabIndex={0}
+        className="inline-block cursor-pointer font-medium hover:underline"
+      >
+        {user.getDisplayName()}
+      </span>
+    </UserHoverCard>
+  )
+}
+
+/**
+ * Who made a change, whom an agent acted for, and the workflow it came
+ * through, as table histories show it. ``users`` are the people the history
+ * response names.
+ */
+export function ChangeActor({
+  actor,
+  users,
+}: {
+  actor: ChangeSetRead | null | undefined
+  users: Record<string, User>
+}) {
+  if (!actor) {
+    return <span className="font-medium">Unknown</span>
+  }
+  const onBehalfOf = getOnBehalfOf(actor, users)
+  return (
+    <>
+      <EventActor user={getFeedActor(actor, users)} />
+      {onBehalfOf && (
+        <span className="text-muted-foreground">
+          for <EventActor user={onBehalfOf} />
+        </span>
+      )}
+      {actor.via === "workflow" && (
+        <span className="text-muted-foreground">
+          <ActorVia actor={actor} />
+        </span>
+      )}
+    </>
+  )
 }
 
 /**
  * The name of an agent or service account with its icon. Agents open their
  * session, for viewers allowed to see it.
  */
-export function AutomationActorName({ actor }: { actor: AutomationActor }) {
+function AutomationActorName({ actor }: { actor: AutomationActor }) {
   const label = (
     <span className="inline-block font-medium">
       <actor.icon className="mr-1 inline size-3 align-[-0.125em]" />
@@ -114,6 +173,15 @@ export function ActorVia({ actor }: { actor: ChangeSetRead }) {
   )
 }
 
+/** Index the users a history response names by ID. */
+export function usersById(users: readonly UserRead[]): Record<string, User> {
+  const result: Record<string, User> = {}
+  for (const user of users) {
+    result[user.id] = new User(user)
+  }
+  return result
+}
+
 function AgentLink({
   sessionId,
   children,
@@ -122,9 +190,31 @@ function AgentLink({
   children: React.ReactNode
 }) {
   const canViewSessions = useScopeCheck("agent:read")
+  // The chat page also needs agent:execute; read-only viewers stay on the page.
+  const canOpenChatPage = useScopeCheck("agent:execute")
   const { openChatSession } = useCaseChatSession()
+  const workspaceId = useWorkspaceId()
+  const pathname = usePathname()
   if (!sessionId || !canViewSessions) {
     return children
+  }
+  // Case pages (the case list's drawer and a case's own page) open the session
+  // in the case chat sidebar. Elsewhere, such as table history, link to the
+  // session's chat page.
+  const onCaseSurface = /\/cases(\/|$)/.test(pathname ?? "")
+  if (!onCaseSurface) {
+    if (!canOpenChatPage) {
+      return children
+    }
+    return (
+      <Link
+        href={`/workspaces/${workspaceId}/chat/${sessionId}`}
+        title="Open agent session"
+        className="hover:underline"
+      >
+        {children}
+      </Link>
+    )
   }
   return (
     <button

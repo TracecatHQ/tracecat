@@ -1,25 +1,28 @@
 """Change sets: one receipt per transaction that records who made its changes.
 
-Every change line (today a case event) carries the ID of a change set. The
-change set names its actor, always a user, an agent, a service account or
-Tracecat itself, and how the actor made the change (directly, via a workflow
-or via an MCP client). It also records the person an agent acted for and the
-run, session or triggers that led to it.
+Every change line (a case event, a table row change or a table schema event)
+carries the ID of a change set. The change set names its actor, always a
+user, an agent, a service account or Tracecat itself, and how the actor made
+the change (directly, via a workflow or via an MCP client). It also records
+the person an agent acted for and the run, session or triggers that led to it.
 """
 
 from __future__ import annotations
 
 import uuid
 import weakref
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import SessionTransaction, load_only
 
 from tracecat.agent.session.types import is_session_owner
+from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.schemas import ChangeSetRead
+from tracecat.change_sets.types import AgentActor
 from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
@@ -32,6 +35,7 @@ from tracecat.db.models import (
     AgentSession,
     ChangeSet,
     ServiceAccount,
+    User,
     Workflow,
 )
 from tracecat.service import BaseWorkspaceService
@@ -40,9 +44,10 @@ from tracecat.triggers.chain_context import current_trigger_chain
 _CACHE_KEY = "tracecat.change_sets"
 """``Session.info`` key: change set IDs per open transaction or savepoint."""
 
-type _Cache = weakref.WeakKeyDictionary[
-    SessionTransaction, dict[tuple[uuid.UUID, bool], uuid.UUID]
-]
+type _CacheKey = tuple[uuid.UUID, bool, uuid.UUID | None, uuid.UUID | None]
+"""Workspace, system flag, and named agent session and the person it acted for."""
+
+type _Cache = weakref.WeakKeyDictionary[SessionTransaction, dict[_CacheKey, uuid.UUID]]
 
 
 def _resolve_actor(
@@ -117,12 +122,55 @@ def _uuid_or_none(value: str) -> uuid.UUID | None:
         return None
 
 
+def _read_change_set(
+    change_set: ChangeSet, names: dict[uuid.UUID, str]
+) -> ChangeSetRead:
+    """A change set as the API returns it, with the names the viewer may see."""
+    actor = ChangeSetRead.model_validate(change_set)
+    # Only agents, service accounts and workflows have names here.
+    if change_set.actor_id is not None:
+        actor.actor_name = names.get(change_set.actor_id)
+    if change_set.wf_id is not None:
+        actor.wf_title = names.get(change_set.wf_id)
+    return actor
+
+
+def _actor_user_ids(actor: ChangeSetRead) -> set[uuid.UUID]:
+    """The people an actor names: the user who acted, and whom an agent acted for."""
+    user_ids: set[uuid.UUID] = set()
+    if actor.actor_type == ChangeActorType.USER and actor.actor_id is not None:
+        user_ids.add(actor.actor_id)
+    if actor.on_behalf_of_user_id is not None:
+        user_ids.add(actor.on_behalf_of_user_id)
+    return user_ids
+
+
+def with_change_set[T](
+    model: type[T],
+) -> Callable[[tuple[object, ...]], tuple[T, ChangeSet | None]]:
+    """A ``paginate`` row factory for ``select(model, ChangeSet)`` rows.
+
+    The change set is null when the line has none, or it was not found.
+    """
+
+    def row(values: tuple[object, ...]) -> tuple[T, ChangeSet | None]:
+        match values:
+            case (item, ChangeSet() | None as change_set) if isinstance(item, model):
+                return item, change_set
+            case _:
+                raise TypeError(f"Expected a {model.__name__} and its change set")
+
+    return row
+
+
 class ChangeSetService(BaseWorkspaceService):
     """Write and reuse the change set of the current transaction."""
 
     service_name = "change_sets"
 
-    async def current_id(self, *, system: bool = False) -> uuid.UUID:
+    async def current_id(
+        self, *, system: bool = False, agent: AgentActor | None = None
+    ) -> uuid.UUID:
         """Return the change set ID for the current transaction, writing it if needed.
 
         The row goes out with the caller's next flush, so it commits or rolls
@@ -133,12 +181,21 @@ class ChangeSetService(BaseWorkspaceService):
         Args:
             system: Use a separate change set for changes the caller marks as
                 Tracecat's own, so they are not credited to the request's actor.
+            agent: Credit the changes to this agent instead of the request's
+                actor, for an agent's work that runs outside its tool calls.
+                Takes precedence over ``system``.
         """
         sync_session = self.session.sync_session
         cache: _Cache = sync_session.info.setdefault(
             _CACHE_KEY, weakref.WeakKeyDictionary()
         )
-        key = (self.workspace_id, system)
+        # A named agent takes precedence over ``system``, so ``system`` is
+        # left out of its key.
+        key: _CacheKey = (
+            (self.workspace_id, False, agent.session_id, agent.on_behalf_of_user_id)
+            if agent is not None
+            else (self.workspace_id, system, None, None)
+        )
         if sync_session.get_transaction() is None:
             # Begin now (no I/O) so the change set is cached on the transaction
             # the caller's flush would otherwise start lazily.
@@ -152,17 +209,46 @@ class ChangeSetService(BaseWorkspaceService):
                 return cached
             transaction = transaction.parent
 
-        change_set = (
-            ChangeSet(actor_type=ChangeActorType.SYSTEM, trigger_chain=[])
-            if system
-            else await self._resolve_request_actor()
-        )
+        if agent is not None:
+            change_set = await self._resolve_agent(agent)
+        elif system:
+            change_set = ChangeSet(actor_type=ChangeActorType.SYSTEM, trigger_chain=[])
+        else:
+            change_set = await self._resolve_request_actor()
         change_set.id = uuid.uuid4()
         change_set.workspace_id = self.workspace_id
         self.session.add(change_set)
         if current is not None:
             cache.setdefault(current, {})[key] = change_set.id
         return change_set.id
+
+    async def _resolve_agent(self, agent: AgentActor) -> ChangeSet:
+        agent_session = await self.session.scalar(
+            select(AgentSession)
+            .where(
+                AgentSession.workspace_id == self.workspace_id,
+                AgentSession.id == agent.session_id,
+            )
+            .options(
+                load_only(
+                    AgentSession.agent_preset_id,
+                    AgentSession.agent_preset_version_id,
+                    AgentSession.source_wf_exec_id,
+                    AgentSession.trigger_chain,
+                )
+            )
+        )
+        change_set = _resolve_actor(
+            None,
+            provenance=None,
+            agent_session_id=agent.session_id,
+            agent_session=agent_session,
+        )
+        change_set.on_behalf_of_user_id = agent.on_behalf_of_user_id
+        change_set.trigger_chain = list(
+            agent_session.trigger_chain or [] if agent_session is not None else []
+        )
+        return change_set
 
     async def _resolve_request_actor(self) -> ChangeSet:
         """The request's actor, with the trigger chain that led to the change."""
@@ -213,7 +299,45 @@ class ChangeSetService(BaseWorkspaceService):
         )
         return change_set
 
-    async def display_names(
+    async def named_actors(
+        self, change_sets: Sequence[ChangeSet]
+    ) -> dict[uuid.UUID, ChangeSetRead]:
+        """Each change set as the API returns it, by ID, with the names the viewer may see.
+
+        Each history API (case events, table rows, table schemas) returns its
+        lines' actors this way, with ``users_named`` for the people they name.
+        """
+        names = await self._display_names(change_sets)
+        return {
+            change_set.id: _read_change_set(change_set, names)
+            for change_set in change_sets
+        }
+
+    async def users_named(
+        self, actors: Iterable[ChangeSetRead], extra_ids: Iterable[uuid.UUID] = ()
+    ) -> list[UserRead]:
+        """The users some actors name, in one query; unknown IDs are left out.
+
+        An actor names the user who acted, and the person an agent acted for.
+        Any viewer of a history sees the people it names, as on the case feed.
+
+        Args:
+            actors: The actors a history returns.
+            extra_ids: Other users the history names, such as assignees.
+        """
+        ids = set(extra_ids)
+        for actor in actors:
+            ids |= _actor_user_ids(actor)
+        if not ids:
+            return []
+        # Same query as auth.users.search_users, which can't be imported here
+        # without a cycle (auth.users -> organization -> cases.service).
+        users = await self.session.scalars(
+            select(User).where(User.__table__.c.id.in_(ids))
+        )
+        return [UserRead.model_validate(user, from_attributes=True) for user in users]
+
+    async def _display_names(
         self, change_sets: Iterable[ChangeSet]
     ) -> dict[uuid.UUID, str]:
         """Current names of the agents, service accounts and workflows the viewer may see, by ID.

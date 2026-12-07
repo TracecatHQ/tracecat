@@ -13,6 +13,7 @@ from tracecat.cases.event_schemas import (
     CommentReplyCreatedEvent,
 )
 from tracecat.cases.events import CaseEventsService
+from tracecat.change_sets.types import AgentActor
 from tracecat.db.models import (
     Case,
     CaseComment,
@@ -112,8 +113,14 @@ class CaseCommentAgentInvocationCompletionService(BaseWorkspaceService):
                 comment_id=reply.id,
                 parent_id=thread_root_id,
                 thread_root_id=thread_root_id,
+                content=content,
             ),
             system_generated=True,
+            # The reply is the agent's, acting for whoever mentioned it.
+            agent=AgentActor(
+                session_id=session_id,
+                on_behalf_of_user_id=source_comment.user_id,
+            ),
         )
         transitioned = await CaseCommentAgentInvocationService(
             self.session, self.role

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
+from tracecat.cases.durations.records import CaseDurationRecordsService
 from tracecat.cases.durations.schemas import (
     CaseDurationCreate,
     CaseDurationDefinitionCreate,
@@ -240,7 +241,7 @@ async def create_case_duration(
     params: CaseDurationCreate,
 ) -> CaseDurationRead:
     """Create a persisted case duration."""
-    service = CaseDurationService(session=session, role=role)
+    service = CaseDurationRecordsService(session=session, role=role)
     try:
         return await service.create_duration(case_id, params)
     except TracecatValidationError as err:
@@ -278,7 +279,7 @@ async def update_case_duration(
     params: CaseDurationUpdate,
 ) -> CaseDurationRead:
     """Update a persisted case duration."""
-    service = CaseDurationService(session=session, role=role)
+    service = CaseDurationRecordsService(session=session, role=role)
     try:
         return await service.update_duration(case_id, duration_id, params)
     except TracecatNotFoundError as err:
@@ -318,7 +319,7 @@ async def delete_case_duration(
     duration_id: uuid.UUID,
 ) -> None:
     """Delete a persisted case duration."""
-    service = CaseDurationService(session=session, role=role)
+    service = CaseDurationRecordsService(session=session, role=role)
     try:
         await service.delete_duration(case_id, duration_id)
     except TracecatNotFoundError as err:

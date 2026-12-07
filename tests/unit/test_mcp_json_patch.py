@@ -5,24 +5,24 @@ from typing import cast
 import pytest
 from fastmcp.exceptions import ToolError
 
+from tracecat.core.json_patch import JsonPatchOperation, JsonPatchValue
 from tracecat.mcp.json_patch import (
     apply_json_patch_operations,
     resolve_action_ref_path,
     validate_patch_paths,
 )
-from tracecat.mcp.schemas import JsonPatchOperation, JsonValue
 
 
 def _op(**kwargs: object) -> JsonPatchOperation:
     return JsonPatchOperation.model_validate(kwargs)
 
 
-def _obj(value: JsonValue) -> dict[str, JsonValue]:
+def _obj(value: JsonPatchValue) -> dict[str, JsonPatchValue]:
     assert isinstance(value, dict)
     return value
 
 
-def _arr(value: JsonValue) -> list[JsonValue]:
+def _arr(value: JsonPatchValue) -> list[JsonPatchValue]:
     assert isinstance(value, list)
     return value
 
@@ -48,7 +48,7 @@ def test_validate_patch_paths_rejects_forbidden_path() -> None:
 
 
 def test_apply_json_patch_operations_replace_nested_value() -> None:
-    document: dict[str, JsonValue] = {
+    document: dict[str, JsonPatchValue] = {
         "metadata": {"title": "Original"},
         "layout": {"actions": []},
     }
@@ -63,7 +63,7 @@ def test_apply_json_patch_operations_replace_nested_value() -> None:
 
 
 def test_apply_json_patch_operations_add_appends_to_array() -> None:
-    document: dict[str, JsonValue] = {"layout": {"actions": [{"ref": "step_a"}]}}
+    document: dict[str, JsonPatchValue] = {"layout": {"actions": [{"ref": "step_a"}]}}
 
     patched = apply_json_patch_operations(
         document=document,
@@ -82,7 +82,7 @@ def test_apply_json_patch_operations_add_appends_to_array() -> None:
 
 
 def test_apply_json_patch_operations_remove_deletes_array_item() -> None:
-    document: dict[str, JsonValue] = {
+    document: dict[str, JsonPatchValue] = {
         "layout": {"actions": [{"ref": "step_a"}, {"ref": "step_b"}]}
     }
 
@@ -97,7 +97,7 @@ def test_apply_json_patch_operations_remove_deletes_array_item() -> None:
 
 
 def test_apply_json_patch_operations_move_and_copy_values() -> None:
-    document: dict[str, JsonValue] = {
+    document: dict[str, JsonPatchValue] = {
         "metadata": {"title": "Original", "description": ""},
         "layout": {"actions": [{"ref": "step_a"}, {"ref": "step_b"}]},
     }
@@ -117,7 +117,7 @@ def test_apply_json_patch_operations_move_and_copy_values() -> None:
 
 
 def test_apply_json_patch_operations_test_checks_expected_value() -> None:
-    document: dict[str, JsonValue] = {"metadata": {"title": "Original"}}
+    document: dict[str, JsonPatchValue] = {"metadata": {"title": "Original"}}
 
     patched = apply_json_patch_operations(
         document=document,
@@ -133,13 +133,15 @@ def test_apply_json_patch_operations_test_checks_expected_value() -> None:
 def test_apply_json_patch_operations_test_raises_on_mismatch() -> None:
     with pytest.raises(ToolError, match="Patch test operation failed"):
         apply_json_patch_operations(
-            document=cast(dict[str, JsonValue], {"metadata": {"title": "Original"}}),
+            document=cast(
+                dict[str, JsonPatchValue], {"metadata": {"title": "Original"}}
+            ),
             patch_ops=[_op(op="test", path="/metadata/title", value="Different")],
         )
 
 
 def test_apply_json_patch_operations_supports_json_pointer_escaping() -> None:
-    document: dict[str, JsonValue] = {
+    document: dict[str, JsonPatchValue] = {
         "metadata": {
             "config": {
                 "a/b": "slash",
@@ -169,7 +171,7 @@ def test_apply_json_patch_operations_supports_json_pointer_escaping() -> None:
 def test_apply_json_patch_operations_rejects_invalid_array_index() -> None:
     with pytest.raises(ToolError, match="Patch array index out of range"):
         apply_json_patch_operations(
-            document=cast(dict[str, JsonValue], {"layout": {"actions": []}}),
+            document=cast(dict[str, JsonPatchValue], {"layout": {"actions": []}}),
             patch_ops=[_op(op="remove", path="/layout/actions/1")],
         )
 
@@ -187,14 +189,14 @@ def test_apply_json_patch_operations_rejects_non_canonical_array_index(
     with pytest.raises(ToolError, match="Invalid array index"):
         apply_json_patch_operations(
             document=cast(
-                dict[str, JsonValue],
+                dict[str, JsonPatchValue],
                 {"layout": {"actions": [{"ref": "step_a"}, {"ref": "step_b"}]}},
             ),
             patch_ops=[patch_op],
         )
 
 
-def _actions_document() -> dict[str, JsonValue]:
+def _actions_document() -> dict[str, JsonPatchValue]:
     return {
         "definition": {
             "actions": [
@@ -221,7 +223,7 @@ def _actions_document() -> dict[str, JsonValue]:
     }
 
 
-def _action_refs(document: dict[str, JsonValue]) -> list[JsonValue]:
+def _action_refs(document: dict[str, JsonPatchValue]) -> list[JsonPatchValue]:
     return [
         _obj(action)["ref"] for action in _arr(_obj(document["definition"])["actions"])
     ]

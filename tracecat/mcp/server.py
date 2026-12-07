@@ -193,6 +193,7 @@ from tracecat.cases.enums import (
     CaseViewVisibility,
 )
 from tracecat.cases.event_schemas import CaseEventsWithUsers
+from tracecat.cases.events import CaseEventsService
 from tracecat.cases.schemas import (
     DEFAULT_CASE_TYPE,
     CaseBatchResponse,
@@ -380,11 +381,15 @@ from tracecat.storage.object import (
 )
 from tracecat.tables.enums import SqlType
 from tracecat.tables.folders.service import TableFolderService
+from tracecat.tables.row_history import TableRowHistoryService
+from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
+    TableRowHistoryRead,
     TableRowInsert,
+    TableSchemaEventsRead,
     TableUpdate,
 )
 from tracecat.tables.service import TablesService
@@ -1437,6 +1442,12 @@ class TableSummaryResponse(BaseModel):
 
     id: uuid.UUID
     name: str
+    audit_enabled: bool = Field(
+        description=(
+            "The table's row history setting. History is also off while the "
+            "operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off."
+        )
+    )
 
 
 class TableColumnResponse(BaseModel):
@@ -10004,8 +10015,27 @@ async def list_case_events(
     Each event has an ``actor`` saying who made it (``user``, ``agent``,
     ``service_account`` or ``system``; older events read as ``user`` when they
     recorded a user, otherwise ``unknown``) and how
-    (``via``: ``workflow``, ``mcp`` or null for directly); see the ``actor``
-    field descriptions. Needs ``case:read``.
+    (``via``: ``workflow``, ``mcp`` or null for directly). Its ``actor_id`` is
+    the user, the service account, or for a Tracecat agent its session; it is
+    omitted for ``system`` and for MCP clients, which have no session. See the
+    ``actor`` field descriptions. Needs ``case:read``.
+
+    Events carry both sides of a change: ``case_created`` has a ``snapshot``
+    of the new case, ``case_updated`` (summary) has ``old`` and ``new``,
+    ``description_changed`` and ``case_updated`` have the ``version_id`` they
+    wrote (plus ``restored_from_version_id`` for a restore; read the version
+    for the description text), ``payload_changed`` has a
+    JSON Patch (RFC 6902) ``patch``, ``task_updated`` lists task title,
+    description and action input ``changes``, and ``duration_changed`` has
+    the ``old`` and ``new`` duration record. Comment text is not in events.
+    Deleting a tag, dropdown or custom field definition records the removed
+    value on each case that had it. Events recorded before these fields
+    existed may lack ``snapshot``, ``version_id`` or ``patch``, and a large
+    ``snapshot`` payload or ``patch`` reads as a truncation stub
+    (``{"truncated": true, "sha256": ..., "bytes": ...}``).
+
+    A deleted case's events stay readable by its ID; they end with a
+    ``case_deleted`` event holding the case's last ``snapshot``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including user actors and
@@ -10016,16 +10046,15 @@ async def list_case_events(
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
-        async with CasesService.with_session(role=role) as svc:
-            case = await svc.get_case(case_id)
-            if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
-            return await svc.events.list_events_with_users(case)
+        async with CaseEventsService.with_session(role=role) as svc:
+            return await svc.list_events_with_users(case_id)
     except ToolError:
         raise
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError as e:
+        raise ToolError(f"Case {case_id!r} not found") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -11535,11 +11564,14 @@ async def list_tables(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             tables = await svc.list_tables()
             page = _paginate_items(
                 [
-                    TableSummaryResponse(id=table.id, name=table.name)
+                    TableSummaryResponse(
+                        id=table.id, name=table.name, audit_enabled=table.audit_enabled
+                    )
                     for table in tables
                 ],
                 tool_name="list_tables",
@@ -11553,6 +11585,9 @@ async def list_tables(
             return page
     except ValueError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to list tables", error=str(e))
         raise ToolError(f"Failed to list tables: {e}") from None
@@ -11587,7 +11622,9 @@ async def create_table(
         params = TableCreate(name=name, columns=columns or [])
         async with TablesService.with_session(role=role) as svc:
             table = await svc.create_table(params)
-            return TableSummaryResponse(id=table.id, name=table.name)
+            return TableSummaryResponse(
+                id=table.id, name=table.name, audit_enabled=table.audit_enabled
+            )
     except ToolError:
         raise
     except ValueError as e:
@@ -11604,12 +11641,14 @@ async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableRespon
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
             index_columns = await svc.get_index(table)
             return TableResponse(
                 id=table.id,
                 name=table.name,
+                audit_enabled=table.audit_enabled,
                 columns=[
                     TableColumnResponse(
                         id=column.id,
@@ -11625,6 +11664,9 @@ async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableRespon
             )
     except ValueError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to get table", error=str(e))
         raise ToolError(f"Failed to get table: {e}") from None
@@ -11635,21 +11677,162 @@ async def update_table(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
     name: str | None = None,
+    audit_enabled: bool | None = None,
 ) -> TableSummaryResponse:
-    """Update table metadata."""
+    """Update table metadata.
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID.
+        name: New table name. Omit to keep it.
+        audit_enabled: The table's row history setting: record every row
+            insert, update and delete (see `list_table_row_history`). Turning
+            it off stops new history lines; existing ones are kept. History is
+            also off for every table while the operator's
+            TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off. Omit to keep it.
+    """
 
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            updated = await svc.update_table(table, TableUpdate(name=name))
-            return TableSummaryResponse(id=updated.id, name=updated.name)
+            updated = await svc.update_table(
+                table, TableUpdate(name=name, audit_enabled=audit_enabled)
+            )
+            return TableSummaryResponse(
+                id=updated.id, name=updated.name, audit_enabled=updated.audit_enabled
+            )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to update table", error=str(e))
         raise ToolError(f"Failed to update table: {e}") from None
+
+
+@mcp.tool()
+async def list_table_row_history(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    row_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> TableRowHistoryRead:
+    """List a table row's recorded changes, newest first. Needs `table:read`.
+
+    Each change has `operation` (insert, update or delete), `old`, `new`,
+    `created_at` and `actor`:
+
+    - an insert has `old` null and `new` the whole row;
+    - a delete has `old` the whole row and `new` null;
+    - an update has the changed columns in both, except that `old` is null
+      when another write changed the row at the same moment and its previous
+      values couldn't be read;
+    - a value over 64 KB, or nested too deeply to serialize, reads as
+      `{"truncated": true, "sha256": ..., "bytes": ...}`.
+
+    `actor` says who made the change (user, agent, service account or system)
+    and how (`via`: workflow, MCP, or null for directly). It is null when the
+    change has no recorded change set, and `actor_type` is `unknown` when the
+    change set no longer says who. `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while
+    retention keeps their history; a dropped column's values stay in earlier
+    changes until retention removes them. Changes are recorded only while both
+    the table's `audit_enabled` setting and the operator's
+    TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are on.
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID.
+        row_id: The row ID.
+        limit: Maximum changes per page.
+        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
+            is true.
+    """
+
+    try:
+        table_id = _coerce_uuid_arg(table_id, "table_id")
+        row_id = _coerce_uuid_arg(row_id, "row_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with TableRowHistoryService.with_session(role=role) as svc:
+            return await svc.list_row_history(table_id, row_id, page)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatValidationError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list table row history", error=str(e))
+        raise ToolError(f"Failed to list table row history: {e}") from None
+
+
+@mcp.tool()
+async def list_table_schema_events(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> TableSchemaEventsRead:
+    """List a table's schema changes, newest first. Needs ``table:read``.
+
+    Each event has a ``type``: ``table_created``, ``table_updated``,
+    ``table_deleted``, ``column_created``, ``column_updated`` or
+    ``column_deleted``. ``data`` holds the table or column definition, or the
+    ``old`` and ``new`` values of the settings that changed: a table's
+    ``name`` and ``audit_enabled``, and a column's ``name``, ``type``,
+    ``nullable``, ``default``, ``options`` and ``is_index`` (a unique index
+    created or dropped). A ``column_updated`` event's ``data`` also has
+    ``column_id`` and ``column_name`` (the name after the change). Row values
+    are never recorded here:
+    dropping a column deletes its current values, and values already in row
+    history (see ``list_table_row_history``) stay there until retention
+    removes them. A deleted table's history stays readable by its ID.
+    ``actor`` has the same shape as on case events (see ``list_case_events``),
+    and ``users`` holds the people the actors name.
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID, including that of a deleted table.
+        limit: Maximum events per page.
+        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
+            is true.
+    """
+
+    try:
+        table_id = _coerce_uuid_arg(table_id, "table_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with TableSchemaEventsService.with_session(role=role) as svc:
+            return await svc.list_events(table_id, page)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatValidationError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list table schema events", error=str(e))
+        raise ToolError(f"Failed to list table schema events: {e}") from None
 
 
 @mcp.tool()

@@ -147,6 +147,46 @@ async def test_list_case_events_includes_comment_activity(
 
 
 @pytest.mark.anyio
+async def test_list_case_events_keeps_null_patch_values(
+    client: TestClient,
+    test_admin_role: Role,
+    mock_case: Case,
+) -> None:
+    """A payload patch that sets a key to null stays a valid RFC 6902 patch."""
+    event = CaseEventRead.model_validate(
+        {
+            "type": CaseEventType.PAYLOAD_CHANGED,
+            "user_id": test_admin_role.user_id,
+            "created_at": datetime(2024, 1, 1, tzinfo=UTC),
+            "actor": {"actor_type": "user", "actor_id": test_admin_role.user_id},
+            "patch": [
+                {"op": "replace", "path": "/user", "value": None},
+                {"op": "remove", "path": "/ips"},
+            ],
+        }
+    )
+
+    with patch.object(cases_router, "CasesService") as mock_service_cls:
+        mock_service = AsyncMock()
+        mock_service.events = AsyncMock()
+        mock_service.events.list_events_with_users.return_value = CaseEventsWithUsers(
+            events=[event], users=[]
+        )
+        mock_service_cls.return_value = mock_service
+
+        response = client.get(
+            f"/cases/{mock_case.id}/events",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["events"][0]["patch"] == [
+        {"op": "replace", "path": "/user", "value": None},
+        {"op": "remove", "path": "/ips"},
+    ]
+
+
+@pytest.mark.anyio
 async def test_create_case_invalid_numeric_fields_returns_400(
     client: TestClient,
     test_admin_role: Role,
