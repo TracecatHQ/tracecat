@@ -805,6 +805,13 @@ async def test_json_equal_tells_booleans_from_numbers() -> None:
     assert json_equal(CaseStatus.NEW, "new")
     assert json_equal({"a": [1, {"b": None}]}, {"a": [1.0, {"b": None}]})
     assert not json_equal({"a": 1}, [1])
+    # Several keys at several levels, so each level's pairs come from its own dicts.
+    wide = {"a": 1, "b": {"c": 2, "d": [3, {"e": True, "f": 4}]}, "g": "h"}
+    assert json_equal(
+        wide, {"g": "h", "b": {"d": [3, {"f": 4, "e": True}], "c": 2}, "a": 1}
+    )
+    assert not json_equal(wide, {**wide, "b": {"c": 2, "d": [3, {"e": 1, "f": 4}]}})
+    assert not json_equal({"x": 1, "y": 2}, {"x": 1, "y": 3})
 
 
 async def test_payload_change_from_number_to_boolean_is_recorded(

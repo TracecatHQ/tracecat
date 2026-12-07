@@ -3943,6 +3943,24 @@ class CaseTasksService(BaseWorkspaceService):
             TracecatNotFoundError: If the task is not found
             TracecatValidationError: If the task comes from the case's type
         """
+        case_id = await self.session.scalar(
+            select(CaseTask.case_id).where(
+                CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id
+            )
+        )
+        if case_id is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
+        # The case first, then the task: the order a case delete takes them
+        # (the case, then its cascade to the tasks), so the two can't
+        # deadlock. FOR NO KEY UPDATE allows updating the case below and
+        # waits for a delete's FOR UPDATE.
+        case = await self.session.scalar(
+            select(Case)
+            .where(Case.workspace_id == self.workspace_id, Case.id == case_id)
+            .with_for_update(key_share=True)
+        )
+        if case is None:
+            raise TracecatNotFoundError(f"Case {case_id} not found")
         # Locked and reloaded, so an update in flight lands before the final
         # snapshot below and one that comes later waits for the delete.
         task = await self.session.scalar(
@@ -3957,16 +3975,6 @@ class CaseTasksService(BaseWorkspaceService):
             raise TracecatValidationError(
                 "A case type task cannot be deleted from its case"
             )
-
-        # Load case for event context
-        statement = select(Case).where(
-            Case.workspace_id == self.workspace_id,
-            Case.id == task.case_id,
-        )
-        result = await self.session.execute(statement)
-        case = result.scalars().first()
-        if not case:
-            raise TracecatNotFoundError(f"Case {task.case_id} not found")
 
         events_svc = CaseEventsService(session=self.session, role=self.role)
 

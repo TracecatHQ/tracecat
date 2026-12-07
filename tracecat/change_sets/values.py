@@ -67,7 +67,7 @@ def json_equal(a: Any, b: Any) -> bool:
         elif isinstance(x, dict) and isinstance(y, dict):
             if x.keys() != y.keys():
                 return False
-            frames.append((x[key], y[key]) for key in x)
+            frames.append(_dict_pairs(x, y))
         elif isinstance(x, list | tuple) and isinstance(y, list | tuple):
             if len(x) != len(y):
                 return False
@@ -77,6 +77,14 @@ def json_equal(a: Any, b: Any) -> bool:
         elif x != y:
             return False
     return True
+
+
+def _dict_pairs(
+    left: dict[Any, Any], right: dict[Any, Any]
+) -> Iterator[tuple[Any, Any]]:
+    """Each key's two values, from dicts bound here so later frames can't swap them."""
+    for key in left:
+        yield left[key], right[key]
 
 
 def cap_jsonable(value: Any) -> Any:
