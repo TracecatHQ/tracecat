@@ -19,6 +19,10 @@ class SubmitPayload(CommandPayloadBase):
 
     type: Literal[CommandType.SUBMIT] = CommandType.SUBMIT
     input: str = Field(min_length=1, max_length=100_000)
+    # The agent session that sent the message, and how many agent-to-agent hops
+    # led to it. Left out when unset, so a submit without them keeps its digest.
+    from_session_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None)
+    hop_count: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
 
 
 class SteerPayload(CommandPayloadBase):
@@ -32,6 +36,9 @@ class SteerPayload(CommandPayloadBase):
     origin: UserMessageOrigin | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    # As on `SubmitPayload`: the sending agent session and its hop count.
+    from_session_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None)
+    hop_count: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
 
 
 class DecidePayload(CommandPayloadBase):
