@@ -163,6 +163,9 @@ class AgentBackend[InputT, OutputT](ABC):
     # Whether a running turn accepts steering messages. A backend that sets this
     # must implement `steer`.
     steering: ClassVar[bool] = False
+    # Whether a running turn accepts messages queued to start the turns after
+    # it. A backend that sets this must implement `enqueue`.
+    enqueuing: ClassVar[bool] = False
     # Whether a running turn can take back pending user messages. A backend
     # that sets this must implement `withdraw`.
     withdrawing: ClassVar[bool] = False
@@ -491,6 +494,8 @@ class AgentBackend[InputT, OutputT](ABC):
                     origin=context.origin,
                     author_id=context.author_id,
                     prompt_run_id=context.prompt_run_id,
+                    from_session_id=context.from_session_id,
+                    hop_count=context.hop_count,
                 )
             )
             search_attributes = self._search_attributes(context, trigger_link)
@@ -731,11 +736,15 @@ class AgentBackend[InputT, OutputT](ABC):
         *,
         author_id: UUID | None,
         origin: UserMessageOrigin,
+        from_session_id: UUID | None = None,
+        hop_count: int | None = None,
     ) -> bool:
         """Deliver a message to a running turn; False means the turn refused it.
 
         ``author_id`` and ``origin`` belong to this message, not the turn: record
-        them on the message's own history row.
+        them on the message's own history row. ``from_session_id`` names the
+        agent session that sent it and ``hop_count`` how many agent-to-agent hops
+        led to it; both are None for a person's message.
 
         Idempotency is session-scoped: a ``message_id`` reaches at most one turn
         of the session. A retry returns the first outcome, even when a later
@@ -743,6 +752,31 @@ class AgentBackend[InputT, OutputT](ABC):
         Only backends that set ``steering`` implement this.
         """
         raise AgentControlRejected("This agent backend does not support steering")
+
+    async def enqueue(
+        self,
+        run_id: UUID,
+        message_id: UUID,
+        text: str,
+        *,
+        author_id: UUID | None,
+        origin: UserMessageOrigin,
+        from_session_id: UUID | None = None,
+        hop_count: int | None = None,
+    ) -> bool:
+        """Queue a message to start a turn once the running turn settles.
+
+        Unlike ``steer``, the running turn never reads the message: it starts the
+        next turn, with ``author_id``, ``origin``, ``from_session_id`` and
+        ``hop_count`` as that turn's own and ``message_id`` as its run ID. False
+        means the message was definitely not queued, for example because the
+        turn is already settling or its queue is full; the caller then starts a
+        new turn instead. A retry with the same
+        ``message_id`` returns the first outcome, or raises
+        ``AgentControlUncertain`` when the turn can no longer tell.
+        Only backends that set ``enqueuing`` implement this.
+        """
+        raise AgentControlRejected("This agent backend does not support enqueuing")
 
     async def withdraw(
         self, run_id: UUID, request_id: UUID, target_ids: Sequence[UUID] | None

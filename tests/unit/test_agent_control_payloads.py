@@ -1,4 +1,5 @@
 import hashlib
+import json
 from collections.abc import Iterator
 from uuid import UUID
 
@@ -35,6 +36,8 @@ def workflow_bucket() -> Iterator[None]:
             author_id=UUID(int=1),
             origin=UserMessageOrigin.CHANNEL,
         ),
+        SubmitPayload(input="hi", from_session_id=UUID(int=2), hop_count=0),
+        SteerPayload(text="hi", from_session_id=UUID(int=2), hop_count=3),
         DecidePayload(action="deny", reason="no"),
         AbortPayload(),
         WithdrawPayload(),
@@ -66,6 +69,59 @@ def test_unchanged_shapes_hash_byte_for_byte_like_existing_rows(
 ) -> None:
     """Submit and steer digests equal those of the sorted-key compact JSON form."""
     assert payload_hash(payload) == hashlib.sha256(canonical.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("stored", "payload_type"),
+    [
+        ({"type": "submit", "input": "hi"}, SubmitPayload),
+        ({"type": "steer", "text": "hi"}, SteerPayload),
+        (
+            {"type": "steer", "text": "hi", "author_id": str(UUID(int=1))},
+            SteerPayload,
+        ),
+    ],
+)
+def test_stored_rows_without_sender_fields_keep_their_digest(
+    stored: dict[str, str], payload_type: type[SubmitPayload | SteerPayload]
+) -> None:
+    """Rows admitted before sender fields existed read back and hash unchanged."""
+    payload = COMMAND_PAYLOAD.validate_python(stored)
+    canonical = json.dumps(stored, sort_keys=True, separators=(",", ":"))
+
+    assert type(payload) is payload_type
+    assert isinstance(payload, SubmitPayload | SteerPayload)
+    assert payload.from_session_id is None and payload.hop_count is None
+    assert payload_hash(payload) == hashlib.sha256(canonical.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("payload", "canonical"),
+    [
+        (
+            SubmitPayload(input="hi", from_session_id=UUID(int=2), hop_count=1),
+            '{"from_session_id":"00000000-0000-0000-0000-000000000002",'
+            '"hop_count":1,"input":"hi","type":"submit"}',
+        ),
+        (
+            SteerPayload(text="hi", hop_count=0),
+            '{"hop_count":0,"text":"hi","type":"steer"}',
+        ),
+    ],
+)
+def test_sender_fields_are_part_of_the_digest(
+    payload: CommandPayload, canonical: str
+) -> None:
+    """A set sender field is stored and hashed; a hop count of 0 is kept."""
+    assert payload_hash(payload) == hashlib.sha256(canonical.encode()).hexdigest()
+    assert COMMAND_PAYLOAD.validate_json(canonical) == payload
+
+
+def test_hop_count_cannot_be_negative() -> None:
+    with pytest.raises(ValidationError):
+        SubmitPayload(input="hi", hop_count=-1)
+    with pytest.raises(ValidationError):
+        SteerPayload(text="hi", hop_count=-1)
 
 
 def test_decide_carries_no_approval_id() -> None:
