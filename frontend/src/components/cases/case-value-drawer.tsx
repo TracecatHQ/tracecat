@@ -12,6 +12,7 @@ import {
   useState,
 } from "react"
 import { createPortal } from "react-dom"
+import { isCodeEditorPanelEscape } from "@/components/ui/dialog"
 import {
   Sheet,
   SheetContent,
@@ -56,12 +57,15 @@ function preventDismiss(event: Event) {
   event.preventDefault()
 }
 
-/** Keep the drawer open on an Escape pressed outside it. */
-function ignoreOutsideEscape(event: KeyboardEvent) {
+/**
+ * Keep the drawer open on an Escape pressed outside it, or one that closes a
+ * code editor's panel inside it.
+ */
+function keepOpenOnEscape(event: KeyboardEvent) {
   const inside =
     event.target instanceof Element &&
     event.target.closest(`[${DRAWER_ATTRIBUTE}]`) !== null
-  if (!inside) {
+  if (!inside || isCodeEditorPanelEscape(event)) {
     event.preventDefault()
   }
 }
@@ -112,7 +116,7 @@ function CaseValueDrawerShell({
         onPointerDownOutside={preventDismiss}
         onInteractOutside={preventDismiss}
         onFocusOutside={preventDismiss}
-        onEscapeKeyDown={ignoreOutsideEscape}
+        onEscapeKeyDown={keepOpenOnEscape}
         {...{ [DRAWER_ATTRIBUTE]: "" }}
       >
         <SheetHeader className="shrink-0 space-y-1 border-b px-4 py-3 pr-12 text-left">

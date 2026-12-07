@@ -137,6 +137,18 @@ describe("CaseClosureDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it("stays open on an Escape in a code editor panel", () => {
+    const onOpenChange = jest.fn()
+    renderClosureDialog(onOpenChange)
+    const panel = document.createElement("div")
+    panel.className = "cm-panel"
+    screen.getByRole("dialog").appendChild(panel)
+
+    fireEvent.keyDown(panel, { key: "Escape" })
+
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
   it("closes through the close button", () => {
     const onOpenChange = jest.fn()
     renderClosureDialog(onOpenChange)

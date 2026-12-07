@@ -121,8 +121,9 @@ New dialogs follow the flat panel convention in
   keep `AlertDialogCancel`.
 - Every dialog, sheet, and drawer closes on Escape. Do not block it with
   `onEscapeKeyDown`; `preventDefault` there only when a nested surface (an
-  autocomplete, an inline cell editor, a pinned pane) takes that Escape
-  instead, or, in a non-modal drawer, when focus is outside it.
+  autocomplete, a code editor's Find panel, an inline cell editor, a pinned
+  pane) takes that Escape instead, or, in a non-modal drawer, when focus is
+  outside it.
 - JSON and code editors in a dialog need a minimum height that fills most of
   the body on open (for example `[&_.cm-editor]:min-h-[220px]`). Let them grow
   with content and scroll inside `DialogBody`.
