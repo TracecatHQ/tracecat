@@ -2,11 +2,16 @@ type: action
 definition:
   title: List rulesets
   description: >-
-    Fetches all rulesets of an account or zone.
+    Fetches all rulesets of an account or zone. The returned information does not include the
+    rules in each ruleset. Calls GET /accounts/{account_id}/rulesets or GET
+    /zones/{zone_id}/rulesets directly so the response keeps `result_info.cursor` for paging.
   display_group: Cloudflare WAF
   doc_url: https://developers.cloudflare.com/api/resources/rulesets/methods/list/
   namespace: tools.cloudflare_waf
   name: list_rulesets
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
   expects:
     account_id:
       type: str | None
@@ -26,17 +31,20 @@ definition:
     per_page:
       type: int | None
       description: >-
-        The number of rulesets to return per page.
+        The number of rulesets to return per page. Maximum 50.
       default: null
   steps:
-    - ref: list_rulesets
-      action: tools.cloudflare_sdk.call_method
+    # Not tools.cloudflare_sdk: since cloudflare 5.10.0, rulesets.list() unwraps `result` and
+    # drops `result_info`, which holds the cursor for the next page.
+    - ref: request
+      action: core.http_request
       args:
-        resource: rulesets
-        method_name: list
+        url: https://api.cloudflare.com/client/v4/${{ "accounts" if inputs.account_id else "zones" }}/${{ inputs.account_id || inputs.zone_id }}/rulesets
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
         params:
-          account_id: ${{ inputs.account_id }}
-          zone_id: ${{ inputs.zone_id }}
           cursor: ${{ inputs.cursor }}
           per_page: ${{ inputs.per_page }}
-  returns: ${{ steps.list_rulesets.result }}
+  returns: ${{ steps.request.result }}

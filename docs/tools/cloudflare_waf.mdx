@@ -562,9 +562,15 @@ Default: `null`.
 
 Action ID: `tools.cloudflare_waf.list_rulesets`
 
-Fetches all rulesets of an account or zone.
+Fetches all rulesets of an account or zone. The returned information does not include the rules in each ruleset. Calls GET /accounts/&#123;account_id&#125;/rulesets or GET /zones/&#123;zone_id&#125;/rulesets directly so the response keeps `result_info.cursor` for paging.
 
 Reference: [https://developers.cloudflare.com/api/resources/rulesets/methods/list/](https://developers.cloudflare.com/api/resources/rulesets/methods/list/)
+
+### Secrets
+
+Required secrets:
+
+- `cloudflare`: required values `CLOUDFLARE_API_TOKEN`.
 
 ### Input fields
 
@@ -586,7 +592,7 @@ Default: `null`.
 
 <ParamField path="per_page" type="integer | null">
 
-The number of rulesets to return per page.
+The number of rulesets to return per page. Maximum 50.
 
 Default: `null`.
 
