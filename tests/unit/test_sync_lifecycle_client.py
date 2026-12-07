@@ -462,3 +462,31 @@ async def test_pull_retry_does_not_gate_preparation_or_committed_followups(
     )
     await SyncLifecycleService(session, narrow).command(inputs.id, "retry", command)
     handle.execute_update.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("apply", "queued"),
+        ("apply", "running"),
+        ("retry", "queued"),
+        ("retry", "running"),
+        ("retry", "applying"),
+    ],
+)
+async def test_command_rejects_in_progress_pull_before_sending_update(
+    session, svc_role, monkeypatch, kind, status
+):
+    inputs = SyncOperationCreate.model_validate(
+        {"id": str(uuid.uuid4()), "direction": "pull", "pull": {"commit_sha": "a" * 40}}
+    )
+    narrow = svc_role.model_copy(update={"scopes": frozenset({"workspace_sync:pull"})})
+    value = snapshot(inputs, narrow, status=status, revision=1)
+    _, handle = temporal_client(monkeypatch, [value])
+    command = SyncOperationCommand(
+        command_id=uuid.uuid4(), preview_revision=1, state_revision=2
+    )
+    with pytest.raises(SyncOperationConflictError):
+        await SyncLifecycleService(session, narrow).command(inputs.id, kind, command)
+    handle.execute_update.assert_not_awaited()

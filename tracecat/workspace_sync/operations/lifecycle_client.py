@@ -290,6 +290,16 @@ class SyncLifecycleService(BaseWorkspaceService):
             )
         ):
             await self._check_pull_confirmation_scopes(operation_id, kind)
+        # Never send an update while the target phase is still in progress:
+        # workflow updates wait for an in-activation transition when a caller's
+        # state_revision is ahead, so rejecting here prevents bypassing pull
+        # confirmation preflight or parking an update on an active activity.
+        if (kind == "apply" and current.status in {"queued", "running"}) or (
+            kind == "retry" and current.status in {"queued", "running", "applying"}
+        ):
+            raise SyncOperationConflictError(
+                "This operation changed or expired. Refresh its state before confirming."
+            )
         history = await self._history(operation_id)
         if (
             history is not None

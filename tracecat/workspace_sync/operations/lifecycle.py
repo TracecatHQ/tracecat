@@ -74,10 +74,24 @@ class WorkspaceSyncLifecycleWorkflow:
         return self.state
 
     @workflow.update
-    def apply(self, command: SyncCommand) -> SyncLifecycleState:
+    async def apply(self, command: SyncCommand) -> SyncLifecycleState:
         """Reserve exactly one application of the reviewed immutable preview."""
         if previous := self._remember("apply", command):
             return previous
+        # Temporal Python SDK runs updates before activity resolutions in the
+        # same activation. A caller that saw ``ready`` via a speculative query
+        # right as ``prepare`` finished can deliver ``apply`` in the same
+        # workflow task as ``prepare``'s completion; let ``run`` apply that
+        # transition before validating.
+        if (
+            self.state.status in {"queued", "running"}
+            and command.state_revision > self.state.revision
+        ):
+            await workflow.wait_condition(
+                lambda: self.state.status not in {"queued", "running"}
+            )
+            if previous := self._remember("apply", command):
+                return previous
         if (
             command.preview_revision != self.state.preview_revision
             or not self.state.preview
@@ -105,10 +119,19 @@ class WorkspaceSyncLifecycleWorkflow:
         return self._accept("apply", command)
 
     @workflow.update
-    def retry(self, command: SyncCommand) -> SyncLifecycleState:
+    async def retry(self, command: SyncCommand) -> SyncLifecycleState:
         """Resume a failed stage without creating a new execution or preview."""
         if previous := self._remember("retry", command):
             return previous
+        if (
+            self.state.status in {"queued", "running", "applying"}
+            and command.state_revision > self.state.revision
+        ):
+            await workflow.wait_condition(
+                lambda: self.state.status not in {"queued", "running", "applying"}
+            )
+            if previous := self._remember("retry", command):
+                return previous
         if (
             self.state.status != "failed"
             or not self.state.can_retry
