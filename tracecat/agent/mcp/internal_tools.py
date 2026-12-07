@@ -69,6 +69,7 @@ PEER_INTERNAL_TOOL_NAMES = [PEER_LIST_PEERS_TOOL, PEER_SEND_MESSAGE_TOOL]
 # Registry actions that are bundled with the builder assistant
 # These are standard registry tools, not internal tools
 BUILDER_BUNDLED_ACTIONS = [
+    "core.cases.search_cases",
     "core.table.download",
     "core.table.get_table_metadata",
     "core.table.list_tables",
@@ -694,7 +695,9 @@ def get_builder_internal_tool_definitions() -> dict[str, MCPToolDefinition]:
                 "Supported fields: instructions (system prompt), actions (list of tool identifiers), "
                 "namespaces (scope for tool discovery), tool_approvals"
                 " (map of tool_name to bool. If true, require human-in-the-loop approval. "
-                "If false, auto-run tool without approval). "
+                "If false, auto-run tool without approval), resource_bindings"
+                " (tables and cases as {kind: table|case, resource_id, access: read|write};"
+                " replaces the whole list, so include the current bindings you keep). "
                 "New actions can only be added when they are configured (required secrets/keys available)."
             ),
             parameters_json_schema=AgentPresetUpdate.model_json_schema(),

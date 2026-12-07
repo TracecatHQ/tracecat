@@ -37,7 +37,7 @@ from tracecat.exceptions import TracecatValidationError
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
 
-BEDROCK_MAX_RESOURCE_BINDINGS = 8
+BEDROCK_MAX_RESOURCE_BINDINGS = 16
 """Most bound resources a Bedrock agent can use.
 
 Bedrock runs without tool search, so every generated tool definition is sent

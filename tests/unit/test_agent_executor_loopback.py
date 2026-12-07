@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, cast
@@ -22,6 +22,7 @@ from tracecat.agent.common.stream_types import (
     ToolCallContent,
     UnifiedStreamEvent,
 )
+from tracecat.agent.common.types import SessionLine
 from tracecat.agent.error_policy import (
     agent_executor_unclassified,
     user_agent_execution_failed,
@@ -86,6 +87,10 @@ class _FakeHistoryPersistenceSession:
     def add(self, entry: object) -> None:
         assert isinstance(entry, AgentSessionHistory)
         self.entries.append(entry)
+
+    def add_all(self, entries: Iterable[object]) -> None:
+        for entry in entries:
+            self.add(entry)
 
 
 def _reader_for_envelopes(*envelopes: RuntimeEventEnvelope) -> asyncio.StreamReader:
@@ -305,6 +310,40 @@ def _tenant_session_for(
 
 
 @pytest.mark.anyio
+async def test_persist_session_lines_commits_a_batch_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A batch is one transaction; repeated UUIDs, in or across batches, persist once."""
+    handler = _make_handler()
+    handler._sdk_session_id = "sdk-session"
+    session = _FakeHistoryPersistenceSession()
+    monkeypatch.setattr(
+        "tracecat.agent.executor.loopback.get_async_session_tenant_context_manager",
+        _tenant_session_for(handler.input.workspace_id, session),
+    )
+
+    def line(uuid: str) -> SessionLine:
+        return SessionLine(
+            line=orjson.dumps({"type": "queue-operation", "uuid": uuid}).decode(),
+            internal=True,
+        )
+
+    await handler._persist_session_lines(
+        "sdk-session", [line("a"), line("b"), line("a"), line("c")]
+    )
+    await handler._persist_session_lines("sdk-session", [line("b"), line("d")])
+
+    assert session.commit.await_count == 2
+    assert [entry.content["uuid"] for entry in session.entries] == [
+        "a",
+        "b",
+        "c",
+        "d",
+    ]
+    assert {entry.kind for entry in session.entries} == {"internal"}
+
+
+@pytest.mark.anyio
 async def test_persist_session_line_preserves_raw_nul_content(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -320,7 +359,7 @@ async def test_persist_session_line_preserves_raw_nul_content(
         r'"content":"left\u0000right"}}'
     )
 
-    await handler._persist_session_line("sdk-session", raw_line)
+    await handler._persist_session_lines("sdk-session", [SessionLine(line=raw_line)])
 
     assert len(session.entries) == 1
     [entry] = session.entries
@@ -430,7 +469,9 @@ async def test_persist_session_line_records_the_prompt_author_and_origin(
         }
     ).decode()
 
-    await handler._persist_session_line("sdk-session", raw_line, internal=internal)
+    await handler._persist_session_lines(
+        "sdk-session", [SessionLine(line=raw_line, internal=internal)]
+    )
 
     [entry] = session.entries
     assert entry.author_id == (author_id if authored else None)

@@ -85,6 +85,7 @@ from tracecat.agent.skill.types import (
     SkillTableResource,
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
+from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseFieldReadType,
@@ -92,6 +93,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
+from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
@@ -5606,12 +5608,14 @@ async def test_list_case_events(monkeypatch):
     now = datetime.now(UTC)
     case = SimpleNamespace(id=case_id)
 
-    db_events = [
-        SimpleNamespace(
-            type="case_created",
-            user_id=user_id,
-            created_at=now,
-            data={"type": "case_created"},
+    events = [
+        CaseEventRead.model_validate(
+            {
+                "type": "case_created",
+                "user_id": user_id,
+                "created_at": now,
+                "actor": {"actor_type": "user", "actor_id": user_id},
+            }
         ),
     ]
 
@@ -5632,13 +5636,15 @@ async def test_list_case_events(monkeypatch):
     async def _get_case(parsed_id, **kwargs):
         return case
 
-    async def _list_events(c):
-        return db_events
+    async def _list_events_with_users(c):
+        return CaseEventsWithUsers(
+            events=events,
+            users=[
+                UserRead.model_validate(u, from_attributes=True) for u in fake_users
+            ],
+        )
 
-    async def _search_users(*, session, user_ids):
-        return fake_users
-
-    events_svc = SimpleNamespace(list_events=_list_events)
+    events_svc = SimpleNamespace(list_events_with_users=_list_events_with_users)
     cases_service = SimpleNamespace(
         get_case=_get_case,
         events=events_svc,
@@ -5650,7 +5656,6 @@ async def test_list_case_events(monkeypatch):
         "CasesService",
         SimpleNamespace(with_session=lambda role: _AsyncContext(cases_service)),
     )
-    monkeypatch.setattr(mcp_server, "search_users", _search_users)
 
     result = await _tool(mcp_server.list_case_events)(
         workspace_id=str(uuid.uuid4()),
@@ -5821,6 +5826,20 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
     records = _Records()
     fastmcp_logger = logging.getLogger("fastmcp")
     fastmcp_logger.addHandler(records)
+    # An in-process alembic run on this worker (logging ``fileConfig``)
+    # disables every existing logger, FastMCP's children included, so their
+    # records never reach this handler. Re-enable them for the test.
+    fastmcp_loggers = [
+        logger
+        for name, logger in logging.root.manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+        and (name == "fastmcp" or name.startswith("fastmcp."))
+    ]
+    disabled = [logger for logger in fastmcp_loggers if logger.disabled]
+    for logger in disabled:
+        logger.disabled = False
+    previous_level = fastmcp_logger.level
+    fastmcp_logger.setLevel(logging.DEBUG)
     try:
         async with Client(server) as client:
             await client.call_tool("refuse", {}, raise_on_error=False)
@@ -5833,6 +5852,9 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
             other_fastmcp_error = list(records.records)
     finally:
         fastmcp_logger.removeHandler(records)
+        fastmcp_logger.setLevel(previous_level)
+        for logger in disabled:
+            logger.disabled = True
 
     assert refusal, "the refusal was not logged at all"
     assert max(record.levelno for record in refusal) == logging.WARNING

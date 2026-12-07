@@ -1,6 +1,8 @@
 """Materialize selected platform skills as an isolated, skill-only plugin."""
 
 import shutil
+import tempfile
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -13,6 +15,46 @@ from tracecat.agent.skill.frontmatter import (
     parse_skill_markdown,
     split_skill_markdown_frontmatter,
 )
+
+_staged_plugins: dict[tuple[str, ...], Path] = {}
+_staged_plugins_lock = threading.Lock()
+
+
+def cached_platform_skill_plugin(
+    *,
+    asset_names: Sequence[str],
+    vendored_root: Path,
+    cache_root: Path,
+) -> Path | None:
+    """Return this process's staged plugin for the selected platform skills.
+
+    Vendored skills are immutable for the life of the image, so each skill set
+    is staged once per process into a fresh directory under ``cache_root`` and
+    reused by later turns. Callers mount it read-only; it must never be written
+    after staging. Returns None when no catalog skill is selected.
+    """
+    catalog = {skill.asset_name for skill in PLATFORM_SKILLS}
+    key = tuple(sorted({name for name in asset_names if name in catalog}))
+    if not key:
+        return None
+    with _staged_plugins_lock:
+        plugin_root = _staged_plugins.get(key)
+        if (
+            plugin_root is not None
+            and (plugin_root / ".claude-plugin" / "plugin.json").is_file()
+        ):
+            return plugin_root
+        cache_root.mkdir(parents=True, exist_ok=True)
+        plugin_root = Path(tempfile.mkdtemp(prefix="platform-skills-", dir=cache_root))
+        try:
+            stage_platform_skill_plugin(
+                asset_names=key, vendored_root=vendored_root, plugin_root=plugin_root
+            )
+        except BaseException:
+            shutil.rmtree(plugin_root, ignore_errors=True)
+            raise
+        _staged_plugins[key] = plugin_root
+        return plugin_root
 
 
 def stage_platform_skill_plugin(
