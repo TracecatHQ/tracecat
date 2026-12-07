@@ -347,6 +347,15 @@ export function CaseAgentSessionsPanel({
       setSelectedId(requestedId)
     }
   }, [requestedId])
+  // The requested session may be older than the pages loaded so far.
+  const requestedMissing =
+    requestedId !== null &&
+    !sessions.some((session) => session.id === requestedId)
+  useEffect(() => {
+    if (requestedMissing && hasMore && !isLoading && !isLoadingMore) {
+      loadMore()
+    }
+  }, [requestedMissing, hasMore, isLoading, isLoadingMore, loadMore])
   const selectedSession =
     sessions.find((session) => session.id === selectedId) ?? sessions[0]
   // The outline comes from the mounted transcript, so only the selected

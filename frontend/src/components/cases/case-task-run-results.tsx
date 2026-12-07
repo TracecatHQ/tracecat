@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react"
 import type { EventFailure, WorkflowRunReadMinimal } from "@/client"
+import { CollectionObjectResult } from "@/components/executions/collection-object-result"
 import { ExternalObjectResult } from "@/components/executions/external-object-result"
 import { JsonViewWithControls } from "@/components/json-viewer"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -11,7 +12,10 @@ import {
   WF_TRIGGER_EVENT_REF,
 } from "@/lib/event-history"
 import { useCompactWorkflowExecution } from "@/lib/hooks"
-import { isExternalStoredObject } from "@/lib/stored-object"
+import {
+  isCollectionStoredObject,
+  isExternalStoredObject,
+} from "@/lib/stored-object"
 
 const SYNTHETIC_EVENT_PREFIX = "__workflow_"
 
@@ -131,6 +135,14 @@ export function CaseTaskRunResults({ run }: { run: WorkflowRunReadMinimal }) {
               executionId={run.id}
               eventId={resultEventId}
               external={result}
+            />
+          ) : isCollectionStoredObject(result) && resultEventId !== null ? (
+            <CollectionObjectResult
+              executionId={run.id}
+              eventId={resultEventId}
+              collection={result}
+              copyMode="jsonpath-and-payload"
+              copyPrefix="RUN.result"
             />
           ) : (
             <JsonViewWithControls

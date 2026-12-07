@@ -42,6 +42,10 @@ jest.mock("@/components/json-viewer", () => ({
   ),
 }))
 
+jest.mock("@/components/executions/collection-object-result", () => ({
+  CollectionObjectResult: () => <div>Stored collection</div>,
+}))
+
 jest.mock("@/components/executions/external-object-result", () => ({
   ExternalObjectResult: () => <div>Stored result</div>,
 }))

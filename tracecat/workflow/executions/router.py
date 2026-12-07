@@ -308,11 +308,16 @@ async def _resolve_workflow_ids_by_search_term(
         )
         .limit(5000)
     )
-    # Registry-action runs use the response action's ID as their workflow ID.
+    # Action and agent runs use the response action's ID as their workflow ID.
     action_statement = (
         select(ResponseAction.id)
         .where(ResponseAction.workspace_id == role.workspace_id)
-        .where(ResponseAction.action_name.is_not(None))
+        .where(
+            or_(
+                ResponseAction.action_name.is_not(None),
+                ResponseAction.agent_preset_id.is_not(None),
+            )
+        )
         .where(
             or_(
                 ResponseAction.title.ilike(like_term),
@@ -697,7 +702,9 @@ async def search_workflow_executions(
         agent_runs = await ResponseActionsService(
             session, role=role
         ).agent_run_sessions(
-            [item.id for item in items if item.agent_preset_id is not None]
+            # Not narrowed to runs whose target is an agent today: the target
+            # may have changed since the run
+            [item.id for item in items]
         )
         for item in items:
             if (agent_run := agent_runs.get(item.id)) is not None:
