@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Get bucket policy status
+  description: >-
+    Get the policy status of an S3 bucket, indicating whether the bucket is public.
+  display_group: Amazon S3
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_bucket_policy_status.html
+  namespace: tools.amazon_s3
+  name: get_bucket_policy_status
+  expects:
+    Bucket:
+      type: str
+      description: >-
+        The name of the Amazon S3 bucket whose policy status you want to retrieve.
+    ExpectedBucketOwner:
+      type: str | None
+      description: >-
+        The account ID of the expected bucket owner. If the account ID that you provide does
+        not match the actual owner of the bucket, the request fails with the HTTP status code
+        403 Forbidden (access denied).
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_bucket_policy_status
+      action: tools.amazon_s3.call_method
+      args:
+        method_name: get_bucket_policy_status
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Bucket: ${{ inputs.Bucket }}
+          ExpectedBucketOwner: ${{ inputs.ExpectedBucketOwner }}
+  returns: ${{ steps.get_bucket_policy_status.result }}

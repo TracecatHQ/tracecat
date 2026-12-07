@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get list
+  description: Retrieve details of a specific list in your HubSpot account using the list's unique identifier. This endpoint allows you to optionally include filters associated with the list in the response. Requires the crm.lists.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/lists/get-list-listId
+  namespace: tools.hubspot
+  name: get_list
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    listId:
+      type: str
+      description: The unique identifier of the list to retrieve.
+    includeFilters:
+      type: bool | None
+      description: A boolean indicating whether to include the list's filters in the response. Defaults to false.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/lists/2026-09/${{ FN.url_encode(inputs.listId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        includeFilters: ${{ inputs.includeFilters }}
+  returns: ${{ steps.request.result }}

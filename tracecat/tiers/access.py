@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 
 from tracecat import config
 from tracecat.db.engine import SupportsExecute
@@ -30,7 +30,7 @@ async def get_org_tier_and_resolved_tier(
     """
     org_tier_stmt = (
         select(OrganizationTier)
-        .options(selectinload(OrganizationTier.tier))
+        .options(joinedload(OrganizationTier.tier))
         .where(OrganizationTier.organization_id == org_id)
     )
     org_tier_result = await session.execute(org_tier_stmt)

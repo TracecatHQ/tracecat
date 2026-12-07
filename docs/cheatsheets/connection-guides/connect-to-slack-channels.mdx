@@ -88,7 +88,9 @@ Each custom bot is its own Slack app and counts toward [Slack's installation lim
 3. From Slack's `Basic Information → App Credentials`, copy the client ID, client secret, and signing secret into Tracecat.
 4. Click `Connect to Slack` and approve. In Slack, invite the bot by name with `/invite`, then mention it to start a thread.
 
-![Custom Slack app dialog](/img/connection-guides/slack-channels/slack-custom-bot.png)
+<div style={{ marginBottom: "0.75rem" }}>
+  ![Custom Slack app dialog](/img/connection-guides/slack-channels/slack-custom-bot.png)
+</div>
 
 <Accordion title="Socket Mode tokens and manual app setup">
   For Socket Mode, generate an app-level token with `connections:write` and enter its access and refresh tokens.
@@ -127,7 +129,9 @@ Set `TRACECAT__PUBLIC_API_URL` on the API service before creating the app, for e
 2. In Tracecat, click `I already have the app`. From Slack's `Basic Information → App Credentials`, copy the app ID, client ID, client secret, and signing secret.
 3. Click `Save`. The card shows `Ready`.
 
-![Platform Slack app credentials](/img/connection-guides/slack-channels/platform-slack-app-credentials.png)
+<div style={{ marginBottom: "0.75rem" }}>
+  ![Platform Slack app credentials](/img/connection-guides/slack-channels/platform-slack-app-credentials.png)
+</div>
 
 <Accordion title="Manual app setup">
   For an unused app dedicated to this deployment, copy the manifest under `Create the app by hand instead`, apply it in Slack, and select `I already have the app` in Tracecat.

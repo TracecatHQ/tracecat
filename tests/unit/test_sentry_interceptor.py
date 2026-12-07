@@ -12,6 +12,7 @@ import pytest
 import sentry_sdk
 from asyncpg.exceptions import (
     CharacterNotInRepertoireError,
+    ConnectionDoesNotExistError,
     StringDataRightTruncationError,
     UndefinedColumnError,
 )
@@ -1331,6 +1332,48 @@ def test_temporal_rpc_errors_page_unless_deadline_exceeded(
     )
     is_triage = event.get("fingerprint") == ["tracecat-api-triage-v1", "{{ default }}"]
     assert is_triage is (expected_priority is AlertPriority.LOW)
+    assert _SENSITIVE_VALUE not in json.dumps(event)
+
+
+@pytest.mark.parametrize("component", ["api", "action_gateway"])
+def test_lost_database_connection_is_low_priority(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    component: str,
+) -> None:
+    events: list[Event] = request.getfixturevalue(
+        "api_sentry_events" if component == "api" else "executor_sentry_events"
+    )
+    if component == "api":
+        app = FastAPI()
+        app.add_exception_handler(Exception, generic_exception_handler)
+        app.add_exception_handler(DBAPIError, database_exception_handler)
+    else:
+        monkeypatch.setattr(
+            gateway_module, "_include_internal_routers", lambda app: None
+        )
+        app = gateway_module.create_app()
+        app.dependency_overrides[gateway_module.enforce_agent_script_gateway_access] = (
+            lambda: None
+        )
+
+    async def get_case() -> None:
+        raise DBAPIError(
+            _SENSITIVE_VALUE, {}, ConnectionDoesNotExistError(_SENSITIVE_VALUE)
+        )
+
+    app.add_api_route("/cases", get_case)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/cases")
+    sentry_sdk.flush()
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "db_connection_lost"
+    [event] = events
+    assert "tags" in event
+    assert event["tags"][SentryTag.ALERT_PRIORITY.value] == AlertPriority.LOW
+    assert event.get("level") == "warning"
+    assert event.get("fingerprint") == ["tracecat-api-triage-v1", "{{ default }}"]
     assert _SENSITIVE_VALUE not in json.dumps(event)
 
 

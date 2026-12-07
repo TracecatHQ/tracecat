@@ -31,7 +31,7 @@ resource "aws_ecs_task_definition" "api_task_definition" {
     },
     {
       name      = "TracecatApiContainer"
-      image     = "${var.tracecat_image}:${local.tracecat_image_tag}"
+      image     = "${local.tracecat_image}:${local.tracecat_image_tag}"
       essential = true
       dependsOn = [
         {

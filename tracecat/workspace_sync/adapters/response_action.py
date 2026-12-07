@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
+from typing import Any, cast
 
 from pydantic import BaseModel
 from slugify import slugify
 from sqlalchemy import select
 
 from tracecat.db.models import ResponseAction, Workflow
-from tracecat.exceptions import TracecatValidationError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.response_actions.enums import ResponseActionKind
+from tracecat.response_actions.calls import validate_call_args
+from tracecat.response_actions.enums import (
+    ResponseActionCallKind,
+    ResponseActionErrorCode,
+    ResponseActionKind,
+)
+from tracecat.response_actions.schemas import ResponseActionClassification
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.sync import PullDiagnostic
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
@@ -26,6 +33,7 @@ from tracecat.workspace_sync.adapters.workflow import WorkflowAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.schemas import (
     RESPONSE_ACTION_ROOT,
+    ResponseActionCallSpec,
     ResponseActionResourceSpec,
     WorkspaceSpec,
 )
@@ -41,6 +49,8 @@ class ResponseActionAdapter(FlatManifestAdapter):
     A response action's Git identity is a UUID, minted from its own row id on
     first push. Its file is named after its title. A workflow target is
     written as the workflow's alias, or its Git source id when it has none.
+    Case type files name it by its ref, so a pull does not rename the ref of
+    one that is in use.
     """
 
     resource_type = SyncResourceType.RESPONSE_ACTION
@@ -84,13 +94,37 @@ class ResponseActionAdapter(FlatManifestAdapter):
     ) -> ResourceProjection:
         """Project response actions into specs."""
         rows = (
-            await workspace_service.session.execute(
-                select(ResponseAction, Workflow)
-                .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
-                .where(ResponseAction.workspace_id == workspace_service.workspace_id)
-                .order_by(ResponseAction.created_at.asc(), ResponseAction.id.asc())
+            (
+                await workspace_service.session.execute(
+                    select(ResponseAction, Workflow)
+                    .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
+                    .where(
+                        ResponseAction.workspace_id == workspace_service.workspace_id
+                    )
+                    .order_by(ResponseAction.created_at.asc(), ResponseAction.id.asc())
+                )
             )
-        ).tuples()
+            .tuples()
+            .all()
+        )
+        call_workflow_ids = {
+            workflow_id
+            for response_action, _ in rows
+            for workflow_id in (
+                response_action.revert_workflow_id,
+                response_action.check_workflow_id,
+            )
+            if workflow_id is not None
+        }
+        aliases: dict[uuid.UUID, str | None] = {}
+        if call_workflow_ids:
+            alias_rows = await workspace_service.session.execute(
+                select(Workflow.id, Workflow.alias).where(
+                    Workflow.workspace_id == workspace_service.workspace_id,
+                    Workflow.id.in_(call_workflow_ids),
+                )
+            )
+            aliases = dict(alias_rows.tuples().all())
         mapped = await self.source_ids_by_local_id(workspace_service)
         workflow_source_ids = await _workflow_source_ids(workspace_service)
         specs: dict[str, BaseModel] = {}
@@ -102,14 +136,19 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     continue
                 spec = ResponseActionResourceSpec(
                     id=source_id,
+                    ref=response_action.ref,
                     title=response_action.title or response_action.action_name,
                     description=response_action.description,
                     action=response_action.action_name,
                     args=response_action.args or None,
+                    classification=ResponseActionClassification.model_validate(
+                        response_action.classification
+                    ),
                 )
             else:
                 spec = ResponseActionResourceSpec(
                     id=source_id,
+                    ref=response_action.ref,
                     title=response_action.title or workflow.title,
                     description=response_action.description
                     or workflow.description
@@ -124,7 +163,24 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     args=response_action.args or None,
                     icon=response_action.icon,
                     icon_color=response_action.icon_color,
+                    classification=ResponseActionClassification.model_validate(
+                        response_action.classification
+                    ),
                 )
+            spec.check = _call_spec(
+                response_action.check_workflow_id,
+                response_action.check_action_name,
+                response_action.check_args,
+                aliases=aliases,
+                source_ids=workflow_source_ids,
+            )
+            spec.revert = _call_spec(
+                response_action.revert_workflow_id,
+                response_action.revert_action_name,
+                response_action.revert_args,
+                aliases=aliases,
+                source_ids=workflow_source_ids,
+            )
             specs[source_id] = spec
             resources.append(self.projected_resource(source_id, response_action.id))
         return ResourceProjection(specs=specs, resources=resources)
@@ -134,16 +190,23 @@ class ResponseActionAdapter(FlatManifestAdapter):
     ) -> set[uuid.UUID]:
         """Return the workflows the selected response actions run.
 
-        An empty ``local_ids`` selects every response action.
+        Includes the workflows that check and revert them. An empty
+        ``local_ids`` selects every response action.
         """
-        stmt = select(ResponseAction.workflow_id).where(
-            ResponseAction.workspace_id == workspace_service.workspace_id,
-            ResponseAction.workflow_id.is_not(None),
-        )
+        stmt = select(
+            ResponseAction.workflow_id,
+            ResponseAction.check_workflow_id,
+            ResponseAction.revert_workflow_id,
+        ).where(ResponseAction.workspace_id == workspace_service.workspace_id)
         if local_ids:
             stmt = stmt.where(ResponseAction.id.in_(local_ids))
-        workflow_ids = (await workspace_service.session.scalars(stmt)).all()
-        return {workflow_id for workflow_id in workflow_ids if workflow_id is not None}
+        rows = (await workspace_service.session.execute(stmt)).tuples().all()
+        return {
+            workflow_id
+            for row in rows
+            for workflow_id in row
+            if workflow_id is not None
+        }
 
     async def workflow_reference_diagnostics(
         self,
@@ -161,9 +224,19 @@ class ResponseActionAdapter(FlatManifestAdapter):
             workflow.alias for workflow in spec.workflows.values() if workflow.alias
         }
         diagnostics: list[PullDiagnostic] = []
-        for source_id, response_action in sorted(spec.response_actions.items()):
-            alias = response_action.workflow_alias
-            workflow_id = response_action.workflow_id
+        references = [
+            (source_id, response_action, target)
+            for source_id, response_action in sorted(spec.response_actions.items())
+            for target in (
+                response_action,
+                response_action.check,
+                response_action.revert,
+            )
+            if target is not None
+        ]
+        for source_id, response_action, target in references:
+            alias = target.workflow_alias
+            workflow_id = target.workflow_id
             if alias is not None:
                 if alias in incoming_aliases:
                     continue
@@ -174,7 +247,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 reference = f"id {workflow_id!r}"
             else:
                 continue
-            if await _local_workflow_id(workspace_service, response_action) is not None:
+            if await _local_workflow_id(workspace_service, target) is not None:
                 continue
             diagnostics.append(
                 PullDiagnostic(
@@ -194,6 +267,70 @@ class ResponseActionAdapter(FlatManifestAdapter):
             )
         return diagnostics
 
+    async def ref_diagnostics(
+        self,
+        workspace_service: SyncMappingService,
+        spec: WorkspaceSpec,
+        *,
+        paths: PathsByType,
+    ) -> list[PullDiagnostic]:
+        """Block pulls that reuse a ref or rename the ref of one in use."""
+        service = _refs_service(workspace_service)
+        diagnostics: list[PullDiagnostic] = []
+        seen: dict[str, str] = {}
+        # Rows the commit's files already own, which no other file adopts
+        owned: set[uuid.UUID] = set()
+        for source_id in spec.response_actions:
+            if owner := await self._row_for_source_id(workspace_service, source_id):
+                owned.add(owner.id)
+        for source_id, response_action in sorted(spec.response_actions.items()):
+            if (ref := response_action.ref) is None:
+                continue
+            message: str | None = None
+            details: dict[str, Any] = {}
+            if ref in seen:
+                message = f"Ref {ref!r} is used by more than one response action"
+                details = {"code": ResponseActionErrorCode.REF_TAKEN.value}
+            else:
+                row = await self._row_for_source_id(workspace_service, source_id)
+                if row is None:
+                    # Not synced before: the import adopts the same target's row
+                    row = await self._row_for_target(
+                        workspace_service,
+                        workflow_id=(
+                            None
+                            if response_action.action is not None
+                            else await _local_workflow_id(
+                                workspace_service, response_action
+                            )
+                        ),
+                        action_name=response_action.action,
+                    )
+                    if row is not None and row.id in owned:
+                        # Its own file moves it to another target
+                        row = None
+                try:
+                    if row is None:
+                        await service.check_ref_free(ref)
+                    else:
+                        await service.check_ref_change(row, ref)
+                except TracecatConflictError as e:
+                    message = str(e)
+                    details = dict(e.detail or {})
+            seen.setdefault(ref, source_id)
+            if message is None:
+                continue
+            diagnostics.append(
+                PullDiagnostic(
+                    workflow_path=self.path_in(paths, source_id),
+                    workflow_title=self.display_name(response_action),
+                    error_type="conflict",
+                    message=message,
+                    details=details,
+                )
+            )
+        return diagnostics
+
     async def import_specs(
         self,
         workspace_service: SyncMappingService,
@@ -201,8 +338,26 @@ class ResponseActionAdapter(FlatManifestAdapter):
     ) -> list[ImportedResource]:
         """Reconcile response action specs. Runs after workflows are imported."""
         session = workspace_service.session
+        refs = _refs_service(workspace_service)
+        # A file from before refs must not take a ref another file asks for
+        file_refs = {
+            spec.ref
+            for spec in workspace_spec.response_actions.values()
+            if spec.ref is not None
+        }
         imported: list[ImportedResource] = []
-        for source_id, spec in sorted(workspace_spec.response_actions.items()):
+        rows: dict[str, ResponseAction] = {}
+        synced = {
+            source_id
+            for source_id in workspace_spec.response_actions
+            if await self._row_for_source_id(workspace_service, source_id)
+        }
+        # Synced rows first: one that moves off a target frees it for a new file
+        ordered = sorted(
+            workspace_spec.response_actions.items(),
+            key=lambda item: (item[0] not in synced, item[0]),
+        )
+        for source_id, spec in ordered:
             workflow: Workflow | None = None
             if spec.action is None:
                 workflow_id = await _local_workflow_id(workspace_service, spec)
@@ -218,16 +373,10 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         f"Response action {self.display_name(spec)!r} references "
                         "a workflow that does not exist in this workspace"
                     )
-            target = (
-                ResponseAction.workflow_id == workflow.id
-                if workflow is not None
-                else ResponseAction.action_name == spec.action
-            )
-            by_target = await session.scalar(
-                select(ResponseAction).where(
-                    ResponseAction.workspace_id == workspace_service.workspace_id,
-                    target,
-                )
+            by_target = await self._row_for_target(
+                workspace_service,
+                workflow_id=workflow.id if workflow is not None else None,
+                action_name=spec.action,
             )
             response_action = await self._row_for_source_id(
                 workspace_service, source_id
@@ -241,8 +390,16 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     "workflow or action that another response action already runs"
                 )
             if response_action is None:
+                if spec.ref is not None:
+                    await refs.check_ref_free(spec.ref)
                 response_action = ResponseAction(
-                    workspace_id=workspace_service.workspace_id
+                    workspace_id=workspace_service.workspace_id,
+                    # A file from before refs: the workspace names it
+                    ref=spec.ref
+                    or await refs.new_ref(
+                        spec.workflow_alias or self.display_name(spec) or "",
+                        reserved=file_refs,
+                    ),
                 )
             if workflow is not None:
                 response_action.kind = ResponseActionKind.WORKFLOW.value
@@ -266,10 +423,84 @@ class ResponseActionAdapter(FlatManifestAdapter):
             response_action.args = spec.args or None
             response_action.icon = spec.icon
             response_action.icon_color = spec.icon_color
+            response_action.classification = (
+                spec.classification.model_dump(exclude_none=True)
+                if spec.classification
+                else {}
+            )
+            (
+                response_action.check_workflow_id,
+                response_action.check_action_name,
+                response_action.check_args,
+            ) = await self._import_call(
+                workspace_service, spec, ResponseActionCallKind.CHECK, spec.check
+            )
+            (
+                response_action.revert_workflow_id,
+                response_action.revert_action_name,
+                response_action.revert_args,
+            ) = await self._import_call(
+                workspace_service, spec, ResponseActionCallKind.REVERT, spec.revert
+            )
+            if spec.ref is not None:
+                await refs.change_ref(response_action, spec.ref)
             session.add(response_action)
             await session.flush()
             imported.append(self.imported_resource(source_id, response_action.id))
+            rows[source_id] = response_action
+        await session.flush()
         return imported
+
+    async def _import_call(
+        self,
+        workspace_service: SyncMappingService,
+        spec: ResponseActionResourceSpec,
+        kind: ResponseActionCallKind,
+        call: ResponseActionCallSpec | None,
+    ) -> tuple[uuid.UUID | None, str | None, dict[str, Any] | None]:
+        """Workflow ID, action name and arguments to save for a revert or check.
+
+        Raises:
+            TracecatValidationError: If its workflow is not in the workspace,
+                or its arguments read a context they may not.
+        """
+        if call is None:
+            return None, None, None
+        name = f"Response action {self.display_name(spec)!r}"
+        workflow_id: uuid.UUID | None = None
+        if call.action is None:
+            workflow_id = await _local_workflow_id(workspace_service, call)
+            if workflow_id is None:
+                raise TracecatValidationError(
+                    f"{name} has a {kind.value} workflow that does not exist "
+                    "in this workspace"
+                )
+        try:
+            validate_call_args(call.args, call=kind, is_action=call.action is not None)
+        except TracecatValidationError as e:
+            raise TracecatValidationError(f"{name}: {e}") from e
+        return workflow_id, call.action, call.args or None
+
+    async def _row_for_target(
+        self,
+        workspace_service: SyncMappingService,
+        *,
+        workflow_id: uuid.UUID | None,
+        action_name: str | None,
+    ) -> ResponseAction | None:
+        """Load the response action that runs the workflow or registry action."""
+        if workflow_id is not None:
+            target = ResponseAction.workflow_id == workflow_id
+        elif action_name is not None:
+            target = ResponseAction.action_name == action_name
+        else:
+            return None
+        return await workspace_service.session.scalar(
+            select(ResponseAction).where(
+                ResponseAction.workspace_id == workspace_service.workspace_id,
+                target,
+            )
+        )
 
     async def _row_for_source_id(
         self, workspace_service: SyncMappingService, source_id: str
@@ -291,6 +522,34 @@ class ResponseActionAdapter(FlatManifestAdapter):
         )
 
 
+def _call_spec(
+    workflow_id: uuid.UUID | None,
+    action_name: str | None,
+    args: dict[str, Any] | None,
+    *,
+    aliases: dict[uuid.UUID, str | None],
+    source_ids: dict[uuid.UUID, str],
+) -> ResponseActionCallSpec | None:
+    """Project a revert or a check, naming its workflow as the target is named."""
+    if action_name is not None:
+        return ResponseActionCallSpec(action=action_name, args=args or None)
+    if workflow_id is None:
+        return None
+    if alias := aliases.get(workflow_id):
+        return ResponseActionCallSpec(workflow_alias=alias, args=args or None)
+    return ResponseActionCallSpec(
+        workflow_id=source_ids.get(workflow_id)
+        or WorkflowUUID.new(workflow_id).short(),
+        args=args or None,
+    )
+
+
+def _refs_service(workspace_service: SyncMappingService) -> ResponseActionsService:
+    return ResponseActionsService(
+        workspace_service.session, role=workspace_service.role
+    )
+
+
 async def _workflow_source_ids(
     workspace_service: SyncMappingService,
 ) -> dict[uuid.UUID, str]:
@@ -299,7 +558,8 @@ async def _workflow_source_ids(
 
 
 async def _local_workflow_id(
-    workspace_service: SyncMappingService, spec: ResponseActionResourceSpec
+    workspace_service: SyncMappingService,
+    spec: ResponseActionResourceSpec | ResponseActionCallSpec,
 ) -> uuid.UUID | None:
     """Resolve a spec's workflow reference to a workflow in the workspace."""
     session = workspace_service.session

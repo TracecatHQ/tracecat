@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Create note
+  description: Create a note with the given properties and return a copy of the object, including the ID. Documentation and examples for creating standard notes is provided.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/activities/notes/create-note
+  namespace: tools.hubspot
+  name: create_note
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    associations:
+      type: list[dict[str, Any]]
+      description: An array of associations that link the new object to other objects. Each association specifies the target object and the types of associations.
+      default: []
+    properties:
+      type: dict[str, Any]
+      description: A map of property names to their values for the CRM object being created. Each property is represented as a string. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/notes
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        associations: ${{ inputs.associations }}
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

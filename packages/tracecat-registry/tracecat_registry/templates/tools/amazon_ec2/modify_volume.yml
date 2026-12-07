@@ -1,0 +1,70 @@
+type: action
+definition:
+  title: Modify volume
+  description: >-
+    Modify the type, size, IOPS, or throughput of an EBS volume, for example to migrate gp2
+    to gp3.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/modify_volume.html
+  namespace: tools.amazon_ec2
+  name: modify_volume
+  expects:
+    VolumeId:
+      type: str
+      description: The ID of the volume.
+    VolumeType:
+      type: str | None
+      description: >-
+        The target EBS volume type of the volume. For more information, see Amazon EBS volume
+        types in the Amazon EBS User Guide.
+      default: null
+    Size:
+      type: int | None
+      description: >-
+        The target size of the volume, in GiB. The target volume size must be greater than
+        or equal to the existing size of the volume.
+      default: null
+    Iops:
+      type: int | None
+      description: >-
+        The target IOPS rate of the volume. This parameter is valid only for gp3, io1, and
+        io2 volumes.
+      default: null
+    Throughput:
+      type: int | None
+      description: >-
+        The target throughput of the volume, in MiB/s. This parameter is valid only for gp3
+        volumes.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: modify_volume
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: modify_volume
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          VolumeId: ${{ inputs.VolumeId }}
+          VolumeType: ${{ inputs.VolumeType }}
+          Size: ${{ inputs.Size }}
+          Iops: ${{ inputs.Iops }}
+          Throughput: ${{ inputs.Throughput }}
+  returns: ${{ steps.modify_volume.result }}

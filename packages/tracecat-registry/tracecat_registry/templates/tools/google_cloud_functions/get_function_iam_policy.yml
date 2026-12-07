@@ -1,0 +1,43 @@
+type: action
+definition:
+  title: Get function IAM policy
+  description: >-
+    Get the access control policy for a function. Returns an empty policy if the function
+    exists and does not have a policy set.
+  display_group: Google Cloud Functions
+  doc_url: https://cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/getIamPolicy
+  namespace: tools.google_cloud_functions
+  name: get_function_iam_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    resource:
+      type: str
+      description: >-
+        REQUIRED: The resource for which the policy is being requested. See [Resource names](https://cloud.google.com/apis/design/resource_names)
+        for the appropriate value for this field.
+    options_requestedPolicyVersion:
+      type: int | None
+      description: >-
+        Optional. The maximum policy version that will be used to format the policy. Valid
+        values are 0, 1, and 3. Requests for policies with any conditional role bindings
+        must specify version 3. Sent as `options.requestedPolicyVersion`.
+      default: null
+  steps:
+    - ref: get_function_iam_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudfunctions
+        version: v2
+        resource: projects.locations.functions
+        method_name: getIamPolicy
+        params:
+          resource: ${{ inputs.resource }}
+          options_requestedPolicyVersion: ${{ inputs.options_requestedPolicyVersion }}
+  returns: ${{ steps.get_function_iam_policy.result }}

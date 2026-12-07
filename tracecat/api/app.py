@@ -85,7 +85,6 @@ from tracecat.agent.session.views_router import (
     router as agent_session_builtin_views_router,
 )
 from tracecat.agent.skill.folders.router import router as skill_folders_router
-from tracecat.agent.skill.library.router import router as skill_library_router
 from tracecat.agent.skill.router import router as agent_skill_router
 from tracecat.agent.skill.tags.definitions_router import (
     router as skill_tag_definitions_router,
@@ -96,6 +95,8 @@ from tracecat.agent.tags.definitions_router import (
 )
 from tracecat.agent.tags.router import router as agent_preset_tags_router
 from tracecat.api.common import (
+    DB_CONNECTION_LOST_MESSAGE,
+    DB_CONNECTION_LOST_RETRY_AFTER_SECONDS,
     add_temporal_search_attributes,
     auth_pool_exhausted_exception_handler,
     bootstrap_role,
@@ -105,6 +106,7 @@ from tracecat.api.common import (
     http_exception_handler,
     query_overflow_exception_handler,
     query_timeout_exception_handler,
+    report_db_connection_lost,
     serialize_validation_errors,
     sort_openapi_paths_by_tag,
     table_row_exception_handler,
@@ -151,6 +153,7 @@ from tracecat.authz.seeding import seed_all_system_data
 from tracecat.branding.router import public_router as public_branding_router
 from tracecat.branding.router import router as branding_router
 from tracecat.build_info import AppVersionRead, get_app_version_info
+from tracecat.case_types.router import router as case_types_router
 from tracecat.cases.attachments.router import router as case_attachments_router
 from tracecat.cases.dropdowns.router import definitions_router as case_dropdowns_router
 from tracecat.cases.dropdowns.router import values_router as case_dropdown_values_router
@@ -172,7 +175,11 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
     verify_rls_enforceable_login,
 )
-from tracecat.db.errors import is_data_error
+from tracecat.db.errors import (
+    CONNECTION_LOST_ERRORS,
+    is_connection_lost,
+    is_data_error,
+)
 from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.db.soft_delete import assert_soft_delete_listener_registered
@@ -244,6 +251,7 @@ from tracecat.query.errors import (
 from tracecat.registry.actions.router import router as registry_actions_router
 from tracecat.registry.repositories.router import router as registry_repos_router
 from tracecat.registry.sync.jobs import sync_platform_registry_on_startup
+from tracecat.response_actions.router import defend_router
 from tracecat.response_actions.router import router as response_actions_router
 from tracecat.search.embeddings.router import router as embedding_configuration_router
 from tracecat.secrets.router import org_router as org_secrets_router
@@ -448,6 +456,16 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
         return handler
 
     async def _database(request: Request, exc: Exception) -> Response:
+        if is_scim_path(request) and is_connection_lost(exc):
+            report_db_connection_lost(request, exc)
+            response = scim_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=DB_CONNECTION_LOST_MESSAGE,
+            )
+            response.headers["Retry-After"] = str(
+                DB_CONNECTION_LOST_RETRY_AFTER_SECONDS
+            )
+            return response
         if is_scim_path(request) and is_data_error(exc):
             return scim_error_response(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -484,7 +502,8 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
         )
 
     app.add_exception_handler(Exception, _unexpected)
-    app.add_exception_handler(DBAPIError, _database)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, _database)
     app.add_exception_handler(TracecatAuthorizationError, _authorization)
     app.add_exception_handler(ScopeDeniedError, _scope_denied)
     app.add_exception_handler(
@@ -850,6 +869,8 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workflow_store_router)
     _include_workspace_scoped_router(app, managed_resources_router)
     _include_workspace_scoped_router(app, response_actions_router)
+    _include_workspace_scoped_router(app, case_types_router)
+    _include_workspace_scoped_router(app, defend_router)
     _include_workspace_scoped_router(app, sync_operations_router)
     # EE references register first so POST /secrets/aws wins over /secrets/{secret_id}.
     _include_workspace_scoped_router(app, external_secrets_router)
@@ -877,7 +898,6 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, agent_tag_definitions_router)
     _include_workspace_scoped_router(app, agent_skill_router)
     _include_workspace_scoped_router(app, skill_folders_router)
-    _include_workspace_scoped_router(app, skill_library_router)
     _include_workspace_scoped_router(app, skill_tag_definitions_router)
     _include_workspace_scoped_router(app, skill_tags_router)
     _include_workspace_scoped_router(app, agent_session_router)
@@ -1034,7 +1054,8 @@ def create_app(**kwargs) -> FastAPI:
         AuthPoolExhaustedError,
         auth_pool_exhausted_exception_handler,
     )
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(TableRowError, table_row_exception_handler)
     app.add_exception_handler(FormError, form_error_handler)

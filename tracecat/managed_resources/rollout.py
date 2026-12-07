@@ -352,6 +352,7 @@ class ManagedRolloutEngine:
             return _Plan(
                 preview, ManagedRolloutStatus.FAILED, snapshot, [], "", tree.commit_sha
             )
+        snapshot = _without_triggers(snapshot)
         snapshot = await self._with_customer_trigger_status(workspace.id, snapshot)
         snapshot = await self._with_customer_secret_references(workspace.id, snapshot)
         managed = await self._managed_rows(workspace.id)
@@ -1500,6 +1501,41 @@ class ManagedRolloutEngine:
 def _empty_spec() -> WorkspaceSpec:
     return workspace_spec_from_maps(
         {adapter.spec_attr: {} for adapter in WORKSPACE_RESOURCE_ADAPTERS}
+    )
+
+
+def _without_triggers(snapshot: WorkspaceRemoteSnapshot) -> WorkspaceRemoteSnapshot:
+    """Drop trigger and event source files: managed rollouts carry neither.
+
+    A trigger starts targets in the customer's workspace, so turning one on
+    stays the customer's call, as schedules do (rollouts never sync them). An
+    event source only feeds triggers, and connecting it is a step in the
+    customer's AWS account.
+    """
+    if not snapshot.spec.triggers and not snapshot.spec.event_sources:
+        return snapshot
+    dropped_types = (SyncResourceType.TRIGGER, SyncResourceType.EVENT_SOURCE)
+    dropped_paths = {
+        path
+        for resource_type in dropped_types
+        for path in snapshot.paths.get(resource_type, {}).values()
+    }
+    return snapshot.model_copy(
+        update={
+            "spec": snapshot.spec.model_copy(
+                update={"triggers": {}, "event_sources": {}}
+            ),
+            "files": {
+                path: content
+                for path, content in snapshot.files.items()
+                if path not in dropped_paths
+            },
+            "paths": {
+                resource_type: paths
+                for resource_type, paths in snapshot.paths.items()
+                if resource_type not in dropped_types
+            },
+        }
     )
 
 

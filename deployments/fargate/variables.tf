@@ -143,6 +143,31 @@ variable "tracecat_migrations_image_tag" {
   default     = null
 }
 
+variable "mist" {
+  type = object({
+    version                       = string
+    source_registry               = string
+    source_credentials_secret_arn = string
+  })
+  description = "Run mist from Tracecat's private ECR registry. The module mirrors the tracecat/mist-api and tracecat/mist-ui images into this account and runs them on every Tracecat service instead of tracecat_image and tracecat_ui_image. version is the image tag to copy (for example \"1.2.3\"), source_registry is the registry host Tracecat provides (<account>.dkr.ecr.<region>.amazonaws.com), and source_credentials_secret_arn is a Secrets Manager secret whose JSON holds the aws_access_key_id and aws_secret_access_key of the read-only key Tracecat provides."
+  default     = null
+
+  validation {
+    condition     = var.mist == null ? true : can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.mist.version))
+    error_message = "mist.version must be a valid image tag such as 1.2.3."
+  }
+
+  validation {
+    condition     = var.mist == null ? true : can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?$", var.mist.source_registry))
+    error_message = "mist.source_registry must look like <account>.dkr.ecr.<region>.amazonaws.com."
+  }
+
+  validation {
+    condition     = var.mist == null ? true : can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.mist.source_credentials_secret_arn))
+    error_message = "mist.source_credentials_secret_arn must be a Secrets Manager secret ARN."
+  }
+}
+
 variable "temporal_server_image" {
   type    = string
   default = "temporalio/auto-setup"

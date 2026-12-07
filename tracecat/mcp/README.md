@@ -185,7 +185,11 @@ inserts and on an upsert that updates a row another write inserted at the same
 moment. Its table is fixed after create, and
 `filter_error` is set when a column the filter uses was deleted or no longer
 fits, in which case it matches no rows. Forms are not triggers and `list_triggers` does not list
-them; `list_forms` does. `list_triggers` also filters by `status` and by
+them; `list_forms` does. Workspace Git sync carries `table` and `object_storage`
+triggers and their bindings as `triggers/*.yml`, and event sources as
+`event_sources/*.yml` (never their endpoint URL or token); the MCP server has no
+Git sync tools, so push and pull them from the Git sync page (its docs list the
+scopes a push and a pull need), and manage them here with the trigger and event source tools. `list_triggers` also filters by `status` and by
 `search` (part of the name, any case), sorts by `order_by` (`created_at`,
 the default, newest first; `name`, any case; `kind`; `status`) in direction
 `sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
@@ -210,11 +214,22 @@ an update's config to clear it; changing it does not reset the subscription.
 The pin checks only the bucket name written in each message; it is not an
 ownership check. The topic policy's `aws:SourceArn` and `aws:SourceAccount`
 conditions remain the ownership controls.
+An `aws_sns_managed` source config holds `bucket`, `aws_account_id` and
+`region`: Tracecat creates an SNS topic in that region that only that bucket in
+that account can publish to, and subscribes it itself, so `endpoint_url` is
+always null. `provisioning_status` moves from `pending` to `ready` (or
+`failed`), and `config.topic_arn` is then the topic the bucket's owner points
+the bucket's S3 event notification at. `get_managed_sns_settings` says whether
+the deployment allows the kind and in which regions. The region cannot change;
+a new bucket or account ID sends the source back to `pending` while Tracecat
+updates the topic policy, and the same config sent to a `failed` source
+retries.
 
 - `list_event_sources(workspace_id, limit=..., cursor=None)`
 - `get_event_source(workspace_id, source_id)`
 - `create_event_source(workspace_id, name, config, status="offline")`
 - `update_event_source(workspace_id, source_id, name=None, config=None, status=None)`
+- `get_managed_sns_settings(workspace_id)`
 - `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, order_by="created_at", sort=None, limit=..., cursor=None)`
 - `get_trigger(workspace_id, trigger_id)`
 - `create_trigger(workspace_id, name, config, status=None)`
@@ -244,7 +259,8 @@ redacted error and never the event; it also needs `workflow:read` and `agent:rea
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
 trigger.
 
-An event source is an inbound feed (kind `aws_sns`: a customer SNS topic). A
+An event source is an inbound feed (kind `aws_sns`: a customer SNS topic; kind
+`aws_sns_managed`: an SNS topic Tracecat owns for one S3 bucket). A
 trigger is a rule over a source's events (kind `object_storage`), a workflow
 schedule (kind `schedule`), a workflow's webhook (kind `webhook`) or a
 workflow's case trigger (kind `case_trigger`). A binding starts a workflow or an agent preset for
@@ -385,14 +401,34 @@ Notes:
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
 
+## Case type tools
+
+A case type sets which custom fields a case has, the tables it always shows, and the tasks and task groups it is created with. A case with no type is the built-in `default` type: every custom field, no tasks.
+
+- `list_case_types(workspace_id, search=None, limit=20, cursor=None)`
+- `get_case_type(workspace_id, ref, version=None)` returns the `definition` and `eligible_fields`, the definitions of the custom fields a case of this type accepts; `ref="default"` returns every field
+- `create_case_type(workspace_id, ref, name, definition, description=None, icon=None, icon_color=None)` creates version 1; `name` holds at most 64 characters, `icon` is `lucide:<icon name>` and `icon_color` a hex color; `definition` holds `fields`, `tables`, `task_groups` and `tasks`, and a task holds `title`, `description`, `priority`, `response_action` (a response action's ref; its ID also works, and reads return the ref) and static `args`
+- `update_case_type(workspace_id, ref, name=None, description=None, definition=None, icon=None, icon_color=None)` saves a new version when `definition` differs; existing cases keep the version they were created with
+- `preview_case_type(workspace_id, ref=None, version=None, definition=None, case_id=None)` renders a saved type or an unsaved definition without saving; with `case_id` it uses that case's values, otherwise each expression renders as a `{name}` placeholder; `problems` lists fields, tables and response actions that do not exist
+- `create_case(..., case_type=None)` creates a case of a type; the type cannot be changed afterwards
+
+Task and task group titles accept `${{ case.fields.<field> }}`. Task descriptions also accept `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's linked rows. Nothing else is allowed inside `${{ }}`. Task text is rendered from the case's current values on every read.
+
+On a typed case, fields outside the type are rejected, tasks cannot be added or removed, and a type task's title, description and response action cannot be edited. Status, assignee and priority can.
+
+There is no tool to delete a case type.
+
 ## Response action tools
 
 Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
 
-- `list_response_actions(workspace_id, search=None, kind=None, sort_by="name", descending=False, limit=20, cursor=None)`
-- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon
-- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None)` updates the title, description, an action's default arguments or a workflow's custom icon; omitted fields keep their value; pass an empty string (or `{}` for `args`) to clear one
-- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
+- `list_response_actions(workspace_id, search=None, kind=None, defend_technique=None, defend_tactic=None, revertible=None, sort_by="name", descending=False, limit=20, cursor=None)`; `defend_technique` (such as `D3-NI`) also matches the techniques below it in the D3FEND tree, and `defend_tactic` (`Model`, `Harden`, `Detect`, `Isolate`, `Deceive`, `Evict` or `Restore`) matches any technique in the tactic; each item has a `ref`, the slug other tools and case types name it by, and a `classification` whose `defend` list holds the resolved techniques (`id`, `name`, `tactic`, `parent_id`, `url`); `revertible=True` lists the ones with a revert and `False` the rest, and each item has `revert` and `check` (each the `workflow_id` or `action_name` it calls with its `args`, or null) and `revertible`
+- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon; `classification` takes security framework IDs, one list per framework, such as `{"defend": ["D3-NI"]}` for MITRE D3FEND techniques, which must be in the bundled catalog; `ref` is a snake_case slug such as `isolate_host`, built from the workflow's alias or the title when left out; `revert` is the workflow or registry action that undoes a run (`{"workflow_id": ...}` or `{"action_name": ...}`, plus `args` that read the reverted run through `RUN.inputs` and `RUN.result`); `check` is the workflow or registry action that checks a run before it starts, with `args` that read the inputs of the run to come through `TRIGGER`
+- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None, remove_revert=False, remove_check=False)` takes the response action's ref or ID and updates the ref, title, description, an action's default arguments, a workflow's custom icon or the classification; omitted fields keep their value; pass an empty string (or `{}` for `args`, `{"defend": []}` for D3FEND techniques) to clear one; changing `ref` fails while a case type or case task uses the response action; `revert` and `check` each replace the current one as a whole, and `remove_revert=True` or `remove_check=True` removes it
+- `revert_response_action_run(workspace_id, execution_id)` reverts a completed run of a response action by running its `revert` workflow or action; the revert `args` read the run through `RUN.inputs` (what it was started with) and `RUN.result` (what it returned), and a revert workflow without args starts with the run's inputs; a run is reverted once, a failed revert can be retried, and a revert or a check cannot itself be reverted
+- `check_response_action_run(workspace_id, response_action_id, inputs=None, case_task_id=None)` runs the response action's `check` workflow or action with the inputs a run would start with, without starting the run; read what it found from the returned execution; a check is advisory and does not bind a later run
+- `list_defend_techniques(workspace_id, tactic=None, search=None)` lists the MITRE D3FEND techniques bundled with Tracecat (catalog `version` plus `id`, `name`, `tactic`, `parent_id` and `url`), filtered by tactic and by text matched against ID and name; it needs no network access
+- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action by ref or ID, and `create_case_comment(..., response_action_id=None)` runs one; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
 
 There is no tool to remove a response action; use the Response actions page.
 
@@ -408,7 +444,7 @@ There is no tool to remove a response action; use the Response actions page.
 
 ## Case field tools
 
-- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `id`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
+- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `name`, `id` (alias of `name`), `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
 - `create_case_field(workspace_id, name, type, kind=None, options=None)` where `kind` is create-only; valid values are `LONG_TEXT` with `type=TEXT` and `URL` with `type=JSONB`
 - `update_case_field(workspace_id, field_id, name=None, type=None, options=None)`
 
@@ -471,6 +507,7 @@ Notes:
 - `validate_template_action` validates a staged uploaded file via `artifact_id` for remote `/mcp` clients.
 - `prepare_template_file_upload` is required for remote template validation.
 - `export_csv` no longer returns inline CSV text. It returns a short-lived `download_url` for remote `/mcp` clients.
+- `export_csv` writes the same CSV as `GET /tables/{table_id}/csv`: system columns are omitted, JSON and multi-select cells are JSON-encoded, and booleans are `true`/`false`, so the file can be re-imported unchanged.
 
 ### Skill file transfer notes
 

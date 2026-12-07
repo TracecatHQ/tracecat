@@ -1,0 +1,54 @@
+type: action
+definition:
+  title: Update service
+  description: >-
+    Update the desired task count of an ECS service, for example to scale it down to zero.
+  display_group: Amazon ECS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ecs/client/update_service.html
+  namespace: tools.amazon_ecs
+  name: update_service
+  expects:
+    service:
+      type: str
+      description: The name of the service to update.
+    cluster:
+      type: str | None
+      description: >-
+        The short name or full Amazon Resource Name (ARN) of the cluster that your service
+        runs on. If you do not specify a cluster, the default cluster is assumed.
+      default: null
+    desiredCount:
+      type: int | None
+      description: >-
+        The number of instantiations of the task to place and keep running in your service.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_service
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ecs
+        method_name: update_service
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          service: ${{ inputs.service }}
+          cluster: ${{ inputs.cluster }}
+          desiredCount: ${{ inputs.desiredCount }}
+  returns: ${{ steps.update_service.result }}

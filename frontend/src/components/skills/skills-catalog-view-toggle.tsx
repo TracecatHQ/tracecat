@@ -1,6 +1,6 @@
 "use client"
 
-import { LibraryIcon, Pyramid, TagIcon } from "lucide-react"
+import { Pyramid, TagIcon } from "lucide-react"
 import Link from "next/link"
 import {
   Tooltip,
@@ -13,7 +13,6 @@ import { cn } from "@/lib/utils"
 export enum SkillsCatalogViewMode {
   Skills = "skills",
   Tags = "tags",
-  Library = "library",
 }
 
 interface SkillsCatalogViewToggleProps {
@@ -21,12 +20,11 @@ interface SkillsCatalogViewToggleProps {
   skillsHref: string
   /** Omit to hide the tags view, which requires the agent add-ons entitlement. */
   tagsHref?: string
-  libraryHref: string
   className?: string
 }
 
 /**
- * Toggle between the skills catalog, skill tags, and the skill library.
+ * Toggle between the skills catalog and skill tags.
  *
  * @param props Toggle properties.
  * @returns Catalog navigation controls.
@@ -35,7 +33,6 @@ export function SkillsCatalogViewToggle({
   view,
   skillsHref,
   tagsHref,
-  libraryHref,
   className,
 }: SkillsCatalogViewToggleProps) {
   const toggleItems = [
@@ -57,13 +54,6 @@ export function SkillsCatalogViewToggle({
           },
         ]
       : []),
-    {
-      mode: SkillsCatalogViewMode.Library,
-      icon: LibraryIcon,
-      tooltip: "Skill library",
-      href: libraryHref,
-      ariaLabel: "Skill library view",
-    },
   ]
 
   return (

@@ -1096,7 +1096,8 @@ class IntegrationService(BaseWorkspaceService):
         await self._validate_mcp_oauth_endpoint_reachable(url)
         async with create_mcp_oauth_http_client() as client:
             response = await client.get(url, timeout=10.0)
-        if response.status_code == 404:
+        # Some hosts redirect unknown root .well-known paths to their web app.
+        if response.status_code == 404 or response.is_redirect:
             return None
         response.raise_for_status()
         return OAuthServerMetadata.from_json(response.json())

@@ -19,11 +19,13 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.enums import (
+    DefendTactic,
     ResponseActionErrorCode,
     ResponseActionKind,
     ResponseActionSortBy,
 )
 from tracecat.response_actions.schemas import (
+    ResponseActionClassification,
     ResponseActionCreate,
     ResponseActionUpdate,
 )
@@ -351,3 +353,222 @@ async def test_title_and_description_override_the_workflow_until_cleared(
     assert updated.description is None
     read = (await service.to_read([updated]))[0]
     assert (read.title, read.description) == ("Isolate endpoint", None)
+
+
+async def test_classification_is_validated_resolved_and_filterable(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    isolate = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            classification=ResponseActionClassification(
+                defend=["D3-FRIDL", "D3-NI", "D3-NI"]
+            ),
+        )
+    )
+    assert isolate.classification == {"defend": ["D3-FRIDL", "D3-NI"]}
+    reshape = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    assert reshape.classification == {}
+
+    read = (await service.to_read([isolate]))[0]
+    assert [(t.id, t.name, t.tactic) for t in read.classification.defend] == [
+        ("D3-FRIDL", "Forward Resolution IP Denylisting", DefendTactic.ISOLATE),
+        ("D3-NI", "Network Isolation", DefendTactic.ISOLATE),
+    ]
+
+    with pytest.raises(TracecatValidationError, match="D3-NOPE"):
+        await service.create_response_action(
+            ResponseActionCreate(
+                action_name="core.transform.filter",
+                classification=ResponseActionClassification(defend=["D3-NOPE"]),
+            )
+        )
+
+    async def ids(**filters) -> list[uuid.UUID]:
+        page = await service.list_response_actions(page=PageParams(limit=10), **filters)
+        return [item.id for item in page.items]
+
+    # A parent technique matches the techniques stored below it
+    assert await ids(defend_technique="D3-DNSDL") == [isolate.id]
+    assert await ids(defend_tactic=DefendTactic.ISOLATE) == [isolate.id]
+    assert await ids(defend_tactic=DefendTactic.EVICT) == []
+    assert len(await ids()) == 2
+
+    # Omitted keeps the techniques; an empty list clears them
+    kept = await service.update_response_action(
+        isolate.id, ResponseActionUpdate(title="Contain host")
+    )
+    assert kept.classification == {"defend": ["D3-FRIDL", "D3-NI"]}
+    updated = await service.update_response_action(
+        reshape.id,
+        ResponseActionUpdate(
+            classification=ResponseActionClassification(defend=["D3-PT"])
+        ),
+    )
+    assert updated.classification == {"defend": ["D3-PT"]}
+    assert await ids(defend_tactic=DefendTactic.EVICT) == [reshape.id]
+    cleared = await service.update_response_action(
+        isolate.id,
+        ResponseActionUpdate(classification=ResponseActionClassification(defend=[])),
+    )
+    assert cleared.classification == {}
+
+
+async def test_defend_ids_from_a_newer_catalog_survive_other_edits(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    response_action = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    # Git sync stores IDs it cannot resolve
+    response_action.classification = {"defend": ["D3-NEWER"]}
+    await session.commit()
+
+    updated = await service.update_response_action(
+        response_action.id,
+        ResponseActionUpdate(
+            title="Reshape",
+            classification=ResponseActionClassification(defend=["D3-NEWER", "D3-NI"]),
+        ),
+    )
+    assert updated.classification == {"defend": ["D3-NEWER", "D3-NI"]}
+    with pytest.raises(TracecatValidationError, match="D3-OTHER"):
+        await service.update_response_action(
+            response_action.id,
+            ResponseActionUpdate(
+                classification=ResponseActionClassification(
+                    defend=["D3-NEWER", "D3-OTHER"]
+                )
+            ),
+        )
+
+
+async def test_ref_defaults_to_the_alias_or_title_and_is_unique(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    by_title = await service.create_response_action(
+        ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
+    )
+    assert by_title.ref == "isolate_endpoint"
+
+    aliased = await _workflow(session, svc_role, "Isolate endpoint")
+    aliased.alias = "isolate-host"
+    await session.commit()
+    by_alias = await service.create_response_action(
+        ResponseActionCreate(workflow_id=WorkflowUUID.new(aliased.id))
+    )
+    assert by_alias.ref == "isolate_host"
+
+    # A default that is taken gets a numeric suffix
+    again = await _workflow(session, svc_role, "Isolate endpoint")
+    suffixed = await service.create_response_action(
+        ResponseActionCreate(workflow_id=WorkflowUUID.new(again.id))
+    )
+    assert suffixed.ref == "isolate_endpoint_2"
+
+    # A ref the caller picks is not changed to fit
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await service.create_response_action(
+            ResponseActionCreate(action_name=ACTION_NAME, ref="isolate_host")
+        )
+    assert exc_info.value.detail == {"code": ResponseActionErrorCode.REF_TAKEN.value}
+    picked = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME, ref="reshape_case")
+    )
+    assert picked.ref == "reshape_case"
+    (read,) = await service.to_read([picked])
+    assert read.ref == "reshape_case"
+
+
+@pytest.mark.parametrize("ref", ["Isolate", "isolate-host", "1st", "", "a" * 65])
+def test_ref_must_be_a_snake_case_slug(ref: str) -> None:
+    with pytest.raises(ValueError):
+        ResponseActionCreate(action_name=ACTION_NAME, ref=ref)
+    with pytest.raises(ValueError):
+        ResponseActionUpdate(ref=ref)
+
+
+async def test_response_action_is_found_by_ref_or_id(
+    service: ResponseActionsService,
+) -> None:
+    created = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME, ref="reshape")
+    )
+
+    for name in ("reshape", created.id, str(created.id)):
+        assert (await service.get_response_action(name)).id == created.id
+    with pytest.raises(TracecatNotFoundError):
+        await service.get_response_action("missing")
+    with pytest.raises(TracecatNotFoundError):
+        await service.get_response_action(uuid.uuid4())
+
+    updated = await service.update_response_action(
+        "reshape", ResponseActionUpdate(title="Reshape case")
+    )
+    assert (updated.id, updated.ref) == (created.id, "reshape")
+    searched = await service.list_response_actions(
+        page=PageParams(limit=10), search="resha"
+    )
+    assert [item.ref for item in searched.items] == ["reshape"]
+
+
+async def test_ref_changes_only_while_the_response_action_is_unused(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    created = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME, ref="reshape")
+    )
+    other = await service.create_response_action(
+        ResponseActionCreate(action_name="core.http_request", ref="http_request")
+    )
+
+    renamed = await service.update_response_action(
+        created.id, ResponseActionUpdate(ref="reshape_case")
+    )
+    assert renamed.ref == "reshape_case"
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await service.update_response_action(
+            other.id, ResponseActionUpdate(ref="reshape_case")
+        )
+    assert exc_info.value.detail == {"code": ResponseActionErrorCode.REF_TAKEN.value}
+    with pytest.raises(TracecatNotFoundError):
+        await service.get_response_action("reshape")
+
+    case = await CasesService(session=session, role=svc_role).create_case(
+        CaseCreate(
+            summary="Case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    tasks = CaseTasksService(session=session, role=svc_role)
+    task = await tasks.create_task(
+        case.id, CaseTaskCreate(title="Run it", response_action_id="reshape_case")
+    )
+    assert task.response_action_id == created.id
+
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await service.update_response_action(
+            "reshape_case", ResponseActionUpdate(ref="renamed")
+        )
+    assert exc_info.value.detail == {
+        "code": ResponseActionErrorCode.IN_USE.value,
+        "referenced_by": [str(task.id)],
+    }
+    # Saving the same ref with other fields is not a rename
+    kept = await service.update_response_action(
+        "reshape_case", ResponseActionUpdate(ref="reshape_case", title="Reshape")
+    )
+    assert (kept.ref, kept.title) == ("reshape_case", "Reshape")
+
+    await tasks.delete_task(task.id)
+    freed = await service.update_response_action(
+        "reshape_case", ResponseActionUpdate(ref="renamed")
+    )
+    assert freed.ref == "renamed"

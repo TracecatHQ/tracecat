@@ -38,28 +38,26 @@ from tracecat.settings.schemas import (
     ip_allowlist_cidrs,
     parse_stored_ip_allowlists,
 )
-from tracecat.settings.service import get_setting_from_bypass_session
+from tracecat.settings.service import get_settings_from_bypass_session
 
 
 @alru_cache(ttl=IP_ALLOWLIST_CACHE_TTL_SECONDS)
 async def get_org_ip_allowlist(organization_id: OrganizationID) -> OrgIPAllowlist:
     """Load and compile the allowlist for an organization (cached)."""
     async with get_async_session_auth_context_manager() as session:
-        enabled = await get_setting_from_bypass_session(
-            IP_ALLOWLIST_ENABLED_KEY,
+        values = await get_settings_from_bypass_session(
+            (IP_ALLOWLIST_ENABLED_KEY, IP_ALLOWLISTS_KEY),
             organization_id=organization_id,
             session=session,
-            default=False,
+            defaults={
+                IP_ALLOWLIST_ENABLED_KEY: False,
+                IP_ALLOWLISTS_KEY: [],
+            },
         )
-        stored = await get_setting_from_bypass_session(
-            IP_ALLOWLISTS_KEY,
-            organization_id=organization_id,
-            session=session,
-            default=[],
-        )
-    allowlists = parse_stored_ip_allowlists(stored)
+    allowlists = parse_stored_ip_allowlists(values[IP_ALLOWLISTS_KEY])
     return compile_allowlist(
-        enabled=bool(enabled), cidrs=ip_allowlist_cidrs(allowlists)
+        enabled=bool(values[IP_ALLOWLIST_ENABLED_KEY]),
+        cidrs=ip_allowlist_cidrs(allowlists),
     )
 
 

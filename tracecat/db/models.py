@@ -44,6 +44,7 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     cast,
+    desc,
     exists,
     func,
     literal,
@@ -3902,6 +3903,12 @@ class Case(WorkspaceModel):
             "parent_id IS NULL OR parent_id <> id",
             name="parent_not_self",
         ),
+        # Serves the foreign key and the "is this case type in use" check.
+        Index(
+            "ix_case_case_type_version_id",
+            "case_type_version_id",
+            postgresql_where=text("case_type_version_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -3969,6 +3976,12 @@ class Case(WorkspaceModel):
         ForeignKey("case.id", ondelete="SET NULL", use_alter=True),
         nullable=True,
         doc="Parent case ID when this case is grouped as a sub-case.",
+    )
+    case_type_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("case_type_version.id", ondelete="RESTRICT"),
+        nullable=True,
+        doc="Case type version the case was created with. Null is the default type.",
     )
     comments: Mapped[list[CaseComment]] = relationship(
         "CaseComment",
@@ -4390,6 +4403,93 @@ class CaseTriggerOutbox(WorkspaceModel):
     )
 
 
+class CaseType(WorkspaceModel):
+    """A kind of case: its custom fields, always-linked tables and tasks.
+
+    The definition lives on immutable versions; a case keeps the version it was
+    created with. A case with no version is the default type.
+    """
+
+    __tablename__ = "case_type"
+    __table_args__ = (UniqueConstraint("workspace_id", "ref"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    ref: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="Immutable slug that cases are created with."
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False, doc="Display name.")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, doc="Custom icon: `lucide:<name>`."
+    )
+    icon_color: Mapped[str | None] = mapped_column(
+        String(7), nullable=True, doc="Hex color of the icon."
+    )
+    latest_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, doc="Number of the version new cases are created with."
+    )
+
+
+class CaseTypeVersion(WorkspaceModel):
+    """An immutable definition of a case type. Rows are never updated."""
+
+    __tablename__ = "case_type_version"
+    __table_args__ = (UniqueConstraint("case_type_id", "version"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    case_type_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("case_type.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    definition: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        doc="Fields, tables, task groups and tasks; see CaseTypeDefinition.",
+    )
+
+
+class CaseTaskRun(WorkspaceModel):
+    """The text of a case type task when one of its runs started.
+
+    A case type task's title and description are rendered from the case's
+    current values, so a run keeps what they read when it was started.
+    """
+
+    __tablename__ = "case_task_run"
+    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("case_task.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class ResponseAction(WorkspaceModel):
     """A workflow or registry action that case tasks and comment commands may run."""
 
@@ -4397,10 +4497,19 @@ class ResponseAction(WorkspaceModel):
     __table_args__ = (
         UniqueConstraint("workspace_id", "workflow_id"),
         UniqueConstraint("workspace_id", "action_name"),
+        UniqueConstraint("workspace_id", "ref"),
         CheckConstraint(
             "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
             " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
             name="kind_target",
+        ),
+        CheckConstraint(
+            "revert_workflow_id IS NULL OR revert_action_name IS NULL",
+            name="revert_target",
+        ),
+        CheckConstraint(
+            "check_workflow_id IS NULL OR check_action_name IS NULL",
+            name="check_target",
         ),
     )
 
@@ -4412,6 +4521,13 @@ class ResponseAction(WorkspaceModel):
         index=True,
     )
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    ref: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        # Names a row written by an app version from before refs
+        server_default=text("('ra_' || replace(gen_random_uuid()::text, '-', ''))"),
+        doc="Slug that case types and callers name it by.",
+    )
     workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="CASCADE"),
@@ -4438,8 +4554,116 @@ class ResponseAction(WorkspaceModel):
         nullable=True,
         doc="Default arguments for an action; may hold TRIGGER expressions.",
     )
+    classification: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        doc=(
+            "Security framework IDs it maps to, a sorted list per framework, "
+            'such as {"defend": ["D3-NI"]}.'
+        ),
+    )
 
-    workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+    revert_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="The workflow that undoes a run of this one, when it is a workflow.",
+    )
+    revert_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The registry action that undoes a run of this one, when it is an action.",
+    )
+    revert_args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True, doc="Arguments that workflow or action is called with."
+    )
+    check_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="The workflow that checks a run of this one before it starts, when it is a workflow.",
+    )
+    check_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The registry action that checks a run of this one before it starts, when it is an action.",
+    )
+    check_args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True, doc="Arguments that workflow or action is called with."
+    )
+
+    workflow: Mapped[Workflow | None] = relationship(
+        "Workflow", lazy="selectin", foreign_keys=[workflow_id]
+    )
+
+
+class ResponseActionRevert(WorkspaceModel):
+    """One attempt to revert a run of a response action.
+
+    Unique on the reverted run and attempt, so only one attempt starts at a
+    time. The highest attempt is the run's current revert.
+    """
+
+    __tablename__ = "response_action_revert"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "wf_exec_id",
+            "run_id",
+            "attempt",
+            name="uq_response_action_revert_run_attempt",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(
+        String, nullable=False, doc="The run that is reverted."
+    )
+    run_id: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        doc="Its Temporal run ID. A reset gives the run a new one.",
+    )
+    attempt: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        doc="1 for the first revert of the run, then one more per retry.",
+    )
+    revert_wf_exec_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        index=True,
+        doc="The run that reverts it. Null until that run has started.",
+    )
+
+
+class ResponseActionCheck(WorkspaceModel):
+    """A run that checks a run of a response action."""
+
+    __tablename__ = "response_action_check"
+    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(
+        String, nullable=False, doc="The check run."
+    )
 
 
 class CaseTask(WorkspaceModel):
@@ -4491,6 +4715,14 @@ class CaseTask(WorkspaceModel):
         JSONB,
         nullable=True,
         doc="The default trigger values for the task.",
+    )
+    position: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        doc=(
+            "Index of the task in its case type version's task list. Null for a "
+            "task of a default-type case."
+        ),
     )
 
     case: Mapped[Case] = relationship("Case", back_populates="tasks")
@@ -5178,6 +5410,14 @@ class AgentSessionHistory(WorkspaceModel):
             "author_id",
             postgresql_where=text("author_id IS NOT NULL"),
         ),
+        # Serves the agent runtime's checkpoint read (newest index row per
+        # session) and older-checkpoint cleanup on write.
+        Index(
+            "ix_agent_session_history_checkpoint",
+            "session_id",
+            desc("surrogate_id"),
+            postgresql_where=text("content ? 'v' AND content->>'t' = 'index'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -5632,24 +5872,6 @@ class SkillFolder(WorkspaceModel):
     )
 
 
-class SkillLibraryInstall(WorkspaceModel):
-    """A workspace's opt-in to one platform library skill."""
-
-    __tablename__ = "skill_library_install"
-    __table_args__ = (
-        UniqueConstraint(
-            "workspace_id",
-            "library_slug",
-            name="uq_skill_library_install_workspace_slug",
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    library_slug: Mapped[str] = mapped_column(String(64), nullable=False)
-
-
 class SkillTagLink(Base):
     """Link table for workspace skills and skill tags."""
 
@@ -5770,11 +5992,6 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         JSONB,
         nullable=True,
         doc="MCP integrations to use",
-    )
-    library_skills: Mapped[list[str] | None] = mapped_column(
-        JSONB,
-        nullable=True,
-        doc="Installed platform library skill slugs bound to this preset",
     )
     agents: Mapped[dict[str, Any]] = mapped_column(
         JSONB,
@@ -5926,11 +6143,6 @@ class AgentPresetVersion(WorkspaceModel):
         JSONB,
         nullable=True,
         doc="MCP integrations to use",
-    )
-    library_skills: Mapped[list[str] | None] = mapped_column(
-        JSONB,
-        nullable=True,
-        doc="Installed platform library skill slugs bound to this preset",
     )
     agents: Mapped[dict[str, Any]] = mapped_column(
         JSONB,

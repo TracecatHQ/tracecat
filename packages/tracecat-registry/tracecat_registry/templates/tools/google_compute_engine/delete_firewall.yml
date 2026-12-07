@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Delete firewall
+  description: Delete the specified firewall rule.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/firewalls/delete
+  namespace: tools.google_compute_engine
+  name: delete_firewall
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    firewall:
+      type: str
+      description: Name of the firewall rule to delete.
+  steps:
+    - ref: delete_firewall
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: firewalls
+        method_name: delete
+        params:
+          project: ${{ inputs.project }}
+          firewall: ${{ inputs.firewall }}
+  returns: ${{ steps.delete_firewall.result }}

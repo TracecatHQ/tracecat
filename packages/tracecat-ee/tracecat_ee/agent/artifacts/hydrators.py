@@ -20,6 +20,7 @@ from tracecat.artifacts.schemas import (
 )
 from tracecat.auth.schemas import UserRead
 from tracecat.authz.controls import has_scope
+from tracecat.case_types.store import read_case_type_ref
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.dropdowns.service import CaseDropdownValuesService
 from tracecat.cases.hierarchy import TOP_LEVEL, CaseHierarchyService
@@ -89,6 +90,7 @@ class CaseArtifactHydrator:
             hierarchy = hierarchies.get(case.id, TOP_LEVEL)
             hydrated = CaseRead(
                 id=case.id,
+                case_type=await read_case_type_ref(session, case),
                 short_id=case.short_id,
                 created_at=case.created_at,
                 updated_at=case.updated_at,

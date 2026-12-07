@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Start instance
+  description: Start a Compute Engine instance that was stopped.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/instances/start
+  namespace: tools.google_compute_engine
+  name: start_instance
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    zone:
+      type: str
+      description: The name of the zone for this request.
+    instance:
+      type: str
+      description: Name of the instance resource to start.
+  steps:
+    - ref: start_instance
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: instances
+        method_name: start
+        params:
+          project: ${{ inputs.project }}
+          zone: ${{ inputs.zone }}
+          instance: ${{ inputs.instance }}
+  returns: ${{ steps.start_instance.result }}

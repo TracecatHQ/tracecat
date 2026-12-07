@@ -33,7 +33,7 @@ class CaseTableRowLinkCreate(Schema):
 
 
 class CaseLinkedTableRead(Schema):
-    """One table with at least one row linked to a case.
+    """One table linked to a case, or always shown by the case type with no rows.
 
     ``row_count`` counts links, including links whose source row was deleted.
 

@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Modify network interface attribute
+  description: >-
+    Modify an attribute of a network interface, such as its security groups. Specify one attribute
+    at a time.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/modify_network_interface_attribute.html
+  namespace: tools.amazon_ec2
+  name: modify_network_interface_attribute
+  expects:
+    NetworkInterfaceId:
+      type: str
+      description: The ID of the network interface.
+    Groups:
+      type: list[str] | None
+      description: >-
+        Changes the security groups for the network interface. The new set of groups you specify
+        replaces the current set.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: modify_network_interface_attribute
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: modify_network_interface_attribute
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          NetworkInterfaceId: ${{ inputs.NetworkInterfaceId }}
+          Groups: ${{ inputs.Groups }}
+  returns: ${{ steps.modify_network_interface_attribute.result }}

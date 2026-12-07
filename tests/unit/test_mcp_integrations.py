@@ -4394,6 +4394,35 @@ class TestMCPProviderOAuth:
         assert endpoints.token_methods == ["client_secret_post"]
         assert endpoints.resource == "https://tenant.example.com/mcp"
 
+    async def test_fetch_oauth_json_treats_redirect_as_missing_metadata(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A redirected .well-known probe falls through to the next candidate."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                301, headers={"Location": "https://mcp.example.com/#/"}
+            )
+
+        monkeypatch.setattr(
+            integration_service_module,
+            "create_mcp_oauth_http_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            IntegrationService,
+            "_validate_mcp_oauth_endpoint_reachable",
+            AsyncMock(return_value=None),
+        )
+
+        metadata = await integration_service._fetch_oauth_json(
+            "https://mcp.example.com/.well-known/oauth-authorization-server"
+        )
+
+        assert metadata is None
+
     async def test_generic_mcp_discovery_builds_path_scoped_issuer_metadata_url(
         self,
         integration_service: IntegrationService,

@@ -17,7 +17,7 @@ Case tasks and `/` commands in comments list response actions only, so analysts 
 ![New response action dialog](/img/cases/response-actions-new.png)
 
 Search by title, filter by type, and sort the list from the controls above it.
-Each row shows the type, the number of case tasks that use the response action, and when you added it.
+The table shows each response action's type, D3FEND tactics and techniques, whether it is revertible, the number of case tasks that use it, and when it was updated and added. Select a column header to sort by name, updated or created.
 
 ## Rename a response action
 
@@ -28,6 +28,117 @@ A response action uses the title and description of its workflow or action until
 3. Select `Save`.
 
 Clear a field to use the workflow's or action's own value again.
+
+## Change the ref
+
+Each response action has a ref, such as `isolate_endpoint`. Case types, Git sync files, the API, and MCP tools name the response action by its ref or its ID.
+Tracecat builds the ref from the workflow alias or the title when you add the response action.
+
+1. Open the row menu and select `Edit details`.
+2. Enter a ref with lowercase letters, digits, and underscores, starting with a letter.
+3. Select `Save`.
+
+You can change the ref only while no case type and no case task uses the response action.
+
+## Tag D3FEND techniques
+
+Tag a response action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).
+
+1. Open the row menu and select `Edit details`.
+2. Select `Add technique` and pick techniques. The picker groups them by tactic and indents each under its parent technique.
+3. Select `Save`.
+
+The table shows tactic names and each technique as its ID followed by its name, such as `D3-NI Network Isolation`.
+Filter the list by tactic with the `D3FEND tactic` filter.
+
+Tracecat bundles the D3FEND catalog, so tagging works without internet access.
+Git sync writes the IDs to the response action's YAML file:
+
+```yaml
+classification:
+  defend:
+    - D3-NI
+    - D3-PT
+```
+
+A pull keeps IDs that this version's catalog does not list, such as IDs added in a newer D3FEND release, and shows them as unknown.
+
+## Set a revert
+
+A revert is the workflow or action that undoes a run of a response action, such as a workflow that releases the host `Isolate endpoint` isolated.
+
+1. Open the row menu of the response action and select `Edit revert`.
+2. Under `Runs`, select `Workflow` or `Action`, then pick the workflow or enter the action name.
+3. Enter the inputs as YAML.
+4. Select `Save`.
+
+The `Revertible` column shows `True` for a response action with a revert. Filter the list with the `Revertible` filter.
+Select `Nothing` under `Runs` to remove the revert.
+
+Revert inputs read the run with `RUN` expressions. A workflow's inputs accept `RUN` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+
+| Expression | Value |
+| --- | --- |
+| `${{ RUN.inputs.<field> }}` | A field of the trigger payload the run started with |
+| `${{ RUN.result.<field> }}` | A field of what the run returned: the workflow's output schema, or the action's result |
+
+| Revert target | What the inputs are |
+| --- | --- |
+| Action | The arguments the action runs with |
+| Workflow | The trigger payload the workflow starts with. Leave them empty to reuse the inputs of the run. |
+
+Git sync writes the revert to the response action's YAML file. Set one of `workflow_alias`, `workflow_id`, or `action`:
+
+```yaml
+revert:
+  workflow_alias: restore_database
+  args:
+    db_instance_id: ${{ RUN.inputs.db_instance_id }}
+    snapshot_id: ${{ RUN.result.final_snapshot_id }}
+```
+
+## Revert a run
+
+Revert a completed run of a response action that has a revert. Tracecat starts the revert's workflow or action.
+
+1. Open the case task the run started from.
+2. Under `Runs`, select `Revert` on the run.
+
+Confirm to start the revert run. It appears in the same list under the run it reverts, and the original run shows `Reverted`.
+Each run is reverted on its own, and only once. If the revert run fails, select `Retry revert`; the failed attempt stays in the list.
+Revert a run while Tracecat still holds its history, 30 days by default.
+A revert run that reads a field the run lacks does not start.
+
+## Set a check
+
+A check is the workflow or action that checks a run before you start it, such as a lookup that confirms the target exists.
+
+1. Open the row menu of the response action and select `Edit check`.
+2. Under `Runs`, select `Workflow` or `Action`, then pick the workflow or enter the action name.
+3. Enter the inputs as YAML.
+4. Select `Save`.
+
+Check inputs read the inputs the run would start with through `TRIGGER` expressions. A workflow's inputs accept `TRIGGER` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+A check workflow with empty inputs starts with the inputs of the run.
+
+```yaml
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: rds
+    method_name: describe_db_instances
+    region_name: ${{ TRIGGER.region }}
+    params:
+      DBInstanceIdentifier: ${{ TRIGGER.db_instance_id }}
+```
+
+## Check a run
+
+1. Open the case task.
+2. Under `Response action`, select `Check`.
+
+The check run appears under `Runs` with a `Check` badge. Open a check workflow's run to read its result.
+A check does not start the run, and the run does not depend on it.
 
 ## Set inputs
 
@@ -82,6 +193,7 @@ Tracecat rejects a workflow or action that is not a response action, in the app,
 
 Open the row menu and select `Remove`.
 Tracecat keeps a response action while a case task uses it, so clear it from those tasks first.
+It also keeps one that is the revert action of another, so clear it there first.
 
 ## Permissions
 

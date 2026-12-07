@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: List association labels
+  description: Retrieve all labels that describe the relationships between two specified CRM object types. These labels provide context about the nature of the associations.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/associations/associations-schema/labels/get-associations-label
+  namespace: tools.hubspot
+  name: list_association_labels
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    fromObjectType:
+      type: str
+      description: The type of the source object for the association.
+    toObjectType:
+      type: str
+      description: The type of the target object for the association.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/associations/2026-09/${{ FN.url_encode(inputs.fromObjectType) }}/${{ FN.url_encode(inputs.toObjectType) }}/labels
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}

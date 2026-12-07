@@ -1,0 +1,61 @@
+type: action
+definition:
+  title: Get storage account
+  description: Return the properties of the specified storage account.
+  display_group: Azure Storage
+  doc_url: https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/get-properties?view=rest-storagerp-2026-09-01
+  namespace: tools.azure_storage
+  name: get_storage_account
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    resourceGroupName:
+      type: str
+      description: >-
+        The name of the resource group. The name is case insensitive.
+    accountName:
+      type: str
+      description: >-
+        The name of the storage account within the specified resource group. Storage account
+        names must be between 3 and 24 characters in length and use numbers and lower-case
+        letters only.
+    expand:
+      type: str | None
+      description: >-
+        May be used to expand the properties within account's properties. By default, data
+        is not included when fetching properties. Currently we only support geoReplicationStats
+        and blobRestoreStatus.
+      default: null
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-09-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: get_storage_account
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Storage/storageAccounts/${{ FN.url_encode(inputs.accountName) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+          $expand: ${{ inputs.expand }}
+  returns: ${{ steps.get_storage_account.result }}

@@ -1,10 +1,22 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
+import { ChevronDown } from "lucide-react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
 import type { WorkspaceRead } from "@/client"
+import {
+  CASE_COMMENT_TAB_KEYS,
+  CASE_PANELS,
+  type CaseCommentTabKey,
+} from "@/components/cases/case-panels"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   Form,
   FormControl,
@@ -30,9 +42,31 @@ import { useWorkspaceSettings } from "@/lib/hooks"
 const caseSettingsSchema = z.object({
   close_sub_cases_with_parent: z.boolean(),
   default_case_layout: z.enum(["minimal", "columns"]),
+  case_comment_tabs: z.array(z.enum(CASE_COMMENT_TAB_KEYS)),
 })
 
 type CaseSettingsForm = z.infer<typeof caseSettingsSchema>
+
+const CASE_PANEL_LABELS = new Map(
+  CASE_PANELS.map((panel) => [panel.key, panel.label])
+)
+
+/** Drops unknown keys and returns the rest in tab display order. */
+function toCommentTabs(
+  tabs: readonly string[] | null | undefined
+): CaseCommentTabKey[] {
+  return CASE_COMMENT_TAB_KEYS.filter((key) => tabs?.includes(key))
+}
+
+/** Trigger label: the Comments tab is always on, so it always leads. */
+function commentTabsLabel(tabs: readonly CaseCommentTabKey[]): string {
+  if (tabs.length === 0) {
+    return "Comments only"
+  }
+  return ["Comments", ...tabs.map((tab) => CASE_PANEL_LABELS.get(tab))].join(
+    ", "
+  )
+}
 
 interface WorkspaceCaseSettingsProps {
   workspace: WorkspaceRead
@@ -53,6 +87,7 @@ export function WorkspaceCaseSettings({
       )
         ? workspace.settings.default_case_layout
         : DEFAULT_CASE_LIST_LAYOUT,
+      case_comment_tabs: toCommentTabs(workspace.settings?.case_comment_tabs),
     },
   })
 
@@ -65,6 +100,9 @@ export function WorkspaceCaseSettings({
     }
     if (dirtyFields.default_case_layout) {
       settings.default_case_layout = values.default_case_layout
+    }
+    if (dirtyFields.case_comment_tabs) {
+      settings.case_comment_tabs = values.case_comment_tabs
     }
     await updateWorkspace({ settings })
     form.reset(values)
@@ -119,6 +157,62 @@ export function WorkspaceCaseSettings({
                   <SelectItem value="columns">Columns</SelectItem>
                 </SelectContent>
               </Select>
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="case_comment_tabs"
+          render={({ field }) => (
+            <FormItem className="flex flex-row items-center justify-between gap-4 rounded-lg border p-4">
+              <div className="space-y-0.5">
+                <FormLabel>Show comments in tabs</FormLabel>
+                <FormDescription>
+                  Case tabs that show comments below their content. The Comments
+                  tab always shows them.
+                </FormDescription>
+              </div>
+              <DropdownMenu>
+                <FormControl>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-56 shrink-0 justify-between font-normal"
+                    >
+                      <span className="truncate">
+                        {commentTabsLabel(field.value)}
+                      </span>
+                      <ChevronDown className="size-4 shrink-0 opacity-50" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </FormControl>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuCheckboxItem checked disabled>
+                    Comments
+                  </DropdownMenuCheckboxItem>
+                  {CASE_COMMENT_TAB_KEYS.map((key) => (
+                    <DropdownMenuCheckboxItem
+                      key={key}
+                      checked={field.value.includes(key)}
+                      onSelect={(event) => event.preventDefault()}
+                      onCheckedChange={(checked) => {
+                        const next = new Set(field.value)
+                        if (checked) {
+                          next.add(key)
+                        } else {
+                          next.delete(key)
+                        }
+                        field.onChange(toCommentTabs([...next]))
+                      }}
+                    >
+                      {CASE_PANEL_LABELS.get(key)}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </FormItem>
           )}
         />

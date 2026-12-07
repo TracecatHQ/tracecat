@@ -591,6 +591,18 @@ import type {
   CaseTagsListCaseTagsResponse,
   CaseTagsUpdateCaseTagData,
   CaseTagsUpdateCaseTagResponse,
+  CaseTypesCreateCaseTypeData,
+  CaseTypesCreateCaseTypePreviewData,
+  CaseTypesCreateCaseTypePreviewResponse,
+  CaseTypesCreateCaseTypeResponse,
+  CaseTypesDeleteCaseTypeData,
+  CaseTypesDeleteCaseTypeResponse,
+  CaseTypesGetCaseTypeData,
+  CaseTypesGetCaseTypeResponse,
+  CaseTypesListCaseTypesData,
+  CaseTypesListCaseTypesResponse,
+  CaseTypesUpdateCaseTypeData,
+  CaseTypesUpdateCaseTypeResponse,
   CaseViewsCreateCaseViewData,
   CaseViewsCreateCaseViewResponse,
   CaseViewsDeleteCaseViewData,
@@ -911,12 +923,18 @@ import type {
   RegistryRepositoriesSyncRegistryRepositoryResponse,
   RegistryRepositoriesUpdateRegistryRepositoryData,
   RegistryRepositoriesUpdateRegistryRepositoryResponse,
+  ResponseActionsCreateResponseActionCheckRunData,
+  ResponseActionsCreateResponseActionCheckRunResponse,
   ResponseActionsCreateResponseActionData,
   ResponseActionsCreateResponseActionResponse,
+  ResponseActionsCreateResponseActionRevertRunData,
+  ResponseActionsCreateResponseActionRevertRunResponse,
   ResponseActionsCreateResponseActionRunData,
   ResponseActionsCreateResponseActionRunResponse,
   ResponseActionsDeleteResponseActionData,
   ResponseActionsDeleteResponseActionResponse,
+  ResponseActionsListDefendCatalogTechniquesData,
+  ResponseActionsListDefendCatalogTechniquesResponse,
   ResponseActionsListResponseActionsData,
   ResponseActionsListResponseActionsResponse,
   ResponseActionsUpdateResponseActionData,
@@ -1094,20 +1112,6 @@ import type {
   SkillFoldersMoveFolderResponse,
   SkillFoldersUpdateFolderData,
   SkillFoldersUpdateFolderResponse,
-  SkillLibraryBatchInstallLibrarySkillsData,
-  SkillLibraryBatchInstallLibrarySkillsResponse,
-  SkillLibraryBatchUninstallLibrarySkillsData,
-  SkillLibraryBatchUninstallLibrarySkillsResponse,
-  SkillLibraryForkLibrarySkillData,
-  SkillLibraryForkLibrarySkillResponse,
-  SkillLibraryGetLibrarySkillData,
-  SkillLibraryGetLibrarySkillResponse,
-  SkillLibraryInstallLibrarySkillData,
-  SkillLibraryInstallLibrarySkillResponse,
-  SkillLibraryListLibrarySkillsData,
-  SkillLibraryListLibrarySkillsResponse,
-  SkillLibraryUninstallLibrarySkillData,
-  SkillLibraryUninstallLibrarySkillResponse,
   SkillTagsCreateSkillTagData,
   SkillTagsCreateSkillTagResponse,
   SkillTagsDeleteSkillTagData,
@@ -1150,6 +1154,8 @@ import type {
   TablesDeleteTableResponse,
   TablesGetRowData,
   TablesGetRowResponse,
+  TablesGetTableCsvData,
+  TablesGetTableCsvResponse,
   TablesGetTableData,
   TablesGetTableResponse,
   TablesGetTableSearchData,
@@ -1212,6 +1218,8 @@ import type {
   TriggersGetCaseTriggerResponse,
   TriggersGetEventSourceData,
   TriggersGetEventSourceResponse,
+  TriggersGetManagedSnsSettingsData,
+  TriggersGetManagedSnsSettingsResponse,
   TriggersGetTriggerData,
   TriggersGetTriggerResponse,
   TriggersGetTriggerRunOriginData,
@@ -8507,6 +8515,178 @@ export const caseTagsDeleteCaseTag = (
 }
 
 /**
+ * List Case Types
+ * List the workspace's case types. The built-in default type is not listed.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.search
+ * @returns Page_CaseTypeReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const caseTypesListCaseTypes = (
+  data: CaseTypesListCaseTypesData
+): CancelablePromise<CaseTypesListCaseTypesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-types",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Type
+ * Create a case type at version 1.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesCreateCaseType = (
+  data: CaseTypesCreateCaseTypeData
+): CancelablePromise<CaseTypesCreateCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-types",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Type Preview
+ * Render a saved case type or an unsaved definition. Nothing is stored.
+ *
+ * With `case_id` the expressions take that case's values; without it each
+ * renders as a `{name}` placeholder.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypePreviewRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesCreateCaseTypePreview = (
+  data: CaseTypesCreateCaseTypePreviewData
+): CancelablePromise<CaseTypesCreateCaseTypePreviewResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-types/previews",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Type
+ * Get a case type version, latest by default, with its eligible fields.
+ *
+ * `default` returns the built-in default type, which allows every field.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @param data.version
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesGetCaseType = (
+  data: CaseTypesGetCaseTypeData
+): CancelablePromise<CaseTypesGetCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      version: data.version,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case Type
+ * Update a case type. A changed definition is saved as a new version.
+ *
+ * Cases keep the version they were created with.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesUpdateCaseType = (
+  data: CaseTypesUpdateCaseTypeData
+): CancelablePromise<CaseTypesUpdateCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Case Type
+ * Delete a case type. Fails with 409 while any case has the type.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const caseTypesDeleteCaseType = (
+  data: CaseTypesDeleteCaseTypeData
+): CancelablePromise<CaseTypesDeleteCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Case Views
  * List saved views: shared ones and the requesting user's personal ones.
  * @param data The data for the request.
@@ -13866,6 +14046,9 @@ export const registryRepositoriesGetPreviousRegistryVersion = (
  * @param data.cursor
  * @param data.search
  * @param data.kind
+ * @param data.defendTechnique D3FEND technique ID; also matches techniques below it.
+ * @param data.defendTactic
+ * @param data.revertible True for those with a revert action, false for the rest.
  * @param data.sortBy
  * @param data.descending
  * @returns Page_ResponseActionRead_ Successful Response
@@ -13885,6 +14068,9 @@ export const responseActionsListResponseActions = (
       cursor: data.cursor,
       search: data.search,
       kind: data.kind,
+      defend_technique: data.defendTechnique,
+      defend_tactic: data.defendTactic,
+      revertible: data.revertible,
       sort_by: data.sortBy,
       descending: data.descending,
     },
@@ -13922,9 +14108,11 @@ export const responseActionsCreateResponseAction = (
 
 /**
  * Update Response Action
- * Update a response action's title, description, arguments or custom icon.
+ * Update a response action's ref, title, description, arguments, icon or revert action.
+ *
+ * Changing the ref fails with 409 while a case type or case task uses it.
  * @param data The data for the request.
- * @param data.responseActionId
+ * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
  * @param data.requestBody
  * @returns ResponseActionRead Successful Response
@@ -13950,9 +14138,11 @@ export const responseActionsUpdateResponseAction = (
 
 /**
  * Delete Response Action
- * Remove a response action. Fails with 409 while case tasks use it.
+ * Remove a response action.
+ *
+ * Fails with 409 while case tasks use it or it is another's revert action.
  * @param data The data for the request.
- * @param data.responseActionId
+ * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
@@ -13977,7 +14167,7 @@ export const responseActionsDeleteResponseAction = (
  * Create Response Action Run
  * Start a run of a response action, optionally on behalf of a case task.
  * @param data The data for the request.
- * @param data.responseActionId
+ * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
  * @param data.requestBody
  * @returns WorkflowExecutionCreateResponse Successful Response
@@ -13995,6 +14185,107 @@ export const responseActionsCreateResponseActionRun = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action Check Run
+ * Start the check of a run of a response action.
+ *
+ * The check is the workflow or action the response action names as its
+ * check, such as a check that the target exists. It gets the inputs the
+ * run would start with: a check action reads them from `TRIGGER` in its
+ * arguments, and a check workflow starts with its arguments evaluated
+ * against them, or with the inputs themselves when it has none. The run
+ * itself is not started. With `case_task_id`, the check is listed under
+ * that case task.
+ * @param data The data for the request.
+ * @param data.responseActionId The response action's ref or ID.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseActionCheckRun = (
+  data: ResponseActionsCreateResponseActionCheckRunData
+): CancelablePromise<ResponseActionsCreateResponseActionCheckRunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/check-runs",
+    path: {
+      response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action Revert Run
+ * Revert a completed run of a response action by running its revert.
+ *
+ * The revert is the workflow or action the response action names as its
+ * revert. Its arguments read the run: `RUN.inputs` is what it was started
+ * with and `RUN.result` is what it returned. A revert workflow without
+ * arguments starts with the run's inputs. A run
+ * started from a case task is reverted on that task. Returns 409 when the
+ * run is already reverted or being reverted.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseActionRevertRun = (
+  data: ResponseActionsCreateResponseActionRevertRunData
+): CancelablePromise<ResponseActionsCreateResponseActionRevertRunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions/revert-runs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Defend Catalog Techniques
+ * List the bundled MITRE D3FEND techniques for tagging response actions.
+ *
+ * The catalog is a fixed set of a few hundred techniques, so it is returned
+ * whole rather than paginated.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.tactic
+ * @param data.search
+ * @returns DefendCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const responseActionsListDefendCatalogTechniques = (
+  data: ResponseActionsListDefendCatalogTechniquesData
+): CancelablePromise<ResponseActionsListDefendCatalogTechniquesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/defend/techniques",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      tactic: data.tactic,
+      search: data.search,
+    },
     errors: {
       422: "Validation Error",
     },
@@ -16215,199 +16506,6 @@ export const skillFoldersMoveFolder = (
 }
 
 /**
- * List Library Skills
- * List library skills with this workspace's install state.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_LibrarySkillRead_ Successful Response
- * @throws ApiError
- */
-export const skillLibraryListLibrarySkills = (
-  data: SkillLibraryListLibrarySkillsData
-): CancelablePromise<SkillLibraryListLibrarySkillsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-library",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      400: "Invalid cursor",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Batch Install Library Skills
- * Install every selected library skill in one transaction.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns LibrarySkillRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryBatchInstallLibrarySkills = (
-  data: SkillLibraryBatchInstallLibrarySkillsData
-): CancelablePromise<SkillLibraryBatchInstallLibrarySkillsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/batch-install",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Batch Uninstall Library Skills
- * Uninstall every selected library skill in one transaction.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const skillLibraryBatchUninstallLibrarySkills = (
-  data: SkillLibraryBatchUninstallLibrarySkillsData
-): CancelablePromise<SkillLibraryBatchUninstallLibrarySkillsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/batch-uninstall",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      404: "A library skill is not installed",
-      409: "A preset head binds a selected skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Library Skill
- * Return a library skill's files for the read-only preview.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns LibrarySkillDetailRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryGetLibrarySkill = (
-  data: SkillLibraryGetLibrarySkillData
-): CancelablePromise<SkillLibraryGetLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Install Library Skill
- * Install a library skill into this workspace.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns LibrarySkillRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryInstallLibrarySkill = (
-  data: SkillLibraryInstallLibrarySkillData
-): CancelablePromise<SkillLibraryInstallLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}/install",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Uninstall Library Skill
- * Uninstall a library skill that no preset binds.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const skillLibraryUninstallLibrarySkill = (
-  data: SkillLibraryUninstallLibrarySkillData
-): CancelablePromise<SkillLibraryUninstallLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}/install",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "Library skill is not installed",
-      409: "A preset head binds the skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Fork Library Skill
- * Copy a library skill into an editable workspace skill.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns SkillRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryForkLibrarySkill = (
-  data: SkillLibraryForkLibrarySkillData
-): CancelablePromise<SkillLibraryForkLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}/fork",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      400: "Forked skill is invalid",
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * List Skill Tags
  * List all skill tags in the workspace.
  * @param data The data for the request.
@@ -16854,6 +16952,35 @@ export const tablesDeleteTable = (
   return __request(OpenAPI, {
     method: "DELETE",
     url: "/workspaces/{workspace_id}/tables/{table_id}",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Table Csv
+ * Download all rows of a table as a CSV file.
+ *
+ * Rows are ordered oldest first. System columns (`id`, `created_at`,
+ * `updated_at`) are omitted so the file can be imported back with
+ * `POST /tables/import` or `POST /tables/{table_id}/import`.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @returns unknown Table rows as CSV
+ * @throws ApiError
+ */
+export const tablesGetTableCsv = (
+  data: TablesGetTableCsvData
+): CancelablePromise<TablesGetTableCsvResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/csv",
     path: {
       table_id: data.tableId,
       workspace_id: data.workspaceId,
@@ -17810,6 +17937,29 @@ export const triggersCreateEventSource = (
     errors: {
       400: "See detail.code",
       409: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Managed Sns Settings
+ * Whether managed SNS sources (`aws_sns_managed`) can be created, and where.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ManagedSnsSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const triggersGetManagedSnsSettings = (
+  data: TriggersGetManagedSnsSettingsData
+): CancelablePromise<TriggersGetManagedSnsSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/event-sources/managed-sns",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
       422: "Validation Error",
     },
   })

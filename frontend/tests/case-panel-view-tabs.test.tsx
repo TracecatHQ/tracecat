@@ -4,6 +4,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react"
 import { CasePanelView } from "@/components/cases/case-panel-view"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   useCaseDropdownDefinitions,
@@ -32,8 +33,11 @@ jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: jest.fn(),
 }))
 
+let workspaceSettings: { case_comment_tabs?: string[] | null } = {}
+
 jest.mock("@/hooks/use-workspace", () => ({
   useWorkspaceMembers: () => ({ members: [] }),
+  useWorkspaceDetails: () => ({ workspace: { settings: workspaceSettings } }),
 }))
 
 // Keep the details rail undocked so the view renders its narrow layout.
@@ -68,7 +72,7 @@ jest.mock("@/components/cases/case-version-history", () => ({
   CaseVersionHistory: () => <div />,
 }))
 jest.mock("@/components/cases/case-comments-section", () => ({
-  CommentSection: () => <div />,
+  CommentSection: () => <div data-testid="inline-comments" />,
 }))
 jest.mock("@/components/cases/case-panel-selectors", () => ({
   AssigneeSelect: () => <div />,
@@ -143,13 +147,18 @@ const caseData = {
 } as unknown as NonNullable<ReturnType<typeof useGetCase>["caseData"]>
 
 function renderView() {
-  render(<CasePanelView caseId="case-1" />)
+  render(
+    <TooltipProvider>
+      <CasePanelView caseId="case-1" />
+    </TooltipProvider>
+  )
 }
 
 describe("CasePanelView tabs", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     searchParamsValue = new URLSearchParams()
+    workspaceSettings = {}
     mockUseGetCase.mockReturnValue({
       caseData,
       caseDataIsLoading: false,
@@ -221,7 +230,11 @@ describe("CasePanelView tabs", () => {
     ["Sub-cases", "sub-cases"],
   ])("keeps the %s panel open when embedded without a tab", (name, panel) => {
     mockEntitlements([])
-    render(<CasePanelView caseId="case-1" embedded />)
+    render(
+      <TooltipProvider>
+        <CasePanelView caseId="case-1" embedded />
+      </TooltipProvider>
+    )
 
     fireEvent.click(screen.getByRole("tab", { name }))
 
@@ -237,5 +250,20 @@ describe("CasePanelView tabs", () => {
       caseId: "case-1",
       workspaceId: "ws-1",
     })
+  })
+
+  it.each([
+    ["shows", "description", ["description"], true],
+    ["hides by default", "description", null, false],
+    ["hides outside the setting", "tasks", ["description"], false],
+    ["does not repeat on the Comments tab", "comments", ["description"], false],
+  ])("%s comments below the %s panel", (_label, panel, tabs, shown) => {
+    mockEntitlements([])
+    workspaceSettings = { case_comment_tabs: tabs as string[] | null }
+    searchParamsValue = new URLSearchParams(`tab=${panel}`)
+    renderView()
+
+    expect(screen.getByTestId("panel-content")).toHaveTextContent(panel)
+    expect(screen.queryByTestId("inline-comments") !== null).toBe(shown)
   })
 })

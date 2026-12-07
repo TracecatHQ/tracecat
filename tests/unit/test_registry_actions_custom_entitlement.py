@@ -4,8 +4,9 @@ import uuid
 from collections.abc import Sequence
 from unittest.mock import AsyncMock, patch
 
+import orjson
 import pytest
-from cachetools import LRUCache
+from cachetools import LRUCache, TTLCache
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -25,6 +26,7 @@ from tracecat.db.models import (
     RegistryRepository,
     RegistryVersion,
 )
+from tracecat.registry.actions import service as registry_actions_service
 from tracecat.registry.actions.service import (
     RegistryActionsService,
     _ActionMetadataRow,
@@ -182,6 +184,336 @@ async def test_index_list_hides_custom_actions_without_entitlement(
     assert actions_to_origin[shared_action] == DEFAULT_REGISTRY_ORIGIN
     assert custom_only_action not in actions_to_origin
     mock_has_entitlement.assert_awaited_once()
+
+
+class _Clock:
+    """A manual timer for the registry state TTL cache."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def expire_registry_state(self) -> None:
+        self.now += registry_actions_service.REGISTRY_STATE_CACHE_TTL_SECONDS
+
+
+@pytest.fixture
+def registry_state_clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    """An empty registry state cache for one test, on a manual clock."""
+    clock = _Clock()
+    monkeypatch.setattr(
+        registry_actions_service,
+        "_registry_states",
+        TTLCache(
+            maxsize=registry_actions_service.REGISTRY_STATE_CACHE_MAX_ORGS,
+            ttl=registry_actions_service.REGISTRY_STATE_CACHE_TTL_SECONDS,
+            timer=clock,
+        ),
+    )
+    return clock
+
+
+@pytest.fixture
+def action_lists(
+    monkeypatch: pytest.MonkeyPatch,
+    registry_state_clock: _Clock,
+) -> LRUCache[object, bytes]:
+    """An empty minimal action list cache for one test."""
+    cache: LRUCache[object, bytes] = LRUCache(
+        maxsize=registry_actions_service.ACTION_LIST_CACHE_MAX_BYTES, getsizeof=len
+    )
+    monkeypatch.setattr(registry_actions_service, "_action_lists", cache)
+    return cache
+
+
+def _listed_actions(payload: bytes) -> dict[str, dict]:
+    return {
+        f"{item['namespace']}.{item['name']}": item for item in orjson.loads(payload)
+    }
+
+
+@pytest.mark.anyio
+async def test_minimal_action_list_is_cached_until_registry_version_changes(
+    svc_role: Role,
+    session: AsyncSession,
+    action_lists: LRUCache[object, bytes],
+    registry_state_clock: _Clock,
+) -> None:
+    origin = DEFAULT_REGISTRY_ORIGIN
+    await _seed_platform_registry(
+        session, origin=origin, version="list-1.0", action_names=["acme.list.one"]
+    )
+    service = RegistryActionsService(session, role=svc_role)
+    first = await service.list_minimal_actions_json()
+    assert "acme.list.one" in _listed_actions(first)
+
+    async def list_without_reads() -> bytes:
+        """List with every database read on the hit path refused."""
+        refused = AssertionError("a hit within the state TTL must not read")
+        with (
+            patch.object(
+                RegistryActionsService, "list_actions_from_index", side_effect=refused
+            ),
+            patch.object(
+                RegistryActionsService,
+                "_current_repository_states",
+                side_effect=refused,
+            ),
+            patch.object(
+                RegistryActionsService,
+                "_get_enabled_entitlements",
+                side_effect=refused,
+            ),
+            patch.object(
+                RegistryActionsService,
+                "_is_custom_registry_enabled",
+                side_effect=refused,
+            ),
+        ):
+            return await RegistryActionsService(
+                session, role=svc_role
+            ).list_minimal_actions_json()
+
+    assert await list_without_reads() == first
+
+    # A sync moves the repository to a new version. Until the registry state
+    # expires the old list is still served; then the new version misses.
+    await _seed_platform_registry(
+        session, origin=origin, version="list-2.0", action_names=["acme.list.two"]
+    )
+    assert await list_without_reads() == first
+    registry_state_clock.expire_registry_state()
+    synced = await RegistryActionsService(
+        session, role=svc_role
+    ).list_minimal_actions_json()
+    assert "acme.list.two" in _listed_actions(synced)
+    assert "acme.list.one" not in _listed_actions(synced)
+    assert len(action_lists) == 2
+
+
+@pytest.mark.anyio
+async def test_minimal_action_list_cache_is_keyed_by_entitlements_and_locked_flag(
+    svc_role: Role,
+    session: AsyncSession,
+    action_lists: LRUCache[object, bytes],
+    registry_state_clock: _Clock,
+) -> None:
+    action_name = "acme.gated.action"
+    await _seed_platform_registry(
+        session,
+        origin=DEFAULT_REGISTRY_ORIGIN,
+        version="gated-1.0",
+        action_names=[action_name],
+        options={"include_in_schema": True, "required_entitlements": ["case_addons"]},
+    )
+
+    async def list_with(entitlements: set[str], *, include_locked: bool) -> bytes:
+        with patch.object(
+            RegistryActionsService,
+            "_get_enabled_entitlements",
+            new=AsyncMock(return_value=entitlements),
+        ):
+            return await RegistryActionsService(
+                session, role=svc_role
+            ).list_minimal_actions_json(include_locked=include_locked)
+
+    assert action_name not in _listed_actions(
+        await list_with(set(), include_locked=False)
+    )
+    locked = _listed_actions(await list_with(set(), include_locked=True))
+    assert locked[action_name]["availability"] == {
+        "locked": True,
+        "missing_entitlements": ["case_addons"],
+    }
+    # An entitlement grant shows up once the registry state expires.
+    assert action_name not in _listed_actions(
+        await list_with({"case_addons"}, include_locked=False)
+    )
+    registry_state_clock.expire_registry_state()
+    entitled = _listed_actions(await list_with({"case_addons"}, include_locked=False))
+    assert entitled[action_name]["availability"]["locked"] is False
+    # The entitlement change does not reuse the list cached without it.
+    registry_state_clock.expire_registry_state()
+    assert action_name not in _listed_actions(
+        await list_with(set(), include_locked=False)
+    )
+    assert len(action_lists) == 3
+
+
+@pytest.mark.anyio
+async def test_minimal_action_list_cache_misses_when_repository_origin_changes(
+    svc_role: Role,
+    session: AsyncSession,
+    action_lists: LRUCache[object, bytes],
+    registry_state_clock: _Clock,
+) -> None:
+    action_name = "acme.moved.action"
+    old_origin = "git+ssh://git@github.com/acme/old-registry.git"
+    new_origin = "git+ssh://git@github.com/acme/new-registry.git"
+    repo = await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin=old_origin,
+        version="moved-1.0",
+        action_names=[action_name],
+    )
+
+    async def list_actions() -> dict[str, dict]:
+        return _listed_actions(
+            await RegistryActionsService(
+                session, role=svc_role
+            ).list_minimal_actions_json()
+        )
+
+    with patch.object(
+        RegistryActionsService, "has_entitlement", new=AsyncMock(return_value=True)
+    ):
+        assert (await list_actions())[action_name]["origin"] == old_origin
+        # An origin update keeps the repository ID and current version.
+        await session.execute(
+            update(RegistryRepository)
+            .where(RegistryRepository.id == repo.id)
+            .values(origin=new_origin)
+        )
+        await session.commit()
+        registry_state_clock.expire_registry_state()
+        assert (await list_actions())[action_name]["origin"] == new_origin
+    assert len(action_lists) == 2
+
+
+@pytest.mark.anyio
+async def test_minimal_action_list_cache_never_crosses_organizations(
+    svc_role: Role,
+    session: AsyncSession,
+    action_lists: LRUCache[object, bytes],
+    registry_state_clock: _Clock,
+) -> None:
+    private_action = "acme.private.listed"
+    shared_action = "acme.shared.listed"
+    await _seed_platform_registry(
+        session,
+        origin=DEFAULT_REGISTRY_ORIGIN,
+        version="shared-1.0",
+        action_names=[shared_action],
+    )
+    await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin="git+ssh://git@github.com/acme/private-list-registry.git",
+        version="private-1.0",
+        action_names=[private_action],
+    )
+    owner = RegistryActionsService(session, role=svc_role)
+    other_role = svc_role.model_copy(update={"organization_id": uuid.uuid4()})
+    third_role = svc_role.model_copy(update={"organization_id": uuid.uuid4()})
+
+    with patch.object(
+        RegistryActionsService, "has_entitlement", new=AsyncMock(return_value=True)
+    ):
+        owned = _listed_actions(await owner.list_minimal_actions_json())
+        other = _listed_actions(
+            await RegistryActionsService(
+                session, role=other_role
+            ).list_minimal_actions_json()
+        )
+        third = await RegistryActionsService(
+            session, role=third_role
+        ).list_minimal_actions_json()
+
+    assert {private_action, shared_action} <= owned.keys()
+    assert private_action not in other
+    assert shared_action in other
+    # Two organizations with the same registries still get their own entries.
+    assert _listed_actions(third) == other
+    assert len(action_lists) == 3
+
+    # Losing custom registry access hides the org's own actions once the
+    # registry state expires (the negative cross-org case is tested below).
+    registry_state_clock.expire_registry_state()
+    with patch.object(
+        RegistryActionsService, "has_entitlement", new=AsyncMock(return_value=False)
+    ):
+        revoked = _listed_actions(
+            await RegistryActionsService(
+                session, role=svc_role
+            ).list_minimal_actions_json()
+        )
+    assert private_action not in revoked
+    assert shared_action in revoked
+
+
+@pytest.mark.anyio
+async def test_registry_state_cache_never_crosses_organizations(
+    svc_role: Role,
+    session: AsyncSession,
+    action_lists: LRUCache[object, bytes],
+    registry_state_clock: _Clock,
+) -> None:
+    """Within the TTL each organization still lists with its own state."""
+    gated_action = "acme.gated.per_org"
+    private_action = "acme.private.per_org"
+    await _seed_platform_registry(
+        session,
+        origin=DEFAULT_REGISTRY_ORIGIN,
+        version="per-org-1.0",
+        action_names=[gated_action],
+        options={"include_in_schema": True, "required_entitlements": ["case_addons"]},
+    )
+    private_repo = await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin="git+ssh://git@github.com/acme/per-org-registry.git",
+        version="per-org-private-1.0",
+        action_names=[private_action],
+    )
+    owner_id = svc_role.organization_id
+    assert owner_id is not None
+    other_id = uuid.uuid4()
+    other_role = svc_role.model_copy(update={"organization_id": other_id})
+
+    async def entitlements_for(self: RegistryActionsService) -> set[str]:
+        return {"case_addons"} if self.organization_id == owner_id else set()
+
+    async def custom_registry_for(self: RegistryActionsService) -> bool:
+        return self.organization_id == owner_id
+
+    async def list_for(role: Role) -> dict[str, dict]:
+        return _listed_actions(
+            await RegistryActionsService(session, role=role).list_minimal_actions_json()
+        )
+
+    with (
+        patch.object(
+            RegistryActionsService, "_get_enabled_entitlements", new=entitlements_for
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_is_custom_registry_enabled",
+            new=custom_registry_for,
+        ),
+    ):
+        # Interleave the two orgs without letting either state expire.
+        assert {gated_action, private_action} <= (await list_for(svc_role)).keys()
+        other = await list_for(other_role)
+        assert gated_action not in other
+        assert private_action not in other
+        assert {gated_action, private_action} <= (await list_for(svc_role)).keys()
+        assert gated_action not in await list_for(other_role)
+
+    states = registry_actions_service._registry_states
+    assert set(states) == {owner_id, other_id}
+    owner_state = states[owner_id]
+    other_state = states[other_id]
+    assert owner_state.entitlements == {"case_addons"}
+    assert owner_state.custom_registry_enabled is True
+    assert other_state.entitlements == frozenset()
+    assert other_state.custom_registry_enabled is False
+    assert private_repo.id in {repo_id for repo_id, _, _ in owner_state.repositories}
+    assert private_repo.id not in {
+        repo_id for repo_id, _, _ in other_state.repositories
+    }
 
 
 @pytest.mark.anyio

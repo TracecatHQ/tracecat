@@ -1,0 +1,69 @@
+type: action
+definition:
+  title: List findings
+  description: >-
+    List GuardDuty finding IDs for a detector, optionally filtered by finding criteria.
+  display_group: Amazon GuardDuty
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/guardduty/client/list_findings.html
+  namespace: tools.amazon_guardduty
+  name: list_findings
+  expects:
+    DetectorId:
+      type: str
+      description: >-
+        The ID of the detector that specifies the GuardDuty service whose findings you want
+        to list.
+    FindingCriteria:
+      type: dict[str, Any] | None
+      description: >-
+        Represents the criteria used for querying findings. Fields: `Criterion`.
+      default: null
+    SortCriteria:
+      type: dict[str, Any] | None
+      description: >-
+        Represents the criteria used for sorting findings. Fields: `AttributeName`, `OrderBy`.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        You can use this parameter to indicate the maximum number of items you want in the
+        response. The default value is 50.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        You can use this parameter when paginating results. Set the value of this parameter
+        to null on your first call to the list action.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_findings
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: guardduty
+        method_name: list_findings
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          DetectorId: ${{ inputs.DetectorId }}
+          FindingCriteria: ${{ inputs.FindingCriteria }}
+          SortCriteria: ${{ inputs.SortCriteria }}
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.list_findings.result }}

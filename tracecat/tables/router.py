@@ -15,6 +15,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from tracecat import config
@@ -22,7 +23,11 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import TableColumn
-from tracecat.exceptions import TracecatImportError, TracecatNotFoundError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatImportError,
+    TracecatNotFoundError,
+)
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.logger import logger
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
@@ -216,6 +221,39 @@ async def get_table(
     )
 
 
+@router.get(
+    "/{table_id}/csv",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/csv": {}}, "description": "Table rows as CSV"}},
+)
+@require_scope("table:read")
+async def get_table_csv(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    table_id: TableID,
+) -> StreamingResponse:
+    """Download all rows of a table as a CSV file.
+
+    Rows are ordered oldest first. System columns (`id`, `created_at`,
+    `updated_at`) are omitted so the file can be imported back with
+    `POST /tables/import` or `POST /tables/{table_id}/import`.
+    """
+    service = TablesService(session, role=role)
+    try:
+        table = await service.get_table(table_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+
+    return StreamingResponse(
+        service.iter_rows_csv(table),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{table.name}.csv"'},
+    )
+
+
 @router.patch("/{table_id}", status_code=status.HTTP_200_OK)
 @require_scope("table:update")
 async def update_table(
@@ -235,6 +273,11 @@ async def update_table(
         ) from e
     try:
         await service.update_table(table, params)
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
     except ProgrammingError as e:
         # Drill down to the root cause
         while (cause := e.__cause__) is not None:
@@ -267,7 +310,13 @@ async def delete_table(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    await service.delete_table(table)
+    try:
+        await service.delete_table(table)
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
 
 
 @router.post("/{table_id}/move", status_code=status.HTTP_204_NO_CONTENT)

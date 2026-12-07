@@ -855,6 +855,7 @@ async def send_message(
     request: ChatRequest,
     role: WorkspaceActorRouteRole,
     http_request: Request,
+    session: AsyncDBSession,
 ) -> StreamingResponse:
     """Send a message to the agent session with streaming response.
 
@@ -880,18 +881,22 @@ async def send_message(
         )
 
         message_id: str | None = None
-        async with AgentSessionService.with_session(role=role) as svc:
-            # Check if this is a legacy chat (read-only)
-            if await svc.is_legacy_session(session_id):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Legacy chat sessions are read-only and cannot receive new messages",
+        # Reuse the request session that auth already opened and scoped with
+        # RLS; ReleaseRequestSession returns it to the pool before SSE starts.
+        async with AgentSessionService.with_session(role=role, session=session) as svc:
+            try:
+                agent_session = await svc.validate_turn_request(
+                    session_id=session_id,
+                    request=request,
                 )
-
-            agent_session = await svc.validate_turn_request(
-                session_id=session_id,
-                request=request,
-            )
+            except TracecatNotFoundError:
+                # Only probe legacy chats when no agent_session row matched.
+                if await svc.is_legacy_session(session_id):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Legacy chat sessions are read-only and cannot receive new messages",
+                    ) from None
+                raise
             access = await svc.session_access(agent_session)
             _require_session_access(
                 access.decide if isinstance(request, ContinueRunRequest) else access.act
@@ -910,6 +915,7 @@ async def send_message(
                     session_id=session_id,
                     request=request,
                     active_stream_id=None,
+                    validated_session=agent_session,
                 )
                 rotated_stream_id = (
                     turn_response.active_stream_id
@@ -966,6 +972,7 @@ async def send_message(
                         request=request,
                         active_stream_id=stream_id,
                         is_first_prompt=is_first_prompt,
+                        validated_session=agent_session,
                     )
                 except SessionDispatchUncertain:
                     # The workflow may already be producing a reply. Preserve

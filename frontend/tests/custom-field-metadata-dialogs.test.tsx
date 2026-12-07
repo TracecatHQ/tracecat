@@ -48,6 +48,7 @@ function renderWithQueryClient(children: ReactNode) {
 
 const existingField: CaseFieldReadMinimal = {
   id: "analyst_verdict_v2",
+  name: "analyst_verdict_v2",
   display_name: "Analyst verdict",
   type: "TEXT",
   description: "",

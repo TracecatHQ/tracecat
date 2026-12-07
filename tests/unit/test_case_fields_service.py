@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -176,6 +177,7 @@ class TestCaseFieldsService:
         field = CaseFieldReadMinimal.from_column(column, field_schema=field_schema)
 
         assert field.id == field_id
+        assert field.name == field_id
         assert field.display_name == expected_display_name
 
     async def test_create_field(self, case_fields_service: CaseFieldsService) -> None:
@@ -410,6 +412,38 @@ class TestCaseFieldsService:
         default_sql = column["default"]
         assert default_sql is not None
         assert '["beta", "gamma"]' in default_sql or '["beta","gamma"]' in default_sql
+
+    async def test_update_field_accepts_unchanged_name(
+        self, case_fields_service: CaseFieldsService
+    ) -> None:
+        """A PATCH that resends the field's current name must not try to rename it."""
+        await case_fields_service.create_field(
+            CaseFieldCreate(name="round_trip_field", type=SqlType.TEXT)
+        )
+
+        await case_fields_service.update_field(
+            "round_trip_field",
+            CaseFieldUpdate(name="round_trip_field", display_name="Round trip"),
+        )
+
+        field_schema = await case_fields_service.get_field_schema()
+        assert field_schema["round_trip_field"]["display_name"] == "Round trip"
+        columns = await case_fields_service.editor.get_columns()
+        assert any(c["name"] == "round_trip_field" for c in columns)
+
+    async def test_update_field_rejects_case_only_rename(
+        self, case_fields_service: CaseFieldsService
+    ) -> None:
+        """A case-only rename must fail instead of moving metadata off the column."""
+        await case_fields_service.create_field(
+            CaseFieldCreate(name="case_only_field", type=SqlType.TEXT)
+        )
+
+        with pytest.raises(DBAPIError):
+            await case_fields_service.update_field(
+                "case_only_field",
+                CaseFieldUpdate(name="Case_Only_Field", display_name="Renamed"),
+            )
 
     async def test_field_defaults_round_trip_quotes_and_backslashes(
         self, case_fields_service: CaseFieldsService, test_case: Case

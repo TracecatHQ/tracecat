@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: List detectors
+  description: >-
+    List the detector IDs of existing Amazon GuardDuty detectors.
+  display_group: Amazon GuardDuty
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/guardduty/client/list_detectors.html
+  namespace: tools.amazon_guardduty
+  name: list_detectors
+  expects:
+    MaxResults:
+      type: int | None
+      description: >-
+        You can use this parameter to indicate the maximum number of items that you want in
+        the response. The default value is 50.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        You can use this parameter when paginating results. Set the value of this parameter
+        to null on your first call to the list action.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_detectors
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: guardduty
+        method_name: list_detectors
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.list_detectors.result }}

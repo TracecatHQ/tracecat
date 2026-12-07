@@ -129,6 +129,68 @@ in the deployment's account. The S3 VPC endpoint allows ECR's layer bucket
 (`prod-<region>-starport-layer-bucket`). Each task's execution role still needs
 ECR pull permissions for the repository.
 
+## Running mist from Tracecat's private registry
+
+ECS in your account, including AWS GovCloud, cannot pull from Tracecat's private
+ECR registry, which lives in another account and partition. The module can copy
+the mist images into your account instead. Tracecat provides the registry host
+and a read-only access key. Write the key to a file as
+`{"aws_access_key_id":"...","aws_secret_access_key":"..."}`, store it in Secrets
+Manager in the deployment's region, then delete the file. Reading it from a file
+keeps the key out of shell history and process arguments:
+
+```bash
+aws secretsmanager create-secret \
+  --name tracecat/mist-source-credentials \
+  --secret-string file://mist-source-credentials.json
+rm mist-source-credentials.json
+```
+
+Then set `mist`:
+
+```hcl
+mist = {
+  version                       = "1.2.3"
+  source_registry               = "<account>.dkr.ecr.<region>.amazonaws.com"
+  source_credentials_secret_arn = "arn:aws-us-gov:secretsmanager:<region>:<account>:secret:tracecat/mist-source-credentials-AbCdEf"
+}
+```
+
+- `version`: the mist image tag to copy.
+- `source_registry`: the registry host Tracecat provides.
+- `source_credentials_secret_arn`: the ARN of the secret above.
+
+On apply, the module creates two immutable ECR repositories,
+`<name_prefix>/mist-api` and `<name_prefix>/mist-ui`, a Lambda function that
+copies `mist.version` from `tracecat/mist-api` and `tracecat/mist-ui` into them
+by digest, and execution-role pull permissions. Every Tracecat service then runs
+the copied images instead of `tracecat_image` and `tracecat_ui_image`, and ECS
+rolls out only after the copy succeeds. The migrations container also runs the
+copied app image unless `tracecat_migrations_image` is set. If you override
+`tracecat_migrations_image_tag`, use only a version that is already mirrored.
+
+To upgrade, change `mist.version` and run `terraform apply`. Tags already
+copied are kept, so a rollback copies nothing. Rolling back `mist.version` also
+rolls back the migrations image, so pin `tracecat_migrations_image_tag` to a
+mirrored version that understands the current Alembic revision first. Removing
+`mist` deletes the repositories and every image in them.
+
+If a mirrored tag is deleted or the repositories are recreated, copy it again:
+
+```bash
+terraform apply -replace='module.ecs.aws_lambda_invocation.mist_image_mirror[0]'
+```
+
+The Lambda package is built at plan time by `archive_file` into the module
+directory, so run `terraform plan` and `terraform apply` from the same working
+directory.
+
+The Lambda function runs in the private subnets and needs outbound HTTPS through
+the NAT gateways to the source registry's ECR API and S3 layer URLs. If you
+restrict egress, allow those endpoints in the registry's region. If the secret
+uses a customer-managed KMS key, grant `<iam_name_prefix>MistImageMirrorRole`
+`kms:Decrypt` on it.
+
 ## Extra environment variables
 
 `extra_environment` (map of strings, default `{}`) adds environment variables to

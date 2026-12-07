@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import csv
 import hashlib
 import json
 import logging
@@ -25,7 +24,6 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from io import StringIO
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -149,6 +147,23 @@ from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
+from tracecat.case_types.schemas import (
+    CaseTypeCreate,
+    CaseTypeDefinition,
+    CaseTypePreviewCreate,
+    CaseTypePreviewRead,
+    CaseTypeRead,
+    CaseTypeReadMinimal,
+    CaseTypeUpdate,
+)
+from tracecat.case_types.service import (
+    CaseTypesService,
+    RenderedTask,
+    record_case_task_run,
+    render_case_task_run_text,
+    render_case_tasks,
+)
+from tracecat.case_types.store import read_case_type_ref
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -182,6 +197,7 @@ from tracecat.cases.event_schemas import (
     TaskAssigneeChangedEventRead,
 )
 from tracecat.cases.schemas import (
+    DEFAULT_CASE_TYPE,
     CaseBatchResponse,
     CaseCommentCreate,
     CaseCommentRead,
@@ -195,7 +211,9 @@ from tracecat.cases.schemas import (
     CaseParentRead,
     CaseReadMinimal,
     CaseTaskCreate,
+    CaseTaskGroupRead,
     CaseTaskUpdate,
+    CaseTypeRef,
     CaseUpdate,
 )
 from tracecat.cases.search_schemas import CaseSearchOrder, CaseSearchRequest
@@ -211,6 +229,7 @@ from tracecat.chat.schemas import BasicChatRequest
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
+    CaseTask,
     Table,
     Workflow,
     WorkflowDefinition,
@@ -327,10 +346,21 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
-from tracecat.response_actions.enums import ResponseActionKind, ResponseActionSortBy
+from tracecat.response_actions.check_runs import start_check_run
+from tracecat.response_actions.defend import list_defend_techniques as list_defend
+from tracecat.response_actions.enums import (
+    DefendTactic,
+    ResponseActionKind,
+    ResponseActionSortBy,
+)
+from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
+    DefendCatalogRead,
+    ResponseActionCall,
+    ResponseActionClassification,
     ResponseActionCreate,
     ResponseActionRead,
+    ResponseActionRunCreate,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
@@ -360,7 +390,6 @@ from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
 from tracecat.triggers.enums import (
-    EventSourceKind,
     TriggerKind,
     TriggerStatus,
     TriggerTargetType,
@@ -379,6 +408,7 @@ from tracecat.triggers.schemas import (
     EventSourceCreate,
     EventSourceRead,
     EventSourceUpdate,
+    ManagedSnsSettingsRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
@@ -389,7 +419,11 @@ from tracecat.triggers.schemas import (
     TriggerSortDirection,
     TriggerUpdate,
 )
-from tracecat.triggers.service import TriggersService, read_event_source
+from tracecat.triggers.service import (
+    TriggersService,
+    managed_sns_settings,
+    read_event_source,
+)
 from tracecat.validation.schemas import (
     ValidationDetail,
     ValidationResult,
@@ -1369,6 +1403,7 @@ class CaseFullResponse(BaseModel):
     dropdown_values: list[CaseDropdownValueRead] = Field(default_factory=list)
     parent: CaseParentRead | None = None
     num_sub_cases: int = 0
+    case_type: CaseTypeRef = DEFAULT_CASE_TYPE
 
 
 class CaseTaskResponse(BaseModel):
@@ -1387,6 +1422,8 @@ class CaseTaskResponse(BaseModel):
     response_action_id: uuid.UUID | None = None
     action_name: str | None = None
     default_trigger_values: dict[str, Any] | None = None
+    position: int | None = None
+    group: CaseTaskGroupRead | None = None
 
 
 class TableSummaryResponse(BaseModel):
@@ -3956,6 +3993,7 @@ def _case_full_payload(
     dropdown_values: list[CaseDropdownValueRead] | None = None,
     parent: CaseParentRead | None = None,
     num_sub_cases: int = 0,
+    case_type: CaseTypeRef = DEFAULT_CASE_TYPE,
 ) -> CaseFullResponse:
     """Serialize a case to a full MCP-friendly dict."""
     assignee = None
@@ -3983,10 +4021,21 @@ def _case_full_payload(
         dropdown_values=dropdown_values or [],
         parent=parent,
         num_sub_cases=num_sub_cases,
+        case_type=case_type,
     )
 
 
-def _case_task_payload(task: Any) -> CaseTaskResponse:
+async def _case_task_payloads(
+    session: AsyncSession, role: Role, tasks: Sequence[CaseTask]
+) -> list[CaseTaskResponse]:
+    """Serialize case tasks, with case type task text rendered for the case."""
+    rendered = await render_case_tasks(session, role, tasks)
+    return [_case_task_payload(task, rendered.get(task.id)) for task in tasks]
+
+
+def _case_task_payload(
+    task: Any, rendered: RenderedTask | None = None
+) -> CaseTaskResponse:
     """Serialize a case task to an MCP-friendly dict."""
     assignee = None
     if task.assignee:
@@ -3999,8 +4048,8 @@ def _case_task_payload(task: Any) -> CaseTaskResponse:
         created_at=str(task.created_at),
         updated_at=str(task.updated_at),
         case_id=task.case_id,
-        title=task.title,
-        description=task.description,
+        title=rendered.title if rendered is not None else task.title,
+        description=rendered.description if rendered is not None else task.description,
         priority=task.priority.value
         if hasattr(task.priority, "value")
         else str(task.priority),
@@ -4010,6 +4059,8 @@ def _case_task_payload(task: Any) -> CaseTaskResponse:
         response_action_id=task.response_action_id,
         action_name=task.response_action.action_name if task.response_action else None,
         default_trigger_values=task.default_trigger_values,
+        position=task.position,
+        group=rendered.group if rendered is not None else None,
     )
 
 
@@ -7110,8 +7161,10 @@ async def list_event_sources(
     """List the event sources of a workspace, newest first.
 
     An event source is a configured inbound feed of events. Kind `aws_sns` is a
-    customer-owned SNS topic, pinned by its ARN, that S3 publishes to. Triggers
-    read a source; one source can feed many triggers.
+    customer-owned SNS topic, pinned by its ARN, that S3 publishes to. Kind
+    `aws_sns_managed` is an SNS topic Tracecat creates and owns for one S3
+    bucket; `config.topic_arn` is its ARN once `provisioning_status` is
+    `ready`. Triggers read a source; one source can feed many triggers.
 
     Args:
         workspace_id: The workspace ID.
@@ -7151,7 +7204,12 @@ async def get_event_source(
     Returns the source as JSON. `endpoint_url` (null without `trigger:update`)
     is the HTTPS URL the feed must
     deliver to (for `aws_sns`, the SNS subscription endpoint). It never changes.
-    `subscription_ref` is also null without `trigger:update`.
+    `subscription_ref` is also null without `trigger:update`. For
+    `aws_sns_managed`, `endpoint_url` is always null (Tracecat subscribes its
+    own ingest endpoint to the topic), `provisioning_status` is `pending`,
+    `ready` or `failed`, and `config.topic_arn` is the topic the bucket's S3
+    event notification must point at once it is `ready`. A deleted source is
+    not found while Tracecat tears its topic down.
     """
     async with _triggers_service(
         workspace_id, "get event source", "trigger:read", event_sources=True
@@ -7160,10 +7218,21 @@ async def get_event_source(
         return read_event_source(source, svc.role)
 
 
-_MANAGED_SNS_NOT_ON_MCP = (
-    "Managed SNS event sources (`aws_sns_managed`) are not yet supported via MCP."
-    " Use the Tracecat API or wait for the next release."
-)
+@mcp.tool()
+async def get_managed_sns_settings(workspace_id: uuid.UUID) -> ManagedSnsSettingsRead:
+    """Whether managed SNS event sources can be created here, and in which regions.
+
+    Args:
+        workspace_id: The workspace ID.
+
+    Returns JSON with `enabled` and `allowed_regions`. `create_event_source`
+    refuses `aws_sns_managed` when `enabled` is false or the bucket's region is
+    not in `allowed_regions`.
+    """
+    async with _triggers_service(
+        workspace_id, "get managed SNS settings", "trigger:read", event_sources=True
+    ):
+        return managed_sns_settings()
 
 
 @mcp.tool()
@@ -7186,6 +7255,19 @@ async def create_event_source(
     `aws:SourceArn` and `aws:SourceAccount` conditions remain the ownership
     controls.
 
+    For `{"kind": "aws_sns_managed", "bucket": "<name or bucket ARN>",
+    "aws_account_id": "<12 digits>", "region": "<bucket's region>"}`, Tracecat
+    creates an SNS topic in that region that only that bucket in that account
+    can publish to, and subscribes it itself. The source starts with
+    `provisioning_status` `pending`; poll `get_event_source` until it is
+    `ready` or `failed`. On `failed`, callers with `trigger:update` can read
+    `provisioning_error` and send the same config to `update_event_source` to
+    retry. Once `ready`, the bucket's
+    owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at
+    `config.topic_arn`. Check
+    `get_managed_sns_settings` first: the kind must be enabled and the region
+    allowed. A workspace holds a capped number of managed sources.
+
     Args:
         workspace_id: The workspace ID.
         name: A display name.
@@ -7194,8 +7276,6 @@ async def create_event_source(
 
     Returns the new source as JSON, in the same shape as `get_event_source`.
     """
-    if config.kind == EventSourceKind.AWS_SNS_MANAGED:
-        raise ToolError(_MANAGED_SNS_NOT_ON_MCP)
     async with _triggers_service(
         workspace_id, "create event source", "trigger:create", event_sources=True
     ) as svc:
@@ -7222,7 +7302,11 @@ async def update_event_source(
     Turning a source online, or changing the config of a source that stays or
     becomes online, also needs `workflow:execute` or `agent:execute` for the
     targets its online triggers run.
-    The kind cannot change. The endpoint URL never changes.
+    The kind cannot change. The endpoint URL never changes. For
+    `aws_sns_managed`, send the whole config with the same `region` (it cannot
+    change); a new `bucket` or `aws_account_id` sets `provisioning_status` back
+    to `pending` while Tracecat updates the topic policy, and the topic ARN
+    stays. Sending the same config to a `failed` source retries provisioning.
 
     Args:
         workspace_id: The workspace ID.
@@ -7238,10 +7322,6 @@ async def update_event_source(
         workspace_id, "update event source", "trigger:update", event_sources=True
     ) as svc:
         coerced_source_id = _coerce_uuid_arg(source_id, "source_id")
-        existing = await svc.get_event_source(coerced_source_id)
-        managed = EventSourceKind.AWS_SNS_MANAGED
-        if existing.kind == managed or (config is not None and config.kind == managed):
-            raise ToolError(_MANAGED_SNS_NOT_ON_MCP)
         params = EventSourceUpdate(
             name=name,
             config=config,
@@ -7509,7 +7589,8 @@ async def create_trigger(
 
     For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`,
     the source must be an event source of this workspace that delivers object
-    events (kind `aws_sns`). An empty `key_prefix` matches every key. A
+    events (kind `aws_sns` or `aws_sns_managed`). An empty `key_prefix`
+    matches every key. A
     workflow that writes under the prefix it watches triggers itself. Needs
     the `object_triggers` plan feature.
 
@@ -8792,7 +8873,9 @@ async def get_case(
         case_id: Case UUID.
 
     Returns JSON with full case details, including ``parent`` (set on
-    sub-cases) and ``num_sub_cases``.
+    sub-cases), ``num_sub_cases`` and ``case_type`` (ref, name and the
+    version the case was created with). A case with a case type only has the
+    type's fields.
     """
 
     try:
@@ -8826,6 +8909,7 @@ async def get_case(
                 dropdown_values=dropdown_reads,
                 parent=hierarchy.parent if hierarchy else None,
                 num_sub_cases=hierarchy.num_sub_cases if hierarchy else 0,
+                case_type=await read_case_type_ref(svc.session, case),
             )
     except ToolError:
         raise
@@ -8852,6 +8936,7 @@ async def create_case(
     create_missing_tags: bool = False,
     dropdown_values: list[CaseDropdownValueInput] | None = None,
     parent_id: uuid.UUID | None = None,
+    case_type: str | None = None,
 ) -> CaseCreatedResponse:
     """Create a new case.
 
@@ -8881,6 +8966,10 @@ async def create_case(
             case add-ons entitlement.
         parent_id: Optional UUID of a top-level case to create this case
             under as a sub-case.
+        case_type: Optional case type ref from ``list_case_types``. The case
+            gets the type's latest version and keeps it: only the type's
+            fields can be set, and its tasks come from the type. Omit for the
+            default type.
 
     Returns JSON with a confirmation message and the created case ID.
     """
@@ -8904,6 +8993,7 @@ async def create_case(
             payload=payload,
             dropdown_values=dropdown_values,
             parent_id=parent_id,
+            case_type=case_type,
         )
 
         async with CasesService.with_session(role=role) as svc:
@@ -9218,7 +9308,7 @@ async def create_case_comment(
     case_id: uuid.UUID,
     content: str,
     parent_id: uuid.UUID | None = None,
-    response_action_id: uuid.UUID | None = None,
+    response_action_id: uuid.UUID | str | None = None,
 ) -> MCPMessageResponse:
     """Create a new comment on a case. Provide `parent_id` to reply to an
     existing comment, or `response_action_id` to run a response action from the
@@ -9230,8 +9320,8 @@ async def create_case_comment(
         content: Comment text (up to 25 000 characters). May be empty when
             `response_action_id` is set.
         parent_id: Optional parent comment UUID for creating a reply.
-        response_action_id: Optional response action UUID from `list_response_actions`
-            to run with this comment as its trigger. Needs `workflow:execute`
+        response_action_id: Optional ref or ID of a response action from
+            `list_response_actions` to run with this comment as its trigger. Needs `workflow:execute`
             and the `case_addons` plan feature.
 
     Returns a confirmation message.
@@ -9241,10 +9331,6 @@ async def create_case_comment(
         case_id = _coerce_uuid_arg(case_id, "case_id")
         if parent_id is not None:
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
-        if response_action_id is not None:
-            response_action_id = _coerce_uuid_arg(
-                response_action_id, "response_action_id"
-            )
         _, role = await _resolve_workspace_role(workspace_id)
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
@@ -9387,15 +9473,18 @@ async def list_case_tasks(
 
     Returns a JSON array of task objects with ``id``, ``title``,
     ``description``, ``priority``, ``status``, ``assignee``,
-    ``workflow_id``, and ``default_trigger_values``.
+    ``workflow_id``, and ``default_trigger_values``. Tasks of a case with a
+    case type also carry ``position`` and ``group``, and their title and
+    description are rendered from the case's current field and table values.
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CaseTasksService.with_session(role=role) as svc:
             tasks = await svc.list_tasks(case_id)
-            return [_case_task_payload(t) for t in tasks]
+            return await _case_task_payloads(svc.session, role, tasks)
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -9420,9 +9509,10 @@ async def get_case_task(
     try:
         task_id = _coerce_uuid_arg(task_id, "task_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
-            return _case_task_payload(task)
+            return (await _case_task_payloads(svc.session, role, [task]))[0]
     except TracecatNotFoundError as e:
         raise ToolError(str(e)) from e
     except ValueError as e:
@@ -9443,7 +9533,7 @@ async def create_case_task(
     assignee_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
     default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | None = None,
+    response_action_id: uuid.UUID | str | None = None,
 ) -> CaseTaskResponse:
     """Create a new task on a case.
 
@@ -9463,8 +9553,8 @@ async def create_case_task(
         default_trigger_values: Optional default inputs for the associated
             workflow or action. Only valid when ``workflow_id`` or
             ``response_action_id`` is set.
-        response_action_id: Optional response action ID from ``list_response_actions``.
-            Use this to attach a registry action. Takes precedence over
+        response_action_id: Optional ref or ID of a response action from
+            ``list_response_actions``. Use this to attach a registry action. Takes precedence over
             ``workflow_id``.
 
     Returns JSON with the created task details.
@@ -9491,7 +9581,7 @@ async def create_case_task(
 
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.create_task(case_id, params)
-            return _case_task_payload(task)
+            return (await _case_task_payloads(svc.session, role, [task]))[0]
     except ToolError:
         raise
     except TracecatNotFoundError as e:
@@ -9517,7 +9607,7 @@ async def update_case_task(
     assignee_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
     default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | None = None,
+    response_action_id: uuid.UUID | str | None = None,
 ) -> CaseTaskResponse:
     """Update a case task. Only provided fields are changed.
 
@@ -9535,8 +9625,8 @@ async def update_case_task(
         workflow_id: Workflow ID to associate with the task. The workflow
             must be a response action; see ``list_response_actions``.
         default_trigger_values: Default inputs for the workflow or action.
-        response_action_id: Response action ID from ``list_response_actions`` to associate
-            with the task. Takes precedence over ``workflow_id``.
+        response_action_id: Ref or ID of a response action from
+            ``list_response_actions`` to associate with the task. Takes precedence over ``workflow_id``.
 
     Returns JSON with the updated task details.
     """
@@ -9575,7 +9665,7 @@ async def update_case_task(
             if existing.case_id != case_id:
                 raise ToolError("Task not found in the specified case")
             task = await svc.update_task(task_id, params)
-            return _case_task_payload(task)
+            return (await _case_task_payloads(svc.session, role, [task]))[0]
     except ToolError:
         raise
     except TracecatNotFoundError as e:
@@ -9635,6 +9725,7 @@ async def run_case_task(
                 target = await ResponseActionsService(
                     svc.session, role=role
                 ).build_run_target(response_action)
+                run_text = await render_case_task_run_text(svc.session, role, task)
                 exec_service = await WorkflowExecutionsService.connect(role=role)
                 response = await exec_service.create_workflow_execution_wait_for_start(
                     dsl=target.dsl,
@@ -9646,6 +9737,9 @@ async def run_case_task(
                     },
                     registry_lock=target.registry_lock,
                     correlation_id=build_case_task_correlation_id(task_id),
+                )
+                await record_case_task_run(
+                    svc.session, task, response["wf_exec_id"], run_text
                 )
                 return CaseTaskRunStartedResponse(
                     workflow_id=WorkflowUUID.new(response["wf_id"]),
@@ -9701,6 +9795,8 @@ async def run_case_task(
             dsl_input, merged if merged else None
         )
 
+        async with get_async_session_context_manager() as session:
+            run_text = await render_case_task_run_text(session, role, task)
         exec_service = await WorkflowExecutionsService.connect(role=role)
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl_input,
@@ -9709,6 +9805,8 @@ async def run_case_task(
             registry_lock=registry_lock,
             correlation_id=build_case_task_correlation_id(task_id),
         )
+        async with get_async_session_context_manager() as session:
+            await record_case_task_run(session, task, response["wf_exec_id"], run_text)
         response_workflow_id = WorkflowUUID.new(response["wf_id"])
         return CaseTaskRunStartedResponse(
             workflow_id=response_workflow_id,
@@ -9813,6 +9911,253 @@ async def list_case_events(
 
 
 # ---------------------------------------------------------------------------
+# Case types
+# ---------------------------------------------------------------------------
+
+
+def _case_type_tool_error(e: Exception, action: str) -> ToolError:
+    match e:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            EntitlementRequired()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | TracecatConflictError()
+            | PaginationError()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error_type=type(e).__name__)
+            return ToolError(f"Failed to {action}: {e}")
+
+
+@mcp.tool()
+async def list_case_types(
+    workspace_id: uuid.UUID,
+    search: str | None = None,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> Page[CaseTypeReadMinimal]:
+    """List the workspace's case types by ref.
+
+    A case type sets which custom fields a case has, the tables it always
+    shows, and the tasks it is created with. The built-in ``default`` type
+    (every field, no tasks) is not listed.
+
+    Args:
+        workspace_id: The workspace ID.
+        search: Optional text matched against the type ref and name.
+        limit: Page size.
+        cursor: Cursor from a previous page.
+
+    Returns a page of case types with ``ref``, ``name``, latest ``version``
+    and ``case_count``.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CaseTypesService.with_session(role=role) as svc:
+            return await svc.list_case_types(
+                page=PageParams(
+                    limit=_normalize_limit(
+                        limit,
+                        default=config.TRACECAT__LIMIT_DEFAULT,
+                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                    ),
+                    cursor=cursor,
+                ),
+                search=search,
+            )
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_type_tool_error(e, "list case types") from e
+
+
+@mcp.tool()
+async def get_case_type(
+    workspace_id: uuid.UUID,
+    ref: str,
+    version: int | None = None,
+) -> CaseTypeRead:
+    """Get a case type version with the custom fields its cases can set.
+
+    Args:
+        workspace_id: The workspace ID.
+        ref: Case type ref from ``list_case_types``, or ``default`` for the
+            built-in type that allows every field.
+        version: Optional version. Defaults to the latest.
+
+    Returns the type's ``definition`` (``fields``, ``tables``, ``task_groups``,
+    ``tasks``), its ``version`` and ``latest_version``, and ``eligible_fields``:
+    the definitions (id, type, options) of the fields a case of this type
+    accepts in ``create_case`` and ``update_case``.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CaseTypesService.with_session(role=role) as svc:
+            return await svc.get_case_type(ref, version)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_type_tool_error(e, "get case type") from e
+
+
+@mcp.tool()
+async def create_case_type(
+    workspace_id: uuid.UUID,
+    ref: str,
+    name: str,
+    definition: CaseTypeDefinition,
+    description: str | None = None,
+    icon: str | None = None,
+    icon_color: str | None = None,
+) -> CaseTypeRead:
+    """Create a case type at version 1.
+
+    Titles and descriptions of tasks and task groups may hold
+    ``${{ case.fields.<field> }}``; task descriptions may also hold
+    ``${{ case.tables.<table> }}``, rendered as a Markdown table of the case's
+    linked rows. Nothing else is allowed inside ``${{ }}``. Expressions are
+    rendered from the case's current values on every read. Check a definition
+    with ``preview_case_type`` before saving it.
+
+    Args:
+        workspace_id: The workspace ID.
+        ref: Immutable slug, such as ``phishing``. Lowercase letters, digits
+            and underscores.
+        name: Display name, at most 64 characters.
+        definition: ``fields`` (custom field IDs from ``list_case_fields``),
+            ``tables`` (table names always shown on the case), ``task_groups``
+            (each with ``title`` and ``tasks``) and ungrouped ``tasks``. A task
+            has ``title``, optional ``description``, ``priority``,
+            ``response_action`` (ref from ``list_response_actions``; an ID also works) and static
+            ``args`` for it.
+        description: Optional description of the type.
+        icon: Optional Lucide icon as ``lucide:<icon name>``, such as
+            ``lucide:shield-check``.
+        icon_color: Optional hex color of the icon, such as ``#ef4444``.
+
+    Returns the created case type, as ``get_case_type`` does.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        params = CaseTypeCreate(
+            ref=ref,
+            name=name,
+            description=description,
+            icon=icon,
+            icon_color=icon_color,
+            definition=definition,
+        )
+        async with CaseTypesService.with_session(role=role) as svc:
+            return await svc.create_case_type(params)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_type_tool_error(e, "create case type") from e
+
+
+@mcp.tool()
+async def update_case_type(
+    workspace_id: uuid.UUID,
+    ref: str,
+    name: str | None = None,
+    description: str | None = None,
+    definition: CaseTypeDefinition | None = None,
+    icon: str | None = None,
+    icon_color: str | None = None,
+) -> CaseTypeRead:
+    """Update a case type.
+
+    A ``definition`` that differs from the latest version creates a new
+    version, used by cases created from then on. Existing cases keep the
+    version they were created with. ``definition`` replaces the whole
+    definition; read it with ``get_case_type`` first.
+
+    Args:
+        workspace_id: The workspace ID.
+        ref: Case type ref.
+        name: Optional new display name.
+        description: Optional new description.
+        definition: Optional new definition, in the shape ``create_case_type``
+            takes.
+        icon: Optional new Lucide icon as ``lucide:<icon name>``.
+        icon_color: Optional new hex color of the icon.
+
+    Returns the case type at its latest version.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        update_kwargs: dict[str, Any] = {}
+        if name is not None:
+            update_kwargs["name"] = name
+        if description is not None:
+            update_kwargs["description"] = description
+        if definition is not None:
+            update_kwargs["definition"] = definition
+        if icon is not None:
+            update_kwargs["icon"] = icon
+        if icon_color is not None:
+            update_kwargs["icon_color"] = icon_color
+        async with CaseTypesService.with_session(role=role) as svc:
+            return await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs))
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_type_tool_error(e, "update case type") from e
+
+
+@mcp.tool()
+async def preview_case_type(
+    workspace_id: uuid.UUID,
+    ref: str | None = None,
+    version: int | None = None,
+    definition: CaseTypeDefinition | None = None,
+    case_id: uuid.UUID | None = None,
+) -> CaseTypePreviewRead:
+    """Render a case type's task groups and tasks without saving anything.
+
+    Give exactly one of ``ref`` (a saved type) or ``definition`` (an unsaved
+    one). Use it to test a definition before ``create_case_type`` or
+    ``update_case_type``.
+
+    Args:
+        workspace_id: The workspace ID.
+        ref: A saved case type to render.
+        version: Optional version of the saved type. Defaults to the latest.
+        definition: An unsaved definition to render.
+        case_id: Optional case whose field and linked table values fill the
+            expressions. Without it each expression renders as a ``{name}``
+            placeholder.
+
+    Returns every title and description as ``raw`` and ``rendered`` text with
+    its ``expressions`` (and whether each resolved), plus ``problems``: the
+    fields, tables and response actions the definition names that do not
+    exist, each with a ``message`` and its ``path`` in the definition. An empty ``problems`` means the definition can be saved.
+    """
+
+    try:
+        if case_id is not None:
+            case_id = _coerce_uuid_arg(case_id, "case_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        params = CaseTypePreviewCreate(
+            ref=ref, version=version, definition=definition, case_id=case_id
+        )
+        async with CaseTypesService.with_session(role=role) as svc:
+            return await svc.preview(params)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_type_tool_error(e, "preview case type") from e
+
+
+# ---------------------------------------------------------------------------
 # Response actions
 # ---------------------------------------------------------------------------
 
@@ -9822,6 +10167,9 @@ async def list_response_actions(
     workspace_id: uuid.UUID,
     search: str | None = None,
     kind: Literal["workflow", "action"] | None = None,
+    defend_technique: str | None = None,
+    defend_tactic: DefendTactic | None = None,
+    revertible: bool | None = None,
     sort_by: Literal["name", "created_at", "updated_at"] = "name",
     descending: bool = False,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
@@ -9832,16 +10180,24 @@ async def list_response_actions(
 
     Args:
         workspace_id: The workspace ID.
-        search: Optional text matched against workflow title, workflow alias,
-            and action name.
+        search: Optional text matched against ref, title, workflow alias and
+            action name.
         kind: Optional filter, ``workflow`` or ``action``.
+        defend_technique: Optional MITRE D3FEND technique ID such as
+            ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
+        defend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
+        revertible: Optional filter. True lists the response actions that have
+            a revert workflow or action, false the ones that have none.
         sort_by: Sort field. Default: name.
         descending: Sort descending. Default: false.
         limit: Page size.
         cursor: Cursor from a previous page.
 
-    Returns a page of response actions with ``id``, ``kind``, ``title``,
-    ``workflow_id`` or ``action_name``, default ``args``, and ``task_count``.
+    Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
+    ``workflow_id`` or ``action_name``, default ``args``, ``classification``
+    (``defend`` techniques, each with ``id``, ``name``, ``tactic`` and ``url``),
+    ``revert`` and ``check`` (each the ``workflow_id`` or ``action_name`` it
+    calls with its ``args``, or null), ``revertible`` and ``task_count``.
     """
 
     try:
@@ -9858,6 +10214,11 @@ async def list_response_actions(
                 ),
                 search=search,
                 kind=ResponseActionKind(kind) if kind else None,
+                defend_technique=defend_technique.strip().upper()
+                if defend_technique
+                else None,
+                defend_tactic=defend_tactic,
+                revertible=revertible,
                 sort_by=ResponseActionSortBy(sort_by),
                 descending=descending,
             )
@@ -9880,6 +10241,10 @@ async def create_response_action(
     icon_color: str | None = None,
     title: str | None = None,
     description: str | None = None,
+    classification: ResponseActionClassification | None = None,
+    ref: str | None = None,
+    revert: ResponseActionCall | None = None,
+    check: ResponseActionCall | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -9903,6 +10268,26 @@ async def create_response_action(
             registry action.
         description: Optional description. Defaults to the description of the
             workflow or registry action.
+        classification: Optional security framework IDs the response action
+            maps to, one list per framework, such as ``{"defend": ["D3-NI"]}``
+            for MITRE D3FEND techniques. Find IDs with
+            ``list_defend_techniques``.
+        ref: Optional slug that case types, case tasks and other tools name
+            the response action by, such as ``isolate_host``. Lowercase
+            letters, digits and underscores, starting with a letter. Defaults
+            to one built from the workflow's alias or the title.
+        revert: Optional workflow or registry action that undoes a run of
+            this one: exactly one of ``workflow_id`` or ``action_name``, plus
+            ``args``. The args may read the run being reverted:
+            ``${{ RUN.inputs.<field> }}`` is what it was started with and
+            ``${{ RUN.result.<field> }}`` what it returned. For an action
+            they are its arguments; for a workflow its trigger inputs, which
+            default to the reverted run's inputs.
+        check: Optional workflow or registry action that checks a run of
+            this one before it starts, such as one that looks the target up:
+            exactly one of ``workflow_id`` or ``action_name``, plus ``args``.
+            The args may read the inputs the run would start with from
+            ``${{ TRIGGER.<field> }}``.
 
     Returns JSON with the created response action.
     """
@@ -9917,6 +10302,10 @@ async def create_response_action(
             icon_color=icon_color,
             title=title,
             description=description,
+            classification=classification,
+            ref=ref,
+            revert=revert,
+            check=check,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -9938,20 +10327,29 @@ async def create_response_action(
 @mcp.tool()
 async def update_response_action(
     workspace_id: uuid.UUID,
-    response_action_id: uuid.UUID,
+    response_action_id: uuid.UUID | str,
     args: dict[str, Any] | None = None,
     icon: str | None = None,
     icon_color: str | None = None,
     title: str | None = None,
     description: str | None = None,
+    classification: ResponseActionClassification | None = None,
+    ref: str | None = None,
+    revert: ResponseActionCall | None = None,
+    check: ResponseActionCall | None = None,
+    remove_revert: bool = False,
+    remove_check: bool = False,
 ) -> ResponseActionRead:
-    """Update a response action's title, description, default arguments or icon.
+    """Update a response action's ref, title, description, default arguments,
+    icon, security framework classification, revert or check.
 
-    Fields left out keep their current value.
+    Fields left out keep their current value. Changing the ref fails while a
+    case type or case task uses the response action.
 
     Args:
         workspace_id: The workspace ID.
-        response_action_id: Response action ID from ``list_response_actions``.
+        response_action_id: Ref or ID of the response action, from
+            ``list_response_actions``.
         args: New inputs: an action's arguments, or the base of a workflow's
             trigger payload. Pass an empty
             object to clear them. Omit to keep the current arguments.
@@ -9964,12 +10362,34 @@ async def update_response_action(
             workflow or registry action. Omit to keep the current title.
         description: Description. Pass an empty string to restore the default.
             Omit to keep the current description.
+        classification: Security framework IDs, one list per framework, such
+            as ``{"defend": ["D3-NI"]}`` for MITRE D3FEND techniques. Each
+            framework that is set replaces its current list; pass an empty
+            list to clear it. Omit to keep the current classification.
+        ref: New slug that case types, case tasks and other tools name the
+            response action by. Omit to keep the current ref.
+        revert: Workflow or registry action that undoes a run of this one:
+            exactly one of ``workflow_id`` or ``action_name``, plus ``args``
+            that may read ``${{ RUN.inputs.<field> }}`` and
+            ``${{ RUN.result.<field> }}``. Replaces the current one as a
+            whole. Omit to keep the current one.
+        check: Workflow or registry action that checks a run of this one
+            before it starts: exactly one of ``workflow_id`` or
+            ``action_name``, plus ``args`` that may read
+            ``${{ TRIGGER.<field> }}``. Replaces the current one as a whole.
+            Omit to keep the current one.
+        remove_revert: True removes the revert. Not allowed with ``revert``.
+        remove_check: True removes the check. Not allowed with
+            ``check``.
 
     Returns JSON with the updated response action.
     """
 
     try:
-        response_action_id = _coerce_uuid_arg(response_action_id, "response_action_id")
+        if (remove_revert and revert is not None) or (
+            remove_check and check is not None
+        ):
+            raise ToolError("Set a revert or check, or remove it, not both")
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
             update: dict[str, Any] = {}
@@ -9983,17 +10403,174 @@ async def update_response_action(
                 update["icon"] = icon or None
             if icon_color is not None:
                 update["icon_color"] = icon_color or None
+            if classification is not None:
+                update["classification"] = classification
+            if ref is not None:
+                update["ref"] = ref
+            if revert is not None or remove_revert:
+                update["revert"] = revert
+            if check is not None or remove_check:
+                update["check"] = check
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
             return (await svc.to_read([response_action]))[0]
     except ToolError:
         raise
-    except (ValueError, TracecatValidationError, TracecatNotFoundError) as e:
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to update response action", error_type=type(e).__name__)
         raise ToolError(f"Failed to update response action: {e}") from None
+
+
+@mcp.tool()
+async def check_response_action_run(
+    workspace_id: uuid.UUID,
+    response_action_id: uuid.UUID | str,
+    inputs: dict[str, Any] | None = None,
+    case_task_id: uuid.UUID | None = None,
+) -> WorkflowRunStartedResponse:
+    """Check a run of a response action by running its check.
+
+    The check is the workflow or action the response action names as its
+    ``check``, such as a check that the target exists. It gets the inputs
+    the run would start with and the run itself is not started. Read what
+    the check found from its execution. A check is advisory: a later run
+    is not bound to what it saw.
+
+    Args:
+        workspace_id: The workspace ID.
+        response_action_id: Ref or ID of the response action, from
+            ``list_response_actions``. It must have a ``check``.
+        inputs: Inputs the run would start with.
+        case_task_id: Optional case task the run would be for. Its saved
+            inputs apply and the check is listed under it.
+
+    Returns JSON with the workflow ID and execution ID of the check run.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:execute")
+        async with ResponseActionsService.with_session(role=role) as svc:
+            executions = await WorkflowExecutionsService.connect(role=role)
+            response = await start_check_run(
+                svc,
+                executions,
+                response_action_id,
+                ResponseActionRunCreate(inputs=inputs, case_task_id=case_task_id),
+            )
+            return WorkflowRunStartedResponse(
+                workflow_id=WorkflowUUID.new(response["wf_id"]),
+                execution_id=response["wf_exec_id"],
+                message=response["message"],
+            )
+    except ToolError:
+        raise
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to check response action run", error_type=type(e).__name__)
+        raise ToolError(f"Failed to check response action run: {e}") from None
+
+
+@mcp.tool()
+async def revert_response_action_run(
+    workspace_id: uuid.UUID,
+    execution_id: str,
+) -> WorkflowRunStartedResponse:
+    """Revert a completed run of a response action by running its revert.
+
+    The revert is the workflow or action the response action names as its
+    ``revert``. Its ``args`` read the run: ``RUN.inputs`` is what the run was
+    started with and ``RUN.result`` is what it returned. A revert workflow
+    without args starts with the run's inputs. A run started from a case task is reverted on that
+    task. A run can be reverted once; a revert that failed can be retried.
+
+    Args:
+        workspace_id: The workspace ID.
+        execution_id: Execution ID of the run to revert, from
+            ``list_workflow_executions`` or ``run_case_task``. Its response
+            action must have a revert (``revertible`` in
+            ``list_response_actions``), and the run must not itself be a
+            revert or a check.
+
+    Returns JSON with the workflow ID and execution ID of the revert run.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:execute")
+        async with ResponseActionsService.with_session(role=role) as svc:
+            executions = await WorkflowExecutionsService.connect(role=role)
+            response = await start_revert_run(svc, executions, execution_id)
+            return WorkflowRunStartedResponse(
+                workflow_id=WorkflowUUID.new(response["wf_id"]),
+                execution_id=response["wf_exec_id"],
+                message=response["message"],
+            )
+    except ToolError:
+        raise
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error(
+            "Failed to revert response action run", error_type=type(e).__name__
+        )
+        raise ToolError(f"Failed to revert response action run: {e}") from None
+
+
+@mcp.tool()
+async def list_defend_techniques(
+    workspace_id: uuid.UUID,
+    tactic: DefendTactic | None = None,
+    search: str | None = None,
+) -> DefendCatalogRead:
+    """List MITRE D3FEND techniques for tagging response actions.
+
+    Reads the D3FEND catalog bundled with Tracecat, so no network access is
+    needed. Use the IDs with ``create_response_action``,
+    ``update_response_action`` and the ``list_response_actions`` filters.
+
+    Args:
+        workspace_id: The workspace ID.
+        tactic: Optional D3FEND tactic: ``Model``, ``Harden``, ``Detect``,
+            ``Isolate``, ``Deceive``, ``Evict`` or ``Restore``.
+        search: Optional text matched against technique ID and name.
+
+    Returns JSON with the catalog ``version`` and ``techniques`` in D3FEND
+    matrix order, each with ``id``, ``name``, ``tactic``, ``parent_id`` and
+    ``url``.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        if not has_scope(role.scopes or frozenset(), "case:read"):
+            raise ToolError("Missing required scope: case:read")
+        return list_defend(tactic=tactic, search=search)
+    except ToolError:
+        raise
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list D3FEND techniques", error_type=type(e).__name__)
+        raise ToolError(f"Failed to list D3FEND techniques: {e}") from None
 
 
 # ---------------------------------------------------------------------------
@@ -10235,9 +10812,10 @@ async def list_case_fields(
 ) -> MCPPaginatedResponse[CaseFieldReadMinimal]:
     """List case field definitions in a workspace.
 
-    Returns a JSON array of field objects with `id`, `display_name`, `type`,
-    `description`, `nullable`, `default`, `reserved`, `options`, and optional
-    `kind`.
+    Returns a JSON array of field objects with `name` (the field name used by
+    `update_case_field` and case `fields`), `id` (alias of `name`),
+    `display_name`, `type`, `description`, `nullable`, `default`, `reserved`,
+    `options`, and optional `kind`.
     """
 
     try:
@@ -10327,7 +10905,7 @@ async def update_case_field(
 
     Args:
         workspace_id: The workspace ID.
-        field_id: Existing field id from `list_case_fields` (field name, not UUID).
+        field_id: Existing field `name` from `list_case_fields` (not a UUID).
         name: Optional new field name. Schema: string matching
             `^[a-zA-Z_][a-zA-Z0-9_]*$`.
         display_name: Optional new human-readable field name.
@@ -11703,36 +12281,22 @@ async def export_csv(
     Returns file metadata and a staged download URL.
     """
 
-    SYSTEM_COLUMNS = {"id", "created_at", "updated_at"}
-
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _require_remote_mcp_context(ctx, tool_name="export_csv")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            columns = [c.name for c in table.columns if c.name not in SYSTEM_COLUMNS]
             relative_path = _build_table_csv_file_name(table.name, table.id)
-
-            output = StringIO()
-            writer = csv.DictWriter(output, fieldnames=columns, extrasaction="ignore")
-            if include_header and columns:
-                writer.writeheader()
-
-            cursor: str | None = None
-            while True:
-                page = await svc.search_rows(
-                    table,
-                    limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    cursor=cursor,
-                )
-                for row in page.items:
-                    writer.writerow(row)
-                if not page.has_more or page.next_cursor is None:
-                    break
-                cursor = page.next_cursor
-
-            csv_text = output.getvalue()
+            csv_text = "".join(
+                [
+                    chunk
+                    async for chunk in svc.iter_rows_csv(
+                        table, include_header=include_header
+                    )
+                ]
+            )
             result_payload = _build_csv_export_payload(
                 table=table,
                 relative_path=relative_path,
@@ -11766,6 +12330,9 @@ async def export_csv(
         return result_payload
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:

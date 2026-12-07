@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: Describe Auto Scaling groups
+  description: >-
+    Get information about the Auto Scaling groups in the account and Region.
+  display_group: Amazon EC2 Auto Scaling
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/autoscaling/client/describe_auto_scaling_groups.html
+  namespace: tools.aws_auto_scaling
+  name: describe_auto_scaling_groups
+  expects:
+    AutoScalingGroupNames:
+      type: list[str] | None
+      description: >-
+        The names of the Auto Scaling groups. By default, you can only specify up to 50 names.
+      default: null
+    MaxRecords:
+      type: int | None
+      description: >-
+        The maximum number of items to return with this call. The default value is 50 and
+        the maximum value is 100.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The token for the next set of items to return. (You received this token from a previous
+        call.)
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_auto_scaling_groups
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: autoscaling
+        method_name: describe_auto_scaling_groups
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          AutoScalingGroupNames: ${{ inputs.AutoScalingGroupNames }}
+          MaxRecords: ${{ inputs.MaxRecords }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.describe_auto_scaling_groups.result }}

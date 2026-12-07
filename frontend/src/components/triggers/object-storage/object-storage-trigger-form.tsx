@@ -6,6 +6,7 @@ import {
   describeEventSource,
   EVENT_SOURCE_PROVIDER_LIST,
   EVENT_SOURCE_PROVIDERS,
+  isManagedSnsAvailable,
   type ProviderDraft,
 } from "@/components/triggers/object-storage/event-source-providers"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
@@ -20,7 +21,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { ToggleTabs } from "@/components/ui/toggle-tabs"
-import { useEventSources, useTriggerMutations } from "@/hooks/use-triggers"
+import {
+  useEventSources,
+  useManagedSnsSettings,
+  useTriggerMutations,
+} from "@/hooks/use-triggers"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type SourceMode = "existing" | "new"
@@ -38,6 +43,13 @@ export function ObjectStorageTriggerForm({
   const workspaceId = useWorkspaceId()
   const { sources, isLoading: sourcesLoading } = useEventSources(workspaceId)
   const { createEventSource } = useTriggerMutations(workspaceId)
+  const { data: managedSnsSettings } = useManagedSnsSettings(workspaceId)
+  // Managed SNS shows only where the deployment turned it on.
+  const providerOptions = EVENT_SOURCE_PROVIDER_LIST.filter(
+    (option) =>
+      option.kind !== "aws_sns_managed" ||
+      isManagedSnsAvailable(managedSnsSettings)
+  )
   // `null` until the user picks: no sources yet means a new one.
   const [chosenMode, setChosenMode] = useState<SourceMode | null>(null)
   const [sourceId, setSourceId] = useState("")
@@ -167,7 +179,7 @@ export function ObjectStorageTriggerForm({
                 <SelectValue placeholder="Select a provider" />
               </SelectTrigger>
               <SelectContent>
-                {EVENT_SOURCE_PROVIDER_LIST.map((option) => (
+                {providerOptions.map((option) => (
                   <SelectItem
                     key={option.kind}
                     value={option.kind}
