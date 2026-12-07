@@ -146,7 +146,7 @@ from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.cases.versions.schemas import CaseVersionRestoreRead
 from tracecat.cases.versions.service import CaseVersionsService
-from tracecat.change_sets.values import cap_value, truncation_stub
+from tracecat.change_sets.values import cap_jsonable, cap_value, truncation_stub
 from tracecat.core.json_patch import json_patch
 from tracecat.custom_fields import CustomFieldsService
 from tracecat.custom_fields.schemas import CustomFieldUpdate
@@ -1784,8 +1784,11 @@ class CasesService(BaseWorkspaceService):
                 assignee_id=case.assignee_id,
                 parent_id=case.parent_id,
                 case_type_version_id=case.case_type_version_id,
-                payload=cap_value(case.payload),
-                fields=fields.get(case.id, {}),
+                payload=cap_jsonable(case.payload),
+                fields={
+                    name: cap_jsonable(value)
+                    for name, value in fields.get(case.id, {}).items()
+                },
                 tags=tags.get(case.id, []),
                 dropdowns=dropdowns.get(case.id, {}),
             )

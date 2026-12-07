@@ -7,6 +7,7 @@ import json
 from typing import Any, Literal, TypedDict
 
 import orjson
+from pydantic_core import to_jsonable_python
 
 MAX_VALUE_BYTES = 64 * 1024
 """Values whose JSON encoding is larger than this are stored as a stub."""
@@ -36,6 +37,24 @@ def cap_value(value: Any) -> Any:
     return _stub(encoded)
 
 
+def cap_jsonable(value: Any) -> Any:
+    """Convert a value to JSON and cap it, or stub it if it is nested too deeply.
+
+    Pydantic stops converting and serializing at a nesting depth that a
+    valid JSON payload can exceed. Such a value could be stored but never
+    served back, so it gets the same stub as one that is too large.
+
+    Args:
+        value: A value Pydantic can convert to JSON, such as a model, an ID,
+            an enum or plain JSON.
+    """
+    try:
+        jsonable = to_jsonable_python(value)
+    except ValueError:
+        return truncation_stub(value)
+    return cap_value(jsonable)
+
+
 def truncation_stub(value: Any) -> TruncatedValue:
     """Return the stub ``cap_value`` stores for a value, whatever its size.
 
@@ -54,7 +73,9 @@ def _encode(value: Any) -> bytes:
     except TypeError:
         # orjson rejects integers outside 64 bits, which JSONB accepts, and
         # values nested deeper than 255 levels.
-        return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        return json.dumps(
+            value, sort_keys=True, separators=(",", ":"), default=str
+        ).encode()
 
 
 def _stub(encoded: bytes) -> TruncatedValue:

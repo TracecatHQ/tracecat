@@ -689,28 +689,37 @@ async def test_deletes_elsewhere_record_what_they_clear_on_cases(
     ]
 
 
-async def test_deeply_nested_payload_updates_record_a_patch_stub(
+async def test_deeply_nested_payloads_are_recorded_as_stubs(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """A payload too deep to model as a patch still updates, with a stub patch."""
+    """A payload too deep for Pydantic still creates, updates and deletes a case.
+
+    Pydantic cannot serialize it, so the snapshot, the patch and the payload
+    line store the truncation stub, as for a value that is too large.
+    """
     cases = CasesService(session=session, role=svc_role)
-    case = await cases.create_case(_case_create())
     deep: Any = 1
     for _ in range(260):
         deep = {"a": deep}
+    created = await cases.create_case(
+        _case_create().model_copy(update={"payload": deep})
+    )
+    created_id = created.id
+    snapshot = (await _lines(session, created_id))[0][3]
+    assert snapshot["payload"]["truncated"] is True
+    await cases.delete_case(created)
+    assert (await _lines(session, created_id))[-1][2]["payload"]["truncated"] is True
 
+    case = await cases.create_case(_case_create())
     await cases.update_case(case, CaseUpdate(payload=deep))
 
     event = (await _events(session, case.id))[-1]
     assert event.type == CaseEventType.PAYLOAD_CHANGED
     assert event.data["patch"]["truncated"] is True
-    # The change line keeps the whole payload, so replay loses nothing.
-    assert (await _lines(session, case.id))[-1] == (
-        "payload_changed",
-        "payload",
-        None,
-        deep,
-    )
+    # Too deep to serve back through the API, so the line stores the stub too.
+    event_type, field_key, old, new = (await _lines(session, case.id))[-1]
+    assert (event_type, field_key, old) == ("payload_changed", "payload", None)
+    assert new["truncated"] is True
     # The feed still reads the event.
     listed = await CaseEventsService(
         session=session, role=svc_role
