@@ -37,7 +37,7 @@ from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_tr
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
-from tracecat.change_sets.service import ChangeSetService
+from tracecat.change_sets.service import ChangeSetService, read_change_set
 from tracecat.db.models import Case, CaseEvent, ChangeSet, User
 from tracecat.service import BaseWorkspaceService
 
@@ -296,13 +296,7 @@ def _event_actor(
 ) -> ChangeSetRead:
     """The actor of an event, from its change set or, for older events, its user."""
     if change_set is not None:
-        actor = ChangeSetRead.model_validate(change_set)
-        # Only agents, service accounts and workflows have names here.
-        if change_set.actor_id is not None:
-            actor.actor_name = names.get(change_set.actor_id)
-        if change_set.wf_id is not None:
-            actor.wf_title = names.get(change_set.wf_id)
-        return actor
+        return read_change_set(change_set, names)
     # Older events recorded only the user and, for workflow actions, the run.
     wf_exec_id = (event.data or {}).get("wf_exec_id")
     return ChangeSetRead(

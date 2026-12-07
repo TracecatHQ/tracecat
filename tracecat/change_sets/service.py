@@ -20,6 +20,7 @@ from tracecat.agent.session.types import is_session_owner
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
@@ -115,6 +116,24 @@ def _uuid_or_none(value: str) -> uuid.UUID | None:
         return uuid.UUID(value)
     except ValueError:
         return None
+
+
+def read_change_set(
+    change_set: ChangeSet, names: dict[uuid.UUID, str]
+) -> ChangeSetRead:
+    """A change set as the API returns it, with the names the viewer may see.
+
+    Args:
+        change_set: The stored change set.
+        names: Display names by ID, from ``ChangeSetService.display_names``.
+    """
+    actor = ChangeSetRead.model_validate(change_set)
+    # Only agents, service accounts and workflows have names here.
+    if change_set.actor_id is not None:
+        actor.actor_name = names.get(change_set.actor_id)
+    if change_set.wf_id is not None:
+        actor.wf_title = names.get(change_set.wf_id)
+    return actor
 
 
 class ChangeSetService(BaseWorkspaceService):
