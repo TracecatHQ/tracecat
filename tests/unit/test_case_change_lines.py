@@ -924,6 +924,99 @@ async def test_task_update_records_old_values_as_committed(
     assert (old, new) == ("Isolate and reimage", "Reimage host")
 
 
+async def test_json_type_changes_are_saved_with_their_lines(
+    session: AsyncSession, svc_role: Role, svc_workspace: Workspace
+) -> None:
+    """1 → true is recorded as a change, and saved, though Python finds them equal."""
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(
+        _case_create().model_copy(update={"payload": {"flag": 1}})
+    )
+    case_id = case.id
+    workflow = Workflow(
+        title="contain",
+        workspace_id=svc_workspace.id,
+        description="",
+        status="active",
+    )
+    session.add(workflow)
+    await session.flush()
+    session.add(
+        ResponseAction(
+            workspace_id=svc_workspace.id, kind="workflow", workflow_id=workflow.id
+        )
+    )
+    await session.flush()
+    tasks = CaseTasksService(session=session, role=svc_role)
+    task = await tasks.create_task(
+        case.id,
+        CaseTaskCreate(
+            title="Isolate host",
+            workflow_id=WorkflowUUID.new(workflow.id),
+            default_trigger_values={"flag": 1},
+        ),
+    )
+    task_id = task.id
+    await session.commit()
+
+    await cases.update_case(case, CaseUpdate(payload={"flag": True}))
+    await tasks.update_task(
+        task_id, CaseTaskUpdate(default_trigger_values={"flag": True})
+    )
+
+    saved = await session.execute(
+        sa.select(
+            sa.cast(Case.payload, sa.Text),
+            sa.cast(CaseTask.default_trigger_values, sa.Text),
+        )
+        .join(CaseTask, CaseTask.case_id == Case.id)
+        .where(Case.id == case_id, CaseTask.id == task_id)
+    )
+    assert saved.one() == ('{"flag": true}', '{"flag": true}')
+    keys = [field_key for _, field_key, _, _ in await _lines(session, case_id)]
+    assert "payload" in keys
+    assert f"task:{task_id}:default_trigger_values" in keys
+
+
+async def test_field_edits_lock_the_case_first(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A field-only edit locks the case before writing the field row."""
+    fields = CaseFieldsService(session=session, role=svc_role)
+    await fields.create_field(CaseFieldCreate(name="hostname", type=SqlType.TEXT))
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(
+        _case_create().model_copy(update={"fields": {"hostname": "web-1"}})
+    )
+    await session.commit()
+    statements: list[str] = []
+
+    def record(
+        conn: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    connection = (await session.connection()).sync_connection
+    assert connection is not None
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        await cases.update_case(case, CaseUpdate(fields={"hostname": "web-2"}))
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    locks = [
+        "case" if 'FROM "case"' in s else "fields"
+        for s in statements
+        if ('FROM "case"' in s and "FOR UPDATE" in s) or "ON CONFLICT (case_id)" in s
+    ]
+    assert locks[:2] == ["case", "fields"]
+
+
 async def test_table_delete_follows_a_rename_its_object_missed(
     session: AsyncSession, svc_role: Role
 ) -> None:

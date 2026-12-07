@@ -1088,8 +1088,13 @@ class CasesService(BaseWorkspaceService):
         """
 
         try:
-            if {"summary", "description"} & params.model_fields_set:
+            locked_fields = {"summary", "description"} & params.model_fields_set
+            if locked_fields or "fields" in params.model_fields_set:
+                # Custom fields live in their own row, so writing them doesn't
+                # touch the case. The lock makes a field edit and a case delete
+                # take turns, so the delete's snapshot has the committed values.
                 await self.versions.lock_case(case.id)
+            if locked_fields:
                 await self.session.refresh(
                     case,
                     attribute_names=["summary", "description"],
@@ -1304,6 +1309,8 @@ class CasesService(BaseWorkspaceService):
             elif key == "payload":
                 # Only record event if payload actually changed
                 if not json_equal(old, value):
+                    # The ORM compares with ==, which takes 1 and true as equal.
+                    flag_modified(case, "payload")
                     events.append(_payload_changed_event(old, value))
 
         # If there are any remaining changed fields, record a general update activity
@@ -3911,7 +3918,9 @@ class CaseTasksService(BaseWorkspaceService):
                         new=new_default_values,
                     )
                 )
-            task.default_trigger_values = new_default_values
+                task.default_trigger_values = new_default_values
+                # The ORM compares with ==, which takes 1 and true as equal.
+                flag_modified(task, "default_trigger_values")
 
         if (new_title := set_fields.pop("title", None)) is not None:
             if task.title != new_title:
