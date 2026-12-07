@@ -10096,7 +10096,9 @@ async def get_case_state_at(
     definition ID, each ``ref`` and ``option_id``). Tags and dropdowns are
     matched by ID, so renames don't split them. Custom fields are matched by
     name and field renames are not recorded, so a field renamed since keeps
-    its old name in the result. Comments,
+    its old name in the result. Deleting a user clears them as assignee
+    without a recorded change, so a later state can still name them.
+    Comments,
     tasks and attachments are not part of the state. Works for deleted cases
     by ID; a case deleted by ``at`` has ``deleted`` true and its last state.
     ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
