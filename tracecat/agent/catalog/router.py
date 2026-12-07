@@ -11,7 +11,6 @@ from tracecat.agent.access.schemas import (
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.catalog.pricing_service import (
     CUSTOMER_RATES_SCOPE,
-    UNCHANGED,
     AgentCatalogPricingService,
 )
 from tracecat.agent.catalog.schemas import (
@@ -24,6 +23,7 @@ from tracecat.agent.catalog.schemas import (
     WorkspaceAgentModelListResponse,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.types import UNCHANGED
 from tracecat.api.common import route_name_unique_id
 from tracecat.auth.dependencies import (
     OrgActorRole,

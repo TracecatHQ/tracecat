@@ -26,9 +26,7 @@ from tracecat.agent.catalog.lifecycle import read_model_lifecycle
 from tracecat.agent.catalog.pricing import parse_token_rates
 from tracecat.agent.catalog.pricing_service import (
     CUSTOMER_RATES_SCOPE,
-    UNCHANGED,
     AgentCatalogPricingService,
-    Unchanged,
 )
 from tracecat.agent.catalog.schemas import (
     AgentCatalogRead,
@@ -36,9 +34,11 @@ from tracecat.agent.catalog.schemas import (
 )
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
+    UNCHANGED,
     ModelKey,
     ModelLifecycle,
     ModelReplacement,
+    Unchanged,
 )
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role

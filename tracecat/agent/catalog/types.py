@@ -1,11 +1,20 @@
 """Domain types for the agent model catalog."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Literal, NamedTuple, NotRequired, TypedDict
+from decimal import Decimal
+from enum import Enum, auto
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NotRequired, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from tracecat.agent.catalog.enums import PricingSource
+
+if TYPE_CHECKING:
+    from tracecat.agent.catalog.schemas import AgentCatalogTokenRates
 
 
 class ModelKey(NamedTuple):
@@ -132,3 +141,36 @@ MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
         )
     )
 }
+
+
+class Unchanged(Enum):
+    """Sentinel for an update that leaves a row's customer rates as they are."""
+
+    TOKEN = auto()
+
+
+UNCHANGED = Unchanged.TOKEN
+
+
+class PricingRowValues(TypedDict):
+    """Row shape passed to ``insert(AgentCatalogPricing).values(...)``."""
+
+    organization_id: UUID | None
+    catalog_id: UUID
+    source: PricingSource
+    input_cost_per_token: Decimal
+    output_cost_per_token: Decimal
+    cache_read_input_token_cost: Decimal | None
+    cache_creation_input_token_cost: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogCallPricing:
+    """A catalog row's model reference and stored rates for one priced call."""
+
+    catalog_id: UUID
+    catalog_organization_id: UUID | None
+    model_provider: str
+    model_metadata: dict[str, Any]
+    list_rates: AgentCatalogTokenRates | None
+    customer_rates: AgentCatalogTokenRates | None

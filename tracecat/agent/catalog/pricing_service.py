@@ -1,10 +1,7 @@
 """Stored per-token rates of agent catalog rows (``agent_catalog_pricing``)."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from decimal import Decimal
-from enum import Enum, auto
-from typing import Any, TypedDict
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -13,7 +10,11 @@ from sqlalchemy.dialects.postgresql import Insert, insert
 
 from tracecat.agent.catalog.enums import PricingSource
 from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogTokenRates
-from tracecat.agent.catalog.types import MODEL_REFERENCE_METADATA_KEYS
+from tracecat.agent.catalog.types import (
+    MODEL_REFERENCE_METADATA_KEYS,
+    CatalogCallPricing,
+    PricingRowValues,
+)
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentCatalog, AgentCatalogPricing
 from tracecat.service import BaseService
@@ -22,46 +23,13 @@ from tracecat.service import BaseService
 CUSTOMER_RATES_SCOPE = "org:update"
 
 
-class Unchanged(Enum):
-    """Sentinel for an update that leaves a row's customer rates as they are."""
-
-    TOKEN = auto()
-
-
-UNCHANGED = Unchanged.TOKEN
-
-
-class _PricingRowValues(TypedDict):
-    """Row shape passed to ``insert(AgentCatalogPricing).values(...)``."""
-
-    organization_id: UUID | None
-    catalog_id: UUID
-    source: PricingSource
-    input_cost_per_token: Decimal
-    output_cost_per_token: Decimal
-    cache_read_input_token_cost: Decimal | None
-    cache_creation_input_token_cost: Decimal | None
-
-
-@dataclass(frozen=True, slots=True)
-class CatalogCallPricing:
-    """A catalog row's model reference and stored rates for one priced call."""
-
-    catalog_id: UUID
-    catalog_organization_id: UUID | None
-    model_provider: str
-    model_metadata: dict[str, Any]
-    list_rates: AgentCatalogTokenRates | None
-    customer_rates: AgentCatalogTokenRates | None
-
-
 def _row_values(
     *,
     catalog_id: UUID,
     organization_id: UUID | None,
     source: PricingSource,
     rates: AgentCatalogTokenRates,
-) -> _PricingRowValues:
+) -> PricingRowValues:
     cache_read = rates.cache_read_input_token_cost
     cache_write = rates.cache_creation_input_token_cost
     return {
@@ -83,7 +51,7 @@ def _token_rates(row: AgentCatalogPricing) -> AgentCatalogTokenRates:
     return AgentCatalogTokenRates.model_validate(row, from_attributes=True)
 
 
-def _upsert(rows: Sequence[_PricingRowValues]) -> Insert:
+def _upsert(rows: Sequence[PricingRowValues]) -> Insert:
     stmt = insert(AgentCatalogPricing).values(list(rows))
     return stmt.on_conflict_do_update(
         index_elements=["catalog_id", "organization_id", "source"],
