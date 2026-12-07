@@ -188,7 +188,9 @@ describe("CaseTaskDetailsDrawer", () => {
     // The whole row is the control, not a nested button.
     const run = screen.getByRole("button", { name: "Run" })
     expect(run).toHaveTextContent("Isolate endpoint")
-    fireEvent.click(screen.getByRole("button", { name: "Check" }))
+    const check = screen.getByRole("button", { name: "Check" })
+    check.focus()
+    fireEvent.click(check)
     expect(mockCheck).not.toHaveBeenCalled()
     fireEvent.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
