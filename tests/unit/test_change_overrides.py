@@ -460,3 +460,35 @@ async def test_table_row_overrides(
         ("update", alice.id, False),
         ("delete", None, True),
     ]
+
+
+async def test_table_override_cells_too_deep_to_serialize_are_stubbed(
+    session: AsyncSession, role: Role, agent_session: AgentSession
+) -> None:
+    """A deeply nested JSONB cell in an override is served as a stub.
+
+    SQL caps cells by size only, so the reader stubs a cell Pydantic cannot
+    serialize instead of failing the whole page.
+    """
+    tables = TablesService(session=session, role=role)
+    table = await tables.create_table(
+        TableCreate(
+            name=f"deep_{uuid.uuid4().hex[:8]}",
+            columns=[TableColumnCreate(name="detail", type=SqlType.JSONB)],
+        )
+    )
+    await session.commit()
+    deep: object = 1
+    for _ in range(260):
+        deep = {"a": deep}
+    with as_agent(agent_session):
+        row = await tables.insert_row(table, TableRowInsert(data={"detail": deep}))
+        await session.commit()
+    await tables.update_row(table, row["id"], {"detail": {"a": 1}})
+    await session.commit()
+
+    page = await _overrides(session, role, table_id=table.id)
+    [item] = page.model_dump(mode="json")["items"]
+    stub = item["overridden"]["value"]["detail"]
+    assert set(stub) == {"truncated", "sha256", "bytes"}
+    assert item["new"] == {"detail": {"a": 1}}

@@ -29,6 +29,7 @@ from tracecat.change_sets.schemas import (
     OverrideRead,
 )
 from tracecat.change_sets.service import ChangeSetService
+from tracecat.change_sets.values import stub_unserializable_cells
 from tracecat.db.models import CaseEventChange, ChangeSet, TableRowChange
 from tracecat.exceptions import TracecatValidationError
 from tracecat.pagination import PageParams, paginate
@@ -348,6 +349,15 @@ class _Row:
                 for name in columns
                 if name in overridden_value
             }
+        if columns is not None:
+            # Table lines are capped in SQL by size only, so a cell nested too
+            # deeply to serialize is stubbed here, as row history does.
+            if isinstance(old, dict):
+                old = stub_unserializable_cells(old)
+            if isinstance(new, dict):
+                new = stub_unserializable_cells(new)
+            if isinstance(overridden_value, dict):
+                overridden_value = stub_unserializable_cells(overridden_value)
         return cls(
             kind=OverrideKind(kind),
             id=id,
