@@ -1617,7 +1617,10 @@ class TestClaudeAgentRuntimeRun:
         options = captured_options[0]
         assert options.env["ENABLE_TOOL_SEARCH"] == "true"
         assert options.mcp_servers["tracecat-registry"].get("alwaysLoad") is True
-        assert options.mcp_servers["root-stdio"].get("alwaysLoad") is True
+        # Only the Tracecat-controlled registry bridge gets server-level
+        # alwaysLoad; user stdio servers stay deferred in case their live list
+        # drifts above the saved probe.
+        assert "alwaysLoad" not in options.mcp_servers["root-stdio"]
         assert options.agents is not None
         analyst = options.agents["analyst"]
         assert "ToolSearch" not in (analyst.disallowedTools or [])

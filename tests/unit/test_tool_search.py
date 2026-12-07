@@ -120,7 +120,9 @@ class TestToolSearchPolicy:
             is expected
         )
 
-    def test_count_stdio_mcp_tools_counts_only_active_valid_stdio_tools(self) -> None:
+    def test_count_stdio_mcp_tools_counts_all_non_missing_exposed_stdio_tools(
+        self,
+    ) -> None:
         http_server: MCPHttpServerConfig = {
             "type": "http",
             "name": "remote",
@@ -133,9 +135,10 @@ class TestToolSearchPolicy:
             "tools": [
                 {"name": "valid_one", "enabled": True, "status": "available"},
                 {"name": "valid_two"},
+                # Disabled tools are still returned by the stdio server's
+                # tools/list and sent by the CLI when tool search is off.
                 {"name": "disabled_one", "enabled": False, "status": "available"},
                 {"name": "missing_one", "enabled": True, "status": "missing"},
-                {"name": "bad name!", "enabled": True, "status": "available"},
             ],
         }
         empty_probed_stdio: MCPStdioServerConfig = {
@@ -146,8 +149,37 @@ class TestToolSearchPolicy:
         }
         servers: list[MCPServerConfig] = [http_server, stdio_server, empty_probed_stdio]
 
-        assert count_stdio_mcp_tools(servers) == 2
+        assert count_stdio_mcp_tools(servers) == 3
         assert count_stdio_mcp_tools(None) == 0
+
+    def test_stdio_server_with_many_disabled_tools_keeps_tool_search_on(self) -> None:
+        stdio_server: MCPStdioServerConfig = {
+            "type": "stdio",
+            "name": "large-stdio",
+            "command": "uvx",
+            "tools": [
+                {"name": "enabled_tool", "enabled": True, "status": "available"},
+                *[
+                    {
+                        "name": f"disabled_tool_{i}",
+                        "enabled": False,
+                        "status": "available",
+                    }
+                    for i in range(149)
+                ],
+            ],
+        }
+
+        counted = count_stdio_mcp_tools([stdio_server])
+        assert counted == 150
+        assert (
+            should_enable_tool_search(
+                model_provider="openai",
+                model_name="gpt-6-luna",
+                mcp_tool_count=counted,
+            )
+            is True
+        )
 
     def test_unprobed_stdio_server_returns_unknown_and_keeps_tool_search_on(
         self,

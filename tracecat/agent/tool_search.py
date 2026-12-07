@@ -30,7 +30,7 @@ from collections.abc import Collection, Sequence
 from typing import cast
 
 from tracecat.agent.common.types import MCPServerConfig, MCPStdioServerConfig
-from tracecat.agent.mcp.utils import MCP_TOOL_NAME_RE, canonical_mcp_tool_name
+from tracecat.agent.mcp.utils import canonical_mcp_tool_name
 
 # Measured with bundled Claude Code CLI 2.1.283 + Tracecat's disallowed tools:
 # 12 built-in + StructuredOutput tools without internet access, 14 with
@@ -78,7 +78,12 @@ def is_claude_model_family(model_provider: str, model_name: str) -> bool:
 
 
 def count_stdio_mcp_tools(mcp_servers: Sequence[MCPServerConfig] | None) -> int | None:
-    """Count active stdio MCP tools advertised in configured server specs.
+    """Count stdio MCP tools the CLI will receive from configured servers.
+
+    Counts every tool present in the server's saved probe (excluding tools
+    marked ``status == "missing"``), **including** tools with ``enabled=False``,
+    because the CLI connects directly to the stdio server and receives its full
+    ``tools/list`` catalog when tool search is disabled.
 
     Returns ``None`` when any configured stdio MCP server omits saved ``tools``
     summaries (unprobed server with unknown live tool count) so callers fail
@@ -95,12 +100,9 @@ def count_stdio_mcp_tools(mcp_servers: Sequence[MCPServerConfig] | None) -> int 
         if "tools" not in stdio_config or stdio_config["tools"] is None:
             return None
         for tool in stdio_config["tools"]:
-            name = tool.get("name")
-            if not name or not MCP_TOOL_NAME_RE.fullmatch(name):
+            if not tool.get("name"):
                 continue
-            if tool.get("enabled", True) is False:
-                continue
-            if tool.get("status", "available") != "available":
+            if tool.get("status", "available") == "missing":
                 continue
             total += 1
     return total

@@ -507,12 +507,8 @@ class ClaudeAgentRuntime:
         }
 
     @staticmethod
-    def _trusted_mcp_server_config(
-        auth_token: str,
-        *,
-        always_load: bool = False,
-    ) -> McpHttpServerConfig:
-        server_config: dict[str, Any] = {
+    def _trusted_mcp_server_config(auth_token: str) -> McpHttpServerConfig:
+        return {
             "type": "http",
             "url": TRUSTED_MCP_BRIDGE_URL,
             "headers": {
@@ -520,9 +516,6 @@ class ClaudeAgentRuntime:
                 "Accept-Encoding": "identity",
             },
         }
-        if always_load:
-            server_config["alwaysLoad"] = True
-        return cast(McpHttpServerConfig, server_config)
 
     @staticmethod
     def _mcp_tool_name_for_action(server_name: str, action_name: str) -> str:
@@ -629,7 +622,6 @@ class ClaudeAgentRuntime:
         source_configs: list[MCPServerConfig] | None,
         name_prefix: str | None = None,
         existing_names: set[str] | None = None,
-        always_load: bool = False,
     ) -> _StdioMCPServerSpec:
         servers: dict[str, McpStdioServerConfig] = {}
         tools_by_server: dict[str, list[MCPServerToolSummary]] = {}
@@ -697,8 +689,6 @@ class ClaudeAgentRuntime:
                     server_config["env"] = sanitized_env
             if (timeout := stdio_config.get("timeout")) is not None:
                 server_config["timeout"] = timeout
-            if always_load:
-                server_config["alwaysLoad"] = True
             servers[server_name] = cast(McpStdioServerConfig, server_config)
             if "tools" in stdio_config:
                 active_tools = cls._active_stdio_tool_summaries(
@@ -890,10 +880,15 @@ class ClaudeAgentRuntime:
             )
 
         if self.registry_tools:
-            mcp_servers[REGISTRY_MCP_SERVER_NAME] = self._trusted_mcp_server_config(
-                payload.mcp_auth_token,
-                always_load=_root_needs_server_always_load(payload),
+            registry_server_config = self._trusted_mcp_server_config(
+                payload.mcp_auth_token
             )
+            if _root_needs_server_always_load(payload):
+                registry_server_config = cast(
+                    McpHttpServerConfig,
+                    {**registry_server_config, "alwaysLoad": True},
+                )
+            mcp_servers[REGISTRY_MCP_SERVER_NAME] = registry_server_config
 
         return _PreparedResumeAndMCP(
             resume_session_id=resume_session_id,
@@ -2004,7 +1999,6 @@ class ClaudeAgentRuntime:
             stdio_mcp_spec = self._stdio_mcp_server_spec(
                 source_configs=payload.config.mcp_servers,
                 existing_names=set(mcp_servers) | reserved_subagent_server_names,
-                always_load=_root_needs_server_always_load(payload),
             )
             self._stdio_approval_blocked_tools = stdio_mcp_spec.blocked_approval_tools
             stdio_mcp_servers = stdio_mcp_spec.servers
