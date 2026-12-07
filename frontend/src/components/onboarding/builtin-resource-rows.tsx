@@ -437,8 +437,12 @@ export function WorkflowRow({
     .filter((c): c is ConnectionRead => c !== undefined)
   const isReady = workflow.ready === true
   const reason = workflowNotReadyReason(bundle, workflow)
-  const primarySchedule = workflow.schedules?.[0]
   const isOnline = workflow.online === true
+  // Pause the schedule that is actually running, not just the oldest one.
+  const primarySchedule = isOnline
+    ? (workflow.schedules?.find((s) => s.status === "online") ??
+      workflow.schedules?.[0])
+    : workflow.schedules?.[0]
   const writesTables = workflow.writes_tables ?? []
   const descriptionParts = [
     workflow.description,

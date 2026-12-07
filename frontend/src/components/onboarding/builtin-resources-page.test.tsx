@@ -335,4 +335,49 @@ describe("BuiltinResourcesPage", () => {
       status: "online",
     })
   })
+
+  it("pauses the online schedule when an older one is offline", () => {
+    const bundle: ContentPackRead = {
+      ...baseBundle(),
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          description: "Syncs CrowdStrike hosts.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          missing_connections: [],
+          writes_tables: ["tc_devices"],
+          schedules: [
+            { id: "sch-old", status: "offline", every_seconds: 3600 },
+            { id: "sch-live", status: "online", every_seconds: 3600 },
+          ],
+          online: true,
+        },
+      ],
+      install: {
+        ...baseBundle().install,
+        workflow_ids: { tc_inventory_crowdstrike: "wf-1" },
+      },
+    }
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Pause schedule for CrowdStrike device inventory",
+      })
+    )
+    expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
+      scheduleId: "sch-live",
+      status: "offline",
+    })
+  })
 })
