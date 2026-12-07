@@ -99,3 +99,85 @@ async def test_queue_tasks_is_deterministic() -> None:
     await queue_task
 
     assert [t.ref for t in queue.items] == ["b", "c"]
+
+
+@pytest.mark.anyio
+async def test_queue_tasks_logs_scalar_counts_instead_of_task_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_queue_tasks must log O(1) scalar counts instead of copying task lists."""
+
+    async def executor(_: ActionStatement) -> None:
+        return None
+
+    dsl = DSLInput(
+        title="test",
+        description="test",
+        entrypoint=DSLEntrypoint(ref="a"),
+        actions=[
+            ActionStatement(ref="a", action="core.noop"),
+            ActionStatement(ref="b", action="core.noop", depends_on=["a"]),
+        ],
+    )
+    wf_id = WorkflowUUID.new_uuid4()
+    test_role = Role(
+        type="service",
+        service_id="tracecat-runner",
+        workspace_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-runner"],
+    )
+    test_run_context = RunContext(
+        wf_id=wf_id,
+        wf_exec_id=f"{wf_id.short()}/exec_test",
+        wf_run_id=uuid.uuid4(),
+        environment="test",
+        logical_time=datetime.now(UTC),
+    )
+    scheduler = DSLScheduler(
+        executor=executor,
+        dsl=dsl,
+        max_pending_tasks=16,
+        context=ExecutionContext(ACTIONS={}, TRIGGER=None),
+        role=test_role,
+        run_context=test_run_context,
+    )
+
+    trace_calls: list[tuple[str, dict[str, object]]] = []
+    debug_calls: list[tuple[str, dict[str, object]]] = []
+
+    class _SpyLogger:
+        def trace(self, message: str, **fields: object) -> None:
+            trace_calls.append((message, fields))
+
+        def debug(self, message: str, **fields: object) -> None:
+            debug_calls.append((message, fields))
+
+        def info(self, _message: str, **_fields: object) -> None:
+            return None
+
+        def warning(self, _message: str, **_fields: object) -> None:
+            return None
+
+        def error(self, _message: str, **_fields: object) -> None:
+            return None
+
+    monkeypatch.setattr(scheduler, "logger", _SpyLogger())
+    result = await scheduler.start()
+    assert result is None
+
+    queued_logs = [fields for msg, fields in trace_calls if msg == "Queued tasks"]
+    assert len(queued_logs) == 2
+    for fields in queued_logs:
+        assert "visited_tasks" not in fields
+        assert "tasks" not in fields
+        assert isinstance(fields["visited_count"], int)
+        assert fields["task_count"] == 2
+        assert isinstance(fields["queue_size"], int)
+
+    detail_logs = [
+        fields for msg, fields in debug_calls if msg == "All tasks completed (details)"
+    ]
+    assert len(detail_logs) == 1
+    assert detail_logs[0]["completed_tasks"] is scheduler.completed_tasks
+    assert len(scheduler.completed_tasks) == 2

@@ -33,7 +33,14 @@ from tracecat.contexts import ctx_role
 
 TRACECAT_TEMPORAL_ENCODING: Final[bytes] = b"binary/tracecat-aes256gcm"
 TRACECAT_TEMPORAL_GLOBAL_SCOPE: Final[str] = "__global__"
-_COMPRESSION_ALGORITHMS: Final[frozenset[str]] = frozenset({"zstd", "gzip", "brotli"})
+_ZSTD_COMPRESSION_LEVEL: Final[int] = 3
+_COMPRESSION_THREAD_OFFLOAD_THRESHOLD_BYTES: Final[int] = 256 * 1024
+_COMPRESSION_ENCODINGS: Final[dict[str, bytes]] = {
+    "zstd": b"binary/zstd",
+    "gzip": b"binary/gzip",
+    "brotli": b"binary/brotli",
+}
+_COMPRESSION_ALGORITHMS: Final[frozenset[str]] = frozenset(_COMPRESSION_ENCODINGS)
 _TRACECAT_TEMPORAL_ENCRYPTION_METADATA_KEYS: Final[frozenset[str]] = frozenset(
     {
         "tracecat_original_encoding",
@@ -142,6 +149,18 @@ class CompressionPayloadCodec(PayloadCodec):
             algorithm=self.algorithm,
         )
 
+    def _compress_bytes(self, data: bytes) -> bytes:
+        """Compress raw payload bytes using the configured algorithm."""
+        match self.algorithm:
+            case "zstd":
+                return bytes(self._zstd.compress(data, _ZSTD_COMPRESSION_LEVEL))
+            case "gzip":
+                return bytes(self._gzip.compress(data))
+            case "brotli":
+                return bytes(self._brotli.compress(data))
+            case _:
+                raise ValueError(f"Unsupported compression algorithm: {self.algorithm}")
+
     async def encode(self, payloads: Iterable[Payload]) -> list[Payload]:
         """Encode payloads, compressing those that exceed the threshold."""
         if not self.enabled:
@@ -153,32 +172,22 @@ class CompressionPayloadCodec(PayloadCodec):
                 f"Supported algorithms: {supported}"
             )
 
+        encoding = _COMPRESSION_ENCODINGS[self.algorithm]
         result: list[Payload] = []
         async for payload in cooperative(payloads):
-            if len(payload.data) <= self.threshold:
+            original_size = len(payload.data)
+            if original_size <= self.threshold:
                 result.append(payload)
                 continue
 
             try:
-                match self.algorithm:
-                    case "zstd":
-                        compressed_data = bytes(self._zstd.compress(payload.data, 11))
-                        encoding = b"binary/zstd"
-                    case "gzip":
-                        compressed_data = bytes(self._gzip.compress(payload.data))
-                        encoding = b"binary/gzip"
-                    case "brotli":
-                        compressed_data = bytes(self._brotli.compress(payload.data))
-                        encoding = b"binary/brotli"
-                    case _:
-                        logger.warning(
-                            "Unknown compression algorithm, storing payload as-is",
-                            algorithm=self.algorithm,
-                        )
-                        result.append(payload)
-                        continue
+                if original_size > _COMPRESSION_THREAD_OFFLOAD_THRESHOLD_BYTES:
+                    compressed_data = await asyncio.to_thread(
+                        self._compress_bytes, payload.data
+                    )
+                else:
+                    compressed_data = self._compress_bytes(payload.data)
 
-                original_size = len(payload.data)
                 compressed_size = len(compressed_data)
                 compression_ratio = (
                     original_size / compressed_size if compressed_size > 0 else 1.0

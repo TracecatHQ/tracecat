@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from typing import Any, TypeAliasType
 
@@ -58,7 +59,8 @@ class PydanticORJSONPayloadConverter(JSONPlainPayloadConverter):
     """Pydantic ORJSON payload converter.
 
     This extends the :py:class:`JSONPlainPayloadConverter` to override
-    :py:meth:`to_payload` using the Pydantic encoder.
+    :py:meth:`to_payload` and :py:meth:`from_payload` using ``orjson`` and
+    the Pydantic encoder.
     """
 
     def __init__(self) -> None:
@@ -91,9 +93,16 @@ class PydanticORJSONPayloadConverter(JSONPlainPayloadConverter):
         payload: Payload,
         type_hint: type[Any] | None = None,
     ) -> Any:
-        """Decode payloads without surfacing raw payload data in errors."""
+        """Decode payloads with orjson without surfacing raw payload data in errors."""
         try:
-            return super().from_payload(payload, type_hint)
+            try:
+                obj = orjson.loads(payload.data)
+            except orjson.JSONDecodeError:
+                # Fall back to stdlib json for legacy non-strict payloads (e.g. NaN/Infinity/BOM).
+                obj = json.loads(payload.data, cls=self._decoder)
+            if type_hint:
+                obj = value_to_type(type_hint, obj, self._custom_type_converters)
+            return obj
         except Exception:
             raise RuntimeError(
                 f"Failed to decode payload for {_format_type_hint(type_hint)}"
