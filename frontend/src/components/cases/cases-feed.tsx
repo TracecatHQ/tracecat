@@ -13,6 +13,7 @@ import {
   AttachmentCreatedEvent,
   AttachmentDeletedEvent,
   CaseClosedEvent,
+  CaseDeletedEvent,
   CaseReopenedEvent,
   CaseUpdatedEvent,
   CaseViewedEvent,
@@ -22,7 +23,9 @@ import {
   CommentReplyDeletedEvent,
   CommentReplyUpdatedEvent,
   CommentUpdatedEvent,
+  DescriptionChangedEvent,
   DropdownValueChangedEvent,
+  DurationChangedEvent,
   EventActor,
   EventIcon,
   FieldsChangedEvent,
@@ -40,6 +43,7 @@ import {
   TaskDeletedEvent,
   TaskPriorityChangedEvent,
   TaskStatusChangedEvent,
+  TaskUpdatedEvent,
   TaskWorkflowChangedEvent,
   VerdictChangedEvent,
 } from "@/components/cases/cases-feed-event"
@@ -93,6 +97,10 @@ const HANDLED_FEED_EVENT_TYPES = new Set([
   "parent_changed",
   "sub_cases_added",
   "sub_cases_removed",
+  "case_deleted",
+  "description_changed",
+  "task_updated",
+  "duration_changed",
 ])
 
 function CaseFeedEvent({
@@ -165,6 +173,18 @@ function CaseFeedEvent({
           <CaseUpdatedEvent event={event} actor={actor} />
         )}
 
+        {event.type === "description_changed" && (
+          <DescriptionChangedEvent event={event} actor={actor} />
+        )}
+
+        {event.type === "case_deleted" && (
+          <CaseDeletedEvent event={event} actor={actor} />
+        )}
+
+        {event.type === "duration_changed" && (
+          <DurationChangedEvent event={event} actor={actor} />
+        )}
+
         {/* Assignee events */}
         {event.type === "assignee_changed" && (
           <AssigneeChangedEvent event={event} actor={actor} userMap={users} />
@@ -185,6 +205,9 @@ function CaseFeedEvent({
         )}
         {event.type === "task_workflow_changed" && (
           <TaskWorkflowChangedEvent event={event} actor={actor} />
+        )}
+        {event.type === "task_updated" && (
+          <TaskUpdatedEvent event={event} actor={actor} />
         )}
         {event.type === "task_assignee_changed" && (
           <TaskAssigneeChangedEvent

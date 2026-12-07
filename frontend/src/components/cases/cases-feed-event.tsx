@@ -9,6 +9,7 @@ import {
   PencilIcon,
   PlusIcon,
   TagIcon,
+  TimerIcon,
   TrashIcon,
   UserIcon,
   UserXIcon,
@@ -19,6 +20,7 @@ import type {
   AssigneeChangedEventRead,
   AttachmentCreatedEventRead,
   AttachmentDeletedEventRead,
+  CaseDeletedEventRead,
   CaseEventRead,
   CaseRef,
   ClosedEventRead,
@@ -28,7 +30,9 @@ import type {
   CommentReplyDeletedEventRead,
   CommentReplyUpdatedEventRead,
   CommentUpdatedEventRead,
+  DescriptionChangedEventRead,
   DropdownValueChangedEventRead,
+  DurationChangedEventRead,
   FieldChangedEventRead,
   ParentChangedEventRead,
   PayloadChangedEventRead,
@@ -45,6 +49,7 @@ import type {
   TaskDeletedEventRead,
   TaskPriorityChangedEventRead,
   TaskStatusChangedEventRead,
+  TaskUpdatedEventRead,
   TaskWorkflowChangedEventRead,
   UpdatedEventRead,
   VerdictChangedEventRead,
@@ -330,9 +335,7 @@ export function CaseUpdatedEvent({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="cursor-default">
-                    {event.new
-                      ? `changed summary to ${event.new}`
-                      : "removed summary"}
+                    {summaryChangeText(event)}
                   </span>
                 </TooltipTrigger>
                 {event.old && (
@@ -348,6 +351,93 @@ export function CaseUpdatedEvent({
     default:
       return null
   }
+}
+
+function summaryChangeText(event: UpdatedEventRead): string {
+  if (event.restored_from_version_id) {
+    return `restored summary to ${event.new}`
+  }
+  if (event.new) {
+    return `changed summary to ${event.new}`
+  }
+  return "removed summary"
+}
+
+/**
+ * Feed line for a description edit or a restore of an earlier version.
+ */
+export function DescriptionChangedEvent({
+  event,
+  actor,
+}: {
+  event: DescriptionChangedEventRead
+  actor: FeedActor
+}) {
+  const verb = event.restored_from_version_id
+    ? "restored an earlier description"
+    : "changed the description"
+  return (
+    <div className="flex items-center space-x-2 text-xs">
+      <EventIcon icon={PencilIcon} />
+      <span>
+        <EventActor user={actor} /> {verb}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * Feed line for a deleted case. Shown only where the case's events are read
+ * after deletion, such as the events API.
+ */
+export function CaseDeletedEvent({
+  event,
+  actor,
+}: {
+  event: CaseDeletedEventRead
+  actor: FeedActor
+}) {
+  return (
+    <div className="flex items-center space-x-2 text-xs">
+      <EventIcon icon={TrashIcon} className="text-red-600 bg-red-50" />
+      <span>
+        <EventActor user={actor} /> deleted the case{" "}
+        <span className="font-medium">{event.snapshot.summary}</span>
+      </span>
+    </div>
+  )
+}
+
+/**
+ * Feed line for a case duration record added, edited or removed by hand.
+ */
+export function DurationChangedEvent({
+  event,
+  actor,
+}: {
+  event: DurationChangedEventRead
+  actor: FeedActor
+}) {
+  let verb = "edited the duration"
+  if (!event.old) {
+    verb = "added the duration"
+  } else if (!event.new) {
+    verb = "removed the duration"
+  }
+  return (
+    <div className="flex items-center space-x-2 text-xs">
+      <EventIcon icon={TimerIcon} />
+      <span>
+        <EventActor user={actor} /> {verb}
+        {event.definition_name ? (
+          <span>
+            {" "}
+            <span className="font-medium">{event.definition_name}</span>
+          </span>
+        ) : null}
+      </span>
+    </div>
+  )
 }
 
 export function FieldsChangedEvent({
@@ -620,6 +710,40 @@ export function TaskDeletedEvent({
             {" "}
             <span className="font-medium">{event.title}</span>
           </span>
+        ) : null}
+      </span>
+    </div>
+  )
+}
+
+const TASK_ATTRIBUTE_LABELS: Record<string, string> = {
+  title: "title",
+  description: "description",
+  response_action_id: "response action",
+  default_trigger_values: "action inputs",
+}
+
+/**
+ * Feed line for edits to a task's title, description or response action.
+ */
+export function TaskUpdatedEvent({
+  event,
+  actor,
+}: {
+  event: TaskUpdatedEventRead
+  actor: FeedActor
+}) {
+  const changed = event.changes
+    .map(({ field }) => TASK_ATTRIBUTE_LABELS[field] ?? field)
+    .join(", ")
+  return (
+    <div className="flex items-center space-x-2 text-xs">
+      <EventIcon icon={PencilIcon} />
+      <span>
+        <EventActor user={actor} /> edited the task{" "}
+        <span className="font-medium">{event.title}</span>
+        {changed ? (
+          <span className="text-muted-foreground"> ({changed})</span>
         ) : null}
       </span>
     </div>
