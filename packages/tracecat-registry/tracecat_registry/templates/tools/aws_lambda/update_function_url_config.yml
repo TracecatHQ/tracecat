@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: Update function URL config
+  description: >-
+    Update the configuration of a Lambda function URL, for example to require IAM authentication.
+  display_group: AWS Lambda
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_function_url_config.html
+  namespace: tools.aws_lambda
+  name: update_function_url_config
+  expects:
+    FunctionName:
+      type: str
+      description: >-
+        The name or ARN of the Lambda function. Name formats Function name – my-function.
+    Qualifier:
+      type: str | None
+      description: The alias name.
+      default: null
+    AuthType:
+      type: str | None
+      description: >-
+        The type of authentication that your function URL uses. Set to AWS_IAM if you want
+        to restrict access to authenticated users only.
+      default: null
+    Cors:
+      type: dict[str, Any] | None
+      description: >-
+        The cross-origin resource sharing (CORS) settings for your function URL. Fields: `AllowCredentials`,
+        `AllowHeaders`, `AllowMethods`, `AllowOrigins`, `ExposeHeaders`, `MaxAge`.
+      default: null
+    InvokeMode:
+      type: str | None
+      description: >-
+        Use one of the following options: BUFFERED – This is the default option. Lambda invokes
+        your function using the Invoke API operation.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_function_url_config
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: lambda
+        method_name: update_function_url_config
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          FunctionName: ${{ inputs.FunctionName }}
+          Qualifier: ${{ inputs.Qualifier }}
+          AuthType: ${{ inputs.AuthType }}
+          Cors: ${{ inputs.Cors }}
+          InvokeMode: ${{ inputs.InvokeMode }}
+  returns: ${{ steps.update_function_url_config.result }}

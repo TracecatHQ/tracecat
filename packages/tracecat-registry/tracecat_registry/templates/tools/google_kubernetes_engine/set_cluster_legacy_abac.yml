@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: Set cluster legacy ABAC
+  description: >-
+    Enable or disable the ABAC authorization mechanism on a GKE cluster.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/setLegacyAbac
+  namespace: tools.google_kubernetes_engine
+  name: set_cluster_legacy_abac
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The name (project, location, cluster name) of the cluster to set legacy abac. Specified
+        in the format `projects/*/locations/*/clusters/*`.
+    enabled:
+      type: bool
+      description: >-
+        Required. Whether ABAC authorization will be enabled in the cluster.
+  steps:
+    - ref: set_cluster_legacy_abac
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters
+        method_name: setLegacyAbac
+        params:
+          name: ${{ inputs.name }}
+          body:
+            enabled: ${{ inputs.enabled }}
+  returns: ${{ steps.set_cluster_legacy_abac.result }}

@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Get node pool
+  description: Retrieve the requested node pool.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools/get
+  namespace: tools.google_kubernetes_engine
+  name: get_node_pool
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The name (project, location, cluster, node pool id) of the node pool to get. Specified
+        in the format `projects/*/locations/*/clusters/*/nodePools/*`.
+  steps:
+    - ref: get_node_pool
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters.nodePools
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_node_pool.result }}

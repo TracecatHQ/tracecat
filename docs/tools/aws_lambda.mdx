@@ -190,6 +190,102 @@ Default: `null`.
 
 </ParamField>
 
+## Delete function URL config
+
+Action ID: `tools.aws_lambda.delete_function_url_config`
+
+Delete a Lambda function URL.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/delete_function_url_config.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/delete_function_url_config.html)
+
+### Input fields
+
+<ParamField path="FunctionName" type="string" required>
+
+The name or ARN of the Lambda function. Name formats Function name – my-function.
+
+</ParamField>
+
+<ParamField path="Qualifier" type="string | null">
+
+The alias name.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get function
+
+Action ID: `tools.aws_lambda.get_function`
+
+Get information about a Lambda function or function version, with a link to download the deployment package.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/get_function.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/get_function.html)
+
+### Input fields
+
+<ParamField path="FunctionName" type="string" required>
+
+The name or ARN of the Lambda function, version, or alias. Name formats Function name – my-function (name-only), my-function:v1 (with alias).
+
+</ParamField>
+
+<ParamField path="Qualifier" type="string | null">
+
+Specify a version or alias to get details about a published version of the function.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
 ## Get function concurrency
 
 Action ID: `tools.aws_lambda.get_function_concurrency`
@@ -203,6 +299,102 @@ Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/c
 <ParamField path="FunctionName" type="string" required>
 
 The name or ARN of the Lambda function. Name formats Function name – my-function.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get function configuration
+
+Action ID: `tools.aws_lambda.get_function_configuration`
+
+Get the version-specific settings of a Lambda function or version.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/get_function_configuration.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/get_function_configuration.html)
+
+### Input fields
+
+<ParamField path="FunctionName" type="string" required>
+
+The name or ARN of the Lambda function, version, or alias. Name formats Function name – my-function (name-only), my-function:v1 (with alias).
+
+</ParamField>
+
+<ParamField path="Qualifier" type="string | null">
+
+Specify a version or alias to get details about a published version of the function.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Get function URL config
+
+Action ID: `tools.aws_lambda.get_function_url_config`
+
+Get details about a Lambda function URL.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/get_function_url_config.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/get_function_url_config.html)
+
+### Input fields
+
+<ParamField path="FunctionName" type="string" required>
+
+The name or ARN of the Lambda function. Name formats Function name – my-function.
+
+</ParamField>
+
+<ParamField path="Qualifier" type="string | null">
+
+The alias name.
+
+Default: `null`.
 
 </ParamField>
 
@@ -249,6 +441,130 @@ The name or ARN of the Lambda function, version, or alias. Name formats Function
 <ParamField path="Qualifier" type="string | null">
 
 Specify a version or alias to get the policy for that resource.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## List event source mappings
+
+Action ID: `tools.aws_lambda.list_event_source_mappings`
+
+List event source mappings, optionally for a single event source or function.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/list_event_source_mappings.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/list_event_source_mappings.html)
+
+### Input fields
+
+<ParamField path="EventSourceArn" type="string | null">
+
+The Amazon Resource Name (ARN) of the event source. Amazon Kinesis – The ARN of the data stream or a stream consumer.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="FunctionName" type="string | null">
+
+The name or ARN of the Lambda function. Name formats Function name – MyFunction.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Marker" type="string | null">
+
+A pagination token returned by a previous call.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="MaxItems" type="integer | null">
+
+The maximum number of event source mappings to return. Note that ListEventSourceMappings returns a maximum of 100 items in each response, even if you set the number higher.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## List functions
+
+Action ID: `tools.aws_lambda.list_functions`
+
+List Lambda functions, with the version-specific configuration of each.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/list_functions.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/list_functions.html)
+
+### Input fields
+
+<ParamField path="FunctionVersion" type="string | null">
+
+Set to ALL to include entries for all published versions of each function.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Marker" type="string | null">
+
+Specify the pagination token that's returned by a previous request to retrieve the next page of results.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="MaxItems" type="integer | null">
+
+The maximum number of functions to return in the response. Note that ListFunctions returns a maximum of 50 items in each response, even if you set the number higher.
 
 Default: `null`.
 
@@ -357,6 +673,230 @@ Default: `null`.
 <ParamField path="RevisionId" type="string | null">
 
 Update the policy only if the revision ID matches the ID that's specified. Use this option to avoid modifying a policy that has changed since you last read it.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Update event source mapping
+
+Action ID: `tools.aws_lambda.update_event_source_mapping`
+
+Update an event source mapping, for example to pause invocation by disabling it.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_event_source_mapping.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_event_source_mapping.html)
+
+### Input fields
+
+<ParamField path="UUID" type="string" required>
+
+The identifier of the event source mapping.
+
+</ParamField>
+
+<ParamField path="BatchSize" type="integer | null">
+
+The maximum number of records in each batch that Lambda pulls from your stream or queue and sends to your function. Lambda passes all of the records in the batch to the function in a single call, up to the payload limit for synchronous invocation (6 MB).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Enabled" type="boolean | null">
+
+When true, the event source mapping is active. When false, Lambda pauses polling and invocation.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="FunctionName" type="string | null">
+
+The name or ARN of the Lambda function. Name formats Function name – MyFunction.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Update function configuration
+
+Action ID: `tools.aws_lambda.update_function_configuration`
+
+Modify the version-specific settings of a Lambda function, for example to replace its execution role, environment variables, or VPC configuration.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_function_configuration.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_function_configuration.html)
+
+### Input fields
+
+<ParamField path="FunctionName" type="string" required>
+
+The name or ARN of the Lambda function. Name formats Function name – my-function.
+
+</ParamField>
+
+<ParamField path="Environment" type="object | null">
+
+Environment variables that are accessible from function code during execution. Fields: `Variables`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Layers" type="array[string] | null">
+
+A list of function layers to add to the function's execution environment. Specify each layer by its ARN, including the version.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="RevisionId" type="string | null">
+
+Update the function only if the revision ID matches the ID that's specified. Use this option to avoid modifying a function that has changed since you last read it.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Role" type="string | null">
+
+The Amazon Resource Name (ARN) of the function's execution role.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Timeout" type="integer | null">
+
+The amount of time (in seconds) that Lambda allows a function to run before stopping it. The default is 3 seconds.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="VpcConfig" type="object | null">
+
+For network connectivity to Amazon Web Services resources in a VPC, specify a list of security groups and subnets in the VPC. When you connect a function to a VPC, it can access resources and the internet only through that VPC. Fields: `SubnetIds`, `SecurityGroupIds`, `Ipv6AllowedForDualStack`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="external_id" type="string | null">
+
+External ID required by the chained role's trust policy. Only used together with role_arn.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="region_name" type="string | null">
+
+AWS region to use for this request. Overrides the AWS_REGION secret.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role_arn" type="string | null">
+
+ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in another AWS account.
+
+Default: `null`.
+
+</ParamField>
+
+## Update function URL config
+
+Action ID: `tools.aws_lambda.update_function_url_config`
+
+Update the configuration of a Lambda function URL, for example to require IAM authentication.
+
+Reference: [https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_function_url_config.html](https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_function_url_config.html)
+
+### Input fields
+
+<ParamField path="FunctionName" type="string" required>
+
+The name or ARN of the Lambda function. Name formats Function name – my-function.
+
+</ParamField>
+
+<ParamField path="AuthType" type="string | null">
+
+The type of authentication that your function URL uses. Set to AWS_IAM if you want to restrict access to authenticated users only.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Cors" type="object | null">
+
+The cross-origin resource sharing (CORS) settings for your function URL. Fields: `AllowCredentials`, `AllowHeaders`, `AllowMethods`, `AllowOrigins`, `ExposeHeaders`, `MaxAge`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="InvokeMode" type="string | null">
+
+Use one of the following options: BUFFERED – This is the default option. Lambda invokes your function using the Invoke API operation.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="Qualifier" type="string | null">
+
+The alias name.
 
 Default: `null`.
 
