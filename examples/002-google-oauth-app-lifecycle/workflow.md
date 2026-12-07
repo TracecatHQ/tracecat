@@ -77,6 +77,8 @@ Runs when there is no Slack payload and no Slack event. Queries Workspace `token
 
 Each row is a prompt of the form `OAuth app lifecycle <user>|<client_id>` plus JSON, which is what makes Socky load `google-oauth-app-lifecycle`. The app-wide summary covers the poll window. For personal reviews the same row carries up to 20 distinct observations with the actor, event type, time and scope list from a single event. An extra observation detects overflow.
 
+Personal observations require a valid date and clock time (seconds `00`–`59`) with a `Z` or `±HH:MM` offset. They keep the source timestamp, including any fractional seconds. A missing or invalid time leaves the record in the app-wide summary, omits it from `scope_events`, and sets `scope_events_complete` to false.
+
 From this example directory, run `uv run check_poll_events.py` to test the query against local ClickHouse with synthetic audit records.
 
 ```yaml
@@ -109,7 +111,9 @@ From this example directory, run `uv run check_poll_events.py` to test the query
             JSONExtractString(rawLog, 'id', 'time') AS occurred_at,
             JSONExtractString(ev, 'name') AS stage,
             JSONType(rawLog, 'actor', 'email') = 'String' AND notEmpty(actor)
-              AND JSONType(rawLog, 'id', 'time') = 'String' AND notEmpty(trim(occurred_at))
+              -- Validate the calendar and clock, then the optional fraction and required zone.
+              AND parseDateTime64OrNull(upper(left(occurred_at, 19)), '%FT%T', 'UTC') IS NOT NULL
+              AND match(substring(occurred_at, 20), '^([.][0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$')
               AND arrayCount(p -> JSONExtractString(p, 'name') = 'client_id', params) = 1
               AND length(scope_params) = 1
               AND JSONType(scope_params[1], 'multiValue') = 'Array'

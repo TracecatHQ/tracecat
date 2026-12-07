@@ -131,6 +131,50 @@ class PollEventsTest(unittest.TestCase):
                 self.assertIs(body["scope_events_complete"], False)
                 self.assertEqual(observations(body), [(LEE, "authorize", T1, [])])
 
+    def test_valid_event_times_keep_the_source_offset_and_fraction(self):
+        times = (
+            "2024-02-29T12:00:00Z",
+            "2024-02-29T12:00:00+00:00",
+            "2024-02-29T12:00:00.123Z",
+            "2024-02-29T17:30:00.123456+05:30",
+            "2024-02-29T04:00:00.123456789-08:00",
+            "2024-02-29t12:00:00.1z",
+        )
+        body = poll(*(activity(DANA, [MAIL], time=time) for time in times))[CLIENT]
+        self.assertIs(body["scope_events_complete"], True)
+        self.assertCountEqual(
+            observations(body), [(DANA, "authorize", time, [MAIL]) for time in times]
+        )
+
+    def test_mixed_event_times_keep_only_the_valid_observation(self):
+        body = poll(
+            activity(DANA, [MAIL], time="not-a-time"),
+            activity(LEE, ["openid"], time=T2),
+        )[CLIENT]
+        self.assertIs(body["scope_events_complete"], False)
+        self.assertEqual(observations(body), [(LEE, "authorize", T2, ["openid"])])
+        self.assertEqual(set(body["scopes"].split(",")), {MAIL, "openid"})
+
+    def test_all_invalid_event_times_leave_the_app_in_the_poll(self):
+        times = (
+            "2026-99-99T99:99:99Z",
+            "2026-02-29T12:00:00Z",
+            "2026-04-31T12:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T12:00:00+24:00",
+            "2026-01-01T12:00:00-01:60",
+            "2026-01-01T12:00:00.Z",
+            "2026-01-01T12:00:00Zextra",
+            "2026-01-01T12:00:00",
+            "2026-01-01",
+            "1767225600",
+        )
+        body = poll(*(activity(DANA, [MAIL], time=time) for time in times))[CLIENT]
+        self.assertIs(body["scope_events_complete"], False)
+        self.assertEqual(observations(body), [])
+        self.assertEqual(body["users"], DANA)
+        self.assertEqual(body["scopes"], MAIL)
+
     def test_single_user_and_app_fan_out(self):
         other = "other.apps.googleusercontent.com"
         prompts = poll(activity(DANA, ["openid"]), activity(LEE, [MAIL], client=other))
