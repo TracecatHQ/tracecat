@@ -22,7 +22,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
-from tracecat.change_sets.types import AgentActor
+from tracecat.change_sets.types import AgentActor, CurrentChangeSet
 from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
@@ -42,12 +42,14 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.triggers.chain_context import current_trigger_chain
 
 _CACHE_KEY = "tracecat.change_sets"
-"""``Session.info`` key: change set IDs per open transaction or savepoint."""
+"""``Session.info`` key: change sets per open transaction or savepoint."""
 
 type _CacheKey = tuple[uuid.UUID, bool, uuid.UUID | None, uuid.UUID | None]
 """Workspace, system flag, and named agent session and the person it acted for."""
 
-type _Cache = weakref.WeakKeyDictionary[SessionTransaction, dict[_CacheKey, uuid.UUID]]
+type _Cache = weakref.WeakKeyDictionary[
+    SessionTransaction, dict[_CacheKey, CurrentChangeSet]
+]
 
 
 def _resolve_actor(
@@ -122,6 +124,22 @@ def _uuid_or_none(value: str) -> uuid.UUID | None:
         return None
 
 
+def is_automated(
+    change_set: type[ChangeSet],
+) -> ColumnElement[bool]:
+    """Whether a change set is one a person can override: an agent's, or via a workflow.
+
+    Agents include external MCP clients. A workflow counts whoever it ran as.
+
+    Args:
+        change_set: ``ChangeSet`` or an alias of it.
+    """
+    return or_(
+        change_set.actor_type == ChangeActorType.AGENT,
+        change_set.via == ChangeVia.WORKFLOW,
+    )
+
+
 def _read_change_set(
     change_set: ChangeSet, names: dict[uuid.UUID, str]
 ) -> ChangeSetRead:
@@ -173,6 +191,15 @@ class ChangeSetService(BaseWorkspaceService):
     ) -> uuid.UUID:
         """Return the change set ID for the current transaction, writing it if needed.
 
+        See ``current``.
+        """
+        return (await self.current(system=system, agent=agent)).id
+
+    async def current(
+        self, *, system: bool = False, agent: AgentActor | None = None
+    ) -> CurrentChangeSet:
+        """Return the change set for the current transaction, writing it if needed.
+
         The row goes out with the caller's next flush, so it commits or rolls
         back with the lines that use it. It is cached on the transaction or
         savepoint that wrote it and reused there and in savepoints inside it,
@@ -218,9 +245,14 @@ class ChangeSetService(BaseWorkspaceService):
         change_set.id = uuid.uuid4()
         change_set.workspace_id = self.workspace_id
         self.session.add(change_set)
+        result = CurrentChangeSet(
+            id=change_set.id,
+            human=change_set.actor_type == ChangeActorType.USER
+            and change_set.via is None,
+        )
         if current is not None:
-            cache.setdefault(current, {})[key] = change_set.id
-        return change_set.id
+            cache.setdefault(current, {})[key] = result
+        return result
 
     async def _resolve_agent(self, agent: AgentActor) -> ChangeSet:
         agent_session = await self.session.scalar(

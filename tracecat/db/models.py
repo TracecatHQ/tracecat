@@ -4518,6 +4518,13 @@ class CaseEventChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Overrides, newest first: only lines that supersede another.
+        Index(
+            "ix_case_event_change_supersedes",
+            "workspace_id",
+            "created_at",
+            postgresql_where=text("supersedes_change_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4543,8 +4550,24 @@ class CaseEventChange(Base):
     new_value: Mapped[Any] = mapped_column(
         JSONB(none_as_null=True), nullable=True, doc="Null when there is no value."
     )
+    supersedes_change_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "For a person's direct change, the line it replaced: the latest "
+            "line of the same case and field from another change set. Null "
+            "for automated changes, and when the field had no earlier line. "
+            "No foreign key."
+        ),
+    )
     created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+        TIMESTAMP(timezone=True),
+        server_default=func.statement_timestamp(),
+        nullable=False,
+        doc=(
+            "Start of the statement that wrote the line, so a field's lines "
+            "order correctly even within one transaction."
+        ),
     )
 
 
@@ -4668,6 +4691,13 @@ class TableRowChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Overrides, newest first: only lines that supersede another.
+        Index(
+            "ix_table_row_change_supersedes",
+            "workspace_id",
+            "created_at",
+            postgresql_where=text("supersedes_change_id IS NOT NULL"),
+        ),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -4693,6 +4723,16 @@ class TableRowChange(Base):
     new: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     change_set_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, nullable=True, doc="The change set naming who made the change."
+    )
+    supersedes_change_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "For a person's direct change, the line it replaced: the latest "
+            "line of the same row from another change set that touched one of "
+            "the same columns (any line, for a delete). Null for automated "
+            "changes, and when there was no such line. No foreign key."
+        ),
     )
 
 

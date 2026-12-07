@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -188,17 +188,20 @@ class CaseEventsService(BaseWorkspaceService):
         always gets a row. ``agent`` credits the event to that agent instead of
         the request's actor.
         """
-        change_set_id = await self.change_sets.current_id(
+        change_set = await self.change_sets.current(
             system=system_generated, agent=agent
         )
         db_event = self._new_event(
             case.id,
             event,
-            change_set_id=change_set_id,
+            change_set_id=change_set.id,
             user_id=None if system_generated else self.role.user_id,
         )
+        lines = self._new_lines(db_event, event)
+        if change_set.human:
+            await self._link_superseded(lines)
         self.session.add(db_event)
-        self.session.add_all(self._new_lines(db_event, event))
+        self.session.add_all(lines)
         await self.session.flush()
 
         if (
@@ -237,15 +240,19 @@ class CaseEventsService(BaseWorkspaceService):
         """
         if not items:
             return []
-        change_set_id = await self.change_sets.current_id()
+        change_set = await self.change_sets.current()
         db_events: list[CaseEvent] = []
+        lines: list[CaseEventChange] = []
         for case, event in items:
             db_event = self._new_event(
-                case.id, event, change_set_id=change_set_id, user_id=self.role.user_id
+                case.id, event, change_set_id=change_set.id, user_id=self.role.user_id
             )
             db_events.append(db_event)
-            self.session.add(db_event)
-            self.session.add_all(self._new_lines(db_event, event))
+            lines.extend(self._new_lines(db_event, event))
+        if change_set.human:
+            await self._link_superseded(lines)
+        self.session.add_all(db_events)
+        self.session.add_all(lines)
         await self.session.flush()
         await enqueue_case_triggers(self.session, events=db_events)
 
@@ -270,7 +277,9 @@ class CaseEventsService(BaseWorkspaceService):
         events start no case triggers and record no agent session
         interaction. A duration may start or end on such an event, so each
         affected case's durations sync after commit, unless the workspace has
-        no duration definitions.
+        no duration definitions. For the same reason, these lines never look
+        up the line they supersede, so a definition delete is never an
+        override.
 
         Args:
             items: Each affected case's ID and its event.
@@ -366,6 +375,52 @@ class CaseEventsService(BaseWorkspaceService):
             )
             for line in change_lines(event)
         ]
+
+    async def _link_superseded(self, lines: Sequence[CaseEventChange]) -> None:
+        """Point each of a person's lines at the line it replaces, in one query.
+
+        The replaced line is the latest line of the same case and field from
+        another change set. Lines of this transaction's own change set are
+        skipped, so changing a field twice in one request still points at the
+        value from before the request.
+
+        Flushing first writes the change itself, which locks the row it
+        changes (the case, its fields row, a comment, a task). A concurrent
+        automated write to the same field holds or waits for that lock, so it
+        either committed before this lookup's snapshot and is found, or comes
+        after this line. Writes that only insert or delete link rows (tags,
+        table rows, sub-cases) take no shared lock, so a concurrent write to
+        the same key can be missed; the line then points at the one before.
+        """
+        if not lines:
+            return
+        await self.session.flush()
+        keys = {(line.case_id, line.field_key) for line in lines}
+        rows = await self.session.execute(
+            select(
+                CaseEventChange.case_id,
+                CaseEventChange.field_key,
+                CaseEventChange.id,
+            )
+            .distinct(CaseEventChange.case_id, CaseEventChange.field_key)
+            .where(
+                CaseEventChange.workspace_id == self.workspace_id,
+                tuple_(CaseEventChange.case_id, CaseEventChange.field_key).in_(keys),
+                CaseEventChange.change_set_id.is_distinct_from(lines[0].change_set_id),
+            )
+            .order_by(
+                CaseEventChange.case_id,
+                CaseEventChange.field_key,
+                CaseEventChange.created_at.desc(),
+                CaseEventChange.id.desc(),
+            )
+        )
+        superseded = {
+            (case_id, field_key): line_id
+            for case_id, field_key, line_id in rows.tuples()
+        }
+        for line in lines:
+            line.supersedes_change_id = superseded.get((line.case_id, line.field_key))
 
     async def create_case_viewed_event(
         self,

@@ -18,6 +18,10 @@ A line is:
   hold a different value; a row where none did gets no line;
 - delete: ``old`` is the whole visible row, ``new`` is null.
 
+A person's direct write also sets each line's ``supersedes_change_id`` to
+the line it replaced (see ``_superseded``), in the same statement; automated
+writes skip that lookup.
+
 An upsert writes an insert or an update line per row, by the row's ``xmax``.
 Update and upsert paths lock their rows first (``triggers.lock_rows``), so the
 old values are the ones the write replaced, even with concurrent writers.
@@ -56,6 +60,8 @@ _WRITTEN = "__tc_written"
 _OLD_ROWS = "__tc_old_rows"
 _LINES = "__tc_lines"
 _EACH = "__tc_each"
+_PRIOR = "__tc_prior"
+_KEY = "__tc_key"
 
 _MAX_BYTES = sa.literal_column(str(MAX_VALUE_BYTES))
 _NULL_JSON = sa.cast(sa.null(), JSONB)
@@ -68,6 +74,8 @@ class RowAudit:
     workspace_id: uuid.UUID
     table_id: uuid.UUID
     change_set_id: uuid.UUID
+    human: bool = False
+    """A person's direct write: each line records the line it supersedes."""
 
 
 def wrap_row_write(
@@ -253,6 +261,11 @@ def _changed_values(
 
 def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
     """``INSERT INTO table_row_change`` the lines, with large values capped."""
+    supersedes: ColumnElement[Any] = (
+        _superseded(audit, lines)
+        if audit.human
+        else sa.cast(sa.null(), UUID(as_uuid=True))
+    )
     return (
         sa.insert(TableRowChange)
         .from_select(
@@ -264,6 +277,7 @@ def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
                 "old",
                 "new",
                 "change_set_id",
+                "supersedes_change_id",
                 "created_at",
             ],
             sa.select(
@@ -274,6 +288,7 @@ def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
                 _capped(lines.c.old),
                 _capped(lines.c.new),
                 sa.literal(audit.change_set_id, UUID(as_uuid=True)),
+                supersedes,
                 # Read as each line is written, after the write took its row
                 # locks: a write that waited for another on the same row is
                 # later than it, and lines of one transaction keep their order.
@@ -282,6 +297,45 @@ def _audited(audit: RowAudit, lines: sa.Subquery) -> sa.CTE:
             include_defaults=False,
         )
         .cte("__tc_audited")
+    )
+
+
+def _superseded(audit: RowAudit, lines: sa.Subquery) -> ColumnElement[Any]:
+    """The line each of a person's lines supersedes, looked up in the same statement.
+
+    That is the row's latest line from another change set that touched one of
+    the columns this update changed (an insert touches every column it wrote,
+    and a delete every column). For an insert or a delete, any earlier line
+    of the row counts. Lines of this transaction's own change set are skipped,
+    so a row changed twice in one request still points at the value from
+    before it.
+
+    Update paths lock their rows before this statement starts, so its snapshot
+    already holds every line a concurrent writer committed for them.
+    """
+    prior = TableRowChange.__table__.alias(_PRIOR)
+    key = sa.func.jsonb_object_keys(lines.c.new).column_valued(_KEY)
+    shares_column = (
+        sa.select(key)
+        .where(sa.or_(prior.c.new.has_key(key), prior.c.old.has_key(key)))
+        .exists()
+    )
+    return (
+        sa.select(prior.c.id)
+        .where(
+            prior.c.table_id == sa.literal(audit.table_id, UUID(as_uuid=True)),
+            prior.c.row_id == lines.c.row_id,
+            prior.c.change_set_id.is_distinct_from(
+                sa.literal(audit.change_set_id, UUID(as_uuid=True))
+            ),
+            sa.or_(
+                lines.c.operation != RowChangeOperation.UPDATE.value,
+                shares_column,
+            ),
+        )
+        .order_by(prior.c.created_at.desc(), prior.c.id.desc())
+        .limit(1)
+        .scalar_subquery()
     )
 
 
