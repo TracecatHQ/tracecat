@@ -105,7 +105,7 @@ export function CaseTaskRunResults({ run }: { run: WorkflowRunReadMinimal }) {
   )
   const running = execution.status === "RUNNING"
   return (
-    <div className="flex flex-col gap-3 rounded-md border p-3">
+    <div className="flex flex-col gap-4">
       <ResultsField label="Inputs">
         {isEmpty(inputs) ? (
           <p className="text-xs text-muted-foreground">No inputs</p>

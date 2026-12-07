@@ -167,7 +167,7 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 
-  it("expands a workflow run in place to its inputs and result", () => {
+  it("opens a workflow run in the drawer and goes back to the task", () => {
     mockExecution([
       { action_ref: "__workflow_trigger__", action_input: { host_id: "h-1" } },
       { action_ref: "isolate", action_result: { ignored: true } },
@@ -180,22 +180,33 @@ describe("CaseTaskDetailsDrawer", () => {
     renderDrawer([makeRun({})])
 
     expect(mockUseExecution).not.toHaveBeenCalled()
-    const toggle = screen.getByRole("button", {
-      name: "Show results: Isolate endpoint",
-    })
-    expect(toggle).toHaveAttribute("aria-expanded", "false")
-    fireEvent.click(toggle)
+    fireEvent.click(
+      screen.getByRole("button", { name: "View results: Isolate endpoint" })
+    )
 
     expect(mockUseExecution).toHaveBeenCalledWith("wf_abc/exec_123")
-    expect(toggle).toHaveAttribute("aria-expanded", "true")
     expect(screen.getByText("Inputs")).toBeInTheDocument()
     expect(screen.getByText('{"host_id":"h-1"}')).toBeInTheDocument()
     expect(screen.getByText("Result")).toBeInTheDocument()
     expect(screen.getByText('{"isolated":true}')).toBeInTheDocument()
     expect(screen.queryByText("Error")).toBeNull()
+    expect(
+      screen.getByRole("heading", { name: "Isolate endpoint" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /open run/i })).toHaveAttribute(
+      "href",
+      "/workspaces/ws-1/workflows/wf_abc/executions/exec_123"
+    )
+    // The task is out of the way, and keyboard focus is on the way back
+    expect(screen.queryByRole("button", { name: /view results/i })).toBeNull()
+    const back = screen.getByRole("button", { name: "Back to task" })
+    expect(back).toHaveFocus()
 
-    fireEvent.click(toggle)
-    expect(screen.queryByText("Inputs")).toBeNull()
+    fireEvent.click(back)
+    expect(screen.queryByText("Result")).toBeNull()
+    expect(
+      screen.getByRole("button", { name: "View results: Isolate endpoint" })
+    ).toHaveFocus()
   })
 
   it("shows the error of a failed action run and no result", () => {
@@ -229,7 +240,7 @@ describe("CaseTaskDetailsDrawer", () => {
     ])
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Show results: Reshape" })
+      screen.getByRole("button", { name: "View results: Reshape" })
     )
 
     expect(screen.getByText("Error")).toBeInTheDocument()
@@ -245,7 +256,7 @@ describe("CaseTaskDetailsDrawer", () => {
     renderDrawer([makeRun({ status: "RUNNING" })])
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Show results: Isolate endpoint" })
+      screen.getByRole("button", { name: "View results: Isolate endpoint" })
     )
 
     expect(screen.getByText("No inputs")).toBeInTheDocument()
@@ -272,7 +283,7 @@ describe("CaseTaskDetailsDrawer", () => {
     renderDrawer([makeRun({})])
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Show results: Isolate endpoint" })
+      screen.getByRole("button", { name: "View results: Isolate endpoint" })
     )
 
     expect(screen.getByText("Stored result")).toBeInTheDocument()

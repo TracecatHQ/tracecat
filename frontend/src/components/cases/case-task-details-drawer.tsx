@@ -2,6 +2,7 @@
 
 import { formatDistanceToNow } from "date-fns"
 import {
+  ArrowLeft,
   ArrowUpRight,
   ChevronRight,
   CircleAlert,
@@ -12,7 +13,13 @@ import {
   Zap,
 } from "lucide-react"
 import Link from "next/link"
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import type {
   CasePriority,
   CaseTaskRead,
@@ -85,6 +92,38 @@ export function CaseTaskDetailsDrawer({
   open,
   onOpenChange,
 }: CaseTaskDetailsDrawerProps) {
+  const [selected, setSelected] = useState<{
+    taskId: string
+    run: WorkflowRunReadMinimal
+  } | null>(null)
+  // A run is shown only for the task it was selected on, while the drawer is open
+  const selectedRun = open && selected?.taskId === task.id ? selected.run : null
+  // Going back returns focus to the row the run was opened from
+  const runRowRef = useRef<HTMLElement | null>(null)
+  const backRef = useRef<HTMLButtonElement>(null)
+  const restoreFocusRef = useRef(false)
+  useEffect(() => {
+    if (selectedRun) {
+      backRef.current?.focus()
+    } else if (restoreFocusRef.current) {
+      restoreFocusRef.current = false
+      runRowRef.current?.focus()
+    }
+  }, [selectedRun])
+  useEffect(() => {
+    if (!open) setSelected(null)
+  }, [open])
+
+  function handleSelectRun(run: WorkflowRunReadMinimal, row: HTMLElement) {
+    runRowRef.current = row
+    setSelected({ taskId: task.id, run })
+  }
+
+  function handleBack() {
+    restoreFocusRef.current = true
+    setSelected(null)
+  }
+
   return (
     <CaseValueDrawer
       open={open}
@@ -94,7 +133,22 @@ export function CaseTaskDetailsDrawer({
     >
       {open && (
         <ScrollArea className="h-full [&>[data-radix-scroll-area-viewport]>div]:!block">
-          <div className="flex flex-col gap-6 p-4">
+          {selectedRun ? (
+            <CaseTaskRunDetail
+              run={selectedRun}
+              workspaceId={workspaceId}
+              backRef={backRef}
+              onBack={handleBack}
+            />
+          ) : null}
+          {/* Kept mounted so the runs list keeps its pages and scroll position */}
+          <div
+            hidden={selectedRun !== null}
+            className={cn(
+              "flex flex-col gap-6 p-4",
+              selectedRun !== null && "hidden"
+            )}
+          >
             <section className="flex flex-col gap-1.5">
               <SectionLabel>Description</SectionLabel>
               {task.description ? (
@@ -126,11 +180,70 @@ export function CaseTaskDetailsDrawer({
               taskId={task.id}
               caseId={task.case_id}
               workspaceId={workspaceId}
+              onSelectRun={handleSelectRun}
             />
           </div>
         </ScrollArea>
       )}
     </CaseValueDrawer>
+  )
+}
+
+/**
+ * One workflow or action run in place of the task: its inputs, result and
+ * error, with a control that goes back to the task.
+ */
+function CaseTaskRunDetail({
+  run,
+  workspaceId,
+  backRef,
+  onBack,
+}: {
+  run: WorkflowRunReadMinimal
+  workspaceId: string
+  backRef: RefObject<HTMLButtonElement>
+  onBack: () => void
+}) {
+  const title = run.workflow_title ?? "Untitled workflow"
+  const runHref =
+    run.workflow_title != null ? executionHref(workspaceId, run) : null
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <div className="flex items-center justify-between">
+        <button
+          ref={backRef}
+          type="button"
+          className={RUN_ROW_CONTROL_CLASS}
+          onClick={onBack}
+        >
+          <ArrowLeft className="size-3" />
+          Back to task
+        </button>
+        {runHref ? (
+          <Link
+            href={runHref}
+            aria-label={`Open run: ${title}`}
+            className={RUN_ROW_CONTROL_CLASS}
+          >
+            <ArrowUpRight className="size-3" />
+            Open
+          </Link>
+        ) : null}
+      </div>
+      <div className="flex min-w-0 items-center gap-3">
+        <WorkflowExecutionStatusIcon
+          status={run.status}
+          className="size-4 shrink-0"
+        />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h3 className="truncate text-sm font-medium">{title}</h3>
+          <span className="truncate text-[11px] text-muted-foreground">
+            {runSummary(run)}
+          </span>
+        </div>
+      </div>
+      <CaseTaskRunResults run={run} />
+    </div>
   )
 }
 
@@ -501,10 +614,12 @@ function CaseTaskWorkflowRunsList({
   taskId,
   caseId,
   workspaceId,
+  onSelectRun,
 }: {
   taskId: string
   caseId: string
   workspaceId: string
+  onSelectRun: SelectRun
 }) {
   const {
     runs,
@@ -547,6 +662,7 @@ function CaseTaskWorkflowRunsList({
                 nested={nested}
                 workspaceId={workspaceId}
                 caseId={caseId}
+                onSelect={onSelectRun}
               />
             </li>
           ))}
@@ -669,6 +785,19 @@ function agentSessionHref({
   return `/workspaces/${workspaceId}/cases/${caseId}?${params.toString()}`
 }
 
+type SelectRun = (run: WorkflowRunReadMinimal, row: HTMLElement) => void
+
+/** What kind of run it is, its status and when it started, on one line. */
+function runSummary(run: WorkflowRunReadMinimal): string {
+  let kind = ""
+  if (run.check) {
+    kind = "Check · "
+  } else if (run.reverts_wf_exec_id) {
+    kind = "Revert · "
+  }
+  return `${kind}${runStatusLabel(run)} · ${relativeLabel(run.start_time)}`
+}
+
 function runStatusLabel(run: WorkflowRunReadMinimal): string {
   if (run.awaiting_approval && run.status === "RUNNING") {
     return "Awaiting approval"
@@ -680,20 +809,23 @@ const RUN_ROW_CONTROL_CLASS =
   "flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
 
 /**
- * A run started from the task. A workflow or action run expands in place to
- * show its inputs, result and error; an agent run opens its session instead.
+ * A run started from the task. A workflow or action run opens its inputs,
+ * result and error in the drawer; an agent run opens its session instead.
  */
 function WorkflowRunRow({
   run,
   nested = false,
   workspaceId,
   caseId,
+  onSelect,
 }: {
   run: WorkflowRunReadMinimal
   /** Indents a revert listed under the run it reverts. */
   nested?: boolean
   workspaceId: string
   caseId: string
+  /** Opens the results of a workflow or action run. */
+  onSelect: SelectRun
 }) {
   const { hasEntitlement } = useEntitlements()
   const isAgent = run.agent_preset_id != null || run.agent_session_id != null
@@ -707,14 +839,6 @@ function WorkflowRunRow({
     run.workflow_title ??
     run.agent_name ??
     (isAgent ? "Deleted agent" : "Untitled workflow")
-  const [expanded, setExpanded] = useState(false)
-  const resultsId = useId()
-  let runKind: string | null = null
-  if (run.check) {
-    runKind = "Check"
-  } else if (run.reverts_wf_exec_id) {
-    runKind = "Revert"
-  }
   const content = (
     <>
       <WorkflowExecutionStatusIcon
@@ -724,8 +848,7 @@ function WorkflowRunRow({
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-xs font-medium">{title}</span>
         <span className="truncate text-[11px] text-muted-foreground">
-          {runKind ? `${runKind} · ` : null}
-          {runStatusLabel(run)} · {relativeLabel(run.start_time)}
+          {runSummary(run)}
         </span>
       </div>
     </>
@@ -839,19 +962,12 @@ function WorkflowRunRow({
         ) : (
           <button
             type="button"
-            aria-expanded={expanded}
-            aria-controls={resultsId}
-            aria-label={`${expanded ? "Hide" : "Show"} results: ${title}`}
-            onClick={() => setExpanded((prev) => !prev)}
+            aria-label={`View results: ${title}`}
+            onClick={(event) => onSelect(run, event.currentTarget)}
             className={className}
           >
             {content}
-            <ChevronRight
-              className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                expanded && "rotate-90"
-              )}
-            />
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
           </button>
         )}
         {runHref ? (
@@ -866,14 +982,6 @@ function WorkflowRunRow({
         ) : null}
         {revertState}
       </div>
-      {expanded ? (
-        <div
-          id={resultsId}
-          className={cn("pb-3 pr-3", nested ? "pl-10" : "pl-3")}
-        >
-          <CaseTaskRunResults run={run} />
-        </div>
-      ) : null}
       <CaseTaskRunConfirmDialog
         open={revertConfirmOpen}
         onOpenChange={setRevertConfirmOpen}
