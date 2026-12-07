@@ -15,6 +15,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.response_actions.calls import (
+    AGENT_PROMPT_ARG,
     build_revert_action_call,
     build_revert_inputs,
     reads_run_result,
@@ -35,7 +36,6 @@ from tracecat.workflow.executions.service import (
 _REVERT_START_TIMEOUT = datetime.timedelta(minutes=1)
 """How long a revert may take to start before another may replace it."""
 
-_PROMPT_KEY = "user_prompt"
 
 _UNSUCCESSFUL_STATUSES = frozenset(
     {
@@ -139,7 +139,9 @@ async def start_revert_run(
     revert_args = revert_target.args
     if revert_target.agent_preset_id is not None:
         # An agent's prompt is evaluated the way an action's arguments are
-        revert_args = {_PROMPT_KEY: revert_target.prompt or ""}
+        if revert_target.prompt is None:
+            raise TracecatValidationError("The revert agent has no prompt")
+        revert_args = {AGENT_PROMPT_ARG: revert_target.prompt}
     try:
         inputs, result = await executions.get_run_inputs_and_result(
             wf_exec_id, with_result=reads_run_result(revert_args)
@@ -181,7 +183,7 @@ async def start_revert_run(
             target = await service.build_call_target(
                 response_action,
                 ResponseActionCallKind.REVERT,
-                prompt=action_args[_PROMPT_KEY],
+                prompt=action_args[AGENT_PROMPT_ARG],
                 case_id=_case_id_of(inputs) if on_case_task else None,
             )
         else:

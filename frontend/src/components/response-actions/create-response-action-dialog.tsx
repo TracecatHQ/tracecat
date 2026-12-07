@@ -13,11 +13,11 @@ import { useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 import type { ApiError, ResponseActionCreate } from "@/client"
 import { getIcon } from "@/components/icons"
-import { RUN_PROMPT_PLACEHOLDER } from "@/components/response-actions/response-action-agent-dialog"
 import {
   parseResponseActionAgent,
   ResponseActionAgentFields,
   type ResponseActionAgentValue,
+  RUN_PROMPT_PLACEHOLDER,
 } from "@/components/response-actions/response-action-agent-fields"
 import { Button } from "@/components/ui/button"
 import {

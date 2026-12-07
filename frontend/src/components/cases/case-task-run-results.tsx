@@ -41,8 +41,9 @@ type RunEvent = NonNullable<
 export function getCaseTaskRunOutcome(
   events: readonly RunEvent[]
 ): CaseTaskRunOutcome {
-  const byRef = (ref: string) =>
-    events.find((event) => event.action_ref === ref)
+  function byRef(ref: string) {
+    return events.find((event) => event.action_ref === ref)
+  }
   const steps = events.filter(
     (event) => !event.action_ref.startsWith(SYNTHETIC_EVENT_PREFIX)
   )

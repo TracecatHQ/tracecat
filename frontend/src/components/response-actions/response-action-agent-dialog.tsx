@@ -6,6 +6,7 @@ import {
   parseResponseActionAgent,
   ResponseActionAgentFields,
   type ResponseActionAgentValue,
+  RUN_PROMPT_PLACEHOLDER,
 } from "@/components/response-actions/response-action-agent-fields"
 import { Button } from "@/components/ui/button"
 import {
@@ -20,10 +21,6 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useResponseActionMutations } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
-
-/** Example prompt for an agent a response action runs. */
-export const RUN_PROMPT_PLACEHOLDER =
-  "Isolate host ${{ TRIGGER.host_id }} and report what you did."
 
 /** Props for {@link ResponseActionAgentDialog}. */
 export interface ResponseActionAgentDialogProps {

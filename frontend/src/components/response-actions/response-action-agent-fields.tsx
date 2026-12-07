@@ -13,6 +13,10 @@ import {
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
+/** Example prompt for an agent a response action runs. */
+export const RUN_PROMPT_PLACEHOLDER =
+  "Isolate host ${{ TRIGGER.host_id }} and report what you did."
+
 /** Longest prompt the API accepts. */
 export const RESPONSE_ACTION_PROMPT_MAX_LENGTH = 20000
 

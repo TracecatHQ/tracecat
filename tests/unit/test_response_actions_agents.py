@@ -5,6 +5,7 @@ from typing import Any, cast
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecutionStatus
 
@@ -293,6 +294,45 @@ async def test_agent_run_sessions_report_the_session_of_a_run(
     assert list(runs) == [wf_exec_id]
     assert runs[wf_exec_id].session_id == target.agent_session_id
     assert runs[wf_exec_id].awaiting_approval is False
+    # The run names the agent it ran, whatever the target is today
+    other = await _agent(service, "ec2-operator")
+    await service.update_response_action(
+        delete.id, ResponseActionUpdate(agent="ec2-operator")
+    )
+    assert delete.agent_preset_id == other.id
+    (run,) = (await service.agent_run_sessions([wf_exec_id])).values()
+    assert (run.agent_preset_id, run.agent_name) == (
+        agent_session.agent_preset_id,
+        "Rds operator",
+    )
+
+
+async def test_a_deleted_agent_is_not_a_target(
+    service: ResponseActionsService,
+) -> None:
+    deleted = await _agent(service, "rds-operator")
+    await AgentPresetService(service.session, service.role).delete_preset(deleted)
+    with pytest.raises(TracecatValidationError, match="not found"):
+        await service.create_response_action(
+            ResponseActionCreate(agent="rds-operator", prompt=RUN_PROMPT)
+        )
+
+    # The slug of a deleted agent names the agent that took it over
+    live = await _agent(service, "rds-operator")
+    created = await service.create_response_action(
+        ResponseActionCreate(agent="rds-operator", prompt=RUN_PROMPT)
+    )
+    assert created.agent_preset_id == live.id
+
+
+@pytest.mark.parametrize("prefix", ["", "revert_", "check_"])
+async def test_an_agent_and_its_prompt_are_stored_together(
+    service: ResponseActionsService, prefix: str
+) -> None:
+    delete = await _delete_database(service)
+    setattr(delete, f"{prefix}prompt", None)
+    with pytest.raises(IntegrityError, match=f"{prefix}agent_prompt"):
+        await service.session.flush()
 
 
 async def test_an_agent_check_and_revert_read_the_inputs_and_the_run(

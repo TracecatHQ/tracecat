@@ -429,6 +429,7 @@ class ResponseActionsService(BaseWorkspaceService):
             select(AgentPreset.id, AgentPreset.slug, AgentPreset.name).where(
                 AgentPreset.workspace_id == self.workspace_id,
                 AgentPreset.id.in_(agent_preset_ids),
+                AgentPreset.deleted_at.is_(None),
             )
         )
         return {
@@ -447,6 +448,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 select(AgentPreset.id, AgentPreset.name).where(
                     AgentPreset.workspace_id == self.workspace_id,
                     AgentPreset.slug == slug,
+                    AgentPreset.deleted_at.is_(None),
                 )
             )
         ).first()
@@ -1059,8 +1061,14 @@ class ResponseActionsService(BaseWorkspaceService):
         )
         rows = await self.session.execute(
             select(
-                AgentSession.source_wf_exec_id, AgentSession.id, awaiting_approval
-            ).where(
+                AgentSession.source_wf_exec_id,
+                AgentSession.id,
+                awaiting_approval,
+                AgentSession.agent_preset_id,
+                AgentPreset.name,
+            )
+            .outerjoin(AgentPreset, AgentPreset.id == AgentSession.agent_preset_id)
+            .where(
                 AgentSession.workspace_id == self.workspace_id,
                 # Sessions of a response action are filed under its ID
                 AgentSession.entity_type == AgentSessionEntity.WORKFLOW.value,
@@ -1070,9 +1078,14 @@ class ResponseActionsService(BaseWorkspaceService):
         )
         return {
             wf_exec_id: AgentRunSession(
-                session_id=session_id, awaiting_approval=is_awaiting
+                session_id=session_id,
+                awaiting_approval=is_awaiting,
+                agent_preset_id=agent_preset_id,
+                agent_name=agent_name,
             )
-            for wf_exec_id, session_id, is_awaiting in rows.tuples().all()
+            for wf_exec_id, session_id, is_awaiting, agent_preset_id, agent_name in (
+                rows.tuples().all()
+            )
             if wf_exec_id is not None
         }
 
@@ -1225,7 +1238,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 case_id=case_id,
             )
             args = agent_call_args(
-                agent=slug, prompt=target.prompt or "", session_id=agent_session_id
+                agent=slug, prompt=target.prompt, session_id=agent_session_id
             )
         elif target.action_name is not None:
             action_name = title = target.action_name

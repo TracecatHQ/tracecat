@@ -4,8 +4,10 @@ Revision ID: c4e9a1d7f352
 Revises: b7d2f4a81c63
 Create Date: 2026-12-07 10:00:00.000000
 
-Additive: nullable columns, and check constraints widened to allow an agent
-target. Every row the previous app version writes still satisfies them, so it
+Additive: nullable columns, check constraints widened to allow an agent
+target, and new ones that pair each agent with a prompt. An agent preset that a
+response action points at cannot be deleted, so the foreign keys take no action
+on delete. Every row the previous app version writes still satisfies them, so it
 keeps running against the migrated schema.
 """
 
@@ -23,8 +25,8 @@ depends_on: str | Sequence[str] | None = None
 
 _ACTION = "response_action"
 _CALLS = ("revert", "check")
-# Column prefix and what deleting the agent preset does to the row
-_TARGETS = (("", "CASCADE"), ("revert_", "SET NULL"), ("check_", "SET NULL"))
+# Column prefix of the run, revert and check targets
+_TARGETS = ("", "revert_", "check_")
 
 _KIND_TARGET = (
     "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
@@ -43,7 +45,7 @@ def _replace_check(name: str, condition: str) -> None:
 
 
 def upgrade() -> None:
-    for prefix, ondelete in _TARGETS:
+    for prefix in _TARGETS:
         column = f"{prefix}agent_preset_id"
         op.add_column(
             _ACTION,
@@ -56,9 +58,14 @@ def upgrade() -> None:
             "agent_preset",
             [column],
             ["id"],
-            ondelete=ondelete,
         )
         op.create_index(op.f(f"ix_response_action_{column}"), _ACTION, [column])
+        # An agent target has a prompt, and nothing else does
+        op.create_check_constraint(
+            op.f(f"ck_response_action_{prefix}agent_prompt"),
+            _ACTION,
+            f"({column} IS NULL) = ({prefix}prompt IS NULL)",
+        )
     _replace_check("kind_target", _KIND_TARGET + _AGENT_KIND_TARGET)
     for call in _CALLS:
         _replace_check(
@@ -89,8 +96,11 @@ def downgrade() -> None:
             f"{call}_workflow_id IS NULL OR {call}_action_name IS NULL",
         )
     _replace_check("kind_target", _KIND_TARGET)
-    for prefix, _ in reversed(_TARGETS):
+    for prefix in reversed(_TARGETS):
         column = f"{prefix}agent_preset_id"
+        op.drop_constraint(
+            op.f(f"ck_response_action_{prefix}agent_prompt"), _ACTION, type_="check"
+        )
         op.drop_index(op.f(f"ix_response_action_{column}"), table_name=_ACTION)
         op.drop_constraint(
             op.f(f"fk_response_action_{column}_agent_preset"),

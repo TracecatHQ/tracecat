@@ -4512,6 +4512,18 @@ class ResponseAction(WorkspaceModel):
             " check_agent_preset_id) <= 1",
             name="check_target",
         ),
+        # An agent target has a prompt, and nothing else does
+        CheckConstraint(
+            "(agent_preset_id IS NULL) = (prompt IS NULL)", name="agent_prompt"
+        ),
+        CheckConstraint(
+            "(revert_agent_preset_id IS NULL) = (revert_prompt IS NULL)",
+            name="revert_agent_prompt",
+        ),
+        CheckConstraint(
+            "(check_agent_preset_id IS NULL) = (check_prompt IS NULL)",
+            name="check_agent_prompt",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4538,7 +4550,7 @@ class ResponseAction(WorkspaceModel):
     action_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
-        ForeignKey("agent_preset.id", ondelete="CASCADE"),
+        ForeignKey("agent_preset.id"),
         nullable=True,
         index=True,
         doc="The agent that runs it, when it is an agent.",
@@ -4595,7 +4607,7 @@ class ResponseAction(WorkspaceModel):
     )
     revert_agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
-        ForeignKey("agent_preset.id", ondelete="SET NULL"),
+        ForeignKey("agent_preset.id"),
         nullable=True,
         index=True,
         doc="The agent that undoes a run of this one, when it is an agent.",
@@ -4622,7 +4634,7 @@ class ResponseAction(WorkspaceModel):
     )
     check_agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
-        ForeignKey("agent_preset.id", ondelete="SET NULL"),
+        ForeignKey("agent_preset.id"),
         nullable=True,
         index=True,
         doc="The agent that checks a run of this one before it starts, when it is an agent.",

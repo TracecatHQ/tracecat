@@ -200,10 +200,12 @@ export function ResponseActionEditorDrawer({
   )
   const editing =
     responseAction && editor?.id === responseAction.id ? editor.part : null
-  const setEditing = (part: Editing) => {
+  function setEditing(part: Editing) {
     if (responseAction) setEditor({ id: responseAction.id, part })
   }
-  const closeEditor = () => setEditor(null)
+  function closeEditor() {
+    setEditor(null)
+  }
   const isOpen = responseAction !== null
   useEffect(() => {
     if (!isOpen) setEditor(null)

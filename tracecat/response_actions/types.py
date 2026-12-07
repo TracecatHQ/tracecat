@@ -74,6 +74,9 @@ class AgentRunSession:
     session_id: uuid.UUID
     awaiting_approval: bool
     """Whether a tool call of the session waits to be approved."""
+    agent_preset_id: uuid.UUID | None = None
+    """The agent the run ran, which may differ from the one it runs today."""
+    agent_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

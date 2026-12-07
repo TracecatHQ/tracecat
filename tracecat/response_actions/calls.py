@@ -143,11 +143,21 @@ def call_context(call: ResponseActionCallKind) -> ExprContext:
     return ExprContext(_CALL_CONTEXT[call])
 
 
+AGENT_PROMPT_ARG = "user_prompt"
+"""Argument of ``ai.preset_agent`` that holds the prompt of an agent target."""
+
+
 def agent_call_args(
-    *, agent: str, prompt: str, session_id: uuid.UUID
+    *, agent: str, prompt: str | None, session_id: uuid.UUID
 ) -> dict[str, Any]:
-    """Arguments of the ``ai.preset_agent`` step that runs an agent target."""
-    return {"preset": agent, "user_prompt": prompt, "session_id": str(session_id)}
+    """Arguments of the ``ai.preset_agent`` step that runs an agent target.
+
+    Raises:
+        TracecatValidationError: If the agent target has no prompt.
+    """
+    if prompt is None:
+        raise TracecatValidationError("The agent has no prompt")
+    return {"preset": agent, AGENT_PROMPT_ARG: prompt, "session_id": str(session_id)}
 
 
 def reads_run_result(revert_args: Mapping[str, Any] | None) -> bool:

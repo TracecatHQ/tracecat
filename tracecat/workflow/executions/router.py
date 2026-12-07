@@ -684,7 +684,18 @@ async def search_workflow_executions(
         for execution in page.items
     ]
     if role.workspace_id is not None:
-        revert_states = await ResponseActionsService(session, role=role).revert_states(
+        response_actions = ResponseActionsService(session, role=role)
+        agent_runs = await response_actions.agent_run_sessions(
+            # Runs of an action or agent target are not runs of a workflow.
+            # Not narrowed to targets that are an agent today: the target may
+            # have changed since the run.
+            [
+                item.id
+                for item in items
+                if _run_workflow_id(item.id) not in workflow_metadata
+            ]
+        )
+        revert_states = await response_actions.revert_states(
             {(item.id, item.run_id) for item in items}
         )
         for item in items:
@@ -695,10 +706,23 @@ async def search_workflow_executions(
             item.check = state.is_check
             if call_title := _call_action_title(item, action_metadata):
                 item.workflow_title = item.workflow_alias = call_title
-            if agent := _call_agent(item, action_metadata):
+            if (agent_run := agent_runs.get(item.id)) is not None:
+                item.agent_session_id = agent_run.session_id
+                item.awaiting_approval = (
+                    agent_run.awaiting_approval
+                    and item.status == WorkflowExecutionStatus.RUNNING
+                )
+                item.agent_preset_id = agent_run.agent_preset_id
+                item.agent_name = agent_run.agent_name
+            elif item.status == WorkflowExecutionStatus.RUNNING and (
+                agent := _call_agent(item, action_metadata)
+            ):
+                # The agent has not started yet, so no session names it
                 item.agent_preset_id, item.agent_name = agent
-                if item.check or item.reverts_wf_exec_id is not None:
-                    item.workflow_title, item.workflow_alias = item.agent_name, None
+            if item.agent_name is not None and (
+                item.check or item.reverts_wf_exec_id is not None
+            ):
+                item.workflow_title, item.workflow_alias = item.agent_name, None
             if not state.has_revert or item.status != WorkflowExecutionStatus.COMPLETED:
                 continue
             if state.revert_started_at is None:
@@ -707,25 +731,6 @@ async def search_workflow_executions(
                 # A revert that failed can be tried again
                 item.revertible = await revert_run_failed(
                     service, state.reverted_by, state.revert_started_at
-                )
-        agent_runs = await ResponseActionsService(
-            session, role=role
-        ).agent_run_sessions(
-            # Runs of an action or agent target are not runs of a workflow.
-            # Not narrowed to targets that are an agent today: the target may
-            # have changed since the run.
-            [
-                item.id
-                for item in items
-                if _run_workflow_id(item.id) not in workflow_metadata
-            ]
-        )
-        for item in items:
-            if (agent_run := agent_runs.get(item.id)) is not None:
-                item.agent_session_id = agent_run.session_id
-                item.awaiting_approval = (
-                    agent_run.awaiting_approval
-                    and item.status == WorkflowExecutionStatus.RUNNING
                 )
     if (
         case_task_id is not None
