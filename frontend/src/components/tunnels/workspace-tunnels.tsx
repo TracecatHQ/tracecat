@@ -6,12 +6,14 @@ import {
   MoreHorizontal,
   NetworkIcon,
   PlusIcon,
+  ServerIcon,
   Trash2Icon,
 } from "lucide-react"
 import Link from "next/link"
 import { useState } from "react"
 import type {
   ManagedTunnelCreated,
+  NativeTunnelEnrollment,
   TunnelGatewayKeyRead,
   TunnelRead,
   TunnelReference,
@@ -72,8 +74,8 @@ import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const CREATE_TUNNEL_FORM_ID = "create-tunnel-form"
-const KUBERNETES_ONLY_MESSAGE =
-  "This deployment has no tunnel gateway backend, so tunnels can't be created or used. Deploy Tracecat with the Helm chart and enable tunnels."
+const NO_BACKEND_MESSAGE =
+  "This deployment has no tunnel gateway backend, so tunnels can't be created or used. Enable the tunnel server in Docker Compose or the Helm chart."
 const TUNNEL_NAME_PATTERN = /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$/
 
 /**
@@ -121,14 +123,19 @@ export function CreateTunnelButton() {
   const canCreate = useScopeCheck("tunnel:create")
   const { hasEntitlement } = useEntitlements()
   const tunnelsEnabled = hasEntitlement("tunnels")
-  const { createManagedTunnel, createPending } = useTunnels(workspaceId, {
-    enabled: tunnelsEnabled,
-  })
-  const tunnelsAvailable = useTunnelAvailability(workspaceId, {
-    enabled: tunnelsEnabled,
-  })
+  const { createManagedTunnel, createNativeTunnel, createPending } = useTunnels(
+    workspaceId,
+    { enabled: tunnelsEnabled }
+  )
+  const { available: tunnelsAvailable, provider } = useTunnelAvailability(
+    workspaceId,
+    { enabled: tunnelsEnabled }
+  )
   const [createOpen, setCreateOpen] = useState(false)
   const [created, setCreated] = useState<ManagedTunnelCreated | null>(null)
+  const [enrollment, setEnrollment] = useState<NativeTunnelEnrollment | null>(
+    null
+  )
 
   if (!tunnelsEnabled || canCreate !== true || tunnelsAvailable !== true) {
     return null
@@ -149,11 +156,18 @@ export function CreateTunnelButton() {
         open={createOpen}
         onOpenChange={setCreateOpen}
         pending={createPending}
+        native={provider === "native"}
         onCreate={async (values) => {
           try {
-            const result = await createManagedTunnel(values)
-            setCreateOpen(false)
-            setCreated(result)
+            if (provider === "native") {
+              const result = await createNativeTunnel(values)
+              setCreateOpen(false)
+              setEnrollment(result.enrollment)
+            } else {
+              const result = await createManagedTunnel(values)
+              setCreateOpen(false)
+              setCreated(result)
+            }
           } catch (err) {
             toast({
               title: "Failed to create tunnel",
@@ -185,6 +199,10 @@ export function CreateTunnelButton() {
           </DialogBody>
         </DialogContent>
       </Dialog>
+      <SiteAgentInstallDialog
+        enrollment={enrollment}
+        onClose={() => setEnrollment(null)}
+      />
     </>
   )
 }
@@ -208,10 +226,15 @@ export function WorkspaceTunnels() {
     deletePending,
     issueGatewayKey,
     issueGatewayKeyPending,
+    issueEnrollCode,
+    issueEnrollCodePending,
   } = useTunnels(workspaceId, { enabled: tunnelsEnabled })
-  const tunnelsAvailable = useTunnelAvailability(workspaceId, {
+  const { available: tunnelsAvailable } = useTunnelAvailability(workspaceId, {
     enabled: tunnelsEnabled,
   })
+  const [enrollment, setEnrollment] = useState<NativeTunnelEnrollment | null>(
+    null
+  )
 
   const [rotateTarget, setRotateTarget] = useState<TunnelRead | null>(null)
   const [issuedKey, setIssuedKey] = useState<TunnelGatewayKeyRead | null>(null)
@@ -289,8 +312,8 @@ export function WorkspaceTunnels() {
             <EmptyMedia variant="icon">
               <NetworkIcon className="size-5 text-muted-foreground/60" />
             </EmptyMedia>
-            <EmptyTitle>Tunnels require Kubernetes</EmptyTitle>
-            <EmptyDescription>{KUBERNETES_ONLY_MESSAGE}</EmptyDescription>
+            <EmptyTitle>Tunnels are not set up</EmptyTitle>
+            <EmptyDescription>{NO_BACKEND_MESSAGE}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </div>
@@ -371,13 +394,33 @@ export function WorkspaceTunnels() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  disabled={canUpdate !== true}
-                  onSelect={() => setRotateTarget(tunnel)}
-                >
-                  <KeyRoundIcon className="mr-2 size-4" />
-                  Rotate gateway key
-                </DropdownMenuItem>
+                {tunnel.provider === "native" ? (
+                  <DropdownMenuItem
+                    disabled={canUpdate !== true || issueEnrollCodePending}
+                    onSelect={async () => {
+                      try {
+                        setEnrollment(await issueEnrollCode(tunnel.id))
+                      } catch (err) {
+                        toast({
+                          title: "Failed to issue an enrollment code",
+                          description: getApiErrorDetail(err),
+                          variant: "destructive",
+                        })
+                      }
+                    }}
+                  >
+                    <ServerIcon className="mr-2 size-4" />
+                    Install site agent
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    disabled={canUpdate !== true}
+                    onSelect={() => setRotateTarget(tunnel)}
+                  >
+                    <KeyRoundIcon className="mr-2 size-4" />
+                    Rotate gateway key
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   disabled={canDelete !== true}
                   className="text-destructive"
@@ -400,7 +443,7 @@ export function WorkspaceTunnels() {
         <div className="p-4">
           <AlertNotification
             level="warning"
-            message={`Tunnels require Kubernetes. ${KUBERNETES_ONLY_MESSAGE}`}
+            message={`Tunnels are not set up. ${NO_BACKEND_MESSAGE}`}
           />
         </div>
         {body}
@@ -411,6 +454,11 @@ export function WorkspaceTunnels() {
   return (
     <div className="flex size-full flex-col overflow-hidden">
       <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+
+      <SiteAgentInstallDialog
+        enrollment={enrollment}
+        onClose={() => setEnrollment(null)}
+      />
 
       <AlertDialog
         open={rotateTarget !== null}
@@ -582,6 +630,72 @@ function TunnelReferencesList({
   )
 }
 
+/**
+ * Shows a native tunnel's one-time enrollment: the commands that install the
+ * site agent. Each embeds a single-use code, so it is only shown once.
+ */
+export function SiteAgentInstallDialog({
+  enrollment,
+  onClose,
+}: {
+  enrollment: NativeTunnelEnrollment | null
+  onClose: () => void
+}) {
+  const expires = enrollment
+    ? new Date(enrollment.enroll_code_expires_at).toLocaleString()
+    : ""
+  return (
+    <Dialog
+      open={enrollment !== null}
+      onOpenChange={(open) => !open && onClose()}
+    >
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>Install the site agent</DialogTitle>
+          <DialogDescription>
+            Run one of these commands on a host that can reach your targets. It
+            contains a single-use enrollment code that expires {expires}, and is
+            only shown once.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {enrollment ? (
+            <>
+              <div className="space-y-2">
+                <Label className="text-xs">Docker</Label>
+                {enrollment.docker_install_command ? (
+                  <SecretValue
+                    value={enrollment.docker_install_command}
+                    toastMessage="Docker command copied"
+                  />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No agent image is configured for this deployment.
+                  </p>
+                )}
+              </div>
+              <div className="space-y-2">
+                <Label className="text-xs">Linux</Label>
+                {enrollment.linux_install_command ? (
+                  <SecretValue
+                    value={enrollment.linux_install_command}
+                    toastMessage="Linux command copied"
+                  />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Available once the tunnel server is running. Choose Install
+                    site agent from the tunnel&apos;s menu to get a new code.
+                  </p>
+                )}
+              </div>
+            </>
+          ) : null}
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function SecretValue({
   value,
   toastMessage,
@@ -658,11 +772,13 @@ function CreateTunnelDialog({
   open,
   onOpenChange,
   pending,
+  native,
   onCreate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   pending: boolean
+  native: boolean
   onCreate: (values: {
     name: string
     description: string | null
@@ -693,8 +809,9 @@ function CreateTunnelDialog({
         <DialogHeader>
           <DialogTitle>Create tunnel</DialogTitle>
           <DialogDescription>
-            Tracecat provisions the Pangolin site, client, and resources for
-            each target.
+            {native
+              ? "You install a site agent in your network next. It connects to Tracecat over outbound TLS."
+              : "Tracecat provisions the Pangolin site, client, and resources for each target."}
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
