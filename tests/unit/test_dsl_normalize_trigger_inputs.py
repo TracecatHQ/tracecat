@@ -59,10 +59,12 @@ def test_normalize_trigger_inputs_caches_compiled_model_and_handles_unhashable_d
     assert first == {"name": "first", "tags": ["alpha"], "meta": {"b": 2, "a": 1}}
     assert second == {"name": "second", "tags": ["alpha"], "meta": {"a": 1, "b": 2}}
 
-    # Mutating returned defaults must not affect subsequent calls.
+    # Mutating returned defaults or the caller's original default objects must not corrupt the cache.
     first["tags"].append("mutated")
     first["meta"]["c"] = 3
-    third = normalize_trigger_inputs(schema_a, {"name": "third"})
+    schema_a["tags"].default.append("caller-mutated")
+    schema_a["meta"].default["caller"] = 99
+    third = normalize_trigger_inputs(schema_b, {"name": "third"})
     assert third == {"name": "third", "tags": ["alpha"], "meta": {"a": 1, "b": 2}}
 
 

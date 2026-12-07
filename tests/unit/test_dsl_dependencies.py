@@ -17,7 +17,6 @@ from temporalio.exceptions import (
 )
 
 from tracecat.auth.types import Role
-from tracecat.dsl import action as action_module
 from tracecat.dsl._converter import PydanticORJSONPayloadConverter
 from tracecat.dsl.action import (
     DSLActivities,
@@ -27,6 +26,7 @@ from tracecat.dsl.action import (
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.compiler import (
+    DSLDependencyPlanCache,
     compile_dsl_dependencies,
     compile_dsl_dependencies_from_mapping,
 )
@@ -140,7 +140,7 @@ def test_compile_activity_fails_open_on_unexpected_compiler_error() -> None:
     clear_dsl_dependency_plan_cache()
     raw_dsl = _to_raw_dsl(make_dsl(None))
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=RuntimeError("synthetic compiler failure"),
     ):
         plan = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
@@ -155,7 +155,7 @@ def test_compile_activity_preserves_cancellation(
     raw_dsl = _to_raw_dsl(make_dsl(None))
     with (
         patch(
-            "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+            "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
             side_effect=cancel_exc,
         ),
         pytest.raises(cancel_exc),
@@ -181,7 +181,7 @@ def test_compile_activity_caches_across_threads_and_isolates_copies() -> None:
         return compile_dsl_dependencies_from_mapping(raw)
 
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=_counting_compile,
     ):
         first = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
@@ -210,7 +210,7 @@ def test_compile_activity_does_not_poison_cache_on_error() -> None:
     clear_dsl_dependency_plan_cache()
     raw_dsl = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}"))
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=RuntimeError("transient compiler error"),
     ):
         assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is None
@@ -220,15 +220,11 @@ def test_compile_activity_does_not_poison_cache_on_error() -> None:
     assert recovered.returns == ["second"]
 
 
-def test_compile_activity_lru_cache_evicts_oldest_entries(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_dsl_dependency_plan_cache()
-    monkeypatch.setattr(action_module, "_DSL_DEPENDENCY_PLAN_CACHE_MAXSIZE", 2)
-
-    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}"))
-    raw_b = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}"))
-    raw_c = _to_raw_dsl(make_dsl("${{ ACTIONS.unused.result }}"))
+def test_dependency_plan_cache_evicts_oldest_entries() -> None:
+    cache = DSLDependencyPlanCache(maxsize=2, ttl=3600.0)
+    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
+    raw_b = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}")).payload.data
+    raw_c = _to_raw_dsl(make_dsl("${{ ACTIONS.unused.result }}")).payload.data
 
     calls = 0
 
@@ -238,41 +234,26 @@ def test_compile_activity_lru_cache_evicts_oldest_entries(
         return compile_dsl_dependencies_from_mapping(raw)
 
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=_counting_compile,
     ):
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_b) is not None
-        # Touch raw_a so raw_b becomes least-recently-used.
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
+        assert cache.compile_payload(raw_a).returns == ["first"]
+        assert cache.compile_payload(raw_b).returns == ["second"]
         assert calls == 2
-        # Inserting raw_c evicts raw_b, keeping raw_a and raw_c.
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_c) is not None
+        assert len(cache) == 2
+        # Inserting raw_c exceeds maxsize=2 and evicts oldest entry (raw_a).
+        assert cache.compile_payload(raw_c).returns == ["unused"]
         assert calls == 3
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
+        assert len(cache) == 2
+        assert cache.compile_payload(raw_b).returns == ["second"]
         assert calls == 3
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_b) is not None
+        assert cache.compile_payload(raw_a).returns == ["first"]
         assert calls == 4
 
 
-def test_compile_activity_cache_enforces_byte_budget_and_skips_oversized_plans(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_dsl_dependency_plan_cache()
-    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}"))
-    raw_b = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}"))
-
-    plan_a = DSLActivities.compile_dsl_dependencies_activity(raw_a)
-    plan_b = DSLActivities.compile_dsl_dependencies_activity(raw_b)
-    assert plan_a is not None
-    assert plan_b is not None
-    size_a = action_module._estimate_dependency_plan_bytes(plan_a)
-    size_b = action_module._estimate_dependency_plan_bytes(plan_b)
-    budget = max(size_a, size_b)
-    clear_dsl_dependency_plan_cache()
-
-    # Budget fits either plan individually, not both: inserting raw_b must evict raw_a.
-    monkeypatch.setattr(action_module, "_DSL_DEPENDENCY_PLAN_CACHE_MAX_BYTES", budget)
+def test_dependency_plan_cache_skips_oversized_payloads() -> None:
+    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
+    cache = DSLDependencyPlanCache(max_payload_bytes=len(raw_a) - 1)
     calls = 0
 
     def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
@@ -281,42 +262,19 @@ def test_compile_activity_cache_enforces_byte_budget_and_skips_oversized_plans(
         return compile_dsl_dependencies_from_mapping(raw)
 
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=_counting_compile,
     ):
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_b) is not None
-        assert calls == 2
-        assert len(action_module._DSL_DEPENDENCY_PLAN_CACHE) == 1
-        assert action_module._DSL_DEPENDENCY_PLAN_CACHE_BYTES <= budget
-        # raw_a was evicted by byte budget -> recomputed.
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
-        assert calls == 3
-
-    # Oversized plans bypass caching completely.
-    clear_dsl_dependency_plan_cache()
-    monkeypatch.setattr(
-        action_module, "_DSL_DEPENDENCY_PLAN_MAX_ENTRY_BYTES", size_a - 1
-    )
-    with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
-        side_effect=_counting_compile,
-    ):
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_a) is not None
-    assert calls == 5
-    assert len(action_module._DSL_DEPENDENCY_PLAN_CACHE) == 0
-    assert action_module._DSL_DEPENDENCY_PLAN_CACHE_BYTES == 0
+        assert cache.compile_payload(raw_a).returns == ["first"]
+        assert cache.compile_payload(raw_a).returns == ["first"]
+    assert calls == 2
+    assert len(cache) == 0
 
 
-def test_compile_activity_cache_expires_entries_after_ttl(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_dsl_dependency_plan_cache()
-    raw_dsl = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}"))
+def test_dependency_plan_cache_expires_entries_after_ttl() -> None:
+    raw_bytes = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
     clock = [100.0]
-    monkeypatch.setattr(action_module.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(action_module, "_DSL_DEPENDENCY_PLAN_CACHE_TTL_SECONDS", 60.0)
+    cache = DSLDependencyPlanCache(ttl=60.0, timer=lambda: clock[0])
 
     calls = 0
 
@@ -326,16 +284,16 @@ def test_compile_activity_cache_expires_entries_after_ttl(
         return compile_dsl_dependencies_from_mapping(raw)
 
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=_counting_compile,
     ):
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is not None
+        assert cache.compile_payload(raw_bytes).returns == ["first"]
         clock[0] = 159.0
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is not None
+        assert cache.compile_payload(raw_bytes).returns == ["first"]
         assert calls == 1
         # Past TTL -> recomputes and refreshes entry.
         clock[0] = 161.0
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is not None
+        assert cache.compile_payload(raw_bytes).returns == ["first"]
         assert calls == 2
 
 
@@ -593,7 +551,7 @@ async def test_compiler_fallback_preserves_legacy_action_context(
     scheduler = object.__new__(DSLScheduler)
     clear_dsl_dependency_plan_cache()
     with patch(
-        "tracecat.dsl.action.compile_dsl_dependencies_from_mapping",
+        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
         side_effect=RuntimeError("synthetic compiler failure"),
     ):
         scheduler.dependency_plan = DSLActivities.compile_dsl_dependencies_activity(

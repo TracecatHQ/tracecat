@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 import threading
@@ -48,11 +49,11 @@ def _contains_non_finite_float(value: Any) -> bool:
     return False
 
 
-def _build_expectation_model_cache_key(
+def _build_expectation_model_cache_digest(
     validated_fields: Sequence[tuple[str, ExpectedField]],
     model_name: str,
 ) -> bytes | None:
-    """Build canonical serialized schema bytes for cache lookup/compilation."""
+    """Return a 32-byte SHA-256 digest for cacheable schemas, or None to bypass."""
     if len(validated_fields) > _MAX_EXPECTATION_CACHE_FIELDS:
         return None
     field_specs: list[tuple[str, str, bool, Any]] = []
@@ -71,42 +72,46 @@ def _build_expectation_model_cache_key(
         return None
     if len(cache_key) > _MAX_EXPECTATION_CACHE_KEY_BYTES:
         return None
-    return cache_key
+    return hashlib.sha256(cache_key).digest()
 
 
-def _get_cached_expectation_model(cache_key: bytes) -> type[BaseModel]:
-    """Compile and cache a runtime validation model keyed by SHA-256 digest.
+def _get_or_create_expectation_model(
+    validated_fields: Sequence[tuple[str, ExpectedField]],
+    model_name: str,
+) -> type[BaseModel]:
+    """Return a cached runtime validation model, or compile one on a miss.
 
     Keying by the 32-byte digest avoids pinning full serialized schema/default
     bytes in the cache index, while TTL eviction bounds long-term retention.
     """
-    digest = hashlib.sha256(cache_key).digest()
-    with _EXPECTATION_MODEL_CACHE_LOCK:
-        cached = _EXPECTATION_MODEL_CACHE.get(digest)
-        if cached is not None:
-            return cached
+    digest = _build_expectation_model_cache_digest(validated_fields, model_name)
+    if digest is not None:
+        with _EXPECTATION_MODEL_CACHE_LOCK:
+            cached = _EXPECTATION_MODEL_CACHE.get(digest)
+            if cached is not None:
+                return cached
 
-    model_name, field_specs = orjson.loads(cache_key)
-    schema: dict[str, ExpectedField] = {
+    schema = {
         field_name: (
-            ExpectedField(type=field_type, default=default)
-            if has_default
-            else ExpectedField(type=field_type)
+            field.model_copy(update={"default": copy.deepcopy(field.default)})
+            if digest is not None and field.has_default()
+            else field
         )
-        for field_name, field_type, has_default, default in field_specs
+        for field_name, field in validated_fields
     }
     model = create_expectation_model(
         schema,
         model_name=model_name,
         include_ui_metadata=False,
     )
-    with _EXPECTATION_MODEL_CACHE_LOCK:
-        _EXPECTATION_MODEL_CACHE[digest] = model
+    if digest is not None:
+        with _EXPECTATION_MODEL_CACHE_LOCK:
+            _EXPECTATION_MODEL_CACHE[digest] = model
     return model
 
 
 def clear_expectation_model_cache() -> None:
-    """Clear the compiled expectation model TTL/LRU cache."""
+    """Clear the compiled expectation model TTL cache."""
     with _EXPECTATION_MODEL_CACHE_LOCK:
         _EXPECTATION_MODEL_CACHE.clear()
 
@@ -135,16 +140,7 @@ def normalize_trigger_inputs(
         )
         for field_name, field_schema in input_schema.items()
     ]
-    # Build (or reuse cached) pydantic model from schema and dump with defaults applied
-    cache_key = _build_expectation_model_cache_key(validated_fields, model_name)
-    if cache_key is not None:
-        validator = _get_cached_expectation_model(cache_key)
-    else:
-        validator = create_expectation_model(
-            dict(validated_fields),
-            model_name=model_name,
-            include_ui_metadata=False,
-        )
+    validator = _get_or_create_expectation_model(validated_fields, model_name)
     model = validator(**payload)
     return model.model_dump(mode="json")
 

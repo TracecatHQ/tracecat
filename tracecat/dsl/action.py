@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import hashlib
 import os
 import threading
-import time
-from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -41,7 +38,10 @@ from tracecat.dsl.common import (
     ResolvedSubflowBatch,
     ResolvedSubflowConfig,
 )
-from tracecat.dsl.compiler import compile_dsl_dependencies_from_mapping
+from tracecat.dsl.compiler import (
+    clear_dsl_dependency_plan_cache as clear_dsl_dependency_plan_cache,
+)
+from tracecat.dsl.compiler import compile_dsl_dependencies_payload
 from tracecat.dsl.enums import StreamErrorHandlingStrategy
 from tracecat.dsl.error_transport import is_classified_action_error_payload
 from tracecat.dsl.schemas import (
@@ -123,41 +123,6 @@ from tracecat.validation.schemas import ValidationDetail
 
 _RUN_SYNC_POLL_INTERVAL_SECONDS = 0.5
 _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS = 30.0
-_DSL_DEPENDENCY_PLAN_CACHE_MAXSIZE = 512
-_DSL_DEPENDENCY_PLAN_CACHE_MAX_BYTES = 8 * 1024 * 1024
-_DSL_DEPENDENCY_PLAN_MAX_ENTRY_BYTES = 128 * 1024
-_DSL_DEPENDENCY_PLAN_CACHE_TTL_SECONDS = 3600.0
-_DSL_DEPENDENCY_PLAN_CACHE_LOCK = threading.Lock()
-_DSL_DEPENDENCY_PLAN_CACHE: OrderedDict[bytes, tuple[DSLDependencyPlan, int, float]] = (
-    OrderedDict()
-)
-_DSL_DEPENDENCY_PLAN_CACHE_BYTES = 0
-
-
-def _estimate_dependency_plan_bytes(plan: DSLDependencyPlan) -> int:
-    """Return a conservative upper-bound memory estimate in bytes for a plan."""
-    # Account for Python dict/list container + string object overhead per ref.
-    total = 256 + len(plan.returns) * 64 + sum(len(ref) for ref in plan.returns)
-    for ref, deps in plan.actions.items():
-        total += 128 + len(ref) + len(deps) * 64 + sum(len(dep) for dep in deps)
-    return total
-
-
-def _clone_dependency_plan(plan: DSLDependencyPlan) -> DSLDependencyPlan:
-    """Return an isolated copy so callers cannot mutate cached plan entries."""
-    return DSLDependencyPlan.model_construct(
-        _fields_set={"actions", "returns"},
-        actions={ref: deps.copy() for ref, deps in plan.actions.items()},
-        returns=plan.returns.copy(),
-    )
-
-
-def clear_dsl_dependency_plan_cache() -> None:
-    """Clear the cross-thread DSL dependency plan LRU cache."""
-    global _DSL_DEPENDENCY_PLAN_CACHE_BYTES
-    with _DSL_DEPENDENCY_PLAN_CACHE_LOCK:
-        _DSL_DEPENDENCY_PLAN_CACHE.clear()
-        _DSL_DEPENDENCY_PLAN_CACHE_BYTES = 0
 
 
 def _strict_json_equal(left: Any, right: Any) -> bool:
@@ -977,7 +942,7 @@ class DSLActivities:
     def compile_dsl_dependencies_activity(
         dsl: RawValue,
     ) -> DSLDependencyPlan | None:
-        """Compile optional dependencies off the event loop with bounded LRU caching.
+        """Compile optional dependencies off the event loop with bounded TTL caching.
 
         Invariant: ``DSLDependencyPlan`` is a pure function of the serialized
         ``DSLInput`` payload bytes (with no tenant- or workspace-dependent data),
@@ -990,47 +955,7 @@ class DSLActivities:
                 raise ValueError(
                     f"Unsupported payload encoding for dependency compilation: {encoding!r}"
                 )
-            payload_bytes = dsl.payload.data
-            digest = hashlib.sha256(payload_bytes).digest()
-            now = time.monotonic()
-            global _DSL_DEPENDENCY_PLAN_CACHE_BYTES
-            with _DSL_DEPENDENCY_PLAN_CACHE_LOCK:
-                entry = _DSL_DEPENDENCY_PLAN_CACHE.get(digest)
-                if entry is not None:
-                    cached, entry_bytes, expires_at = entry
-                    if now < expires_at:
-                        _DSL_DEPENDENCY_PLAN_CACHE.move_to_end(digest)
-                        return _clone_dependency_plan(cached)
-                    _DSL_DEPENDENCY_PLAN_CACHE.pop(digest, None)
-                    _DSL_DEPENDENCY_PLAN_CACHE_BYTES -= entry_bytes
-
-            raw_dsl = orjson.loads(payload_bytes)
-            if not isinstance(raw_dsl, Mapping):
-                raise ValueError("DSL payload must decode to a mapping")
-            plan = compile_dsl_dependencies_from_mapping(raw_dsl)
-            plan_bytes = _estimate_dependency_plan_bytes(plan)
-            if (
-                plan_bytes <= _DSL_DEPENDENCY_PLAN_MAX_ENTRY_BYTES
-                and plan_bytes <= _DSL_DEPENDENCY_PLAN_CACHE_MAX_BYTES
-            ):
-                expires_at = time.monotonic() + _DSL_DEPENDENCY_PLAN_CACHE_TTL_SECONDS
-                with _DSL_DEPENDENCY_PLAN_CACHE_LOCK:
-                    prev = _DSL_DEPENDENCY_PLAN_CACHE.pop(digest, None)
-                    if prev is not None:
-                        _DSL_DEPENDENCY_PLAN_CACHE_BYTES -= prev[1]
-                    _DSL_DEPENDENCY_PLAN_CACHE[digest] = (plan, plan_bytes, expires_at)
-                    _DSL_DEPENDENCY_PLAN_CACHE_BYTES += plan_bytes
-                    while _DSL_DEPENDENCY_PLAN_CACHE and (
-                        len(_DSL_DEPENDENCY_PLAN_CACHE)
-                        > _DSL_DEPENDENCY_PLAN_CACHE_MAXSIZE
-                        or _DSL_DEPENDENCY_PLAN_CACHE_BYTES
-                        > _DSL_DEPENDENCY_PLAN_CACHE_MAX_BYTES
-                    ):
-                        _, (_, evicted_bytes, _) = _DSL_DEPENDENCY_PLAN_CACHE.popitem(
-                            last=False
-                        )
-                        _DSL_DEPENDENCY_PLAN_CACHE_BYTES -= evicted_bytes
-            return _clone_dependency_plan(plan)
+            return compile_dsl_dependencies_payload(dsl.payload.data)
         except Exception as error:
             if is_cancelled_exception(error):
                 raise
@@ -1423,6 +1348,7 @@ class DSLActivities:
 
         value = {}
         if inputs.trigger_inputs is not None:
+            # Exact-type check keeps MagicMock and custom ObjectStorage test doubles off the fast path.
             if isinstance(inputs.trigger_inputs, InlineObject) and type(storage) in (
                 InlineObjectStorage,
                 S3ObjectStorage,
@@ -1478,6 +1404,7 @@ class DSLActivities:
         ):
             return inputs.trigger_inputs
         with activity_error_boundary(_trigger_input_persistence_error_classification):
+            # Exact-type checks keep MagicMock and custom ObjectStorage test doubles off the fast path.
             if type(storage) is InlineObjectStorage:
                 return InlineObject(data=normalized)
             if type(storage) is S3ObjectStorage:
