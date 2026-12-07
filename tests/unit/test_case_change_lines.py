@@ -72,6 +72,7 @@ from tracecat.db.models import (
     AgentPreset,
     AgentSession,
     Case,
+    CaseComment,
     CaseCommentAgentInvocation,
     CaseCommentMention,
     CaseDurationDefinition,
@@ -898,6 +899,39 @@ async def test_task_delete_snapshots_the_latest_committed_task(
     event_type, field_key, snapshot, _ = (await _lines(session, case.id))[-1]
     assert (event_type, field_key) == ("task_deleted", f"task:{task_id}")
     assert snapshot["title"] == "Isolate and reimage"
+
+
+async def test_comment_edits_record_the_committed_content(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """An edit or delete whose comment object is stale records the committed text."""
+    cases = CasesService(session=session, role=svc_role)
+    case = await cases.create_case(_case_create())
+    comments = CaseCommentsService(session=session, role=svc_role)
+    comment = await comments.create_comment(
+        case, CaseCommentCreate(content="Looks bad")
+    )
+    comment_id = comment.id
+    await session.commit()
+
+    async def edit_behind_its_back(content: str) -> None:
+        await session.execute(
+            sa.update(CaseComment)
+            .where(CaseComment.id == comment_id)
+            .values(content=content)
+            .execution_options(synchronize_session=False)
+        )
+
+    await edit_behind_its_back("Looks worse")
+    await comments.update_comment(comment, CaseCommentUpdate(content="Looks fine"))
+    await edit_behind_its_back("Looks fine, checked")
+    await comments.delete_comment(comment)
+
+    lines = await _lines(session, case.id)
+    assert [line[2:] for line in lines if line[1] == f"comment:{comment_id}"][-2:] == [
+        ("Looks worse", "Looks fine"),
+        ("Looks fine, checked", None),
+    ]
 
 
 async def test_task_update_records_old_values_as_committed(

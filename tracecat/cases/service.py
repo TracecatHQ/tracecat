@@ -2621,16 +2621,6 @@ class CaseCommentsService(BaseWorkspaceService):
             role=self.role,
         )
 
-    async def _get_case(self, case_id: uuid.UUID) -> Case:
-        statement = select(Case).where(
-            Case.workspace_id == self.workspace_id,
-            Case.id == case_id,
-        )
-        result = await self.session.execute(statement)
-        if (case := result.scalar_one_or_none()) is None:
-            raise TracecatNotFoundError(f"Case {case_id} not found")
-        return case
-
     def _thread_root_id(
         self, *, comment_id: uuid.UUID, parent_id: uuid.UUID | None
     ) -> uuid.UUID:
@@ -3380,6 +3370,42 @@ class CaseCommentsService(BaseWorkspaceService):
         return comment
 
     @require_scope("case:update")
+    async def _lock_comment(self, comment: CaseComment) -> Case:
+        """Lock a comment's case, then the comment, and reread the comment.
+
+        The case first, as a case delete takes them, so the two can't
+        deadlock. Holding the comment means a concurrent edit or delete has
+        committed, so the content recorded as replaced is the current one.
+
+        Args:
+            comment: The comment; reloaded in place.
+
+        Returns:
+            The comment's case.
+
+        Raises:
+            TracecatNotFoundError: If the case or the comment is gone.
+        """
+        case = await self.session.scalar(
+            select(Case)
+            .where(Case.workspace_id == self.workspace_id, Case.id == comment.case_id)
+            .with_for_update(key_share=True)
+        )
+        if case is None:
+            raise TracecatNotFoundError(f"Case {comment.case_id} not found")
+        locked = await self.session.scalar(
+            select(CaseComment)
+            .where(
+                CaseComment.workspace_id == self.workspace_id,
+                CaseComment.id == comment.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
+            raise TracecatNotFoundError(f"Comment {comment.id} not found")
+        return case
+
     async def update_comment(
         self,
         comment: CaseComment,
@@ -3411,6 +3437,7 @@ class CaseCommentsService(BaseWorkspaceService):
         )
 
         try:
+            case = await self._lock_comment(comment)
             if self.role.user_id is None or comment.user_id != self.role.user_id:
                 raise TracecatAuthorizationError("You cannot update this comment")
             if comment.deleted_at is not None:
@@ -3436,7 +3463,6 @@ class CaseCommentsService(BaseWorkspaceService):
             old_content = comment.content
             comment.content = params.content
             comment.last_edited_at = datetime.now(UTC)
-            case = await self._get_case(comment.case_id)
             await CaseEventsService(session=self.session, role=self.role).create_event(
                 case=case,
                 event=self._comment_updated_event(
@@ -3481,6 +3507,7 @@ class CaseCommentsService(BaseWorkspaceService):
         soft: the row is kept with ``deleted_at`` set and hidden from comment
         listings, and the case event records the comment author.
         """
+        case = await self._lock_comment(comment)
         if comment.deleted_at is not None:
             return
 
@@ -3500,7 +3527,6 @@ class CaseCommentsService(BaseWorkspaceService):
         )
 
         try:
-            case = await self._get_case(comment.case_id)
             comment.deleted_at = datetime.now(UTC)
             await CaseEventsService(session=self.session, role=self.role).create_event(
                 case=case,
