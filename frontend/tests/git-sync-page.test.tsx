@@ -441,6 +441,64 @@ describe("GitSyncView connected", () => {
     })
   })
 
+  it("includes schedules in a push only when chosen", async () => {
+    const user = userEvent.setup()
+    renderWithTooltips(
+      <GitSyncView workspace={setup()} canPush canPull canManageConnection />
+    )
+    const bar = screen.getByRole("group", { name: "Push actions" })
+    const schedules = within(bar).getByRole("radiogroup", {
+      name: "Schedules",
+    })
+    expect(
+      within(schedules).getByRole("radio", { name: "Exclude" })
+    ).toHaveAttribute("aria-checked", "true")
+    expect(useWorkspaceSyncExportPreview).toHaveBeenLastCalledWith(
+      "workspace-1",
+      expect.objectContaining({
+        push: expect.objectContaining({ include_schedules: false }),
+      })
+    )
+    // The toggle sits before the push actions.
+    expect(
+      schedules.compareDocumentPosition(
+        within(bar).getByRole("button", { name: "Push and open PR" })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Push and open PR" })
+      ).toBeEnabled()
+    )
+    await user.click(within(schedules).getByRole("radio", { name: "Include" }))
+
+    expect(
+      within(schedules).getByRole("radio", { name: "Include" })
+    ).toHaveAttribute("aria-checked", "true")
+    expect(useWorkspaceSyncExportPreview).toHaveBeenLastCalledWith(
+      "workspace-1",
+      expect.objectContaining({
+        push: expect.objectContaining({ include_schedules: true }),
+      })
+    )
+    // The old preview excluded schedules, so it must be re-run.
+    expect(
+      screen.getByRole("button", { name: "Push and open PR" })
+    ).toBeDisabled()
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Push and open PR" })
+      ).toBeEnabled()
+    )
+    await user.click(screen.getByRole("button", { name: "Push and open PR" }))
+    expect(
+      await screen.findByText(/Workflow schedules are included\.$/)
+    ).toBeInTheDocument()
+  })
+
   it("compares later previews against a branch it just created", async () => {
     const user = userEvent.setup()
     mockExportWorkspace.mockResolvedValue({
@@ -896,19 +954,28 @@ describe("GitSyncView connected", () => {
     expect(bar).toHaveTextContent(/^From/)
     const pullPanel = screen.getByRole("tabpanel", { name: "Pull" })
     expect(within(pullPanel).getByText("No preview yet")).toBeInTheDocument()
-    await user.hover(
-      within(bar).getByRole("button", { name: "About overwriting schedules" })
-    )
+    const schedules = within(bar).getByRole("radiogroup", {
+      name: "Schedules",
+    })
+    const excludeSchedules = within(schedules).getByRole("radio", {
+      name: "Exclude",
+    })
+    expect(excludeSchedules).toHaveAttribute("aria-checked", "true")
+    // The toggle sits before the pull actions.
+    expect(
+      schedules.compareDocumentPosition(
+        within(bar).getByRole("button", { name: "Pull into Workspace 1" })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    await user.hover(excludeSchedules)
     expect(
       (
         await screen.findAllByText(
-          "Existing resources with matching IDs are overwritten. Schedules are preserved."
+          "This workspace's workflow schedules stay as they are."
         )
       ).length
     ).toBeGreaterThan(0)
-    await user.unhover(
-      within(bar).getByRole("button", { name: "About overwriting schedules" })
-    )
+    await user.unhover(excludeSchedules)
     const commitField = within(bar).getByRole("combobox", { name: /^Commit/ })
     expect(commitField).toHaveTextContent(
       "1c52757Update detections· about 2 hours agolatest"

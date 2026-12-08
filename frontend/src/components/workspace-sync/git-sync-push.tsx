@@ -43,6 +43,7 @@ import {
   GitSyncPreviewButton,
   GitSyncPreviewEmpty,
 } from "@/components/workspace-sync/git-sync-change-list"
+import { GitSyncSchedulesToggle } from "@/components/workspace-sync/git-sync-schedules-toggle"
 import {
   PackageSummary,
   usePackageSelection,
@@ -97,6 +98,7 @@ export function GitSyncPushTab({
 
   const [message, setMessage] = useState("Export workspace config")
   const [mode, setMode] = useState<WorkspaceSyncPushMode>("pull-request")
+  const [includeSchedules, setIncludeSchedules] = useState(false)
   const [previewRequested, setPreviewRequested] = useState(false)
 
   // Scoped to the repository so a reconnect never restores another repo's branch.
@@ -153,7 +155,7 @@ export function GitSyncPushTab({
       branch: targetBranch,
       create_pr: outcome.createPr,
       pr_base_branch: baseBranch,
-      include_schedules: false,
+      include_schedules: includeSchedules,
       // `null` keeps the include file already on the branch.
       ...(isSource ? { package_include: packageInclude } : {}),
     },
@@ -202,6 +204,7 @@ export function GitSyncPushTab({
     mode,
     message,
     packageIncludeKey,
+    includeSchedules,
   ])
   const previewDisabled =
     !compareRef || repoIsEmpty || workspacePackageIsFetching
@@ -379,6 +382,12 @@ export function GitSyncPushTab({
           onChange={(event) => setMessage(event.target.value)}
           className="h-8 min-w-48 flex-1"
         />
+        <GitSyncSchedulesToggle
+          direction="push"
+          include={includeSchedules}
+          disabled={exportWorkspaceIsPending}
+          onIncludeChange={setIncludeSchedules}
+        />
         {visiblePreview && (
           <GitSyncPreviewButton
             hasPreview
@@ -418,6 +427,7 @@ export function GitSyncPushTab({
                 targetBranch,
                 baseBranch,
                 reviewRequest,
+                includeSchedules,
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -600,6 +610,7 @@ function getPushConfirmation({
   targetBranch,
   baseBranch,
   reviewRequest,
+  includeSchedules,
 }: {
   isPackage: boolean
   createPr: boolean
@@ -607,14 +618,18 @@ function getPushConfirmation({
   targetBranch: string
   baseBranch: string | undefined
   reviewRequest: string
+  includeSchedules: boolean
 }): string {
   const files = `${fileCount} changed ${fileCount === 1 ? "file" : "files"}`
   const subject = isPackage ? `the package (${files})` : files
   const commit = `This commits ${subject} to ${targetBranch}`
+  const schedules = includeSchedules
+    ? "Workflow schedules are included."
+    : "Workflow schedules are excluded."
   if (createPr) {
-    return `${commit} and opens a ${reviewRequest} into ${baseBranch ?? "the base branch"}.`
+    return `${commit} and opens a ${reviewRequest} into ${baseBranch ?? "the base branch"}. ${schedules}`
   }
-  return `${commit} without a ${reviewRequest}.`
+  return `${commit} without a ${reviewRequest}. ${schedules}`
 }
 
 function getPushToastTitle({

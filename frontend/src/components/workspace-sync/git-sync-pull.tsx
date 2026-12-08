@@ -36,7 +36,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogBody,
@@ -46,12 +45,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import { GitSyncActionBar } from "@/components/workspace-sync/git-sync-action-bar"
 import {
@@ -63,6 +56,7 @@ import {
   GitSyncPreviewEmpty,
 } from "@/components/workspace-sync/git-sync-change-list"
 import { GitSyncCommitPicker } from "@/components/workspace-sync/git-sync-commit-picker"
+import { GitSyncSchedulesToggle } from "@/components/workspace-sync/git-sync-schedules-toggle"
 import {
   CatalogMappingRequirements,
   catalogMappingSelections,
@@ -454,12 +448,13 @@ export function GitSyncPullTab({
           className="w-[26rem] max-w-full"
           onSelectCommit={setSelectedCommitSha}
         />
-        <OverwriteSchedules
-          checked={syncSchedules}
-          disabled={pullWorkflowsIsPending}
-          onCheckedChange={setSyncSchedules}
-        />
         <span className="flex-1" />
+        <GitSyncSchedulesToggle
+          direction="pull"
+          include={syncSchedules}
+          disabled={pullWorkflowsIsPending}
+          onIncludeChange={setSyncSchedules}
+        />
         {(showPreview || pullResult) && (
           <GitSyncPreviewButton
             hasPreview
@@ -511,48 +506,6 @@ export function GitSyncPullTab({
         </AlertDialogContent>
       </AlertDialog>
     </>
-  )
-}
-
-/** Overwrite schedules checkbox; what it overwrites is in the tooltip. */
-function OverwriteSchedules({
-  checked,
-  disabled,
-  onCheckedChange,
-}: {
-  checked: boolean
-  disabled: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <span className="flex shrink-0 items-center gap-1.5">
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox
-          checked={checked}
-          onCheckedChange={(value) => onCheckedChange(value === true)}
-          disabled={disabled}
-        />
-        Overwrite schedules
-      </label>
-      <TooltipProvider delayDuration={150}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="About overwriting schedules"
-              className="flex text-muted-foreground hover:text-foreground"
-            >
-              <InfoIcon className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-64">
-            {checked
-              ? "Existing resources with matching IDs are overwritten, including their schedules."
-              : "Existing resources with matching IDs are overwritten. Schedules are preserved."}
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </span>
   )
 }
 
