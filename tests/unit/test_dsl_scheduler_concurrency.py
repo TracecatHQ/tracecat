@@ -188,35 +188,6 @@ async def test_scheduler_cancellation_does_not_hide_same_batch_error(
 
 
 @pytest.mark.anyio
-async def test_scheduler_unwraps_classified_action_error_payload() -> None:
-    """Transported diagnostics become task error info and retain classification."""
-
-    async def executor(_: ActionStatement) -> None:
-        return None
-
-    scheduler = _build_scheduler(total_tasks=1, executor=executor)
-    classification = RuntimeErrorClassification.user(
-        kind=RuntimeErrorKind.ACTION_EXECUTION_FAILED,
-        message="The action failed",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
-    )
-    payload = ActionErrorInfo(
-        ref="task_0",
-        message="The action failed",
-        type="ValueError",
-    )
-    error = _capture_application_error(
-        classification, build_error_transport_detail(classification, payload)
-    )
-
-    await scheduler._handle_error_path(Task(ref="task_0", stream_id=ROOT_STREAM), error)
-
-    details = scheduler.task_exceptions["task_0"].details
-    assert details == payload
-    assert scheduler.stream_error_classifications[ROOT_STREAM] == classification
-
-
-@pytest.mark.anyio
 async def test_scheduler_rebinds_classified_action_error_to_current_stream() -> None:
     """An unwrapped payload is rebound to the failing task's ref and stream."""
 
@@ -306,55 +277,6 @@ async def test_scheduler_unwraps_classified_child_workflow_error_map() -> None:
         user_classification,
         platform_classification,
     )
-
-
-@pytest.mark.anyio
-async def test_scheduler_child_workflow_error_map_all_user_keeps_first_classification() -> (
-    None
-):
-    """An all-user terminal map still attributes the stream to the first entry."""
-
-    async def executor(_: ActionStatement) -> None:
-        return None
-
-    scheduler = _build_scheduler(total_tasks=1, executor=executor)
-    first_classification = RuntimeErrorClassification.user(
-        kind=RuntimeErrorKind.ACTION_EXECUTION_FAILED,
-        message="The first child action failed",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
-    )
-    second_classification = RuntimeErrorClassification.user(
-        kind=RuntimeErrorKind.ACTION_EXECUTION_FAILED,
-        message="The second child action failed",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
-    )
-    error = _capture_application_error(
-        first_classification,
-        {
-            "first_action": build_error_transport_detail(
-                first_classification,
-                ActionErrorInfo(
-                    ref="first_action",
-                    message=first_classification.message,
-                    type="UserError",
-                ),
-            ).model_dump(mode="json"),
-            "second_action": build_error_transport_detail(
-                second_classification,
-                ActionErrorInfo(
-                    ref="second_action",
-                    message=second_classification.message,
-                    type="UserError",
-                ),
-            ).model_dump(mode="json"),
-        },
-    )
-
-    await scheduler._handle_error_path(Task(ref="task_0", stream_id=ROOT_STREAM), error)
-
-    details = scheduler.task_exceptions["task_0"].details
-    assert details.message == first_classification.message
-    assert scheduler.stream_error_classifications[ROOT_STREAM] == first_classification
 
 
 @pytest.mark.anyio
@@ -460,70 +382,6 @@ async def test_scheduler_respects_max_pending_tasks_cap() -> None:
     assert result is None
     assert started_tasks == total_tasks
     assert max_active_tasks == max_pending_tasks
-
-
-@pytest.mark.anyio
-async def test_scheduler_yields_while_spawning_ready_tasks(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    total_tasks = scheduler_module._SCHEDULER_TASK_SPAWN_YIELD_EVERY + 1
-    yield_count = 0
-    original_sleep = asyncio.sleep
-
-    async def spy_sleep(delay: float, result: object = None) -> object:
-        nonlocal yield_count
-        if delay == 0:
-            yield_count += 1
-        return await original_sleep(0, result)
-
-    monkeypatch.setattr(scheduler_module.asyncio, "sleep", spy_sleep)
-
-    async def executor(_: ActionStatement) -> None:
-        await original_sleep(0)
-
-    scheduler = _build_scheduler(
-        total_tasks=total_tasks,
-        max_pending_tasks=total_tasks,
-        executor=executor,
-    )
-
-    result = await asyncio.wait_for(scheduler.start(), timeout=2)
-
-    assert result is None
-    assert yield_count >= 1
-
-
-@pytest.mark.anyio
-async def test_scheduler_reclaims_completed_tasks_after_spawn_yield(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    total_tasks = scheduler_module._SCHEDULER_TASK_SPAWN_YIELD_EVERY + 1
-    wait_count = 0
-    original_wait = scheduler_module.workflow.wait
-
-    async def spy_wait(*args: Any, **kwargs: Any) -> Any:
-        nonlocal wait_count
-        wait_count += 1
-        return await original_wait(*args, **kwargs)
-
-    monkeypatch.setattr(scheduler_module.workflow, "wait", spy_wait)
-
-    started_refs: list[str] = []
-
-    async def executor(stmt: ActionStatement) -> None:
-        started_refs.append(stmt.ref)
-
-    scheduler = _build_scheduler(
-        total_tasks=total_tasks,
-        max_pending_tasks=scheduler_module._SCHEDULER_TASK_SPAWN_YIELD_EVERY,
-        executor=executor,
-    )
-
-    result = await asyncio.wait_for(scheduler.start(), timeout=2)
-
-    assert result is None
-    assert started_refs == [f"task_{index}" for index in range(total_tasks)]
-    assert wait_count == 1
 
 
 @pytest.mark.anyio

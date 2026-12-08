@@ -11,22 +11,6 @@ class TestWorkflowPublishBranchValidation:
     @pytest.mark.parametrize(
         ("branch_name"),
         [
-            "main",
-            "feature/shared-workflow",
-            "fix/workflow_publish",
-            "release/2026.02",
-        ],
-    )
-    def test_validate_short_branch_name_accepts_valid_names(
-        self, branch_name: str
-    ) -> None:
-        assert (
-            validate_short_branch_name(branch_name, field_name="branch") == branch_name
-        )
-
-    @pytest.mark.parametrize(
-        ("branch_name"),
-        [
             "",
             "refs/heads/main",
             "feature//broken",

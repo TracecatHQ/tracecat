@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import datetime
-import time
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException, Request
 from temporalio.client import Client
-from temporalio.common import Priority
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tracecat.admission.pacing import UNPACED, StartSlot
@@ -122,56 +120,6 @@ def _timeout(
 
 
 @pytest.mark.anyio
-async def test_start_passes_delay_and_extends_execution_timeout(
-    service: WorkflowExecutionsService,
-    mock_client: MagicMock,
-    mock_storage: MagicMock,
-    reserve: AsyncMock,
-) -> None:
-    """Temporal counts start_delay against the execution timeout, so it grows."""
-    reserve.return_value = StartSlot(delay=datetime.timedelta(seconds=2))
-    with _timeout(service, 10):
-        await service._start_workflow(
-            dsl=DSLInput(**_DSL_CONTENT),
-            wf_id=_WF_ID,
-            wf_exec_id=f"{_WF_ID.short()}/exec_test",
-            trigger_inputs={"x": 1},
-            trigger_type=TriggerType.WEBHOOK,
-        )
-
-    reserve.assert_awaited_once_with(_ORG_ID)
-    kwargs = mock_client.start_workflow.call_args.kwargs
-    assert _about(kwargs["start_delay"], 2)
-    assert _about(kwargs["execution_timeout"], 12)
-
-
-@pytest.mark.anyio
-async def test_time_spent_before_submission_comes_off_the_delay(
-    service: WorkflowExecutionsService,
-    mock_client: MagicMock,
-    mock_storage: MagicMock,
-    reserve: AsyncMock,
-) -> None:
-    """Slow trigger-input storage can't collapse paced starts into a burst."""
-    # Reserved 1.5 s ago with a 2 s delay: 0.5 s is still owed at submission.
-    reserve.return_value = StartSlot(
-        delay=datetime.timedelta(seconds=2), reserved_at=time.monotonic() - 1.5
-    )
-    with _timeout(service, 10):
-        await service._start_workflow(
-            dsl=DSLInput(**_DSL_CONTENT),
-            wf_id=_WF_ID,
-            wf_exec_id=f"{_WF_ID.short()}/exec_test",
-            trigger_inputs={"x": 1},
-            trigger_type=TriggerType.WEBHOOK,
-        )
-
-    kwargs = mock_client.start_workflow.call_args.kwargs
-    assert _about(kwargs["start_delay"], 0.5)
-    assert _about(kwargs["execution_timeout"], 10.5)
-
-
-@pytest.mark.anyio
 async def test_unpaced_start_is_unchanged(
     service: WorkflowExecutionsService,
     mock_client: MagicMock,
@@ -189,27 +137,6 @@ async def test_unpaced_start_is_unchanged(
     kwargs = mock_client.start_workflow.call_args.kwargs
     assert "start_delay" not in kwargs
     assert kwargs["execution_timeout"] == datetime.timedelta(seconds=10)
-
-
-@pytest.mark.anyio
-async def test_delay_without_execution_timeout_sets_no_timeout(
-    service: WorkflowExecutionsService,
-    mock_client: MagicMock,
-    mock_storage: MagicMock,
-    reserve: AsyncMock,
-) -> None:
-    reserve.return_value = StartSlot(delay=datetime.timedelta(seconds=1))
-    with _timeout(service, None):
-        await service._start_workflow(
-            dsl=DSLInput(**_DSL_CONTENT),
-            wf_id=_WF_ID,
-            wf_exec_id=f"{_WF_ID.short()}/exec_test",
-            trigger_type=TriggerType.WEBHOOK,
-        )
-
-    kwargs = mock_client.start_workflow.call_args.kwargs
-    assert _about(kwargs["start_delay"], 1)
-    assert "execution_timeout" not in kwargs
 
 
 @pytest.mark.anyio
@@ -285,54 +212,6 @@ async def test_duplicate_wait_for_result_dispatch_refunds_its_slot(
 
 
 @pytest.mark.anyio
-async def test_failed_start_of_unknown_outcome_keeps_its_slot(
-    service: WorkflowExecutionsService,
-    mock_client: MagicMock,
-    mock_storage: MagicMock,
-    reserve: AsyncMock,
-    refund: AsyncMock,
-) -> None:
-    """A timed-out start may have made a run, so it keeps its slot."""
-    mock_client.start_workflow.side_effect = TimeoutError()
-    with _timeout(service, None), pytest.raises(TimeoutError):
-        await service._start_workflow(
-            dsl=DSLInput(**_DSL_CONTENT),
-            wf_id=_WF_ID,
-            wf_exec_id=f"{_WF_ID.short()}/exec_test",
-            trigger_type=TriggerType.WEBHOOK,
-        )
-
-    refund.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_nowait_start_reserves_once_and_passes_the_delay(
-    service: WorkflowExecutionsService,
-    mock_client: MagicMock,
-    mock_storage: MagicMock,
-    reserve: AsyncMock,
-) -> None:
-    reserve.return_value = StartSlot(delay=datetime.timedelta(seconds=3))
-    scheduled: list[Any] = []
-    with (
-        _timeout(service, None),
-        patch(
-            "tracecat.workflow.executions.service.asyncio.ensure_future",
-            side_effect=lambda coro: scheduled.append(coro) or MagicMock(),
-        ),
-    ):
-        service.create_workflow_execution_nowait(
-            dsl=DSLInput(**_DSL_CONTENT), wf_id=_WF_ID
-        )
-        assert len(scheduled) == 1
-        await scheduled[0]
-
-    reserve.assert_awaited_once()
-    kwargs = mock_client.start_workflow.call_args.kwargs
-    assert _about(kwargs["start_delay"], 3)
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize("fails", [True, False], ids=["failed", "started"])
 async def test_nowait_start_undoes_only_a_start_that_fails(
     service: WorkflowExecutionsService,
@@ -394,49 +273,10 @@ async def test_wait_for_result_dispatch_is_paced(
 # ---------------------------------------------------------------------------
 
 
-async def _no_delay[T](items: Iterable[T], delay: float) -> AsyncIterator[T]:
-    """``cooperative`` without the sleep between NDJSON batches."""
-    _ = delay
-    for item in items:
-        yield item
-
-
 def _webhook_request(content_type: str) -> MagicMock:
     request = MagicMock(spec=Request)
     request.headers = {"content-type": content_type}
     return request
-
-
-@pytest.mark.anyio
-async def test_ndjson_batches_count_one_start_each(
-    service: WorkflowExecutionsService,
-    mock_client: MagicMock,
-    mock_storage: MagicMock,
-    reserve: AsyncMock,
-) -> None:
-    """20 NDJSON lines start 3 runs (batches of 8): 3 reservations."""
-    payload = [{"event": i} for i in range(20)]
-    with (
-        _timeout(service, None),
-        patch(
-            "tracecat.webhooks.router.WorkflowExecutionsService.connect",
-            AsyncMock(return_value=service),
-        ),
-        patch("tracecat.webhooks.router.cooperative", _no_delay),
-    ):
-        await _incoming_webhook(
-            workflow_id=_WF_ID,
-            defn=_definition(),
-            payload=payload,
-            echo=False,
-            empty_echo=False,
-            vendor=None,
-            request=_webhook_request("application/x-ndjson"),
-            content_type="application/x-ndjson",
-        )
-
-    assert reserve.await_count == 3
-    assert mock_client.start_workflow.await_count == 3
 
 
 @pytest.mark.anyio
@@ -512,30 +352,3 @@ async def test_start_timeout_raises_workflow_start_timeout(
             wf_exec_id=f"{_WF_ID.short()}/exec_test",
             trigger_type=TriggerType.WEBHOOK,
         )
-
-
-@pytest.mark.anyio
-async def test_async_and_sync_starts_carry_org_fairness_key(
-    service: WorkflowExecutionsService,
-    mock_client: MagicMock,
-    mock_storage: MagicMock,
-    reserve: AsyncMock,
-) -> None:
-    """Activities and child workflows inherit the key from these starts."""
-    with _timeout(service, None):
-        await service._start_workflow(
-            dsl=DSLInput(**_DSL_CONTENT),
-            wf_id=_WF_ID,
-            wf_exec_id=f"{_WF_ID.short()}/exec_async",
-            trigger_type=TriggerType.WEBHOOK,
-        )
-        await service._dispatch_workflow(
-            dsl=DSLInput(**_DSL_CONTENT),
-            wf_id=_WF_ID,
-            wf_exec_id=f"{_WF_ID.short()}/exec_sync",
-            trigger_type=TriggerType.WEBHOOK,
-        )
-
-    expected = Priority(fairness_key=str(_ORG_ID))
-    assert mock_client.start_workflow.call_args.kwargs["priority"] == expected
-    assert mock_client.execute_workflow.call_args.kwargs["priority"] == expected

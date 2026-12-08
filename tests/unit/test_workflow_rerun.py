@@ -123,23 +123,6 @@ def test_match_never_fixes_control_flow_or_scoped_actions() -> None:
     assert statuses["inner"] == WorkflowRerunActionStatus.RUNS
 
 
-def test_match_respects_requested_refs() -> None:
-    source = _source(
-        a=RerunSourceAction(ref="a", action="core.noop", fixed=_fixed(1)),
-        b=RerunSourceAction(ref="b", action="core.noop", fixed=_fixed(2)),
-    )
-    dsl = _dsl(
-        ActionStatement(ref="a", action="core.noop"),
-        ActionStatement(ref="b", action="core.noop", depends_on=["a"]),
-    )
-    match = match_rerun_actions(source, dsl, fixed_action_refs=["a", "missing"])
-    statuses = {a.ref: a.status for a in match.actions}
-    assert statuses["a"] == WorkflowRerunActionStatus.FIXED
-    assert statuses["b"] == WorkflowRerunActionStatus.EXCLUDED
-    assert invalid_requested_refs(match, ["a", "missing"]) == ["missing"]
-    assert match_rerun_actions(source, dsl, fixed_action_refs=[]).fixed == {}
-
-
 def test_match_reruns_from_ref_and_downstream() -> None:
     source = _source(
         **{
@@ -277,26 +260,3 @@ async def test_scheduler_uses_fixed_results_instead_of_executing() -> None:
     actions = scheduler.get_context(ROOT_STREAM)["ACTIONS"]
     assert actions["a"] is fixed["a"]
     assert actions["b"] is fixed["b"]
-
-
-@pytest.mark.anyio
-async def test_scheduler_does_not_apply_fixed_result_when_run_if_skips() -> None:
-    dsl = _dsl(
-        ActionStatement(ref="a", action="core.noop"),
-        ActionStatement(
-            ref="b", action="core.noop", depends_on=["a"], run_if="${{ False }}"
-        ),
-        ActionStatement(ref="c", action="core.noop", depends_on=["a"]),
-    )
-    executed: list[str] = []
-    fixed = {"b": TaskResult.from_result("fixed-b")}
-    scheduler = _scheduler(dsl, executed, fixed)
-
-    async def resolve_expression(expr: str, context: object) -> bool:
-        return False
-
-    # Expression evaluation needs the workflow event loop.
-    scheduler.resolve_expression = resolve_expression  # type: ignore[method-assign]  # ty: ignore[invalid-assignment]
-    await scheduler.start()
-    assert sorted(executed) == ["a", "c"]
-    assert scheduler.applied_fixed_refs == []

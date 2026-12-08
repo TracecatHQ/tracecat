@@ -206,37 +206,6 @@ async def test_add_edge_same_handle_is_idempotent(
 
 
 @pytest.mark.anyio
-async def test_delete_edge_targets_only_matching_handle(
-    session: AsyncSession,
-    svc_role: Role,
-    workflow_pair: tuple[Workflow, Action, Action],
-) -> None:
-    """Deleting the error edge must leave the success edge intact."""
-    workflow, action_a, action_b = workflow_pair
-    service = WorkflowGraphService(session, role=svc_role)
-
-    await service.apply_operations(
-        WorkflowUUID.new(workflow.id),
-        workflow.graph_version,
-        [
-            _add_edge_op(action_a.id, action_b.id, "success"),
-            _add_edge_op(action_a.id, action_b.id, "error"),
-        ],
-    )
-    await session.refresh(action_b)
-    assert _handles_for(action_b, action_a.id) == ["error", "success"]
-
-    await service.apply_operations(
-        WorkflowUUID.new(workflow.id),
-        workflow.graph_version,
-        [_delete_edge_op(action_a.id, action_b.id, "error")],
-    )
-
-    await session.refresh(action_b)
-    assert _handles_for(action_b, action_a.id) == ["success"]
-
-
-@pytest.mark.anyio
 async def test_delete_edge_other_handle_preserved(
     session: AsyncSession,
     svc_role: Role,

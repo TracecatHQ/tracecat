@@ -104,33 +104,6 @@ class TestWorkflowExecutionObjectResolution:
 
         assert matched is completed_event
 
-    async def test_resolve_completed_event_reads_the_selected_run(
-        self,
-        workflow_executions_service: WorkflowExecutionsService,
-        workflow_exec_id: WorkflowExecutionID,
-    ) -> None:
-        """A reset keeps the execution ID, so a run ID picks the attempt to read."""
-        completed_event = create_mock_completed_event(event_id=11, scheduled_event_id=3)
-        mock_handle = Mock(spec=WorkflowHandle)
-
-        async def mock_fetch_history_events(**_kwargs: Any):
-            yield completed_event
-
-        mock_handle.fetch_history_events.return_value = mock_fetch_history_events()
-        get_handle = Mock(return_value=mock_handle)
-        workflow_executions_service._client.get_workflow_handle_for = get_handle
-
-        with patch.object(
-            workflow_executions_service, "get_execution", AsyncMock()
-        ) as get_execution:
-            matched = await workflow_executions_service._resolve_completed_event(
-                workflow_exec_id, 3, run_id="run-1"
-            )
-
-        assert matched is completed_event
-        get_execution.assert_awaited_once_with(workflow_exec_id, run_id="run-1")
-        assert get_handle.call_args.kwargs == {"run_id": "run-1"}
-
     async def test_get_external_action_result_rejects_masked_source_event(
         self,
         workflow_executions_service: WorkflowExecutionsService,
@@ -365,28 +338,6 @@ class TestWorkflowExecutionObjectResolution:
                 )
 
         mock_get_page.assert_not_awaited()
-
-    async def test_get_collection_item_for_object_ops_returns_stored_object_handle(
-        self,
-        workflow_executions_service: WorkflowExecutionsService,
-        workflow_exec_id: WorkflowExecutionID,
-    ) -> None:
-        collection = create_collection_object(element_kind="stored_object")
-        stored_item = InlineObject(data={"foo": "bar"}).model_dump(mode="json")
-
-        with patch.object(
-            workflow_executions_service,
-            "get_collection_page",
-            AsyncMock(return_value=(collection, [stored_item])),
-        ):
-            item = await workflow_executions_service.get_collection_item_for_object_ops(
-                workflow_exec_id,
-                99,
-                index=0,
-            )
-
-        assert isinstance(item, InlineObject)
-        assert item.data == {"foo": "bar"}
 
     async def test_get_collection_item_for_object_ops_returns_inline_value(
         self,

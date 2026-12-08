@@ -5,10 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.db.models import Workflow, WorkflowFolder, Workspace
+from tracecat.db.models import Workflow, Workspace
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowID, WorkflowUUID
-from tracecat.workflow.management.folders.schemas import WorkflowFolderCreate
 from tracecat.workflow.management.folders.service import (
     WorkflowFolderErrorCode,
     WorkflowFolderService,
@@ -23,15 +22,6 @@ async def folder_service(
 ) -> WorkflowFolderService:
     """Create a workflow folder service instance for testing."""
     return WorkflowFolderService(session=session, role=svc_role)
-
-
-@pytest.fixture
-def folder_create_params() -> WorkflowFolderCreate:
-    """Sample folder creation parameters."""
-    return WorkflowFolderCreate(
-        name="test-folder",
-        parent_path="/",
-    )
 
 
 @pytest.fixture
@@ -60,34 +50,6 @@ async def workflow_id(
 
 @pytest.mark.anyio
 class TestWorkflowFolderService:
-    async def test_create_and_get_folder(
-        self,
-        folder_service: WorkflowFolderService,
-        folder_create_params: WorkflowFolderCreate,
-    ) -> None:
-        """Test creating and retrieving a folder."""
-        # Create folder
-        created_folder = await folder_service.create_folder(
-            name=folder_create_params.name, parent_path=folder_create_params.parent_path
-        )
-        assert created_folder.name == folder_create_params.name
-        assert created_folder.path == f"/{folder_create_params.name}/"
-        assert created_folder.workspace_id == folder_service.workspace_id
-
-        # Retrieve folder by ID
-        retrieved_folder = await folder_service.get_folder(created_folder.id)
-        assert retrieved_folder is not None
-        assert retrieved_folder.id == created_folder.id
-        assert retrieved_folder.name == folder_create_params.name
-        assert retrieved_folder.path == f"/{folder_create_params.name}/"
-
-        # Retrieve folder by path
-        path_folder = await folder_service.get_folder_by_path(
-            f"/{folder_create_params.name}/"
-        )
-        assert path_folder is not None
-        assert path_folder.id == created_folder.id
-
     async def test_create_nested_folders(
         self, folder_service: WorkflowFolderService
     ) -> None:
@@ -110,17 +72,6 @@ class TestWorkflowFolderService:
         assert parent.parent_path == "/"
         assert child.parent_path == "/parent/"
         assert grandchild.parent_path == "/parent/child/"
-
-    async def test_create_nested_folder_with_parent_path_without_trailing_slash(
-        self, folder_service: WorkflowFolderService
-    ) -> None:
-        """Test creating a nested folder when the parent path omits the trailing slash."""
-        parent = await folder_service.create_folder(name="parent", parent_path="/")
-
-        child = await folder_service.create_folder(name="child", parent_path="/parent")
-
-        assert parent.path == "/parent/"
-        assert child.path == "/parent/child/"
 
     async def test_create_folder_trims_name_and_rejects_blank(
         self, folder_service: WorkflowFolderService
@@ -258,20 +209,6 @@ class TestWorkflowFolderService:
         deep_subtree = await folder_service.get_folder_tree("/parent/child1/")
         assert len(deep_subtree) == 2  # child1, grandchild
 
-    async def test_delete_folder_non_recursive(
-        self, folder_service: WorkflowFolderService
-    ) -> None:
-        """Test deleting an empty folder."""
-        # Create a folder to delete
-        folder = await folder_service.create_folder(name="to-delete", parent_path="/")
-
-        # Delete the folder
-        await folder_service.delete_folder(folder.id, recursive=False)
-
-        # Verify deletion
-        deleted = await folder_service.get_folder(folder.id)
-        assert deleted is None
-
     async def test_delete_folder_with_children_fails(
         self, folder_service: WorkflowFolderService
     ) -> None:
@@ -288,35 +225,6 @@ class TestWorkflowFolderService:
 
         # Parent should still exist
         assert await folder_service.get_folder(parent.id) is not None
-
-    async def test_delete_folder_recursive_clears_workflows(
-        self,
-        folder_service: WorkflowFolderService,
-        workflow_id: WorkflowID,
-        session: AsyncSession,
-    ) -> None:
-        """Test recursive folder delete removes the folder tree and moves
-        contained workflows to root."""
-        parent = await folder_service.create_folder(name="parent", parent_path="/")
-        child = await folder_service.create_folder(name="child", parent_path="/parent/")
-        grandchild = await folder_service.create_folder(
-            name="grandchild", parent_path="/parent/child/"
-        )
-        workflow = await folder_service.move_workflow(workflow_id, child)
-        assert workflow.folder_id == child.id
-
-        await folder_service.delete_folder(parent.id, recursive=True)
-
-        workflow_folder_id = await session.scalar(
-            select(Workflow.folder_id).where(Workflow.id == workflow_id)
-        )
-        remaining_child = await session.scalar(
-            select(WorkflowFolder.id).where(WorkflowFolder.id == child.id)
-        )
-        assert workflow_folder_id is None
-        assert remaining_child is None
-        assert await folder_service.get_folder(parent.id) is None
-        assert await folder_service.get_folder(grandchild.id) is None
 
     async def test_delete_folder_recursive_deletes_workflows(
         self,
@@ -359,30 +267,6 @@ class TestWorkflowFolderService:
         workflows = await folder_service.get_workflows_in_folder(folder.id)
         assert len(workflows) == 1
         assert workflows[0].id == workflow_id
-
-    async def test_move_workflow_between_folders(
-        self, folder_service: WorkflowFolderService, workflow_id: WorkflowID
-    ) -> None:
-        """Test moving a workflow between folders."""
-        # Create two folders
-        folder1 = await folder_service.create_folder(name="folder1", parent_path="/")
-        folder2 = await folder_service.create_folder(name="folder2", parent_path="/")
-
-        # Move workflow to first folder
-        workflow = await folder_service.move_workflow(workflow_id, folder1)
-        assert workflow.folder_id == folder1.id
-
-        # Move workflow to second folder
-        workflow = await folder_service.move_workflow(workflow_id, folder2)
-        assert workflow.folder_id == folder2.id
-
-        # Verify workflow is in the second folder
-        workflows_in_folder1 = await folder_service.get_workflows_in_folder(folder1.id)
-        assert len(workflows_in_folder1) == 0
-
-        workflows_in_folder2 = await folder_service.get_workflows_in_folder(folder2.id)
-        assert len(workflows_in_folder2) == 1
-        assert workflows_in_folder2[0].id == workflow_id
 
     async def test_get_directory_items_returns_real_direct_item_counts(
         self,

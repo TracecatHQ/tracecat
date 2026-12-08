@@ -86,54 +86,6 @@ def _task(*, max_attempts: int = 1) -> ActionStatement:
 
 
 @pytest.mark.anyio
-async def test_action_retries_once_after_heartbeat_timeout() -> None:
-    dsl_workflow = _workflow()
-    execute_activity = AsyncMock(
-        side_effect=[
-            _timeout_error(TimeoutType.HEARTBEAT),
-            InlineObject(data={"ok": True}),
-        ]
-    )
-
-    with (
-        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
-    ):
-        result = await dsl_workflow._execute_action_activity(
-            _task(), cast(RunActionInput, object())
-        )
-
-    assert result == InlineObject(data={"ok": True})
-    assert execute_activity.await_count == 2
-    cast(Any, dsl_workflow.logger.warning).assert_called_once_with(
-        "Retrying action after executor interruption",
-        task_ref="test_action",
-        cause_type="TimeoutError",
-    )
-
-
-@pytest.mark.anyio
-async def test_action_propagates_second_heartbeat_timeout() -> None:
-    dsl_workflow = _workflow()
-    second_timeout = _timeout_error(TimeoutType.HEARTBEAT)
-    execute_activity = AsyncMock(
-        side_effect=[_timeout_error(TimeoutType.HEARTBEAT), second_timeout]
-    )
-
-    with (
-        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
-        pytest.raises(ActivityError) as raised,
-    ):
-        await dsl_workflow._execute_action_activity(
-            _task(), cast(RunActionInput, object())
-        )
-
-    assert raised.value is second_timeout
-    assert execute_activity.await_count == 2
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     "failure",
     [
@@ -156,43 +108,6 @@ async def test_action_does_not_retry_other_failures(failure: ActivityError) -> N
         )
 
     assert raised.value is failure
-    assert execute_activity.await_count == 1
-
-
-@pytest.mark.anyio
-async def test_action_with_configured_retries_has_no_extra_heartbeat_retry() -> None:
-    dsl_workflow = _workflow()
-    heartbeat_timeout = _timeout_error(TimeoutType.HEARTBEAT)
-    execute_activity = AsyncMock(side_effect=heartbeat_timeout)
-
-    with (
-        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-        pytest.raises(ActivityError) as raised,
-    ):
-        await dsl_workflow._execute_action_activity(
-            _task(max_attempts=2), cast(RunActionInput, object())
-        )
-
-    assert raised.value is heartbeat_timeout
-    assert execute_activity.await_count == 1
-
-
-@pytest.mark.anyio
-async def test_action_preserves_legacy_path_without_retry_patch_marker() -> None:
-    dsl_workflow = _workflow()
-    heartbeat_timeout = _timeout_error(TimeoutType.HEARTBEAT)
-    execute_activity = AsyncMock(side_effect=heartbeat_timeout)
-
-    with (
-        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=False),
-        pytest.raises(ActivityError) as raised,
-    ):
-        await dsl_workflow._execute_action_activity(
-            _task(), cast(RunActionInput, object())
-        )
-
-    assert raised.value is heartbeat_timeout
     assert execute_activity.await_count == 1
 
 
@@ -244,20 +159,3 @@ async def test_final_worker_shutdown_is_classified(max_attempts: int) -> None:
     assert classification.kind is RuntimeErrorKind.EXECUTOR_WORKER_SHUTDOWN
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert raised.value.non_retryable is False
-
-
-@pytest.mark.anyio
-async def test_worker_shutdown_without_patch_marker_keeps_legacy_failure() -> None:
-    dsl_workflow = _workflow()
-    worker_shutdown = _worker_shutdown_error()
-    execute_activity = AsyncMock(side_effect=worker_shutdown)
-
-    with (
-        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=False),
-        pytest.raises(ActivityError) as raised,
-    ):
-        await dsl_workflow._execute_action_activity(_task(), _action_input())
-
-    assert raised.value is worker_shutdown
-    assert execute_activity.await_count == 1

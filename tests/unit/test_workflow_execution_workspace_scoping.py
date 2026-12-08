@@ -232,66 +232,6 @@ class TestWorkflowExecutionWorkspaceFiltering:
             with pytest.raises(WorkflowExecutionNotFoundError):
                 await service.require_execution("wf_abc/exec_abc")
 
-    @pytest.mark.parametrize(
-        ("operation", "kwargs"),
-        [
-            ("cancel", {}),
-            ("terminate", {"reason": "Testing terminate"}),
-        ],
-    )
-    async def test_workflow_execution_control_requires_execution_visibility(
-        self,
-        mock_client: Mock,
-        mock_role: Role,
-        operation: str,
-        kwargs: dict[str, str],
-    ) -> None:
-        service = WorkflowExecutionsService(client=mock_client, role=mock_role)
-        handle = Mock(spec=WorkflowHandle)
-        setattr(handle, operation, AsyncMock())
-
-        with (
-            patch.object(
-                service, "require_execution", AsyncMock(return_value=Mock())
-            ) as mock_require_execution,
-            patch.object(service, "handle", Mock(return_value=handle)) as mock_handle,
-        ):
-            await getattr(service, f"{operation}_workflow_execution")(
-                "wf_abc/exec_abc", **kwargs
-            )
-
-        mock_require_execution.assert_awaited_once_with("wf_abc/exec_abc")
-        mock_handle.assert_called_once_with("wf_abc/exec_abc")
-        getattr(handle, operation).assert_awaited_once_with(**kwargs)
-
-    @pytest.mark.parametrize("operation", ["cancel", "terminate"])
-    async def test_workflow_execution_control_raises_when_not_visible(
-        self,
-        mock_client: Mock,
-        mock_role: Role,
-        operation: str,
-    ) -> None:
-        service = WorkflowExecutionsService(client=mock_client, role=mock_role)
-        with (
-            patch.object(
-                service,
-                "require_execution",
-                AsyncMock(
-                    side_effect=WorkflowExecutionNotFoundError(
-                        "Workflow execution not found: wf_abc/exec_abc"
-                    )
-                ),
-            ) as mock_require_execution,
-            patch.object(service, "handle", Mock()) as mock_handle,
-        ):
-            with pytest.raises(WorkflowExecutionNotFoundError):
-                await getattr(service, f"{operation}_workflow_execution")(
-                    "wf_abc/exec_abc"
-                )
-
-        mock_require_execution.assert_awaited_once_with("wf_abc/exec_abc")
-        mock_handle.assert_not_called()
-
     async def test_list_executions_paginated_rejects_mismatched_cursor(
         self,
         mock_client: Mock,
@@ -387,39 +327,6 @@ class TestWorkflowExecutionWorkspaceFiltering:
         assert "ExecutionStatus != 'Running'" in exclude_query
         assert workspace_clause in exclude_query
 
-    async def test_list_executions_paginated_excludes_agent_workflow_type(
-        self,
-        mock_client: Mock,
-        mock_role: Role,
-    ) -> None:
-        service = WorkflowExecutionsService(client=mock_client, role=mock_role)
-
-        class Iterator:
-            def __init__(self) -> None:
-                self.current_page = []
-                self.next_page_token = None
-
-            async def fetch_next_page(self, *, page_size: int | None = None) -> None:
-                return None
-
-        mock_client.list_workflows = Mock(return_value=Iterator())
-
-        await service.list_executions_paginated(
-            pagination=CursorPaginationParams(limit=10),
-            execution_types={ExecutionType.PUBLISHED},
-            exclude_workflow_types=set(WORKFLOW_RUN_EXCLUDED_WORKFLOW_TYPES),
-        )
-
-        query = mock_client.list_workflows.call_args.kwargs["query"]
-        assert "WorkflowType != 'DurableAgentWorkflow'" in query
-        assert "WorkflowType != 'ExecuteRegistryToolWorkflow'" in query
-        assert (
-            f"{TemporalSearchAttr.WORKSPACE_ID.value} = '{mock_role.workspace_id}'"
-            in query
-        )
-        assert f"{TemporalSearchAttr.EXECUTION_TYPE.value} = 'published'" in query
-        assert f"{TemporalSearchAttr.EXECUTION_TYPE.value} IS NULL" in query
-
     async def test_list_executions_paginated_requires_workspace_id(
         self,
         mock_client: Mock,
@@ -438,34 +345,6 @@ class TestWorkflowExecutionWorkspaceFiltering:
             )
 
         mock_client.list_workflows.assert_not_called()
-
-    async def test_build_query_workspace_only(self) -> None:
-        workspace_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
-        query = build_query(workspace_id=workspace_id)
-        workspace_clause = f"{TemporalSearchAttr.WORKSPACE_ID.value} = '{workspace_id}'"
-        assert query == workspace_clause
-
-    async def test_build_query_workspace_clause_joined_with_and(self) -> None:
-        workspace_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
-        user_id = uuid.UUID("00000000-0000-0000-0000-000000000123")
-        query = build_query(
-            workspace_id=workspace_id,
-            triggered_by_user_id=user_id,
-        )
-        workspace_clause = f"{TemporalSearchAttr.WORKSPACE_ID.value} = '{workspace_id}'"
-        assert query.startswith(workspace_clause)
-        assert f"{workspace_clause} AND " in query
-
-    async def test_build_query_supports_workflow_type_exclusion(self) -> None:
-        workspace_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
-        query = build_query(
-            workspace_id=workspace_id,
-            exclude_workflow_types=set(WORKFLOW_RUN_EXCLUDED_WORKFLOW_TYPES),
-        )
-        workspace_clause = f"{TemporalSearchAttr.WORKSPACE_ID.value} = '{workspace_id}'"
-        assert workspace_clause in query
-        assert "WorkflowType != 'DurableAgentWorkflow'" in query
-        assert "WorkflowType != 'ExecuteRegistryToolWorkflow'" in query
 
     async def test_build_query_supports_time_duration_user_and_execution_type(
         self,

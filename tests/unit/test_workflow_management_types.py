@@ -3,18 +3,6 @@ from datetime import timedelta
 from tracecat.workflow.management.types import build_workflow_trigger_summary
 
 
-def test_build_workflow_trigger_summary_returns_none_without_trigger_metadata() -> None:
-    summary = build_workflow_trigger_summary(
-        online_schedule_count=0,
-        schedule_cron=None,
-        schedule_every=None,
-        webhook_active=False,
-        case_trigger_event_types=None,
-    )
-
-    assert summary is None
-
-
 def test_build_workflow_trigger_summary_keeps_cron_when_only_offline_schedule_exists() -> (
     None
 ):

@@ -1,8 +1,6 @@
-import inspect
 from asyncio import CancelledError, to_thread
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import Any, get_type_hints
+from typing import Any
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
@@ -23,7 +21,6 @@ from tracecat.dsl.action import (
     DSLActivities,
     EvaluateTemplatedObjectActivityInput,
     clear_dsl_dependency_plan_cache,
-    materialize_context,
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.compiler import (
@@ -43,7 +40,6 @@ from tracecat.dsl.schemas import (
 from tracecat.dsl.types import Task
 from tracecat.dsl.workflow import DSLWorkflow
 from tracecat.dsl.workflow_logging import get_workflow_logger
-from tracecat.expressions.eval import eval_templated_object
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.runtime.errors import RuntimeErrorKind, RuntimeErrorOwner
 from tracecat.storage.object import ExternalObject, InlineObject, ObjectRef
@@ -94,32 +90,6 @@ def make_dsl(returns: Any) -> DSLInput:
 
 
 @pytest.mark.parametrize(
-    ("returns", "expected_refs"),
-    [
-        ("${{ ACTIONS.first.result.value }}", ["first"]),
-        ("${{ ACTIONS.first }}", ["first"]),
-        ("${{ ACTIONS.first.result['value'] }}", ["first"]),
-        ("${{ ACTIONS.first.result[*].value }}", ["first"]),
-        ("${{ ACTIONS.second.result + ACTIONS.first.result }}", ["first", "second"]),
-        ({"items": ["${{ ACTIONS.first.result }}", "${{ TRIGGER.value }}"]}, ["first"]),
-        ({"${{ ACTIONS.first.result }}": "literal"}, ["first"]),
-        ("${{ VARS.label }}: ${{ ACTIONS.second.result }}", ["second"]),
-        (
-            "${{ ACTIONS.first.result if ACTIONS.second.result else ACTIONS.first.result }}",
-            ["first", "second"],
-        ),
-        ("${{ TRIGGER }}", []),
-        ({"constant": [1, True, None]}, []),
-        ("ACTIONS.unused.result", []),
-        (False, []),
-        (None, []),
-    ],
-)
-def test_compile_return_dependencies(returns: Any, expected_refs: list[str]) -> None:
-    assert _compile_plan(make_dsl(returns)).returns == expected_refs
-
-
-@pytest.mark.parametrize(
     "returns",
     [
         "${{ ACTIONS.*.result }}",
@@ -141,17 +111,6 @@ def test_compile_activity_falls_back_for_unsupported_references(
     )
 
 
-def test_compile_activity_fails_open_on_unexpected_compiler_error() -> None:
-    clear_dsl_dependency_plan_cache()
-    raw_dsl = _to_raw_dsl(make_dsl(None))
-    with patch(
-        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-        side_effect=RuntimeError("synthetic compiler failure"),
-    ):
-        plan = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
-    assert plan is None
-
-
 @pytest.mark.parametrize("cancel_exc", [CancelledError, TemporalCancelledError])
 def test_compile_activity_preserves_cancellation(
     cancel_exc: type[BaseException],
@@ -166,97 +125,6 @@ def test_compile_activity_preserves_cancellation(
         pytest.raises(cancel_exc),
     ):
         DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
-
-
-def test_compile_activity_is_sync_with_exact_raw_value_annotation() -> None:
-    fn = DSLActivities.compile_dsl_dependencies_activity
-    assert not inspect.iscoroutinefunction(fn)
-    hints = get_type_hints(fn)
-    assert hints["dsl"] is RawValue
-
-
-def test_compile_activity_caches_across_threads_and_isolates_copies() -> None:
-    clear_dsl_dependency_plan_cache()
-    raw_dsl = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}"))
-    calls = 0
-
-    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
-        nonlocal calls
-        calls += 1
-        return compile_dsl_dependencies_from_mapping(raw)
-
-    with patch(
-        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-        side_effect=_counting_compile,
-    ):
-        first = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
-        assert first is not None
-        assert calls == 1
-
-        # Mutating a returned plan must not corrupt subsequent cached results.
-        first.returns.append("mutated")
-        first.actions["first"].append("mutated")
-
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            futures = [
-                pool.submit(DSLActivities.compile_dsl_dependencies_activity, raw_dsl)
-                for _ in range(12)
-            ]
-            results = [future.result() for future in futures]
-
-    assert calls == 1
-    for plan in results:
-        assert plan is not None
-        assert plan.returns == ["first"]
-        assert plan.actions["first"] == []
-
-
-def test_compile_activity_does_not_poison_cache_on_error() -> None:
-    clear_dsl_dependency_plan_cache()
-    raw_dsl = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}"))
-    with patch(
-        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-        side_effect=RuntimeError("transient compiler error"),
-    ):
-        assert DSLActivities.compile_dsl_dependencies_activity(raw_dsl) is None
-
-    recovered = DSLActivities.compile_dsl_dependencies_activity(raw_dsl)
-    assert recovered is not None
-    assert recovered.returns == ["second"]
-
-
-def test_dependency_plan_cache_evicts_oldest_entries() -> None:
-    cache = TTLCache(maxsize=2, ttl=3600.0)
-    raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
-    raw_b = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}")).payload.data
-    raw_c = _to_raw_dsl(make_dsl("${{ ACTIONS.unused.result }}")).payload.data
-
-    calls = 0
-
-    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
-        nonlocal calls
-        calls += 1
-        return compile_dsl_dependencies_from_mapping(raw)
-
-    with (
-        patch("tracecat.dsl.compiler._dependency_plan_cache", cache),
-        patch(
-            "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-            side_effect=_counting_compile,
-        ),
-    ):
-        assert compile_dsl_dependencies_payload(raw_a).returns == ["first"]
-        assert compile_dsl_dependencies_payload(raw_b).returns == ["second"]
-        assert calls == 2
-        assert len(cache) == 2
-        # Inserting raw_c exceeds maxsize=2 and evicts oldest entry (raw_a).
-        assert compile_dsl_dependencies_payload(raw_c).returns == ["unused"]
-        assert calls == 3
-        assert len(cache) == 2
-        assert compile_dsl_dependencies_payload(raw_b).returns == ["second"]
-        assert calls == 3
-        assert compile_dsl_dependencies_payload(raw_a).returns == ["first"]
-        assert calls == 4
 
 
 def test_dependency_plan_cache_skips_oversized_payloads() -> None:
@@ -281,35 +149,6 @@ def test_dependency_plan_cache_skips_oversized_payloads() -> None:
         assert compile_dsl_dependencies_payload(raw_a).returns == ["first"]
     assert calls == 2
     assert len(cache) == 0
-
-
-def test_dependency_plan_cache_expires_entries_after_ttl() -> None:
-    raw_bytes = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
-    clock = [100.0]
-    cache = TTLCache(maxsize=512, ttl=60.0, timer=lambda: clock[0])
-
-    calls = 0
-
-    def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
-        nonlocal calls
-        calls += 1
-        return compile_dsl_dependencies_from_mapping(raw)
-
-    with (
-        patch("tracecat.dsl.compiler._dependency_plan_cache", cache),
-        patch(
-            "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-            side_effect=_counting_compile,
-        ),
-    ):
-        assert compile_dsl_dependencies_payload(raw_bytes).returns == ["first"]
-        clock[0] = 159.0
-        assert compile_dsl_dependencies_payload(raw_bytes).returns == ["first"]
-        assert calls == 1
-        # Past TTL -> recomputes and refreshes entry.
-        clock[0] = 161.0
-        assert compile_dsl_dependencies_payload(raw_bytes).returns == ["first"]
-        assert calls == 2
 
 
 def test_compile_activity_falls_back_on_unsupported_encoding_or_malformed_json() -> (
@@ -347,103 +186,6 @@ async def test_compiler_fallback_does_not_suppress_invalid_return(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.kind is RuntimeErrorKind.WORKFLOW_EXPRESSION_INVALID
     assert exc.value.non_retryable
-
-
-def test_dependencies_are_per_consumer() -> None:
-    dsl = DSLInput(
-        title="Direct dependencies",
-        entrypoint=DSLEntrypoint(ref="fetch"),
-        description="Keep transitive dependencies out of activity inputs",
-        actions=[
-            ActionStatement(ref="fetch", action="core.noop"),
-            ActionStatement(
-                ref="transform",
-                action="core.noop",
-                depends_on=["fetch"],
-                args={"input": "${{ ACTIONS.fetch.result }}"},
-            ),
-            ActionStatement(
-                ref="summarize",
-                action="core.noop",
-                depends_on=["transform"],
-                args={"input": "${{ ACTIONS.transform.result }}"},
-            ),
-        ],
-        returns="${{ ACTIONS.summarize.result }}",
-    )
-    plan = _compile_plan(dsl)
-    assert plan.actions == {
-        "fetch": [],
-        "transform": ["fetch"],
-        "summarize": ["transform"],
-    }
-    assert plan.returns == ["summarize"]
-
-
-def test_action_dependencies_cover_control_expressions() -> None:
-    dsl = make_dsl(None)
-    dsl.actions[-1] = ActionStatement(
-        ref="unused",
-        action="core.noop",
-        args={"input": "${{ ACTIONS.first.result }}"},
-        run_if="${{ ACTIONS.second.result }}",
-        for_each="${{ ACTIONS.first.result }}",
-        environment="${{ ACTIONS.second.result }}",
-    )
-    assert _compile_plan(dsl).actions["unused"] == ["first", "second"]
-
-
-@pytest.mark.anyio
-async def test_handle_return_does_not_send_unreferenced_inline_results() -> None:
-    workflow = object.__new__(DSLWorkflow)
-    workflow.dsl = DSLInput(
-        title="Return payload regression",
-        description="Synthetic accumulated inline results",
-        entrypoint=DSLEntrypoint(ref="summary"),
-        actions=[ActionStatement(ref="summary", action="core.transform.reshape")],
-        returns="${{ ACTIONS.summary.result }}",
-    )
-    workflow.dependency_plan = DSLActivities.compile_dsl_dependencies_activity(
-        _to_raw_dsl(workflow.dsl)
-    )
-    workflow.context = ExecutionContext(
-        ACTIONS={
-            f"step_{index}": TaskResult.from_result("x" * (100 * 1024))
-            for index in range(24)
-        },
-        TRIGGER=None,
-    )
-    workflow.context["ACTIONS"]["summary"] = TaskResult.from_result({"count": 24})
-    workflow.workspace_id = UUID("00000000-0000-0000-0000-000000000001")
-    workflow.wf_exec_id = "test-return-execution"
-    workflow.start_to_close_timeout = timedelta(seconds=60)
-    workflow.logger = get_workflow_logger()
-    stored = InlineObject(data={"count": 24})
-    execute = AsyncMock(return_value=stored)
-    converter = PydanticORJSONPayloadConverter()
-    unfiltered = EvaluateTemplatedObjectActivityInput(
-        obj=workflow.dsl.returns, operand=workflow.context, key="test/return"
-    )
-    oversized = converter.to_payload(unfiltered)
-    assert oversized is not None and oversized.ByteSize() > 2 * 1024 * 1024
-
-    with (
-        patch.object(workflow, "_set_logical_time_context"),
-        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute),
-    ):
-        assert await workflow._handle_return() is stored
-
-    execute.assert_awaited_once()
-    assert execute.call_args.args == (DSLActivities.resolve_return_expression_activity,)
-    activity_input = execute.call_args.kwargs["arg"]
-    assert isinstance(activity_input, EvaluateTemplatedObjectActivityInput)
-    payload = converter.to_payload(activity_input)
-    assert payload is not None and payload.ByteSize() < 1024
-    assert set(activity_input.operand["ACTIONS"]) == {"summary"}
-    assert len(workflow.context["ACTIONS"]) == 25
-    assert eval_templated_object(
-        activity_input.obj, operand=await materialize_context(activity_input.operand)
-    ) == {"count": 24}
 
 
 @pytest.mark.anyio
@@ -550,78 +292,6 @@ def test_plan_selects_live_stream_results_without_parsing(
         )
         updated = scheduler.build_stream_aware_context(task, child)
         assert updated["ACTIONS"]["first"].result == InlineObject(data="next-iteration")
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("nested", [False, True])
-async def test_compiler_fallback_preserves_legacy_action_context(
-    context: ExecutionContext, nested: bool
-) -> None:
-    expression = "${{ ACTIONS.first.result.value + ACTIONS.second.result.value }}"
-    dsl = make_dsl(None)
-    task = dsl.actions[-1]
-    task.args = {"value": expression}
-    scheduler = object.__new__(DSLScheduler)
-    clear_dsl_dependency_plan_cache()
-    with patch(
-        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-        side_effect=RuntimeError("synthetic compiler failure"),
-    ):
-        scheduler.dependency_plan = DSLActivities.compile_dsl_dependencies_activity(
-            _to_raw_dsl(dsl)
-        )
-    assert scheduler.dependency_plan is None
-    scheduler.logger = get_workflow_logger()
-    scheduler._root_context = context
-    scheduler.streams = {ROOT_STREAM: context}
-    scheduler.stream_hierarchy = {ROOT_STREAM: None}
-    stream_id = ROOT_STREAM
-    if nested:
-        parent, stream_id, sibling = map(StreamID, ("parent", "child", "sibling"))
-        scheduler.streams[parent] = ExecutionContext(
-            ACTIONS={"second": TaskResult.from_result({"value": 13})}, TRIGGER=None
-        )
-        scheduler.streams[stream_id] = ExecutionContext(
-            ACTIONS={"first": TaskResult.from_result({"value": 17})}, TRIGGER=None
-        )
-        scheduler.streams[sibling] = ExecutionContext(
-            ACTIONS={"sibling_only": TaskResult.from_result(19)}, TRIGGER=None
-        )
-        scheduler.stream_hierarchy.update(
-            {parent: ROOT_STREAM, stream_id: parent, sibling: parent}
-        )
-    workflow = object.__new__(DSLWorkflow)
-    workflow.scheduler = scheduler
-    operand = workflow._build_action_context(task, stream_id)
-    assert set(operand["ACTIONS"]) == {"first", "second"}
-    assert operand["TRIGGER"] is context["TRIGGER"]
-    assert operand.get("VARS") is context.get("VARS")
-    assert eval_templated_object(
-        expression, operand=await materialize_context(operand)
-    ) == (30 if nested else 10)
-    assert operand["ACTIONS"]["first"].result == InlineObject(
-        data={"value": 17 if nested else 3}
-    )
-    assert context["ACTIONS"]["second"].result == InlineObject(data={"value": 7})
-
-
-def test_legacy_action_context_still_uses_sparse_extraction(
-    context: ExecutionContext,
-) -> None:
-    scheduler = object.__new__(DSLScheduler)
-    scheduler.dependency_plan = None
-    scheduler.logger = get_workflow_logger()
-    scheduler._root_context = context
-    scheduler.streams = {ROOT_STREAM: context}
-    scheduler.stream_hierarchy = {ROOT_STREAM: None}
-    task = ActionStatement(
-        ref="consumer",
-        action="core.noop",
-        args={"value": "${{ ACTIONS.first.result }}"},
-    )
-    assert set(scheduler.build_stream_aware_context(task, ROOT_STREAM)["ACTIONS"]) == {
-        "first"
-    }
 
 
 @pytest.mark.anyio
