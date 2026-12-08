@@ -1419,8 +1419,16 @@ class TestCaseCommentsService:
         assert event.data["comment_id"] == str(created_comment.id)
         assert created_comment.workflow_wf_exec_id is not None
         trigger = CaseCommentWorkflowTrigger.model_validate(row.extras)
+        response_action_id = await session.scalar(
+            select(ResponseAction.id).where(
+                ResponseAction.workspace_id == test_case.workspace_id,
+                ResponseAction.workflow_id == workflow.id,
+            )
+        )
+        assert response_action_id is not None
         assert trigger == CaseCommentWorkflowTrigger(
             workflow_id=workflow.id,
+            case_activity_response_action_id=response_action_id,
             wf_exec_id=created_comment.workflow_wf_exec_id,
             comment_id=created_comment.id,
             parent_id=parent_id,

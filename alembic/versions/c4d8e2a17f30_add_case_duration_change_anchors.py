@@ -1,7 +1,7 @@
 """add case duration change anchors
 
 Revision ID: c4d8e2a17f30
-Revises: 3fc29035be5d
+Revises: e209ba9dfa6e
 Create Date: 2026-12-08 00:00:00.000000
 
 Expand only. Adds ``start_anchor`` and ``end_anchor`` (JSONB) to
@@ -21,7 +21,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c4d8e2a17f30"
-down_revision: str | None = "3fc29035be5d"
+down_revision: str | None = "e209ba9dfa6e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

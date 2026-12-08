@@ -2783,6 +2783,7 @@ class CaseCommentsService(BaseWorkspaceService):
                 alias=None,
                 action_response_action_id=response_action.id,
                 action_name=response_action.action_name,
+                response_action_id=response_action.id,
             )
         if response_action.agent_preset_id is not None:
             return CommentRunTarget(
@@ -2791,6 +2792,7 @@ class CaseCommentsService(BaseWorkspaceService):
                 alias=None,
                 action_response_action_id=response_action.id,
                 action_name=None,
+                response_action_id=response_action.id,
             )
         workflow = response_action.workflow
         if workflow is None:
@@ -2805,6 +2807,7 @@ class CaseCommentsService(BaseWorkspaceService):
             alias=workflow.alias,
             action_response_action_id=None,
             action_name=None,
+            response_action_id=response_action.id,
         )
 
     async def _audit_comment_event(
@@ -3327,6 +3330,7 @@ class CaseCommentsService(BaseWorkspaceService):
                 CaseCommentWorkflowTrigger(
                     workflow_id=workflow.id,
                     response_action_id=workflow.action_response_action_id,
+                    case_activity_response_action_id=workflow.response_action_id,
                     wf_exec_id=wf_exec_id,
                     comment_id=comment.id,
                     parent_id=comment.parent_id,

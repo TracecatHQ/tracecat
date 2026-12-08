@@ -37,6 +37,7 @@ from tracecat.cases.event_schemas import (
     PayloadChangedEvent,
     PriorityChangedEvent,
     ReopenedEvent,
+    ResponseActivityEvent,
     SeverityChangedEvent,
     StatusChangedEvent,
     SubCasesAddedEvent,
@@ -313,7 +314,7 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
             ]
         case DurationChangedEvent(duration_id=duration_id, old=old, new=new):
             return [(f"duration:{duration_id}", old, new)]
-        case CaseViewedEvent():
+        case CaseViewedEvent() | ResponseActivityEvent():
             return []
         case _:
             assert_never(event)

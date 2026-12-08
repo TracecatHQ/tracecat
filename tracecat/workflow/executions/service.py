@@ -1740,6 +1740,7 @@ class WorkflowExecutionsService:
         dsl: DSLInput,
         *,
         wf_id: WorkflowID,
+        wf_exec_id: WorkflowExecutionID | None = None,
         payload: TriggerInputs | None = None,
         trigger_type: TriggerType = TriggerType.MANUAL,
         time_anchor: datetime.datetime | None = None,
@@ -1765,7 +1766,8 @@ class WorkflowExecutionsService:
             on_start_failed: Called when the start fails after this method
                   returned, to undo what was prepared for the run.
         """
-        wf_exec_id = generate_exec_id(wf_id)
+        if wf_exec_id is None:
+            wf_exec_id = generate_exec_id(wf_id)
         start = self._start_workflow(
             dsl=dsl,
             wf_id=wf_id,

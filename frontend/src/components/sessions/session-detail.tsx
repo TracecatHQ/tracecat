@@ -97,7 +97,9 @@ export function SessionDetail({
   const modelUnavailable = !chatReady || !modelInfo
   const approvalsBlockInput = !isForkedSession && hasPendingApprovals
   const inputDisabled = modelUnavailable || approvalsBlockInput
-  const resume = isLiveAgentStatus(session.derivedStatus)
+  const resume =
+    isLiveAgentStatus(session.derivedStatus) ||
+    session.derivedStatus === "UNKNOWN"
 
   /**
    * Fork the session and notify parent with the message to send.
