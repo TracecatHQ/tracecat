@@ -2,11 +2,22 @@
 
 import orjson
 import pytest
+from pydantic import ConfigDict, Field
 
 from tracecat.agent.catalog import bundled, loader
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.service import PlatformCatalogEntry
-from tracecat.agent.catalog.types import ModelKey, ModelProfile
+from tracecat.agent.catalog.types import AgentCatalogTokenRates, ModelKey
+
+
+class ModelProfile(AgentCatalogTokenRates):
+    """Facts every first-party platform row's metadata must carry."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    max_input_tokens: int = Field(gt=0)
+    max_output_tokens: int = Field(gt=0)
+    reasoning_levels: tuple[ReasoningLevel, ...] = Field(min_length=1)
 
 
 class _CatalogResource:
@@ -88,6 +99,10 @@ def test_bundled_platform_rows_carry_a_profile_with_ordered_levels() -> None:
         levels = ModelProfile.model_validate(entry.metadata).reasoning_levels
         ordered = [level for level in ReasoningLevel if level in levels]
         assert list(levels) == ordered, entry.model_name
+        reasons = levels != (ReasoningLevel.OFF,)
+        assert entry.metadata.get("supports_reasoning", False) == reasons, (
+            entry.model_name
+        )
 
 
 def test_parse_retired_models_keeps_valid_entries_only() -> None:
