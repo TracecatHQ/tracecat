@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
@@ -321,33 +321,86 @@ async def test_invalidation_during_cached_load_is_not_stored(
     monkeypatch: pytest.MonkeyPatch,
     evict_all: bool,
 ) -> None:
-    """A load that an invalidation overtakes answers its waiter but is not cached."""
+    """A load that an invalidation overtakes answers its waiter but is not cached.
+
+    The replacement load starts before the overtaken one finishes, so both
+    loads' completion callbacks overlap on the same key.
+    """
     org_id = uuid.uuid4()
-    release_first_load = asyncio.Event()
+    releases = [asyncio.Event(), asyncio.Event()]
+    results = [frozenset[str](), frozenset({Entitlement.FORMS.value})]
     loads: list[uuid.UUID] = []
 
     async def _resolve(_session: Any, resolved_org_id: uuid.UUID) -> frozenset[str]:
+        load = len(loads)
         loads.append(resolved_org_id)
-        if len(loads) == 1:
-            await release_first_load.wait()
-            return frozenset()
-        return frozenset({Entitlement.FORMS.value})
+        await releases[load].wait()
+        return results[load]
+
+    async def _wait_for_loads(count: int) -> None:
+        while len(loads) < count:
+            await asyncio.sleep(0)
 
     monkeypatch.setattr(tiers_access, "_resolve_org_entitlements", _resolve)
 
     first = asyncio.create_task(
         is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
     )
-    while not loads:
-        await asyncio.sleep(0)
+    await _wait_for_loads(1)
     invalidate_org_entitlement_cache(None if evict_all else org_id)
-    release_first_load.set()
+    second = asyncio.create_task(
+        is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
+    )
+    await _wait_for_loads(2)
 
+    releases[0].set()
     assert await first is False
+    releases[1].set()
+    assert await second is True
+    # The replacement load is cached; the overtaken one never was.
     assert (
         await is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
         is True
     )
+    assert len(loads) == 2
+
+
+@pytest.mark.anyio
+async def test_cached_entitlements_expire_after_ttl(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cached entry is evicted after the TTL, so the next check reloads."""
+    org_id = uuid.uuid4()
+    loads: list[uuid.UUID] = []
+
+    async def _resolve(_session: Any, resolved_org_id: uuid.UUID) -> frozenset[str]:
+        loads.append(resolved_org_id)
+        return frozenset({Entitlement.FORMS.value})
+
+    monkeypatch.setattr(tiers_access, "_resolve_org_entitlements", _resolve)
+
+    # Capture the expiry timer instead of waiting 30 s for it.
+    loop = asyncio.get_running_loop()
+    expiries: list[tuple[float, Callable[..., object], tuple[object, ...]]] = []
+
+    def _call_later(
+        delay: float, callback: Callable[..., object], *args: object, **_: object
+    ) -> asyncio.TimerHandle:
+        expiries.append((delay, callback, args))
+        return asyncio.TimerHandle(loop.time() + delay, lambda: None, (), loop)
+
+    monkeypatch.setattr(loop, "call_later", _call_later)
+
+    assert await is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
+    assert await is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
+    assert len(loads) == 1
+
+    [(delay, expire, args)] = expiries
+    assert delay == tiers_access.ENTITLEMENT_CACHE_TTL_SECONDS
+    expire(*args)
+
+    assert await is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
     assert len(loads) == 2
 
 

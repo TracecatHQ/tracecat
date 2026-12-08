@@ -93,7 +93,9 @@ async def _get_org_entitlements(org_id: OrganizationID) -> frozenset[str]:
     """Load one organization's entitlements through the RLS-bypassed auth pool.
 
     Uses its own session so a request's RLS-restricted view can never populate
-    the process-wide cache. Concurrent misses share one load.
+    the process-wide cache. Concurrent misses share one load. A caller already
+    holding an auth-pool session must read live instead: a cold miss here would
+    be a nested auth-pool checkout, which raises.
     """
     async with get_async_session_auth_context_manager() as auth_session:
         return await _resolve_org_entitlements(auth_session, org_id)
