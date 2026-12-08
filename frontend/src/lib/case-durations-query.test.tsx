@@ -1,0 +1,95 @@
+import { renderHook, waitFor } from "@testing-library/react"
+import type { ReactNode } from "react"
+import type { CaseDurationRead } from "@/client"
+import { listCaseDurations } from "@/lib/case-durations"
+import { useCaseDurations } from "@/lib/hooks"
+import { QueryClient, QueryClientProvider } from "@/lib/query"
+
+jest.mock("@/lib/case-durations", () => ({
+  listCaseDurations: jest.fn(),
+}))
+
+jest.mock("@/lib/api", () => ({
+  client: {},
+  getBaseUrl: jest.fn(() => "http://localhost"),
+}))
+
+const caseId = "case-test"
+const workspaceId = "workspace-test"
+
+function duration(endedAt: string | null): CaseDurationRead {
+  return {
+    id: "definition-1",
+    case_id: caseId,
+    definition_id: "definition-1",
+    started_at: "2026-12-08T10:00:00Z",
+    ended_at: endedAt,
+    duration: endedAt ? "PT1H" : null,
+  }
+}
+
+function wrapper(queryClient: QueryClient) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+  }
+}
+
+describe("useCaseDurations", () => {
+  beforeEach(() => {
+    jest.mocked(listCaseDurations).mockReset()
+  })
+
+  it("reads again after a newer case fetch, even with a read in flight", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    // The first read is slow and returns the duration from before the case
+    // was closed; the second returns it ended.
+    let resolveFirst: (value: CaseDurationRead[]) => void = () => {}
+    jest
+      .mocked(listCaseDurations)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+      )
+      .mockResolvedValueOnce([duration("2026-12-08T11:00:00Z")])
+
+    const { result, rerender } = renderHook(
+      ({ caseVersion }: { caseVersion: number }) =>
+        useCaseDurations({ caseId, workspaceId, caseVersion, enabled: true }),
+      { initialProps: { caseVersion: 1 }, wrapper: wrapper(queryClient) }
+    )
+    await waitFor(() => expect(listCaseDurations).toHaveBeenCalledTimes(1))
+
+    // The case is refetched after the close while the first read is pending.
+    rerender({ caseVersion: 2 })
+    resolveFirst([duration(null)])
+
+    await waitFor(() => expect(listCaseDurations).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(result.current.caseDurations?.[0]?.ended_at).toBe(
+        "2026-12-08T11:00:00Z"
+      )
+    )
+  })
+
+  it("does not read before the case has loaded", () => {
+    const queryClient = new QueryClient()
+    renderHook(
+      () =>
+        useCaseDurations({
+          caseId,
+          workspaceId,
+          caseVersion: 0,
+          enabled: true,
+        }),
+      { wrapper: wrapper(queryClient) }
+    )
+
+    expect(listCaseDurations).not.toHaveBeenCalled()
+  })
+})

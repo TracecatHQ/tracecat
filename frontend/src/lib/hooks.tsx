@@ -410,6 +410,7 @@ import {
 import type { WorkflowExecutionReadCompact } from "@/lib/event-history"
 import { getPendingStdioMcpVerificationIds } from "@/lib/integrations"
 import {
+  keepPreviousData,
   type Query,
   type QueryClient,
   useMutation,
@@ -4056,6 +4057,7 @@ export function useGetCase(
     data: caseData,
     isLoading: caseDataIsLoading,
     isFetching: caseDataIsFetching,
+    dataUpdatedAt: caseDataUpdatedAt,
     error: caseDataError,
   } = useQuery<CaseRead, TracecatApiError>({
     queryKey: ["case", caseId],
@@ -4072,6 +4074,7 @@ export function useGetCase(
     caseData,
     caseDataIsLoading,
     caseDataIsFetching,
+    caseDataUpdatedAt,
     caseDataError,
   }
 }
@@ -4320,13 +4323,23 @@ export function useBatchDeleteCases({ workspaceId }: { workspaceId: string }) {
   }
 }
 
+/**
+ * A case's computed durations, read after a given fetch of the case.
+ *
+ * `caseVersion` is the case query's `dataUpdatedAt`. It is part of the query
+ * key, so every completed case fetch starts a new durations read, after that
+ * fetch. A read already in flight for an older version can't stand in for it,
+ * as it could if the key stayed the same and the query were only re-enabled.
+ */
 export function useCaseDurations({
   caseId,
   workspaceId,
+  caseVersion,
   enabled = true,
 }: {
   caseId: string
   workspaceId: string
+  caseVersion: number
   enabled: boolean
 }) {
   const {
@@ -4334,11 +4347,12 @@ export function useCaseDurations({
     isLoading: caseDurationsIsLoading,
     error: caseDurationsError,
   } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: caseDurationsQueryKey(caseId, workspaceId),
+    queryKey: [...caseDurationsQueryKey(caseId, workspaceId), caseVersion],
     queryFn: async () => await listCaseDurations(workspaceId, caseId),
-    enabled: Boolean(caseId && workspaceId) && enabled,
-    // The case panel refetches durations after each case fetch, which also
-    // runs on focus; a focus refetch here would compute them twice.
+    enabled: Boolean(caseId && workspaceId) && caseVersion > 0 && enabled,
+    // Keep showing the last durations while the next version loads.
+    placeholderData: keepPreviousData,
+    // A focus refetch also refetches the case, which starts a new version.
     refetchOnWindowFocus: false,
   })
 
