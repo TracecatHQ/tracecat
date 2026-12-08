@@ -9,7 +9,10 @@ from uuid import UUID
 from datetime import datetime
 from typing import Any, Literal, NotRequired, TypedDict
 
-from tracecat_registry.sdk.agents import ReasoningEffort
+type ReasoningEffort = Literal[
+    "off", "minimal", "low", "medium", "high", "xhigh", "max"
+]
+"""Reasoning effort levels, mirroring ``tracecat.agent.catalog.enums.ReasoningLevel``."""
 
 
 # ============================================================================
