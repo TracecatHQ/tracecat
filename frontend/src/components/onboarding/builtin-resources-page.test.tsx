@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ContentPackRead, DetachedCopyRead } from "@/client"
+import type { ContentPackRead, DetachedCopyRead, WebhookRead } from "@/client"
 import { BuiltinResourcesPage } from "@/components/onboarding/builtin-resources-page"
 
 const mockInstallContentPack = jest.fn()
@@ -10,6 +10,16 @@ const mockUseContentPack = jest.fn()
 const mockUseManagedResources = jest.fn()
 const mockUseAppInfo = jest.fn()
 const mockUseScopeCheck = jest.fn()
+const mockUseWebhook = jest.fn()
+const mockIsManaged = jest.fn()
+
+const mockWebhook: WebhookRead = {
+  id: "webhook-1",
+  secret: "",
+  status: "offline",
+  workflow_id: "wf-1",
+  url: "https://example.test/webhook",
+}
 
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
@@ -55,6 +65,15 @@ jest.mock("@/hooks/use-managed-resources", () => ({
 
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => mockUseAppInfo(),
+  useWebhook: (...args: unknown[]) => mockUseWebhook(...args),
+}))
+
+jest.mock("@/components/builder/panel/trigger-panel", () => ({
+  WebhookControls: (props: { readOnly: boolean }) => (
+    <div data-testid="webhook-controls" data-read-only={props.readOnly}>
+      Webhook settings controls
+    </div>
+  ),
 }))
 
 jest.mock("@/components/auth/scope-guard", () => ({
@@ -137,11 +156,17 @@ describe("BuiltinResourcesPage", () => {
       appInfoIsLoading: false,
     })
     mockUseScopeCheck.mockReturnValue(true)
+    mockIsManaged.mockReturnValue(false)
+    mockUseWebhook.mockReturnValue({
+      data: mockWebhook,
+      isLoading: false,
+      isError: false,
+    })
     mockUseManagedResources.mockReturnValue({
       managedResources: [],
       detachedCopies: [],
       isLoading: false,
-      isManaged: () => false,
+      isManaged: mockIsManaged,
       getManaged: () => undefined,
       getDetachedCopy: () => undefined,
     })
@@ -344,16 +369,13 @@ describe("BuiltinResourcesPage", () => {
 
     expect(screen.getByText("CrowdStrike device inventory")).toBeInTheDocument()
     expect(screen.getByText("SentinelOne device inventory")).toBeInTheDocument()
-    expect(
-      screen.getByRole("img", { name: "Schedule offline" })
-    ).toBeInTheDocument()
 
     const enableButton = screen.getByRole("button", {
       name: "Enable schedule for CrowdStrike device inventory",
     })
     await user.hover(enableButton)
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Enable schedule"
+      "Every hour · Paused · Click to enable"
     )
     await user.click(enableButton)
     expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
@@ -402,12 +424,174 @@ describe("BuiltinResourcesPage", () => {
     })
     await user.hover(pauseButton)
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Pause schedule"
+      "Every hour · Active · Click to pause"
     )
     await user.click(pauseButton)
     expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
       scheduleId: "sch-live",
       status: "offline",
+    })
+  })
+
+  it("renders the Resources columns in the requested order", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle(),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    const headers = within(screen.getByRole("table"))
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent?.trim())
+    expect(headers).toEqual([
+      "Type",
+      "Name",
+      "Integrations",
+      "Triggers",
+      "Status",
+      "Actions",
+    ])
+  })
+
+  it("renders a non-clickable schedule icon when the workflow is not ready", () => {
+    const bundle: ContentPackRead = {
+      ...baseBundle(),
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          description: "Syncs CrowdStrike hosts.",
+          installed: true,
+          active: false,
+          ready: false,
+          requires: ["crowdstrike"],
+          missing_connections: ["crowdstrike"],
+          writes_tables: ["tc_devices"],
+          schedules: [{ id: "sch-1", status: "offline", every_seconds: 3600 }],
+          online: false,
+        },
+      ],
+      install: {
+        ...baseBundle().install,
+        workflow_ids: { tc_inventory_crowdstrike: "wf-1" },
+      },
+    }
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(
+      screen.getByRole("img", { name: "Every hour · Paused" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", {
+        name: "Enable schedule for CrowdStrike device inventory",
+      })
+    ).not.toBeInTheDocument()
+  })
+
+  it("opens webhook settings from the workflow trigger icon", async () => {
+    const user = userEvent.setup()
+    mockIsManaged.mockReturnValue(true)
+    const bundle: ContentPackRead = {
+      ...baseBundle(),
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          description: "Syncs CrowdStrike hosts.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          missing_connections: [],
+          writes_tables: ["tc_devices"],
+          schedules: [],
+          online: false,
+        },
+      ],
+      install: {
+        ...baseBundle().install,
+        workflow_ids: { tc_inventory_crowdstrike: "wf-1" },
+      },
+    }
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Webhook for CrowdStrike device inventory",
+      })
+    )
+
+    const dialog = screen.getByRole("dialog")
+    expect(
+      within(dialog).getByRole("heading", { name: "Webhook" })
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText("CrowdStrike device inventory")
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText("Webhook settings controls")
+    ).toBeInTheDocument()
+    expect(within(dialog).getByTestId("webhook-controls")).toHaveAttribute(
+      "data-read-only",
+      "true"
+    )
+  })
+
+  it("hides the webhook icon without workflow read permission", () => {
+    mockUseScopeCheck.mockImplementation((scope: string) => {
+      return scope !== "workflow:read"
+    })
+    const bundle: ContentPackRead = {
+      ...baseBundle(),
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          description: "Syncs CrowdStrike hosts.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          missing_connections: [],
+          writes_tables: ["tc_devices"],
+          schedules: [],
+          online: false,
+        },
+      ],
+      install: {
+        ...baseBundle().install,
+        workflow_ids: { tc_inventory_crowdstrike: "wf-1" },
+      },
+    }
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(
+      screen.queryByRole("button", {
+        name: "Webhook for CrowdStrike device inventory",
+      })
+    ).not.toBeInTheDocument()
+    expect(mockUseWebhook).toHaveBeenCalledWith("ws-1", "wf-1", {
+      enabled: false,
     })
   })
 })

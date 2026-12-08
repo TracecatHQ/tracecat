@@ -304,6 +304,7 @@ import {
   triggersDeleteWebhookApiKey,
   triggersGenerateWebhookApiKey,
   triggersGetCaseTrigger,
+  triggersGetWebhook,
   triggersRevokeWebhookApiKey,
   triggersUpdateWebhook,
   type UserRoleAssignmentCreate,
@@ -334,6 +335,7 @@ import {
   vcsGetGitlabTokenCredentialsStatus,
   vcsSaveGithubAppCredentials,
   vcsSaveGitlabTokenCredentials,
+  type WebhookRead,
   type WebhookUpdate,
   type WorkflowDirectoryItem,
   type WorkflowExecutionCreate,
@@ -659,6 +661,24 @@ export function useGraphOperations(workspaceId: string, workflowId: string) {
   }
 }
 
+/** Query key for one workflow's webhook configuration. */
+export function webhookQueryKey(workspaceId: string, workflowId: string) {
+  return ["workflow-webhook", workspaceId, workflowId] as const
+}
+
+/** Fetch a workflow's webhook configuration when the caller can read it. */
+export function useWebhook(
+  workspaceId: string,
+  workflowId: string,
+  options?: { enabled?: boolean }
+) {
+  return useQuery<WebhookRead, ApiError>({
+    queryKey: webhookQueryKey(workspaceId, workflowId),
+    queryFn: async () => await triggersGetWebhook({ workspaceId, workflowId }),
+    enabled: Boolean(workspaceId && workflowId) && (options?.enabled ?? true),
+  })
+}
+
 export function useUpdateWebhook(workspaceId: string, workflowId: string) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
@@ -669,6 +689,9 @@ export function useUpdateWebhook(workspaceId: string, workflowId: string) {
         requestBody: params,
       }),
     onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
       // A webhook that has been turned on also shows in the Triggers tab.
       queryClient.invalidateQueries({

@@ -7,13 +7,12 @@ import {
   type LucideIcon,
   MoreHorizontalIcon,
   MousePointerClickIcon,
-  PauseIcon,
-  PlayIcon,
   PlugIcon,
   PyramidIcon,
   WorkflowIcon,
 } from "lucide-react"
 import Link from "next/link"
+import { useState } from "react"
 import type {
   AgentStatusRead,
   ConnectionRead,
@@ -23,15 +22,18 @@ import type {
   WorkflowStatusRead,
 } from "@/client"
 import { getIcon, getIconSource } from "@/components/icons"
+import { BuiltinWebhookDialog } from "@/components/onboarding/builtin-webhook-dialog"
 import {
   agentReadiness,
   type BuiltinReadiness,
   connectionById,
+  formatScheduleCadence,
   skillReadiness,
   vendorInitials,
   workflowPrimarySchedule,
   workflowReadiness,
 } from "@/components/onboarding/setup-tracecat-model"
+import { TRIGGER_KIND_ICONS } from "@/components/triggers/trigger-kind-icons"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -45,6 +47,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { useWebhook } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
 /** Target descriptor passed to {@link DetachDialog} from a built-in resource row. */
@@ -132,11 +135,17 @@ function StatusIcon({ on, label }: { on: boolean; label: string }) {
   )
 }
 
-function ReadinessStatus({ readiness }: { readiness: BuiltinReadiness }) {
+function ReadinessStatus({
+  readiness,
+  showSchedule = true,
+}: {
+  readiness: BuiltinReadiness
+  showSchedule?: boolean
+}) {
   return (
     <>
       <StatusIcon on={readiness.on} label={readiness.label} />
-      {readiness.schedule && (
+      {showSchedule && readiness.schedule && (
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -202,6 +211,64 @@ function RowIconAction({
   )
 }
 
+function TriggerStateAction({
+  icon: Icon,
+  on,
+  label,
+  ariaLabel,
+  onClick,
+  disabled,
+  button = false,
+}: {
+  icon: LucideIcon
+  on: boolean
+  label: string
+  ariaLabel: string
+  onClick?: React.MouseEventHandler<HTMLButtonElement>
+  disabled?: boolean
+  button?: boolean
+}) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          {button ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "size-6 p-0",
+                on
+                  ? "text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              aria-label={ariaLabel}
+              disabled={disabled}
+              onClick={onClick}
+            >
+              <Icon className="size-4" />
+            </Button>
+          ) : (
+            <span
+              role="img"
+              aria-label={ariaLabel}
+              className="flex size-6 shrink-0 items-center justify-center"
+            >
+              <Icon
+                className={cn(
+                  "size-4",
+                  on ? "text-foreground" : "text-muted-foreground"
+                )}
+              />
+            </span>
+          )}
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 function ConnectAction({
   readiness,
   onConnect,
@@ -244,7 +311,7 @@ export function ReadinessParts({
 }
 
 const RESOURCE_GRID_COLUMNS =
-  "minmax(260px, 1fr) 72px 200px minmax(140px, 200px) 132px 24px"
+  "96px minmax(260px, 1fr) 200px 72px minmax(140px, 200px) 64px"
 
 /** Column headers for the built-in resources table. */
 export function ResourceTableHeader() {
@@ -254,12 +321,12 @@ export function ResourceTableHeader() {
       className="sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-background pl-4 pr-3 text-xs font-medium text-muted-foreground"
       style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
     >
-      <div role="columnheader">Name</div>
       <div role="columnheader">Type</div>
+      <div role="columnheader">Name</div>
       <div role="columnheader">Integrations</div>
+      <div role="columnheader">Triggers</div>
       <div role="columnheader">Status</div>
-      <div role="columnheader" />
-      <div role="columnheader" />
+      <div role="columnheader">Actions</div>
     </div>
   )
 }
@@ -292,6 +359,7 @@ function RowShell({
   description,
   type,
   vendors,
+  triggers,
   status,
   action,
   menu,
@@ -303,6 +371,7 @@ function RowShell({
   description: string
   type: string
   vendors: React.ReactNode
+  triggers?: React.ReactNode
   status: React.ReactNode
   action: React.ReactNode
   menu: React.ReactNode
@@ -313,7 +382,7 @@ function RowShell({
       className="group/row grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
       style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
     >
-      <div role="cell" className="flex min-w-0 items-center gap-2.5">
+      <div role="cell" className="flex min-w-0 items-center gap-2">
         <span
           className={cn(
             "flex size-[22px] shrink-0 items-center justify-center text-muted-foreground",
@@ -322,33 +391,34 @@ function RowShell({
         >
           {icon}
         </span>
-        <div className="min-w-0">
-          <span
-            className={cn(
-              "font-medium",
-              mono ? "font-mono text-xs" : "text-[12.5px]"
-            )}
-          >
-            {name}
-          </span>
-          <p className="truncate text-[11px] text-muted-foreground">
-            {description}
-          </p>
-        </div>
+        <span className="truncate text-xs text-muted-foreground">{type}</span>
       </div>
-      <div role="cell" className="text-xs text-muted-foreground">
-        {type}
+      <div role="cell" className="min-w-0">
+        <span
+          className={cn(
+            "font-medium",
+            mono ? "font-mono text-xs" : "text-[12.5px]"
+          )}
+        >
+          {name}
+        </span>
+        <p className="truncate text-[11px] text-muted-foreground">
+          {description}
+        </p>
       </div>
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
         {vendors}
       </div>
+      <div role="cell" className="flex items-center gap-1">
+        {triggers}
+      </div>
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
         {status}
       </div>
-      <div role="cell" className="flex justify-end">
+      <div role="cell" className="flex items-center justify-end gap-1">
+        {menu}
         {action}
       </div>
-      <div role="cell">{menu}</div>
     </div>
   )
 }
@@ -421,6 +491,7 @@ export function SkillRow({
           <VendorChip connection={connection} muted={!skill.active} />
         )
       }
+      triggers={null}
       status={<ReadinessStatus readiness={readiness} />}
       action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
       menu={
@@ -436,7 +507,7 @@ export function SkillRow({
   )
 }
 
-/** Render a single built-in agent row with active vendors, readiness pill, and optional connect CTA. */
+/** Render a single built-in agent row with active vendors and optional connect action. */
 export function AgentRow({
   workspaceId,
   bundle,
@@ -477,6 +548,7 @@ export function AgentRow({
       vendors={activeConnections.map((connection) => (
         <VendorChip key={connection.id} connection={connection} muted={false} />
       ))}
+      triggers={null}
       status={<ReadinessStatus readiness={readiness} />}
       action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
       menu={
@@ -501,6 +573,8 @@ export function WorkflowRow({
   onDetach,
   onToggleSchedule,
   schedulePending = false,
+  canReadWebhook = false,
+  readOnly = false,
 }: {
   workspaceId: string
   bundle: ContentPackRead
@@ -512,8 +586,18 @@ export function WorkflowRow({
     nextStatus: "online" | "offline"
   ) => void
   schedulePending?: boolean
+  canReadWebhook?: boolean
+  readOnly?: boolean
 }) {
+  const [webhookDialogOpen, setWebhookDialogOpen] = useState(false)
   const workflowId = bundle.install.workflow_ids?.[workflow.alias]
+  const {
+    data: webhook,
+    isLoading: webhookLoading,
+    isError: webhookError,
+  } = useWebhook(workspaceId, workflowId ?? "", {
+    enabled: Boolean(workflowId && canReadWebhook),
+  })
   const handleDetach =
     workflowId && onDetach
       ? () =>
@@ -535,59 +619,111 @@ export function WorkflowRow({
     workflow.description,
     writesTables.length > 0 ? `Writes ${writesTables.join(", ")}` : null,
   ].filter(Boolean)
+  const handleToggleSchedule =
+    isReady && primarySchedule && onToggleSchedule
+      ? (event: React.MouseEvent<HTMLButtonElement>) => {
+          event.stopPropagation()
+          onToggleSchedule(primarySchedule.id, isOnline ? "offline" : "online")
+        }
+      : undefined
+  const scheduleStatus = isOnline ? "Active" : "Paused"
+  const scheduleAction = isOnline ? "pause" : "enable"
+  let scheduleLabel = ""
+  if (primarySchedule) {
+    scheduleLabel = `${formatScheduleCadence(primarySchedule)} · ${scheduleStatus}`
+    if (handleToggleSchedule) {
+      scheduleLabel += ` · Click to ${scheduleAction}`
+    }
+  }
+  let scheduleAriaLabel = scheduleLabel
+  if (primarySchedule && handleToggleSchedule) {
+    scheduleAriaLabel = isOnline
+      ? `Pause schedule for ${workflow.title}`
+      : `Enable schedule for ${workflow.title}`
+  }
+  const canConfigureWebhook = Boolean(workflowId && canReadWebhook)
+  const webhookOn = webhook?.status === "online"
+  let webhookLabel = "Webhook unavailable"
+  if (webhook) {
+    webhookLabel = `Webhook ${webhookOn ? "on" : "off"}`
+  } else if (webhookLoading) {
+    webhookLabel = "Loading webhook"
+  }
 
   return (
-    <RowShell
-      icon={<WorkflowIcon className="size-4" />}
-      on={isReady}
-      name={workflow.title}
-      mono={false}
-      description={descriptionParts.join(" · ")}
-      type="Workflow"
-      vendors={requiredConnections.map((connection) => (
-        <VendorChip
-          key={connection.id}
-          connection={connection}
-          muted={!isReady}
+    <>
+      <RowShell
+        icon={<WorkflowIcon className="size-4" />}
+        on={isReady}
+        name={workflow.title}
+        mono={false}
+        description={descriptionParts.join(" · ")}
+        type="Workflow"
+        vendors={requiredConnections.map((connection) => (
+          <VendorChip
+            key={connection.id}
+            connection={connection}
+            muted={!isReady}
+          />
+        ))}
+        triggers={
+          <>
+            {primarySchedule && scheduleLabel && (
+              <TriggerStateAction
+                icon={TRIGGER_KIND_ICONS.schedule}
+                on={isOnline}
+                label={scheduleLabel}
+                ariaLabel={scheduleAriaLabel}
+                disabled={schedulePending}
+                onClick={handleToggleSchedule}
+                button={Boolean(handleToggleSchedule)}
+              />
+            )}
+            {canConfigureWebhook && (
+              <TriggerStateAction
+                icon={TRIGGER_KIND_ICONS.webhook}
+                on={webhookOn}
+                label={webhookLabel}
+                ariaLabel={`Webhook for ${workflow.title}`}
+                disabled={webhookLoading || !webhook || webhookError}
+                onClick={
+                  webhook
+                    ? (event) => {
+                        event.stopPropagation()
+                        setWebhookDialogOpen(true)
+                      }
+                    : undefined
+                }
+                button
+              />
+            )}
+          </>
+        }
+        status={<ReadinessStatus readiness={readiness} showSchedule={false} />}
+        action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
+        menu={
+          <RowMenu
+            href={
+              workflowId
+                ? `/workspaces/${workspaceId}/workflows/${workflowId}`
+                : undefined
+            }
+            label="Open workflow"
+            onDetach={handleDetach}
+          />
+        }
+      />
+      {canConfigureWebhook && workflowId && webhook && (
+        <BuiltinWebhookDialog
+          open={webhookDialogOpen}
+          onOpenChange={setWebhookDialogOpen}
+          workflowTitle={workflow.title}
+          workflowId={workflowId}
+          webhook={webhook}
+          readOnly={readOnly}
         />
-      ))}
-      status={<ReadinessStatus readiness={readiness} />}
-      action={
-        <>
-          <ConnectAction readiness={readiness} onConnect={onConnect} />
-          {isReady && primarySchedule && onToggleSchedule && (
-            <RowIconAction
-              icon={isOnline ? PauseIcon : PlayIcon}
-              label={isOnline ? "Pause schedule" : "Enable schedule"}
-              ariaLabel={
-                isOnline
-                  ? `Pause schedule for ${workflow.title}`
-                  : `Enable schedule for ${workflow.title}`
-              }
-              disabled={schedulePending}
-              onClick={(event) => {
-                event.stopPropagation()
-                onToggleSchedule(
-                  primarySchedule.id,
-                  isOnline ? "offline" : "online"
-                )
-              }}
-            />
-          )}
-        </>
-      }
-      menu={
-        <RowMenu
-          href={
-            workflowId
-              ? `/workspaces/${workspaceId}/workflows/${workflowId}`
-              : undefined
-          }
-          label="Open workflow"
-          onDetach={handleDetach}
-        />
-      }
-    />
+      )}
+    </>
   )
 }
 

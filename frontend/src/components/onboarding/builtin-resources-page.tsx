@@ -115,7 +115,8 @@ function ResourcesView({
     useInstallContentPack(workspaceId)
   const { setWorkflowScheduleStatus, schedulePending } =
     useSetWorkflowScheduleStatus(workspaceId)
-  const { detachedCopies } = useManagedResources(workspaceId)
+  const { detachedCopies, isManaged } = useManagedResources(workspaceId)
+  const canReadWebhook = useScopeCheck("workflow:read") === true
   const [query, setQuery] = useState("")
   const [kind, setKind] = useState<Kind | null>(null)
   const [status, setStatus] = useState<StatusFilter>("all")
@@ -313,6 +314,11 @@ function ResourcesView({
               onDetach={onDetach}
               onToggleSchedule={onToggleSchedule}
               schedulePending={schedulePending}
+              canReadWebhook={canReadWebhook}
+              readOnly={isManaged(
+                "workflow",
+                bundle.install.workflow_ids?.[workflow.alias]
+              )}
             />
           ))}
         {showSkills &&
