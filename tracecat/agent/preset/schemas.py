@@ -298,6 +298,11 @@ class AgentPresetUpdate(BaseModel):
             update._keeps_thinking_on = True
         return update
 
+    @property
+    def keeps_thinking_on(self) -> bool:
+        """Whether the update carried a legacy ``enable_thinking: true``."""
+        return self._keeps_thinking_on
+
     def thinking_level_for(self, current: ReasoningLevel) -> ReasoningLevel | None:
         """Return the level a legacy ``enable_thinking: true`` sets on ``current``."""
         if self._keeps_thinking_on and current == ReasoningLevel.OFF:

@@ -144,10 +144,12 @@ const hasToolsConfig = (preset: AgentPresetTableRow) =>
 function toDuplicateSourcePreset(
   preset: AgentPresetTableRow
 ): AgentPresetRead | null {
+  // List rows omit the execution config; fetch the full preset for those.
   if (
     typeof preset.slug !== "string" ||
     typeof preset.model_name !== "string" ||
-    typeof preset.model_provider !== "string"
+    typeof preset.model_provider !== "string" ||
+    preset.reasoning_effort === undefined
   ) {
     return null
   }

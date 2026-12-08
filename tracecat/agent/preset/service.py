@@ -1057,7 +1057,11 @@ class AgentPresetService(BaseWorkspaceService):
             catalog_entry = await self._get_enabled_catalog_entry(effective_catalog_id)
             set_fields["model_name"] = catalog_entry.model_name
             set_fields["model_provider"] = catalog_entry.model_provider
-        if set_fields.keys() & {"catalog_id", "model_name", "model_provider"}:
+        # Presets saved before the minimum keep accepting edits that leave the model as is.
+        if any(
+            field in set_fields and set_fields[field] != getattr(preset, field)
+            for field in ("catalog_id", "model_name", "model_provider")
+        ):
             await self._require_model_context_window(
                 catalog_id=set_fields.get("catalog_id", preset.catalog_id),
                 model_provider=set_fields.get("model_provider", preset.model_provider),

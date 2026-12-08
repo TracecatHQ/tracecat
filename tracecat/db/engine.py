@@ -19,6 +19,7 @@ from sqlalchemy.sql.selectable import TypedReturnsRows
 from tracecat import config
 from tracecat.contexts import ctx_role
 from tracecat.db import (
+    reasoning_effort_sync,  # noqa: F401  # side effect import to register listeners
     session_events,  # noqa: F401  # side effect import to register listeners
     soft_delete,  # noqa: F401  # side effect import to register listeners
 )

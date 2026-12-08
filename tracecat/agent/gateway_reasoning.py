@@ -42,6 +42,12 @@ def send_reasoning_level_as_provider_parameter(data: dict, provider: str) -> Non
         case {"type": "disabled"}, _:
             level = ReasoningLevel.OFF
         case _:
+            # Only Claude reads a bare Anthropic effort.
+            data.pop("output_config", None)
+            if provider == "bedrock":
+                # Without a level, LiteLLM sends other Bedrock models an Anthropic thinking block.
+                data.pop("thinking", None)
+                data.pop("reasoning_effort", None)
             return
     data.pop("thinking")
     data.pop("output_config", None)

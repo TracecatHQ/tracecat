@@ -63,7 +63,6 @@ from sqlalchemy.orm import (
     QueryableAttribute,
     mapped_column,
     relationship,
-    validates,
 )
 
 from tracecat import config
@@ -6714,12 +6713,6 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         doc="Reasoning effort agent runs request",
     )
 
-    @validates("reasoning_effort")
-    def _sync_enable_thinking(self, _key: str, value: ReasoningLevel) -> ReasoningLevel:
-        # Older app versions still read enable_thinking during the rollout.
-        self.enable_thinking = value != ReasoningLevel.OFF
-        return value
-
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -6878,12 +6871,6 @@ class AgentPresetVersion(WorkspaceModel):
         nullable=False,
         doc="Reasoning effort agent runs request",
     )
-
-    @validates("reasoning_effort")
-    def _sync_enable_thinking(self, _key: str, value: ReasoningLevel) -> ReasoningLevel:
-        # Older app versions still read enable_thinking during the rollout.
-        self.enable_thinking = value != ReasoningLevel.OFF
-        return value
 
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,

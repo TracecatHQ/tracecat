@@ -62,25 +62,15 @@ def require_context_window(
 async def load_selected_model_facts(
     organization_id: UUID, selections: Sequence[CatalogModelSelection]
 ) -> list[CatalogModelFacts]:
-    """Return each selection's catalog facts, in the order given.
-
-    Selections of the same model share one lookup.
-    """
+    """Return each selection's catalog facts, in the order given, from one query."""
     keys = [
         (selection.catalog_id, selection.model_provider, selection.model_name)
         for selection in selections
     ]
-    facts: dict[tuple[UUID | None, str, str], CatalogModelFacts] = {}
     async with get_async_session_tenant_context_manager(
         organization_id=organization_id
     ) as session:
-        catalog = AgentCatalogService(session)
-        for key in dict.fromkeys(keys):
-            catalog_id, model_provider, model_name = key
-            facts[key] = await catalog.get_selected_model_facts(
-                org_id=organization_id,
-                catalog_id=catalog_id,
-                model_provider=model_provider,
-                model_name=model_name,
-            )
+        facts = await AgentCatalogService(session).get_selected_models_facts(
+            org_id=organization_id, selections=keys
+        )
     return [facts[key] for key in keys]

@@ -13,6 +13,8 @@ from typing import Any
 
 from tracecat.agent.catalog.enums import ReasoningLevel
 
+# Anthropic rejects a thinking budget below this.
+_MIN_THINKING_BUDGET_TOKENS = 1024
 # LiteLLM's default thinking budget per effort, for Claude models the CLI sends
 # a budget to instead of an effort.
 _THINKING_BUDGET_TOKENS = {
@@ -54,15 +56,21 @@ def with_reasoning_level(
         )
         if key != "effort"
     }
-    if level == ReasoningLevel.OFF:
+    max_tokens = data.get("max_tokens")
+    budget_ceiling = max_tokens - 1 if isinstance(max_tokens, int) else None
+    if level == ReasoningLevel.OFF or (
+        thinking.get("type") == "enabled"
+        and budget_ceiling is not None
+        and budget_ceiling < _MIN_THINKING_BUDGET_TOKENS
+    ):
+        # A budget must sit below max_tokens, so too small an output limit leaves none.
         forwarded["thinking"] = {"type": "disabled"}
     elif thinking.get("type") == "enabled":
         # A runtime sends a budget to models it knows take no effort; the gateway
         # reads the effort for models that do and drops it for Claude.
         budget = _THINKING_BUDGET_TOKENS[level]
-        max_tokens = data.get("max_tokens")
-        if isinstance(max_tokens, int) and max_tokens > 1:
-            budget = min(budget, max_tokens - 1)
+        if budget_ceiling is not None:
+            budget = min(budget, budget_ceiling)
         forwarded["thinking"] = {**thinking, "budget_tokens": budget}
         if to_gateway:
             output_config["effort"] = level.value
