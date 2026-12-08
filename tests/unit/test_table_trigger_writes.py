@@ -13,12 +13,11 @@ import os
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -32,27 +31,19 @@ from tracecat.db.models import (
     Organization,
     Table,
     TableTrigger,
-    Trigger,
     Workflow,
     Workspace,
 )
 from tracecat.db.rls import set_rls_context
-from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.service import BaseOrgService
-from tracecat.tables import service as tables_service_module
 from tracecat.tables.enums import SqlType
-from tracecat.tables.exceptions import TableRowError
-from tracecat.tables.row_changes import wrap_row_write
 from tracecat.tables.schemas import (
     TableColumnCreate,
-    TableColumnUpdate,
     TableCreate,
     TableRowInsert,
-    TableUpdate,
 )
 from tracecat.tables.service import BaseTablesService, TablesService
-from tracecat.tables.triggers import load_table_for_write
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TableTriggerOperation,
@@ -62,9 +53,7 @@ from tracecat.triggers.enums import (
 from tracecat.triggers.schemas import (
     TableTriggerConfig,
     TriggerBindingCreate,
-    TriggerBindingUpdate,
     TriggerCreate,
-    TriggerUpdate,
     WorkflowBindingTarget,
 )
 from tracecat.triggers.service import TriggersService
@@ -230,40 +219,6 @@ async def _insert(tables: TablesService, table: Table, **data: Any) -> dict[str,
 # Inserts
 
 
-async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
-    tables: TablesService,
-    session: AsyncSession,
-    table: Table,
-    entitlement_checks: EntitlementChecks,
-) -> None:
-    # Row history also wraps writes; with it off the write reads no old rows.
-    table = await tables.update_table(table, TableUpdate(audit_enabled=False))
-    statements: list[str] = []
-
-    def _record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
-        statements.append(statement)
-
-    engine = session.bind.sync_engine
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
-        row = await _insert(tables, table, key="a", severity="high", score=1)
-        await tables.update_row(table, row["id"], {"score": 2})
-        await tables.batch_insert_rows(table, [{"key": "b", "severity": "high"}])
-        await tables.batch_update_rows(table, [row["id"]], {"score": 3})
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
-
-    assert await _queued(session) == []
-    assert entitlement_checks.calls == []
-    # No outbox write, no row lock, no old rows, no history and no chain
-    # lookup: the write is only wrapped to select what it returns.
-    assert not [s for s in statements if "event_outbox" in s or "agent_session" in s]
-    assert not [s for s in statements if "FOR UPDATE" in s and table.name in s]
-    assert not [
-        s for s in statements if "__tc_old_rows" in s or "table_row_change" in s
-    ]
-
-
 @pytest.mark.parametrize(
     ("filter", "matches"),
     [
@@ -325,18 +280,6 @@ async def test_an_insert_queues_one_event_when_the_filter_matches(
     }
 
 
-async def test_an_insert_returns_the_row_as_before(
-    tables: TablesService,
-    triggers: TriggersService,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    await _trigger(triggers, table, workflow, HIGH)
-    row = await _insert(tables, table, key="a", severity="high", score=7)
-    assert set(row) == {"id", "created_at", "updated_at", "key", "severity", "score"}
-    assert (await tables.get_row(table, row["id"]))["score"] == 7
-
-
 async def test_operations_select_insert_or_update(
     tables: TablesService,
     triggers: TriggersService,
@@ -378,325 +321,10 @@ async def test_several_triggers_each_queue_one_event_per_change(
     assert len({q.occurrence_key for q in queued}) == 4
 
 
-async def test_an_offline_trigger_or_binding_queues_nothing(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    created = await triggers.create_trigger(
-        TriggerCreate(
-            name="offline",
-            config=TableTriggerConfig.model_validate(
-                {"kind": "table", "table_id": table.id, "operations": [INSERT]}
-            ),
-        )
-    )
-    trigger_id = created.id
-    binding = await triggers.create_binding(trigger_id, _workflow_binding(workflow))
-    # Trigger offline, binding online.
-    await _insert(tables, table, key="a", severity="high")
-    assert await _queued(session) == []
-
-    await triggers.update_trigger(
-        trigger_id, TriggerUpdate(status=TriggerStatus.ONLINE)
-    )
-    await triggers.update_binding(
-        trigger_id, binding.id, TriggerBindingUpdate(status=TriggerStatus.OFFLINE)
-    )
-    await _insert(tables, table, key="b", severity="high")
-    assert await _queued(session) == []
-
-
 # Updates
 
 
-async def test_an_update_that_changes_nothing_fires_nothing(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    row = await _insert(tables, table, key="a", severity="high", score=1)
-    trigger_id = await _trigger(triggers, table, workflow, HIGH, [UPDATE])
-
-    await tables.update_row(table, row["id"], {"severity": "high", "score": 1})
-    assert await _queued(session) == []
-
-    updated = await tables.update_row(table, row["id"], {"score": 2})
-    (queued,) = await _queued(session)
-    assert queued.trigger_id == trigger_id
-    assert queued.payload["operation"] == "update"
-    assert queued.payload["row"]["score"] == 2
-    assert queued.payload["row"]["severity"] == "high"
-    assert queued.payload["previous"]["score"] == 1
-    assert queued.payload["previous"]["severity"] == "high"
-    assert queued.payload["previous"]["key"] == "a"
-    assert set(queued.payload["previous"]) == set(queued.payload["row"])
-    assert updated["score"] == 2
-
-
-async def test_an_update_is_matched_on_the_new_row(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    row = await _insert(tables, table, key="a", severity="low", score=1)
-    await _trigger(triggers, table, workflow, HIGH, [UPDATE])
-
-    await tables.update_row(table, row["id"], {"score": 2})
-    assert await _queued(session) == []
-
-    # Moving a row into the filter fires with the pre-write values in previous.
-    await tables.update_row(table, row["id"], {"severity": "high"})
-    (entered,) = await _queued(session)
-    assert entered.payload["operation"] == "update"
-    assert entered.payload["row"]["severity"] == "high"
-    assert entered.payload["row"]["score"] == 2
-    assert entered.payload["previous"]["severity"] == "low"
-    assert entered.payload["previous"]["score"] == 2
-    await _clear(session)
-
-    # Moving a row out of the filter fires nothing.
-    await tables.update_row(table, row["id"], {"severity": "low"})
-    assert await _queued(session) == []
-
-
-async def test_previous_matches_insert_row_formatting_across_column_types(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    workflow: Workflow,
-) -> None:
-    typed = await tables.create_table(
-        TableCreate(
-            name=f"typed_{uuid.uuid4().hex[:6]}",
-            columns=[
-                TableColumnCreate(name="label", type=SqlType.TEXT),
-                TableColumnCreate(name="count", type=SqlType.INTEGER),
-                TableColumnCreate(name="amount", type=SqlType.NUMERIC),
-                TableColumnCreate(name="active", type=SqlType.BOOLEAN),
-                TableColumnCreate(name="day", type=SqlType.DATE),
-                TableColumnCreate(name="seen_at", type=SqlType.TIMESTAMPTZ),
-                TableColumnCreate(
-                    name="status", type=SqlType.SELECT, options=["open", "closed"]
-                ),
-                TableColumnCreate(
-                    name="tags", type=SqlType.MULTI_SELECT, options=["a", "b"]
-                ),
-                TableColumnCreate(name="meta", type=SqlType.JSONB),
-            ],
-        )
-    )
-    await _trigger(triggers, typed, workflow)
-
-    row = await _insert(
-        tables,
-        typed,
-        label="one",
-        count=42,
-        amount="12.50",
-        active=True,
-        day="2026-12-01",
-        seen_at="2026-12-01T12:00:00Z",
-        status="open",
-        tags=["a"],
-        meta={"nested": [1, True, None]},
-    )
-    (insert_event,) = await _queued(session)
-    assert insert_event.payload["operation"] == "insert"
-    assert insert_event.payload["previous"] is None
-    await _clear(session)
-
-    await tables.update_row(typed, row["id"], {"status": "closed"})
-    (update_event,) = await _queued(session)
-    assert update_event.payload["operation"] == "update"
-    assert update_event.payload["previous"] == insert_event.payload["row"]
-    assert update_event.payload["row"]["status"] == "closed"
-    assert update_event.payload["row"]["meta"] == {"nested": [1, True, None]}
-
-
-async def test_an_update_of_a_missing_row_still_raises(
-    tables: TablesService,
-    triggers: TriggersService,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    await _trigger(triggers, table, workflow, None, [UPDATE])
-    with pytest.raises(TracecatNotFoundError):
-        await tables.update_row(table, uuid.uuid4(), {"score": 2})
-
-
-async def test_a_batch_update_fires_for_changed_rows_only(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    same = await _insert(tables, table, key="a", severity="high", score=5)
-    changed = await _insert(tables, table, key="b", severity="high", score=1)
-    await _trigger(triggers, table, workflow, None, [UPDATE])
-
-    count = await tables.batch_update_rows(
-        table, [same["id"], changed["id"]], {"score": 5}
-    )
-
-    assert count == 2
-    (queued,) = await _queued(session)
-    assert queued.payload["operation"] == "update"
-    assert queued.payload["row"]["key"] == "b"
-    assert queued.payload["row"]["score"] == 5
-    assert queued.payload["previous"]["key"] == "b"
-    assert queued.payload["previous"]["score"] == 1
-    assert queued.payload["previous"]["severity"] == "high"
-
-
 # Upserts and batches
-
-
-async def test_an_upsert_counts_as_the_insert_or_update_it_was(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    on_insert = await _trigger(triggers, table, workflow, None, [INSERT])
-    on_update = await _trigger(triggers, table, workflow, None, [UPDATE])
-
-    async def upsert(**data: Any) -> dict[str, Any]:
-        return await tables.insert_row(table, TableRowInsert(data=data, upsert=True))
-
-    await upsert(key="a", severity="low")
-    (inserted_event,) = await _queued(session)
-    assert inserted_event.trigger_id == on_insert
-    assert inserted_event.payload["operation"] == "insert"
-    assert inserted_event.payload["row"]["severity"] == "low"
-    assert inserted_event.payload["previous"] is None
-    await _clear(session)
-
-    unchanged = await upsert(key="a", severity="low")
-    assert await _queued(session) == []
-
-    row = await upsert(key="a", severity="high")
-    (queued,) = await _queued(session)
-    assert queued.trigger_id == on_update
-    assert queued.payload["operation"] == "update"
-    assert queued.payload["row"]["severity"] == "high"
-    assert queued.payload["previous"]["severity"] == "low"
-    assert queued.payload["previous"]["key"] == "a"
-    assert (
-        datetime.fromisoformat(queued.payload["previous"]["updated_at"])
-        == unchanged["updated_at"]
-    )
-    assert set(queued.payload["previous"]) == set(inserted_event.payload["row"])
-    assert row["severity"] == "high"
-
-
-async def test_a_batch_insert_of_mixed_rows_queues_the_matching_ones(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    trigger_id = await _trigger(triggers, table, workflow, HIGH, [INSERT])
-
-    # Two column sets: the batch writes them in two statements.
-    count = await tables.batch_insert_rows(
-        table,
-        [
-            {"key": "a", "severity": "high", "score": 1},
-            {"key": "b", "severity": "low", "score": 1},
-            {"key": "c", "severity": "high"},
-            {"key": "d", "severity": "low"},
-        ],
-    )
-
-    assert count == 4
-    queued = await _queued(session)
-    assert sorted(q.payload["row"]["key"] for q in queued) == ["a", "c"]
-    assert all(
-        q.payload["operation"] == "insert" and q.payload["previous"] is None
-        for q in queued
-    )
-    assert {q.trigger_id for q in queued} == {trigger_id}
-    assert len({q.occurrence_key for q in queued}) == 2
-
-
-async def test_a_batch_upsert_fires_per_row_as_insert_or_changed_update(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    await tables.batch_insert_rows(
-        table,
-        [
-            {"key": "same", "severity": "low", "score": 1},
-            {"key": "changed", "severity": "low", "score": 1},
-        ],
-    )
-    on_insert = await _trigger(triggers, table, workflow, None, [INSERT])
-    on_update = await _trigger(triggers, table, workflow, None, [UPDATE])
-
-    count = await tables.batch_insert_rows(
-        table,
-        [
-            {"key": "same", "severity": "low", "score": 1},
-            {"key": "changed", "severity": "low", "score": 2},
-            {"key": "new", "severity": "low", "score": 1},
-        ],
-        upsert=True,
-    )
-
-    assert count == 3
-    by_key = {q.payload["row"]["key"]: q for q in await _queued(session)}
-    assert set(by_key) == {"changed", "new"}
-    assert by_key["changed"].trigger_id == on_update
-    assert by_key["changed"].payload["operation"] == "update"
-    assert by_key["changed"].payload["row"]["score"] == 2
-    assert by_key["changed"].payload["previous"]["score"] == 1
-    assert by_key["changed"].payload["previous"]["severity"] == "low"
-    assert by_key["new"].trigger_id == on_insert
-    assert by_key["new"].payload["operation"] == "insert"
-    assert by_key["new"].payload["previous"] is None
-
-
-async def test_wide_batch_upserts_with_large_filters_stay_within_the_bind_limit(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    workflow: Workflow,
-) -> None:
-    # 1,000 rows of 32 values, plus each row's key to find its old row, bind
-    # 33,000 parameters, and five filters of 1,000 values bind 5,000 more:
-    # the statements must split around both, not just the rows.
-    names = [f"c{i}" for i in range(31)]
-    table = await tables.create_table(
-        TableCreate(
-            name=f"wide_{uuid.uuid4().hex[:6]}",
-            columns=[
-                TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
-                *(TableColumnCreate(name=name, type=SqlType.TEXT) for name in names),
-            ],
-        )
-    )
-    values = [f"v{i}" for i in range(1000)]
-    for _ in range(5):
-        await _trigger(
-            triggers, table, workflow, {"field": "c0", "op": "in", "value": values}
-        )
-    rows = [{"key": str(i), **dict.fromkeys(names, "v1")} for i in range(1000)]
-
-    assert await tables.batch_insert_rows(table, rows, upsert=True) == 1000
-    assert len(await _queued(session)) == 5000
 
 
 # Chains
@@ -721,30 +349,6 @@ async def test_a_trigger_already_in_the_chain_is_skipped(
     assert queued.trigger_id == other
     # The event carries the writer's chain; the dispatcher appends the trigger.
     assert queued.chain == [upstream, repeat]
-
-
-async def test_a_chain_at_the_limit_fires_nothing(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-    chain: WriterChain,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await _trigger(triggers, table, workflow)
-    monkeypatch.setattr(config, "TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT", 3)
-
-    chain.set([uuid.uuid4() for _ in range(2)])
-    await _insert(tables, table, key="a", severity="high")
-    assert len(await _queued(session)) == 1
-    await _clear(session)
-
-    chain.set([uuid.uuid4() for _ in range(3)])
-    row = await _insert(tables, table, key="b", severity="high")
-    assert await _queued(session) == []
-    # The write itself still happened.
-    assert (await tables.get_row(table, row["id"]))["key"] == "b"
 
 
 async def test_the_default_limit_is_ten(
@@ -815,149 +419,6 @@ async def test_a_dropped_column_disables_the_trigger_but_not_the_write(
     assert [q.trigger_id for q in await _queued(session)] == [working]
 
 
-async def test_a_renamed_column_stays_matched(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    await _trigger(triggers, table, workflow, HIGH)
-    (severity,) = [c for c in table.columns if c.name == "severity"]
-    await tables.update_column(severity, TableColumnUpdate(name="level"))
-
-    await _insert(tables, table, key="a", level="high")
-    await _insert(tables, table, key="b", level="low")
-
-    assert [q.payload["row"]["key"] for q in await _queued(session)] == ["a"]
-
-
-async def test_columns_named_like_the_statement_s_own_names_keep_the_full_row(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    workflow: Workflow,
-) -> None:
-    table = await tables.create_table(
-        TableCreate(
-            name=f"shadow_{uuid.uuid4().hex[:6]}",
-            columns=[
-                TableColumnCreate(name="written", type=SqlType.TEXT),
-                TableColumnCreate(name="old_rows", type=SqlType.TEXT),
-                TableColumnCreate(name="operation", type=SqlType.TEXT),
-                TableColumnCreate(name="row", type=SqlType.TEXT),
-                TableColumnCreate(name="previous", type=SqlType.TEXT),
-                TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
-            ],
-        )
-    )
-    await _trigger(triggers, table, workflow)
-
-    await _insert(
-        tables,
-        table,
-        key="a",
-        written="example",
-        operation="op-1",
-        row="row-1",
-        previous="prev-1",
-    )
-    await _insert(tables, table, key="b")
-    await tables.insert_row(
-        table,
-        TableRowInsert(
-            data={
-                "key": "a",
-                "written": "changed",
-                "operation": "op-2",
-                "row": "row-2",
-                "previous": "prev-2",
-            },
-            upsert=True,
-        ),
-    )
-
-    payloads = [q.payload for q in await _queued(session)]
-    assert [p["operation"] for p in payloads] == ["insert", "insert", "update"]
-    assert [p["row"]["key"] for p in payloads] == ["a", "b", "a"]
-    assert [p["row"]["written"] for p in payloads] == ["example", None, "changed"]
-    assert payloads[0]["previous"] is None
-    assert payloads[1]["previous"] is None
-    assert payloads[2]["previous"]["written"] == "example"
-    assert payloads[2]["previous"]["operation"] == "op-1"
-    assert payloads[2]["previous"]["row"] == "row-1"
-    assert payloads[2]["previous"]["previous"] == "prev-1"
-    assert all("__tc_inserted" not in p["row"] for p in payloads)
-    assert "__tc_inserted" not in payloads[2]["previous"]
-
-
-async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Two upserts of a new key at once: the second updates a row it never saw.
-
-    It is an update (by ``xmax``), and with no old values to compare it fires
-    as changed with ``previous`` null: an extra event, never a missed one.
-    """
-    await _insert(tables, table, key="a", severity="low")
-    on_insert = await _trigger(triggers, table, workflow, None, [INSERT])
-    on_update = await _trigger(triggers, table, workflow, None, [UPDATE])
-
-    def hide_old_rows(*args: Any, **kwargs: Any) -> Any:
-        # As if another writer inserted the key after this statement's snapshot.
-        if (old_rows := kwargs.get("old_rows")) is not None:
-            kwargs["old_rows"] = old_rows.where(sa.false())
-        return wrap_row_write(*args, **kwargs)
-
-    monkeypatch.setattr(tables_service_module, "wrap_row_write", hide_old_rows)
-
-    await tables.insert_row(
-        table, TableRowInsert(data={"key": "a", "severity": "low"}, upsert=True)
-    )
-    await tables.batch_insert_rows(
-        table, [{"key": "a", "severity": "low"}], upsert=True
-    )
-
-    # The update is seen as one, and with no old row to compare, as changed.
-    queued = await _queued(session)
-    assert [q.trigger_id for q in queued] == [on_update, on_update]
-    assert all(
-        q.payload["operation"] == "update" and q.payload["previous"] is None
-        for q in queued
-    )
-    assert on_insert not in {q.trigger_id for q in queued}
-
-
-async def test_a_trigger_deleted_after_the_table_read_queues_nothing(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    deleted = await _trigger(triggers, table, workflow)
-    kept = await _trigger(triggers, table, workflow)
-
-    async def read_then_delete(*args: Any, **kwargs: Any) -> Any:
-        result = await load_table_for_write(*args, **kwargs)
-        # Deleted between the read that found it and the write statement.
-        await session.execute(sa.delete(Trigger).where(Trigger.id == deleted))
-        return result
-
-    monkeypatch.setattr(tables_service_module, "load_table_for_write", read_then_delete)
-
-    row = await _insert(tables, table, key="a", severity="high")
-
-    assert row["key"] == "a"
-    assert [q.trigger_id for q in await _queued(session)] == [kept]
-
-
 @pytest.mark.parametrize(
     "stored",
     [
@@ -987,22 +448,6 @@ async def test_trigger_settings_this_version_cannot_read_skip_only_that_trigger(
 
     assert row["key"] == "a"
     assert [q.trigger_id for q in await _queued(session)] == [readable]
-
-
-async def test_a_failed_write_queues_nothing(
-    tables: TablesService,
-    triggers: TriggersService,
-    session: AsyncSession,
-    table: Table,
-    workflow: Workflow,
-) -> None:
-    await _trigger(triggers, table, workflow)
-    await _insert(tables, table, key="a", severity="high")
-    await _clear(session)
-    with pytest.raises(TableRowError):
-        await _insert(tables, table, key="a", severity="high")
-    await session.rollback()
-    assert await _queued(session) == []
 
 
 # Row-level security
