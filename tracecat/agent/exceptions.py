@@ -3,7 +3,7 @@ import json
 from enum import StrEnum
 from typing import TypedDict
 
-from tracecat.exceptions import TracecatValidationError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 
 
 class ConversationNotFoundError(RuntimeError):
@@ -127,3 +127,11 @@ class ProviderFederationSettingsError(ValueError):
     def __init__(self, message: str, *, field: str) -> None:
         super().__init__(message)
         self.field = field
+
+
+class ProviderKeyNameTakenError(TracecatConflictError):
+    """The organization already has a key with this name for the provider."""
+
+
+class ProviderKeyAlreadyBoundError(TracecatConflictError):
+    """The preset or workspace already has a key bound for the provider."""
