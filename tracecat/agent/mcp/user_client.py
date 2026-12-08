@@ -355,10 +355,14 @@ class UserMCPClient:
                     else None
                 )
 
+                hit_caller_budget = False
+
                 async def _discover_after_slot() -> dict[str, MCPToolDefinition]:
-                    nonlocal budget_exhausted
+                    nonlocal budget_exhausted, hit_caller_budget
+                    hit_caller_budget = False
                     # Never start another connection after the shared budget expires.
                     if budget_exhausted or loop.time() >= discovery_deadline:
+                        hit_caller_budget = True
                         raise UserMCPDiscoveryBudgetExceededError(server_name)
                     server_timeout = min(
                         config.get("timeout") or MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
@@ -379,6 +383,7 @@ class UserMCPClient:
                         # a queued server even if its clock read is still earlier.
                         if server_deadline == discovery_deadline and timeout.expired():
                             budget_exhausted = True
+                            hit_caller_budget = True
 
                 try:
                     if self._discovery_cache is not None and cache_key is not None:
@@ -395,7 +400,8 @@ class UserMCPClient:
                                     _discover_after_slot,
                                     slots=slots,
                                     share_error=lambda exc: (
-                                        not isinstance(
+                                        not hit_caller_budget
+                                        and not isinstance(
                                             exc, UserMCPDiscoveryBudgetExceededError
                                         )
                                     ),
@@ -403,6 +409,7 @@ class UserMCPClient:
                         finally:
                             if wait_timeout.expired():
                                 budget_exhausted = True
+                                hit_caller_budget = True
                     else:
                         async with slots:
                             tools_by_server[server_name] = await _discover_after_slot()

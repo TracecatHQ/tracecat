@@ -176,11 +176,10 @@ class HTTPMCPCompileCoordinator:
         self._secrets_by_integration_id: dict[uuid.UUID, dict[str, str] | None] = {}
         self._tunnel_locks: dict[tuple[uuid.UUID, str], asyncio.Lock] = {}
         self._tunnel_outcomes: dict[tuple[uuid.UUID, str], str | Exception] = {}
-        self._discovery_locks: dict[_CompileDiscoveryKey, asyncio.Lock] = {}
+        self._discovery_locks: dict[_InlineCompileDiscoveryKey, asyncio.Lock] = {}
         self._discovery_outcomes: dict[
             _CompileDiscoveryKey, _CompiledServerDiscoveryOutcome
         ] = {}
-        self._discovery_slots: asyncio.Semaphore | None = None
 
     async def load_integrations(self) -> LoadedHTTPMCPMetadata:
         """Load all unique HTTP MCP rows across scopes in one DB query.
@@ -315,13 +314,10 @@ class HTTPMCPCompileCoordinator:
             return await discover_user_mcp_tools([], fail_on_error=fail_on_error)
 
         loop = asyncio.get_running_loop()
-        if self._discovery_slots is None:
-            self._discovery_slots = asyncio.Semaphore(
-                user_client.MCP_DISCOVERY_CONCURRENCY
-            )
-        slots = self._discovery_slots
-        # Each scope gets its own discovery budget starting once that scope
-        # finishes hydrating credentials/tunnels, matching independent scopes.
+        # Each scope gets its own concurrency slots and discovery budget
+        # starting once that scope finishes hydrating credentials/tunnels,
+        # matching independent scopes while sharing single-flight RPCs.
+        slots = asyncio.Semaphore(user_client.MCP_DISCOVERY_CONCURRENCY)
         scope_deadline = loop.time() + user_client.MCP_DISCOVERY_TIMEOUT_SECONDS
         scope_budget_exhausted = False
 
@@ -331,81 +327,75 @@ class HTTPMCPCompileCoordinator:
             nonlocal scope_budget_exhausted
             server_name = server["name"]
             cache_key = cache_keys.get(server_name)
-            dedup_key: _CompileDiscoveryKey = (
-                cache_key
-                if cache_key is not None
-                else _InlineCompileDiscoveryKey(
+            if cache_key is not None:
+                dedup_key: _CompileDiscoveryKey = cache_key
+                inline_key: _InlineCompileDiscoveryKey | None = None
+            else:
+                inline_key = _InlineCompileDiscoveryKey(
                     server_name=server_name,
                     url=server["url"],
                     transport=server.get("transport", "http"),
                     timeout=server.get("timeout"),
                     headers_digest=compute_headers_digest(server.get("headers")),
                 )
-            )
+                dedup_key = inline_key
             if (existing := self._discovery_outcomes.get(dedup_key)) is not None:
                 return existing
 
-            lock = self._discovery_locks.setdefault(dedup_key, asyncio.Lock())
-            async with lock:
-                if (existing := self._discovery_outcomes.get(dedup_key)) is not None:
-                    return existing
+            hit_scope_budget = False
 
+            async def _fetch_after_slot() -> dict[str, MCPToolDefinition]:
+                nonlocal scope_budget_exhausted, hit_scope_budget
                 hit_scope_budget = False
-
-                async def _fetch_after_slot() -> dict[str, MCPToolDefinition]:
-                    nonlocal scope_budget_exhausted, hit_scope_budget
-                    if scope_budget_exhausted or loop.time() >= scope_deadline:
-                        hit_scope_budget = True
-                        raise UserMCPDiscoveryBudgetExceededError(server_name)
-                    budget_timeout = asyncio.timeout_at(scope_deadline)
-                    try:
-                        async with budget_timeout:
-                            return await discover_user_mcp_tools(
-                                [server], fail_on_error=True
-                            )
-                    except TimeoutError as exc:
-                        raise UserMCPDiscoveryTimeoutError(server_name) from exc
-                    finally:
-                        if budget_timeout.expired():
-                            scope_budget_exhausted = True
-                            hit_scope_budget = True
-
+                if scope_budget_exhausted or loop.time() >= scope_deadline:
+                    hit_scope_budget = True
+                    raise UserMCPDiscoveryBudgetExceededError(server_name)
+                budget_timeout = asyncio.timeout_at(scope_deadline)
                 try:
-                    if cache_key is not None:
-                        # Warm hits bypass the network deadline and slots.
-                        if (
-                            cached := USER_MCP_DISCOVERY_CACHE.get(cache_key)
-                        ) is not None:
-                            definitions = cached
-                        else:
-                            # Pass `slots` into get_or_discover so queued tasks
-                            # never claim global leadership while waiting for a
-                            # slot, and waiters release slots before waiting.
-                            wait_timeout = asyncio.timeout_at(scope_deadline)
-                            try:
-                                async with wait_timeout:
-                                    definitions = (
-                                        await USER_MCP_DISCOVERY_CACHE.get_or_discover(
-                                            cache_key,
-                                            _fetch_after_slot,
-                                            slots=slots,
-                                            share_error=lambda exc: (
-                                                not isinstance(
-                                                    exc,
-                                                    UserMCPDiscoveryBudgetExceededError,
-                                                )
-                                            ),
-                                        )
-                                    )
-                            except TimeoutError as exc:
-                                raise UserMCPDiscoveryTimeoutError(server_name) from exc
-                            finally:
-                                if wait_timeout.expired():
-                                    scope_budget_exhausted = True
-                                    hit_scope_budget = True
+                    async with budget_timeout:
+                        return await discover_user_mcp_tools(
+                            [server], fail_on_error=True
+                        )
+                except TimeoutError as exc:
+                    raise UserMCPDiscoveryTimeoutError(server_name) from exc
+                finally:
+                    if budget_timeout.expired():
+                        scope_budget_exhausted = True
+                        hit_scope_budget = True
+
+            if cache_key is not None:
+                # Integration-backed servers rely on USER_MCP_DISCOVERY_CACHE
+                # single-flight directly (no per-key compile lock) so a scope
+                # queued on its own slots never stalls an idle peer scope on a
+                # shared server.
+                try:
+                    # Warm hits bypass the network deadline and slots.
+                    if (cached := USER_MCP_DISCOVERY_CACHE.get(cache_key)) is not None:
+                        definitions = cached
                     else:
-                        async with slots:
-                            definitions = await _fetch_after_slot()
+                        wait_timeout = asyncio.timeout_at(scope_deadline)
+                        try:
+                            async with wait_timeout:
+                                definitions = (
+                                    await USER_MCP_DISCOVERY_CACHE.get_or_discover(
+                                        cache_key,
+                                        _fetch_after_slot,
+                                        slots=slots,
+                                        share_error=lambda exc: (
+                                            not hit_scope_budget
+                                            and not isinstance(
+                                                exc,
+                                                UserMCPDiscoveryBudgetExceededError,
+                                            )
+                                        ),
+                                    )
+                                )
+                        except TimeoutError as exc:
+                            raise UserMCPDiscoveryTimeoutError(server_name) from exc
+                        finally:
+                            if wait_timeout.expired():
+                                scope_budget_exhausted = True
+                                hit_scope_budget = True
                 except Exception as exc:
                     typed_exc = (
                         exc
@@ -417,6 +407,27 @@ class HTTPMCPCompileCoordinator:
                     outcome = _CompiledServerDiscoveryOutcome(definitions=definitions)
                 if not hit_scope_budget:
                     self._discovery_outcomes[dedup_key] = outcome
+                return outcome
+
+            assert inline_key is not None
+            lock = self._discovery_locks.setdefault(inline_key, asyncio.Lock())
+            async with lock:
+                if (existing := self._discovery_outcomes.get(inline_key)) is not None:
+                    return existing
+                try:
+                    async with slots:
+                        definitions = await _fetch_after_slot()
+                except Exception as exc:
+                    typed_exc = (
+                        exc
+                        if isinstance(exc, UserMCPDiscoveryError)
+                        else _typed_discovery_error(server_name, exc)
+                    )
+                    outcome = _CompiledServerDiscoveryOutcome(error=typed_exc)
+                else:
+                    outcome = _CompiledServerDiscoveryOutcome(definitions=definitions)
+                if not hit_scope_budget:
+                    self._discovery_outcomes[inline_key] = outcome
                 return outcome
 
         async def _discover_for_scope(

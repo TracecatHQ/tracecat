@@ -2726,6 +2726,221 @@ class TestBuildToolDefinitionsActivity:
         assert set(result.scopes["late_scope"].tool_definitions) == {"mcp__late__ping"}
         USER_MCP_DISCOVERY_CACHE.clear()
 
+    @pytest.mark.anyio
+    async def test_independent_scopes_get_per_scope_discovery_slots(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Distinct servers across scopes get per-scope concurrency slots, not one shared pool."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations: dict[uuid.UUID, MagicMock] = {}
+        scope_a_refs: list[dict[str, Any]] = []
+        scope_b_refs: list[dict[str, Any]] = []
+        for prefix, bucket in (("a", scope_a_refs), ("b", scope_b_refs)):
+            for idx in range(8):
+                iid = uuid.uuid4()
+                integrations[iid] = MagicMock(
+                    spec=MCPIntegration, id=iid, updated_at=now
+                )
+                bucket.append(
+                    {
+                        "type": "http",
+                        "name": f"{prefix}_{idx}",
+                        "url": f"https://{prefix}-{idx}.example.test/mcp",
+                        "id": str(iid),
+                    }
+                )
+        all_refs = [*scope_a_refs, *scope_b_refs]
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=all_refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 4)
+        monkeypatch.setattr(
+            user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.08, raising=False
+        )
+        monkeypatch.setattr(
+            user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.14, raising=False
+        )
+
+        async def steady_discover(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            del self, config
+            await asyncio.sleep(0.035)
+            return _mcp_tools(server_name, "ping")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", steady_discover
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="scope_a",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in scope_a_refs],
+                        fail_on_mcp_discovery_error=True,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="scope_b",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in scope_b_refs],
+                        fail_on_mcp_discovery_error=True,
+                    ),
+                ],
+            )
+        )
+
+        # With 4 slots per scope, 8 servers at 35ms complete in ~70ms (< 140ms budget).
+        # Sharing 4 slots across both scopes would require 4 waves (~140ms) and fail.
+        assert len(result.scopes["scope_a"].tool_definitions) == 8
+        assert len(result.scopes["scope_b"].tool_definitions) == 8
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_queued_scope_does_not_block_idle_peer_scope_on_shared_server(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """A scope queued on its own busy slots does not stall a peer scope on a shared server."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        slow_ids = [uuid.uuid4() for _ in range(2)]
+        shared_id = uuid.uuid4()
+        gate_id = uuid.uuid4()
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now)
+            for iid in [*slow_ids, shared_id, gate_id]
+        }
+        slow_refs = [
+            {
+                "type": "http",
+                "name": f"slow_{idx}",
+                "url": f"https://slow-{idx}.example.test/mcp",
+                "id": str(iid),
+            }
+            for idx, iid in enumerate(slow_ids)
+        ]
+        shared_ref = {
+            "type": "http",
+            "name": "shared_srv",
+            "url": "https://shared-srv.example.test/mcp",
+            "id": str(shared_id),
+        }
+        gate_ref = {
+            "type": "http",
+            "name": "gate_srv",
+            "url": "https://gate-srv.example.test/mcp",
+            "id": str(gate_id),
+        }
+        all_refs = [*slow_refs, shared_ref, gate_ref]
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=all_refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 2)
+
+        slow_gate = asyncio.Event()
+        slow_started = 0
+        slow_all_started = asyncio.Event()
+        shared_calls = 0
+
+        async def staged_discover(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal slow_started, shared_calls
+            del self, config
+            if server_name.startswith("slow_"):
+                slow_started += 1
+                if slow_started == len(slow_ids):
+                    slow_all_started.set()
+                await slow_gate.wait()
+                return _mcp_tools(server_name, "ping")
+            if server_name == "shared_srv":
+                shared_calls += 1
+                slow_gate.set()
+            return _mcp_tools(server_name, "ping")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", staged_discover
+        )
+
+        # Hold idle_scope in hydration until busy_scope has filled both its
+        # slots with slow_* and queued shared_srv on its local semaphore.
+        orig_resolve = preset_service.resolve_loaded_mcp_integration_secrets
+
+        async def delay_idle_scope_hydration(row: MCPIntegration) -> dict[str, str]:
+            if row.id == gate_id:
+                await slow_all_started.wait()
+                await asyncio.sleep(0)
+            return await orig_resolve(row)
+
+        preset_service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=delay_idle_scope_hydration
+        )
+
+        async with asyncio.timeout(1.0):
+            result = await AgentActivities().build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="busy_scope",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[
+                                cast(Any, dict(r)) for r in [*slow_refs, shared_ref]
+                            ],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="idle_scope",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[
+                                cast(Any, dict(gate_ref)),
+                                cast(Any, dict(shared_ref)),
+                            ],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                    ],
+                )
+            )
+
+        # Deadlock-free completion proves idle_scope discovered shared_srv while
+        # busy_scope's slots were held by slow_*, with only 1 RPC for shared_srv.
+        assert shared_calls == 1
+        assert set(result.scopes["busy_scope"].tool_definitions) == {
+            "mcp__slow_0__ping",
+            "mcp__slow_1__ping",
+            "mcp__shared_srv__ping",
+        }
+        assert set(result.scopes["idle_scope"].tool_definitions) == {
+            "mcp__gate_srv__ping",
+            "mcp__shared_srv__ping",
+        }
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:
