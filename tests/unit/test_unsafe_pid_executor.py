@@ -64,6 +64,7 @@ async def _wait_for_process_exit(pid: int) -> None:
 
 def _background_process_script() -> str:
     return """
+import os
 import subprocess
 import sys
 import time
@@ -74,7 +75,11 @@ def main(pid_file, wait):
         [sys.executable, "-c", "import time; time.sleep(30)"],
         stdin=subprocess.DEVNULL,
     )
-    Path(pid_file).write_text(str(child.pid))
+    # A test can read the PID file while this runs. Write it under another
+    # name and rename it, so it never exists empty or half written.
+    tmp_file = pid_file + ".tmp"
+    Path(tmp_file).write_text(str(child.pid))
+    os.replace(tmp_file, pid_file)
     if wait:
         time.sleep(30)
     return child.pid
