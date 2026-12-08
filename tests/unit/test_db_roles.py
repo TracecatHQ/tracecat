@@ -912,6 +912,11 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_catalog_pricing", "cache_read_input_token_cost"),
     ("agent_catalog_pricing", "input_cost_per_token"),
     ("agent_catalog_pricing", "output_cost_per_token"),
+    ("agent_catalog_pricing", "long_context_cache_creation_input_token_cost"),
+    ("agent_catalog_pricing", "long_context_cache_read_input_token_cost"),
+    ("agent_catalog_pricing", "long_context_input_cost_per_token"),
+    ("agent_catalog_pricing", "long_context_output_cost_per_token"),
+    ("agent_catalog_pricing", "long_context_threshold_tokens"),  # a token count
     ("agent_channel_bot", "token_refresh_due_at"),  # a timestamp
     ("agent_custom_provider", "api_key_header"),  # a header name
     ("agent_custom_provider", "last_refreshed_at"),
