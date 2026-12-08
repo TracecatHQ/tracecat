@@ -9,7 +9,7 @@ import orjson
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from cramjam import (
-    zstd as cramjam_zstd,  # pyright: ignore[reportAttributeAccessIssue]
+    zstd as cramjam_zstd,  # ty: ignore[missing-module-member]
 )
 from temporalio.api.common.v1 import Payload
 from temporalio.converter import (
