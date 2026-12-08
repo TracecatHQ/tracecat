@@ -1199,6 +1199,27 @@ class TestClaudeAgentRuntimeRun:
                 id="bedrock",
             ),
             pytest.param(
+                {"model_provider": "openai", "model_name": "gpt-6-luna"},
+                {
+                    "ENABLE_TOOL_SEARCH": "false",
+                    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+                },
+                set(),
+                id="openai-small",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "vertex_ai",
+                    "model_name": "claude-sonnet-4-5@20250929",
+                },
+                {
+                    "ENABLE_TOOL_SEARCH": "true",
+                    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+                },
+                set(),
+                id="vertex-claude",
+            ),
+            pytest.param(
                 {"passthrough": True},
                 {},
                 {"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
@@ -1223,6 +1244,71 @@ class TestClaudeAgentRuntimeRun:
         for key, value in present.items():
             assert env[key] == value
         assert absent.isdisjoint(env)
+
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name", "registry_count", "stdio_count", "expected"),
+        [
+            ("openai", "gpt-6-luna", 0, 0, "false"),
+            ("openai", "gpt-6-luna", 100, 0, "false"),
+            # Any attached stdio server keeps ToolSearch on (drift fail-safe).
+            ("openai", "gpt-6-luna", 2, 2, "true"),
+            ("openai", "gpt-6-luna", 101, 0, "true"),
+            ("openai", "gpt-6-luna", 221, 0, "true"),
+            ("gemini", "gemini-2.5-pro", 100, 0, "false"),
+            ("gemini", "gemini-2.5-pro", 101, 0, "true"),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 221, 0, "false"),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 2, 2, "false"),
+            ("anthropic", "claude-sonnet-4-5", 0, 0, "true"),
+            ("openrouter", "anthropic/claude-sonnet-4-5", 0, 0, "true"),
+        ],
+    )
+    def test_sdk_env_tool_search_count_gate(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+        model_provider: str,
+        model_name: str,
+        registry_count: int,
+        stdio_count: int,
+        expected: str,
+    ) -> None:
+        allowed_actions = {
+            f"core.action_{i}": MCPToolDefinition(
+                name=f"core.action_{i}",
+                description=f"Action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(registry_count)
+        }
+        mcp_servers = (
+            [
+                {
+                    "type": "stdio",
+                    "name": "local-stdio",
+                    "command": "uvx",
+                    "tools": [
+                        {"name": f"stdio_tool_{i}", "enabled": True}
+                        for i in range(stdio_count)
+                    ],
+                }
+            ]
+            if stdio_count > 0
+            else None
+        )
+        payload = replace(
+            sample_init_payload,
+            allowed_actions=allowed_actions or None,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": model_provider,
+                    "model_name": model_name,
+                    "mcp_servers": mcp_servers,
+                }
+            ),
+        )
+
+        env = ClaudeAgentRuntime._sdk_env(payload)
+
+        assert env["ENABLE_TOOL_SEARCH"] == expected
 
     def test_sdk_env_keeps_otel_export_with_quiet_traffic(
         self,
@@ -1408,22 +1494,52 @@ class TestClaudeAgentRuntimeRun:
         }
         assert "ToolSearch" not in (agent_def.disallowedTools or [])
 
-    def test_bedrock_subagent_disallows_tool_search(
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name", "tool_count", "expect_disallowed"),
+        [
+            ("bedrock", "bedrock-profile", 0, True),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 150, True),
+            ("openai", "gpt-5", 0, True),
+            ("openai", "gpt-5", 100, True),
+            ("openai", "gpt-5", 101, False),
+            ("anthropic", "claude-sonnet-4-5", 0, False),
+            ("openrouter", "anthropic/claude-sonnet-4-5", 0, False),
+            ("vertex_ai", "claude-sonnet-4-5@20250929", 0, False),
+        ],
+    )
+    def test_subagent_tool_search_gate(
         self,
         mock_socket_writer: MagicMock,
         sample_init_payload: RuntimeInitPayload,
+        model_provider: str,
+        model_name: str,
+        tool_count: int,
+        expect_disallowed: bool,
     ) -> None:
+        child_actions = (
+            {
+                f"core.action_{i}": MCPToolDefinition(
+                    name=f"core.action_{i}",
+                    description=f"Action {i}",
+                    parameters_json_schema={"type": "object"},
+                )
+                for i in range(tool_count)
+            }
+            if tool_count > 0
+            else None
+        )
         child = SandboxSubagentConfig(
             alias="analyst",
-            description="Use for Bedrock analysis.",
+            description="Use for analysis.",
             prompt="Analyze the request.",
             config=sample_init_payload.config.model_copy(
                 update={
-                    "model_name": "bedrock-profile",
-                    "model_provider": "bedrock",
+                    "model_name": model_name,
+                    "model_provider": model_provider,
                 }
             ),
             mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
         )
         payload = replace(sample_init_payload, subagents=[child])
         runtime = ClaudeAgentRuntime(
@@ -1434,8 +1550,154 @@ class TestClaudeAgentRuntimeRun:
         definitions = runtime._build_agent_definitions(payload=payload)
 
         assert definitions is not None
-        assert "ToolSearch" in (definitions["analyst"].disallowedTools or [])
+        disallowed = definitions["analyst"].disallowedTools or []
+        assert ("ToolSearch" in disallowed) is expect_disallowed
         assert runtime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "true"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("child_provider", "child_model", "child_tool_count"),
+        [
+            ("openai", "gpt-6-luna", 221),
+            ("anthropic", "claude-sonnet-4-5", 5),
+        ],
+    )
+    async def test_small_non_claude_root_keeps_tool_search_for_subagent_and_always_loads_root(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+        child_provider: str,
+        child_model: str,
+        child_tool_count: int,
+    ) -> None:
+        child_actions = {
+            f"core.child_action_{i}": MCPToolDefinition(
+                name=f"core.child_action_{i}",
+                description=f"Child action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(child_tool_count)
+        }
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Subagent needing tool search.",
+            prompt="Analyze.",
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": child_provider,
+                    "model_name": child_model,
+                }
+            ),
+            mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": "openai",
+                    "model_name": "gpt-6-luna",
+                    "mcp_servers": [
+                        {
+                            "type": "stdio",
+                            "name": "root-stdio",
+                            "command": "uvx",
+                            "tools": [{"name": "ping", "enabled": True}],
+                        }
+                    ],
+                }
+            ),
+            subagents=[child],
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        assert captured_options
+        options = captured_options[0]
+        assert options.env["ENABLE_TOOL_SEARCH"] == "true"
+        assert options.mcp_servers["tracecat-registry"].get("alwaysLoad") is True
+        # Only the Tracecat-controlled registry bridge gets server-level
+        # alwaysLoad; user stdio servers stay deferred in case their live list
+        # drifts above the saved probe.
+        assert "alwaysLoad" not in options.mcp_servers["root-stdio"]
+        assert options.agents is not None
+        analyst = options.agents["analyst"]
+        assert "ToolSearch" not in (analyst.disallowedTools or [])
+        assert analyst.mcpServers is not None
+        child_registry = analyst.mcpServers[0]["tracecat-registry-analyst"]
+        assert "alwaysLoad" not in child_registry
+
+    def test_bedrock_root_keeps_tool_search_off_even_with_large_openai_subagent(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        child_actions = {
+            f"core.child_action_{i}": MCPToolDefinition(
+                name=f"core.child_action_{i}",
+                description=f"Child action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(150)
+        }
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Large child.",
+            prompt="Analyze.",
+            config=sample_init_payload.config.model_copy(
+                update={"model_provider": "openai", "model_name": "gpt-6-luna"}
+            ),
+            mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"model_provider": "bedrock", "model_name": "bedrock-profile"}
+            ),
+            subagents=[child],
+        )
+
+        assert ClaudeAgentRuntime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "false"
+
+    @pytest.mark.anyio
+    async def test_openai_root_with_stdio_server_keeps_tool_search_on_and_always_loads_small_registry(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": "openai",
+                    "model_name": "gpt-6-luna",
+                    "mcp_servers": [
+                        {
+                            "type": "stdio",
+                            "name": "probed-local",
+                            "command": "uvx",
+                            "tools": [
+                                {"name": "ping", "enabled": True, "status": "available"}
+                            ],
+                        }
+                    ],
+                }
+            ),
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        assert captured_options
+        options = captured_options[0]
+        assert options.env["ENABLE_TOOL_SEARCH"] == "true"
+        assert options.mcp_servers["tracecat-registry"].get("alwaysLoad") is True
+        assert "alwaysLoad" not in options.mcp_servers["probed-local"]
 
     def test_explicit_subagent_without_scoped_tools_stays_toolless(
         self,

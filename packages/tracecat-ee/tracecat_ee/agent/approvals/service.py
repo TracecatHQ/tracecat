@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import and_, case, exists, func, literal_column, null, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import raiseload
 from temporalio import activity, workflow
 
 from tracecat.agent.approvals.decisions import decision_outcome
@@ -182,8 +183,13 @@ class ApprovalService(BaseWorkspaceService):
         # Fetch workflows if any exist
         workflows_by_id = {}
         if workflow_ids:
-            workflow_statement = select(Workflow).where(
-                Workflow.id.in_(list(workflow_ids))
+            workflow_statement = (
+                select(Workflow)
+                .where(
+                    Workflow.workspace_id == self.workspace_id,
+                    Workflow.id.in_(list(workflow_ids)),
+                )
+                .options(raiseload("*"))
             )
             workflow_result = await self.session.execute(workflow_statement)
             workflows = workflow_result.scalars().all()

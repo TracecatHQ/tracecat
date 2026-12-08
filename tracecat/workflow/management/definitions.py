@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pydantic import ValidationError
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import joinedload, selectinload
 from temporalio import activity
 
@@ -112,22 +112,18 @@ class WorkflowDefinitionsService(BaseWorkspaceService):
         commit: bool = True,
         require_initial: bool = False,
     ) -> WorkflowDefinition:
-        statement = (
-            select(WorkflowDefinition)
-            .where(
-                WorkflowDefinition.workspace_id == self.workspace_id,
-                WorkflowDefinition.workflow_id == workflow_id,
-            )
-            .order_by(WorkflowDefinition.version.desc())
+        statement = select(func.max(WorkflowDefinition.version)).where(
+            WorkflowDefinition.workspace_id == self.workspace_id,
+            WorkflowDefinition.workflow_id == workflow_id,
         )
         result = await self.session.execute(statement)
-        latest_defn = result.scalars().first()
-        if require_initial and latest_defn is not None:
+        latest_version = result.scalar_one()
+        if require_initial and latest_version is not None:
             raise TracecatValidationError("Initial workflow definition already exists")
-        if latest_defn is None:
+        if latest_version is None:
             await self._authorize_first_definition(workflow_id)
 
-        version = latest_defn.version + 1 if latest_defn else 1
+        version = latest_version + 1 if latest_version is not None else 1
         content = dsl.model_dump(exclude_unset=True)
         # JSONB does not keep key order; DSLEntrypoint reapplies it on load.
         if expects_order := expects_key_order(dsl.entrypoint.expects):
