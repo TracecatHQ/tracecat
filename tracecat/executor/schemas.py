@@ -7,7 +7,7 @@ from pydantic import UUID4, BaseModel, Field, PrivateAttr
 
 from tracecat.config import TRACECAT__APP_ENV
 from tracecat.executor.secret_preprocessors import SecretEnvProjection
-from tracecat.executor.types import CompiledTemplateAction
+from tracecat.executor.template_cache import CompiledTemplateAction
 from tracecat.secrets.common import CapturedFailure, MaskedSecretError
 
 if TYPE_CHECKING:

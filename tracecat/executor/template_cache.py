@@ -1,4 +1,10 @@
-"""Internal domain types for executor runtime state."""
+"""Internal domain types for cached compiled template actions.
+
+Kept out of `schemas.py` for type-layer separation and intentionally not named
+`types.py` because `minimal_runner.py` is executed directly as a script inside
+`tracecat/executor/`, putting this directory on `sys.path[0]` where `types.py`
+would shadow Python's stdlib `types` module.
+"""
 
 from __future__ import annotations
 
