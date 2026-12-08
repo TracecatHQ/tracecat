@@ -771,7 +771,6 @@ export function CasesHeader({
               onChange={onTagChange}
               mode={tagMode}
               onModeChange={onTagModeChange}
-              allowExclude={false}
               emptyMessage="No matching tags."
             />
           )}
