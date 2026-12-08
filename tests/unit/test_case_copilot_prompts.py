@@ -28,6 +28,16 @@ def _make_case(payload: dict[str, Any] | None) -> Case:
     )
 
 
+def test_small_case_payload_is_embedded_in_full() -> None:
+    case = _make_case({"source_ip": "198.51.100.7", "user": "alice"})
+
+    instructions = CaseCopilotPrompts(case=case).instructions
+
+    assert "source_ip: 198.51.100.7" in instructions
+    assert "PayloadPreview" not in instructions
+    assert str(case.id) in instructions
+
+
 @pytest.mark.parametrize("payload_chars", [MAX_CASE_PROMPT_DATA_CHARS * 3, 2_000_000])
 def test_large_case_payload_is_truncated(payload_chars: int) -> None:
     case = _make_case({"raw_event": "A" * payload_chars, "tail_marker": "END"})
