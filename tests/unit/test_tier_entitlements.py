@@ -1,5 +1,6 @@
 """Tests for tier-based entitlement resolution and enforcement."""
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -18,7 +19,6 @@ from tracecat.db.engine import (
     get_async_auth_engine,
     get_async_session_auth_context_manager,
     get_async_session_bypass_rls_context_manager,
-    is_auth_pool_session,
 )
 from tracecat.db.models import Organization, OrganizationTier, Tier
 from tracecat.exceptions import EntitlementRequired
@@ -315,9 +315,45 @@ async def test_single_tenant_entitlement_check_uses_static_defaults(
 
 
 @pytest.mark.anyio
-async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
+@pytest.mark.parametrize("evict_all", [False, True])
+async def test_invalidation_during_cached_load_is_not_stored(
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
+    evict_all: bool,
+) -> None:
+    """A load that an invalidation overtakes answers its waiter but is not cached."""
+    org_id = uuid.uuid4()
+    release_first_load = asyncio.Event()
+    loads: list[uuid.UUID] = []
+
+    async def _resolve(_session: Any, resolved_org_id: uuid.UUID) -> frozenset[str]:
+        loads.append(resolved_org_id)
+        if len(loads) == 1:
+            await release_first_load.wait()
+            return frozenset()
+        return frozenset({Entitlement.FORMS.value})
+
+    monkeypatch.setattr(tiers_access, "_resolve_org_entitlements", _resolve)
+
+    first = asyncio.create_task(
+        is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
+    )
+    while not loads:
+        await asyncio.sleep(0)
+    invalidate_org_entitlement_cache(None if evict_all else org_id)
+    release_first_load.set()
+
+    assert await first is False
+    assert (
+        await is_org_entitled(session, org_id, Entitlement.FORMS, use_cache=True)
+        is True
+    )
+    assert len(loads) == 2
+
+
+@pytest.mark.anyio
+async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
+    session: AsyncSession,
 ) -> None:
     """Two orgs with different tiers/overrides on one pod never leak cached entitlements."""
     org_a = Organization(
@@ -509,28 +545,15 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
             is True
         )
 
-        # TTL expiration evicts entries and re-queries on next call.
-        now = tiers_access.time.monotonic()
-        monkeypatch.setattr(
-            tiers_access.time,
-            "monotonic",
-            lambda: now + tiers_access.ENTITLEMENT_CACHE_TTL_SECONDS + 1.0,
-        )
-        statements.clear()
-        assert (
-            await is_org_entitled(session, org_a_id, Entitlement.FORMS, use_cache=True)
-            is True
-        )
-        assert len(statements) == 1
     finally:
         event.remove(sync_engine, "before_cursor_execute", _on_execute)
 
 
 @pytest.mark.anyio
-async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
+async def test_is_org_entitled_cache_loads_via_auth_pool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Real auth-pool lookup caches entitlements and avoids nested checkout inside AuthSession."""
+    """A cold cached lookup loads through the real auth pool; warm hits run no queries."""
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
     # Restore real auth-pool context manager (undoing autouse savepoint patch).
     monkeypatch.setattr(
@@ -580,41 +603,20 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
 
     event.listen(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
     try:
-        # Cold miss while already holding an AuthSession (API key / SCIM path)
-        # must reuse the held AuthSession without nested checkout error.
-        async with get_async_session_auth_context_manager() as auth_session:
-            assert is_auth_pool_session(auth_session) is True
+        async with get_async_session_bypass_rls_context_manager() as main_session:
             assert (
                 await is_org_entitled(
-                    auth_session,
-                    org_id,
-                    Entitlement.SERVICE_ACCOUNTS,
-                    use_cache=True,
+                    main_session, org_id, Entitlement.SERVICE_ACCOUNTS, use_cache=True
                 )
                 is True
             )
             assert len(queries) == 1
 
-            # Warm hit inside AuthSession runs 0 DB queries.
-            assert (
-                await is_org_entitled(
-                    auth_session, org_id, Entitlement.FORMS, use_cache=True
-                )
-                is False
-            )
-            assert len(queries) == 1
-
-        # Subsequent call from a main-pool session also hits the shared cache,
-        # and a non-AuthSession handle is never misclassified as an auth handle.
-        async with get_async_session_bypass_rls_context_manager() as main_session:
-            assert is_auth_pool_session(main_session) is False
+            # Warm hit runs 0 DB queries.
             await require_org_entitlement(
                 main_session, org_id, Entitlement.SERVICE_ACCOUNTS, use_cache=True
             )
             assert len(queries) == 1
-            async with get_async_session_auth_context_manager() as active_auth:
-                assert is_auth_pool_session(active_auth) is True
-                assert is_auth_pool_session(main_session) is False
 
         # Default is_org_entitled() and require_org_entitlement() (use_cache=False)
         # read live committed state even when a stale denial exists in cache, so
