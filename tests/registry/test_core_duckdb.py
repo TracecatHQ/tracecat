@@ -114,7 +114,7 @@ def test_build_s3_secret_omits_region_when_unset(
     assert "REGION ?" not in options
 
 
-def test_thread_limit_none_without_address_space_cap(
+def test_thread_limit_none_without_caps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -191,6 +191,39 @@ def test_thread_limit_scales_with_address_space_cap(
 ) -> None:
     limit = limit_mib * 1024 * 1024
     monkeypatch.setattr(duckdb_action.resource, "getrlimit", lambda _: (limit, limit))
+    monkeypatch.setattr(duckdb_action.os, "cpu_count", lambda: cpus)
+    assert _thread_limit() == expected
+
+
+@pytest.mark.parametrize(
+    ("address_space_mib", "nproc", "cpus", "expected"),
+    [
+        pytest.param(None, 64, 128, 16, id="task-cap-binds"),
+        pytest.param(None, 64, 8, None, id="cpus-below-task-cap"),
+        pytest.param(None, 96374, 14, None, id="docker-default-ulimit"),
+        pytest.param(None, 8, 16, 2, id="tight-task-cap"),
+        pytest.param(2048, 64, 128, 4, id="address-space-cap-tighter"),
+    ],
+)
+def test_thread_limit_respects_task_cap(
+    monkeypatch: pytest.MonkeyPatch,
+    address_space_mib: int | None,
+    nproc: int,
+    cpus: int,
+    expected: int | None,
+) -> None:
+    resource = duckdb_action.resource
+    infinity = resource.RLIM_INFINITY
+    address_space = (
+        infinity if address_space_mib is None else address_space_mib * 1024 * 1024
+    )
+
+    def getrlimit(which: int) -> tuple[int, int]:
+        if which == resource.RLIMIT_NPROC:
+            return (nproc, nproc)
+        return (address_space, address_space)
+
+    monkeypatch.setattr(resource, "getrlimit", getrlimit)
     monkeypatch.setattr(duckdb_action.os, "cpu_count", lambda: cpus)
     assert _thread_limit() == expected
 
