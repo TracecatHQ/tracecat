@@ -1988,13 +1988,12 @@ class ClaudeAgentRuntime:
 
         session_flush_task: asyncio.Task[None] | None = None
         transport: Transport | None = None
-        exit_flush_attempted = False
+        exit_flush_done = False
 
         async def flush_best_effort(reason: str) -> None:
-            nonlocal exit_flush_attempted
-            if exit_flush_attempted or not self._sdk_session_id:
+            nonlocal exit_flush_done
+            if exit_flush_done or not self._sdk_session_id:
                 return
-            exit_flush_attempted = True
             try:
                 await self._emit_new_session_lines(
                     is_approval_continuation=payload.is_approval_continuation
@@ -2005,6 +2004,7 @@ class ClaudeAgentRuntime:
                     reason=reason,
                     error=str(flush_err),
                 )
+            exit_flush_done = True
 
         # Stable per-session working directory for the Claude Code CLI.
         # IMPORTANT: Must be deterministic per session_id. The CLI indexes
@@ -2204,10 +2204,14 @@ class ClaudeAgentRuntime:
                         pass
 
             # CLI has exited — session file is fully flushed.
-            exit_flush_attempted = True
-            await self._emit_new_session_lines(
-                is_approval_continuation=payload.is_approval_continuation
-            )
+            try:
+                await self._emit_new_session_lines(
+                    is_approval_continuation=payload.is_approval_continuation
+                )
+            except Exception:
+                exit_flush_done = True
+                raise
+            exit_flush_done = True
             log_benchmark_phase("runtime_complete")
 
         except Exception as e:
