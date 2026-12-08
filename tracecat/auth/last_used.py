@@ -28,24 +28,16 @@ def _normalize_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def is_last_used_stale(
-    last_used_at: datetime | None,
-    *,
-    now: datetime | None = None,
-    interval_seconds: int | None = None,
-) -> bool:
+def is_last_used_stale(last_used_at: datetime | None) -> bool:
     """Return whether ``last_used_at`` is missing or older than the throttle window."""
     if last_used_at is None:
         return True
-    interval = (
-        config.CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS
-        if interval_seconds is None
-        else interval_seconds
-    )
+    interval = config.CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS
     if interval <= 0:
         return True
-    current_time = now if now is not None else datetime.now(UTC)
-    return _normalize_utc(last_used_at) <= current_time - timedelta(seconds=interval)
+    return _normalize_utc(last_used_at) <= datetime.now(UTC) - timedelta(
+        seconds=interval
+    )
 
 
 async def touch_credential_last_used(
@@ -55,9 +47,6 @@ async def touch_credential_last_used(
     surrogate_id: int,
     last_used_at: datetime | None,
     extra_where: Sequence[ColumnElement[bool]] = (),
-    now: datetime | None = None,
-    interval_seconds: int | None = None,
-    commit: bool = True,
 ) -> bool:
     """Record credential use when ``last_used_at`` is missing or stale.
 
@@ -72,26 +61,13 @@ async def touch_credential_last_used(
         ``True`` if the conditional update statement was issued, ``False`` if
         skipped because ``last_used_at`` was still fresh.
     """
-    current_time = now if now is not None else datetime.now(UTC)
-    interval = (
-        config.CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS
-        if interval_seconds is None
-        else interval_seconds
-    )
-    if not is_last_used_stale(
-        last_used_at,
-        now=current_time,
-        interval_seconds=interval,
-    ):
+    if not is_last_used_stale(last_used_at):
         return False
 
+    interval = config.CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS
     lock_filters: list[ColumnElement[bool]] = [model.surrogate_id == surrogate_id]
     if interval > 0:
-        stale_before = (
-            now - timedelta(seconds=interval)
-            if now is not None
-            else func.clock_timestamp() - timedelta(seconds=interval)
-        )
+        stale_before = func.clock_timestamp() - timedelta(seconds=interval)
         lock_filters.append(
             or_(
                 model.last_used_at.is_(None),
@@ -116,6 +92,5 @@ async def touch_credential_last_used(
         .values(last_used_at=func.greatest(model.last_used_at, func.clock_timestamp()))
         .returning(model.surrogate_id)
     )
-    if commit:
-        await session.commit()
+    await session.commit()
     return True

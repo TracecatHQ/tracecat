@@ -6,6 +6,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -18,6 +19,7 @@ from tracecat_ee.scim.credentials import authenticate_scim_connection
 
 from tracecat import config
 from tracecat.auth import credentials as auth_credentials
+from tracecat.auth import last_used
 from tracecat.auth.api_keys import (
     ORG_API_KEY_PREFIX,
     SCIM_API_KEY_PREFIX,
@@ -66,22 +68,20 @@ class _UpdateCounter:
         event.remove(self._target, "before_cursor_execute", self._on_execute)
 
 
-def test_is_last_used_stale_boundaries() -> None:
+def test_is_last_used_stale_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
     now = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
-    assert is_last_used_stale(None, now=now, interval_seconds=60) is True
-    assert (
-        is_last_used_stale(now - timedelta(seconds=59), now=now, interval_seconds=60)
-        is False
-    )
-    assert (
-        is_last_used_stale(now - timedelta(seconds=60), now=now, interval_seconds=60)
-        is True
-    )
+
+    monkeypatch.setattr(last_used, "datetime", SimpleNamespace(now=lambda tz=None: now))
+    monkeypatch.setattr(config, "CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS", 60)
+    assert is_last_used_stale(None) is True
+    assert is_last_used_stale(now - timedelta(seconds=59)) is False
+    assert is_last_used_stale(now - timedelta(seconds=60)) is True
     # Naive UTC timestamp is normalized safely.
     naive_fresh = (now - timedelta(seconds=10)).replace(tzinfo=None)
-    assert is_last_used_stale(naive_fresh, now=now, interval_seconds=60) is False
+    assert is_last_used_stale(naive_fresh) is False
     # Zero interval disables throttling.
-    assert is_last_used_stale(now, now=now, interval_seconds=0) is True
+    monkeypatch.setattr(config, "CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS", 0)
+    assert is_last_used_stale(now) is True
 
 
 @pytest.mark.anyio
