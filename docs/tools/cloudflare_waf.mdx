@@ -50,6 +50,42 @@ Default: `null`.
 
 </ParamField>
 
+## Create list
+
+Action ID: `tools.cloudflare_waf.create_list`
+
+Creates a new list of the specified kind. Add items with create_list_items.
+
+Reference: [https://developers.cloudflare.com/api/resources/rules/subresources/lists/methods/create/](https://developers.cloudflare.com/api/resources/rules/subresources/lists/methods/create/)
+
+### Input fields
+
+<ParamField path="account_id" type="string" required>
+
+The Account ID for this resource.
+
+</ParamField>
+
+<ParamField path="kind" type="string" required>
+
+The type of the list. Each type supports specific list items (IP addresses, ASNs, hostnames or redirects). Valid values: `ip`, `redirect`, `hostname`, `asn`.
+
+</ParamField>
+
+<ParamField path="name" type="string" required>
+
+An informative name for the list. Use this name in filter and rule expressions.
+
+</ParamField>
+
+<ParamField path="description" type="string | null">
+
+An informative summary of the list.
+
+Default: `null`.
+
+</ParamField>
+
 ## Create list items
 
 Action ID: `tools.cloudflare_waf.create_list_items`
@@ -75,6 +111,74 @@ The items to append. Each item sets one of `ip` (an IPv4 address, an IPv4 CIDR, 
 <ParamField path="list_id" type="string" required>
 
 The unique ID of the list.
+
+</ParamField>
+
+## Create ruleset
+
+Action ID: `tools.cloudflare_waf.create_ruleset`
+
+Creates an account or zone ruleset.
+
+Reference: [https://developers.cloudflare.com/api/resources/rulesets/methods/create/](https://developers.cloudflare.com/api/resources/rulesets/methods/create/)
+
+### Input fields
+
+<ParamField path="kind" type="string" required>
+
+The kind of the ruleset. Valid values: `managed`, `custom`, `root`, `zone`.
+
+</ParamField>
+
+<ParamField path="name" type="string" required>
+
+The human-readable name of the ruleset.
+
+</ParamField>
+
+<ParamField path="phase" type="string" required>
+
+The phase of the ruleset, e.g. `http_request_firewall_custom`, `http_ratelimit` or `http_request_firewall_managed`.
+
+</ParamField>
+
+<ParamField path="account_id" type="string | null">
+
+The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="description" type="string | null">
+
+An informative description of the ruleset.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="dry_run" type="boolean | null">
+
+Validates the request without persisting changes when set to `true`. Responses that normally return 200 return `result: null`; endpoints that normally return 204 continue to return 204.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="rules" type="array[object] | null">
+
+The list of rules in the ruleset.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="zone_id" type="string | null">
+
+The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+
+Default: `null`.
 
 </ParamField>
 
@@ -238,6 +342,28 @@ Default: `null`.
 
 </ParamField>
 
+## Delete list
+
+Action ID: `tools.cloudflare_waf.delete_list`
+
+Deletes a specific list and all its items.
+
+Reference: [https://developers.cloudflare.com/api/resources/rules/subresources/lists/methods/delete/](https://developers.cloudflare.com/api/resources/rules/subresources/lists/methods/delete/)
+
+### Input fields
+
+<ParamField path="account_id" type="string" required>
+
+The Account ID for this resource.
+
+</ParamField>
+
+<ParamField path="list_id" type="string" required>
+
+The unique ID of the list.
+
+</ParamField>
+
 ## Delete list items
 
 Action ID: `tools.cloudflare_waf.delete_list_items`
@@ -263,6 +389,46 @@ The items to remove. Each item sets `id`, the unique ID of the item in the list.
 <ParamField path="list_id" type="string" required>
 
 The unique ID of the list.
+
+</ParamField>
+
+## Delete ruleset
+
+Action ID: `tools.cloudflare_waf.delete_ruleset`
+
+Deletes all versions of an existing account or zone ruleset.
+
+Reference: [https://developers.cloudflare.com/api/resources/rulesets/methods/delete/](https://developers.cloudflare.com/api/resources/rulesets/methods/delete/)
+
+### Input fields
+
+<ParamField path="ruleset_id" type="string" required>
+
+The unique ID of the ruleset.
+
+</ParamField>
+
+<ParamField path="account_id" type="string | null">
+
+The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="dry_run" type="boolean | null">
+
+Validates the request without persisting changes when set to `true`. Responses that normally return 200 return `result: null`; endpoints that normally return 204 continue to return 204.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="zone_id" type="string | null">
+
+The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+
+Default: `null`.
 
 </ParamField>
 

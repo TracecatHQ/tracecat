@@ -1,0 +1,100 @@
+type: action
+definition:
+  title: Create rule group
+  description: >-
+    Creates a RuleGroup per the specifications provided. A rule group defines a collection
+    of rules to inspect and control web requests that you can use in a WebACL. When you
+    create a rule group, you define an immutable capacity limit. If you update a rule group,
+    you must stay within the capacity.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/create_rule_group.html
+  namespace: tools.aws_waf
+  name: create_rule_group
+  expects:
+    Name:
+      type: str
+      description: >-
+        The name of the rule group. You cannot change the name of a rule group after you
+        create it.
+    Scope:
+      type: str
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+    Capacity:
+      type: int
+      description: >-
+        The web ACL capacity units (WCUs) required for this rule group. When you create
+        your own rule group, you define this, and you cannot change it after creation.
+        When you add or modify the rules in a rule group, WAF enforces this limit.
+    Description:
+      type: str | None
+      description: >-
+        A description of the rule group that helps with identification.
+      default: null
+    Rules:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The Rule statements used to identify the web requests that you want to manage.
+        Each rule includes one top-level statement that WAF uses to identify matching
+        web requests, and parameters that govern how WAF handles them. Each
+        `ByteMatchStatement.SearchString` must be base64-encoded, as returned by
+        get_web_acl and get_rule_group.
+      default: null
+    VisibilityConfig:
+      type: dict[str, Any]
+      description: >-
+        Defines and enables Amazon CloudWatch metrics and web request sample collection.
+        Fields: `SampledRequestsEnabled`, `CloudWatchMetricsEnabled`, `MetricName`.
+    Tags:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An array of key:value pairs to associate with the resource. Fields: `Key`,
+        `Value`.
+      default: null
+    CustomResponseBodies:
+      type: dict[str, Any] | None
+      description: >-
+        A map of custom response keys and content bodies. When you create a rule with a
+        block action, you can send a custom response to the web request. You define
+        these for the rule group, and then use them in the rules that you define in the
+        rule group.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: create_rule_group
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: create_rule_group
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        base64_blobs: true
+        params:
+          Name: ${{ inputs.Name }}
+          Scope: ${{ inputs.Scope }}
+          Capacity: ${{ inputs.Capacity }}
+          Description: ${{ inputs.Description }}
+          Rules: ${{ inputs.Rules }}
+          VisibilityConfig: ${{ inputs.VisibilityConfig }}
+          Tags: ${{ inputs.Tags }}
+          CustomResponseBodies: ${{ inputs.CustomResponseBodies }}
+  returns: ${{ steps.create_rule_group.result }}
