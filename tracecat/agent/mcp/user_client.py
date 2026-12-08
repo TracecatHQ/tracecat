@@ -221,13 +221,29 @@ def _discovery_error_status_codes(exc: BaseException) -> set[int]:
     }
 
 
+def _clone_discovery_error(
+    server_name: str,
+    exc: UserMCPDiscoveryError,
+) -> UserMCPDiscoveryError:
+    """Return a fresh typed discovery error so shared failures never alias."""
+    if isinstance(exc, UserMCPDiscoveryAuthError):
+        return UserMCPDiscoveryAuthError(server_name)
+    if isinstance(exc, UserMCPDiscoveryBudgetExceededError):
+        return UserMCPDiscoveryBudgetExceededError(server_name)
+    if isinstance(exc, UserMCPDiscoveryTimeoutError):
+        return UserMCPDiscoveryTimeoutError(server_name)
+    if isinstance(exc, UserMCPDiscoveryUnavailableError):
+        return UserMCPDiscoveryUnavailableError(server_name, retryable=exc.retryable)
+    return UserMCPDiscoveryError(server_name)
+
+
 def _typed_discovery_error(
     server_name: str,
     exc: BaseException,
 ) -> UserMCPDiscoveryError:
-    """Map a discovery failure onto the typed error that carries its owner."""
+    """Map a discovery failure onto a fresh typed error that carries its owner."""
     if isinstance(exc, UserMCPDiscoveryError):
-        return exc
+        return _clone_discovery_error(server_name, exc)
     status_codes = _discovery_error_status_codes(exc)
     if status_codes & {
         int(httpx.codes.UNAUTHORIZED),
@@ -251,8 +267,15 @@ def _typed_discovery_error(
     return UserMCPDiscoveryError(server_name)
 
 
-def _safe_discovery_error_summary(exc: BaseException) -> str:
+def _safe_discovery_error_summary(
+    exc: BaseException,
+    _seen: set[int] | None = None,
+) -> str:
     """Summarize a discovery error without response bodies or URLs."""
+    seen = set() if _seen is None else _seen
+    if id(exc) in seen:
+        return type(exc).__name__
+    seen.add(id(exc))
     if isinstance(exc, httpx.HTTPStatusError):
         return f"{type(exc).__name__}(status_code={exc.response.status_code})"
     if isinstance(exc, McpError):
@@ -260,7 +283,7 @@ def _safe_discovery_error_summary(exc: BaseException) -> str:
     if exc.__cause__ is not None:
         return (
             f"{type(exc).__name__}"
-            f"(cause={_safe_discovery_error_summary(exc.__cause__)})"
+            f"(cause={_safe_discovery_error_summary(exc.__cause__, seen)})"
         )
     return type(exc).__name__
 
@@ -430,7 +453,10 @@ class UserMCPClient:
                     )
                     errors_by_server[server_name] = error_summary
                     if fail_on_error:
-                        raise _typed_discovery_error(server_name, e) from e
+                        typed_error = _typed_discovery_error(server_name, e)
+                        if isinstance(e, UserMCPDiscoveryError):
+                            raise typed_error from e.__cause__
+                        raise typed_error from e
 
             first_error: Exception | None = None
             try:

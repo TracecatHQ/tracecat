@@ -72,6 +72,12 @@ class _CompiledServerDiscoveryOutcome:
     error: Exception | None = None
 
 
+@dataclass(slots=True)
+class _InlineInflightDiscovery:
+    done: asyncio.Event
+    outcome: _CompiledServerDiscoveryOutcome | None = None
+
+
 def integration_updated_at(integration: MCPIntegration | None) -> datetime | None:
     """Return ``integration.updated_at`` when it is a concrete ``datetime``."""
     if integration is None:
@@ -176,7 +182,9 @@ class HTTPMCPCompileCoordinator:
         self._secrets_by_integration_id: dict[uuid.UUID, dict[str, str] | None] = {}
         self._tunnel_locks: dict[tuple[uuid.UUID, str], asyncio.Lock] = {}
         self._tunnel_outcomes: dict[tuple[uuid.UUID, str], str | Exception] = {}
-        self._discovery_locks: dict[_InlineCompileDiscoveryKey, asyncio.Lock] = {}
+        self._inline_inflight: dict[
+            _InlineCompileDiscoveryKey, _InlineInflightDiscovery
+        ] = {}
         self._discovery_outcomes: dict[
             _CompileDiscoveryKey, _CompiledServerDiscoveryOutcome
         ] = {}
@@ -301,7 +309,6 @@ class HTTPMCPCompileCoordinator:
     ) -> dict[str, MCPToolDefinition]:
         from tracecat.agent.common.exceptions import (
             UserMCPDiscoveryBudgetExceededError,
-            UserMCPDiscoveryError,
             UserMCPDiscoveryTimeoutError,
         )
         from tracecat.agent.mcp import user_client
@@ -397,12 +404,9 @@ class HTTPMCPCompileCoordinator:
                                 scope_budget_exhausted = True
                                 hit_scope_budget = True
                 except Exception as exc:
-                    typed_exc = (
-                        exc
-                        if isinstance(exc, UserMCPDiscoveryError)
-                        else _typed_discovery_error(server_name, exc)
+                    outcome = _CompiledServerDiscoveryOutcome(
+                        error=_typed_discovery_error(server_name, exc)
                     )
-                    outcome = _CompiledServerDiscoveryOutcome(error=typed_exc)
                 else:
                     outcome = _CompiledServerDiscoveryOutcome(definitions=definitions)
                 if not hit_scope_budget:
@@ -410,32 +414,105 @@ class HTTPMCPCompileCoordinator:
                 return outcome
 
             assert inline_key is not None
-            lock = self._discovery_locks.setdefault(inline_key, asyncio.Lock())
-            async with lock:
+            # Inline servers use the same slot-before-leadership single-flight
+            # protocol so a busy scope queued on its own slots never stalls an
+            # idle peer scope waiting on a shared inline server.
+            while True:
                 if (existing := self._discovery_outcomes.get(inline_key)) is not None:
                     return existing
-                try:
-                    async with slots:
-                        definitions = await _fetch_after_slot()
-                except Exception as exc:
-                    typed_exc = (
-                        exc
-                        if isinstance(exc, UserMCPDiscoveryError)
-                        else _typed_discovery_error(server_name, exc)
+                if (inflight := self._inline_inflight.get(inline_key)) is not None:
+                    wait_timeout = asyncio.timeout_at(scope_deadline)
+                    try:
+                        async with wait_timeout:
+                            await inflight.done.wait()
+                    except TimeoutError:
+                        return _CompiledServerDiscoveryOutcome(
+                            error=UserMCPDiscoveryTimeoutError(server_name)
+                        )
+                    finally:
+                        if wait_timeout.expired():
+                            scope_budget_exhausted = True
+                            hit_scope_budget = True
+                    if inflight.outcome is not None:
+                        return inflight.outcome
+                    continue
+
+                if scope_budget_exhausted or loop.time() >= scope_deadline:
+                    return _CompiledServerDiscoveryOutcome(
+                        error=UserMCPDiscoveryBudgetExceededError(server_name)
                     )
-                    outcome = _CompiledServerDiscoveryOutcome(error=typed_exc)
-                else:
-                    outcome = _CompiledServerDiscoveryOutcome(definitions=definitions)
-                if not hit_scope_budget:
-                    self._discovery_outcomes[inline_key] = outcome
-                return outcome
+
+                wait_timeout = asyncio.timeout_at(scope_deadline)
+                try:
+                    async with wait_timeout:
+                        await slots.acquire()
+                except TimeoutError:
+                    return _CompiledServerDiscoveryOutcome(
+                        error=UserMCPDiscoveryTimeoutError(server_name)
+                    )
+                finally:
+                    if wait_timeout.expired():
+                        scope_budget_exhausted = True
+                        hit_scope_budget = True
+
+                peer_inflight: _InlineInflightDiscovery | None = None
+                try:
+                    if (
+                        existing := self._discovery_outcomes.get(inline_key)
+                    ) is not None:
+                        return existing
+                    if (
+                        existing_inflight := self._inline_inflight.get(inline_key)
+                    ) is not None:
+                        peer_inflight = existing_inflight
+                    else:
+                        inflight = _InlineInflightDiscovery(done=asyncio.Event())
+                        self._inline_inflight[inline_key] = inflight
+                        try:
+                            try:
+                                definitions = await _fetch_after_slot()
+                            except Exception as exc:
+                                outcome = _CompiledServerDiscoveryOutcome(
+                                    error=_typed_discovery_error(server_name, exc)
+                                )
+                            else:
+                                outcome = _CompiledServerDiscoveryOutcome(
+                                    definitions=definitions
+                                )
+                            if not hit_scope_budget:
+                                self._discovery_outcomes[inline_key] = outcome
+                                inflight.outcome = outcome
+                            return outcome
+                        finally:
+                            if self._inline_inflight.get(inline_key) is inflight:
+                                del self._inline_inflight[inline_key]
+                            inflight.done.set()
+                finally:
+                    slots.release()
+
+                if peer_inflight is not None:
+                    wait_timeout = asyncio.timeout_at(scope_deadline)
+                    try:
+                        async with wait_timeout:
+                            await peer_inflight.done.wait()
+                    except TimeoutError:
+                        return _CompiledServerDiscoveryOutcome(
+                            error=UserMCPDiscoveryTimeoutError(server_name)
+                        )
+                    finally:
+                        if wait_timeout.expired():
+                            scope_budget_exhausted = True
+                            hit_scope_budget = True
+                    if peer_inflight.outcome is not None:
+                        return peer_inflight.outcome
+                    continue
 
         async def _discover_for_scope(
             server: MCPHttpServerConfig,
         ) -> _CompiledServerDiscoveryOutcome:
             outcome = await _discover_one(server)
             if fail_on_error and outcome.error is not None:
-                raise outcome.error
+                raise _typed_discovery_error(server["name"], outcome.error)
             return outcome
 
         outcomes = await gather_or_cancel(

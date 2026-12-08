@@ -46,6 +46,7 @@ from tracecat_ee.agent.activities import (
     EmitSessionDoneInputs,
     EmitSessionErrorInputs,
 )
+from tracecat_ee.agent.http_mcp_compile import HTTPMCPCompileCoordinator
 
 from tracecat import config
 from tracecat.agent import channel_notifier
@@ -65,7 +66,7 @@ from tracecat.agent.common.exceptions import (
 )
 from tracecat.agent.common.fs import force_rmtree
 from tracecat.agent.common.protocol import RuntimeInitPayload
-from tracecat.agent.common.types import MCPToolDefinition
+from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
 from tracecat.agent.diagnostics import LLMErrorDiagnostics
 from tracecat.agent.error_policy import (
     agent_executor_timed_out,
@@ -2940,6 +2941,271 @@ class TestBuildToolDefinitionsActivity:
             "mcp__shared_srv__ping",
         }
         USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_shared_typed_discovery_error_never_creates_self_referential_cause(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Broadcast UserMCPDiscoveryError never becomes self-referential across waiters."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        auth_id = uuid.uuid4()
+        healthy_id = uuid.uuid4()
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            auth_id: MagicMock(spec=MCPIntegration, id=auth_id, updated_at=now),
+            healthy_id: MagicMock(spec=MCPIntegration, id=healthy_id, updated_at=now),
+        }
+        auth_ref: dict[str, Any] = {
+            "type": "http",
+            "name": "auth_srv",
+            "url": "https://auth-srv.example.test/mcp",
+            "id": str(auth_id),
+        }
+        healthy_ref: dict[str, Any] = {
+            "type": "http",
+            "name": "healthy_srv",
+            "url": "https://healthy-srv.example.test/mcp",
+            "id": str(healthy_id),
+        }
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=[auth_ref, healthy_ref],
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+
+        auth_started = asyncio.Event()
+        release_auth = asyncio.Event()
+        auth_calls = 0
+
+        async def mock_discover(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal auth_calls
+            del self, config
+            if server_name == "auth_srv":
+                auth_calls += 1
+                auth_started.set()
+                await release_auth.wait()
+                req = httpx.Request("POST", "https://auth-srv.example.test/mcp")
+                resp = httpx.Response(401, request=req)
+                raise httpx.HTTPStatusError("401", request=req, response=resp)
+            return _mcp_tools(server_name, "ok")
+
+        monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", mock_discover)
+
+        # Coordinator leads auth_srv discovery; strict + tolerant single-scope
+        # callers join the same in-flight key concurrently.
+        activities = AgentActivities()
+        coord_task = asyncio.create_task(
+            activities.build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="root",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(auth_ref))],
+                            fail_on_mcp_discovery_error=False,
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="sub",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(auth_ref))],
+                            fail_on_mcp_discovery_error=False,
+                        ),
+                    ],
+                )
+            )
+        )
+        await auth_started.wait()
+
+        strict_task = asyncio.create_task(
+            activities.build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="strict_single",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(auth_ref))],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                    ],
+                )
+            )
+        )
+        tolerant_task = asyncio.create_task(
+            activities.build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="tolerant_single",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[
+                                cast(Any, dict(auth_ref)),
+                                cast(Any, dict(healthy_ref)),
+                            ],
+                            fail_on_mcp_discovery_error=False,
+                        ),
+                    ],
+                )
+            )
+        )
+        # Let both single-scope callers attach to the in-flight discovery.
+        await asyncio.sleep(0.02)
+        release_auth.set()
+
+        await coord_task
+        with pytest.raises(ApplicationError) as exc_info:
+            await strict_task
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.kind is RuntimeErrorKind.AGENT_MCP_AUTH_FAILED
+        tolerant_res = await tolerant_task
+        assert auth_calls == 1
+        assert set(tolerant_res.scopes["tolerant_single"].tool_definitions) == {
+            "mcp__healthy_srv__ok"
+        }
+
+        # Direct single-client check: _typed_discovery_error clones already-typed
+        # exceptions so raising with `from` never creates exc.__cause__ is exc.
+        orig = UserMCPDiscoveryAuthError("auth_srv")
+        cloned = user_client._typed_discovery_error("auth_srv", orig)
+        assert isinstance(cloned, UserMCPDiscoveryAuthError)
+        assert cloned is not orig
+        assert cloned.__cause__ is None
+
+        # Direct cycle safety guard in _safe_discovery_error_summary.
+        cyclic = UserMCPDiscoveryAuthError("srv")
+        cyclic.__cause__ = cyclic
+        assert (
+            user_client._safe_discovery_error_summary(cyclic)
+            == "UserMCPDiscoveryAuthError(cause=UserMCPDiscoveryAuthError)"
+        )
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_queued_inline_scope_does_not_block_idle_peer_scope_on_shared_server(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """A busy scope queued on inline slots does not stall an idle peer on a shared inline server."""
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 2)
+
+        stalled_servers = [
+            {
+                "type": "http",
+                "name": f"inline_slow_{idx}",
+                "url": f"https://inline-slow-{idx}.example.test/mcp",
+            }
+            for idx in range(2)
+        ]
+        shared_inline = {
+            "type": "http",
+            "name": "inline_shared",
+            "url": "https://inline-shared.example.test/mcp",
+        }
+        gate_inline = {
+            "type": "http",
+            "name": "inline_gate",
+            "url": "https://inline-gate.example.test/mcp",
+        }
+
+        slow_gate = asyncio.Event()
+        slow_started = 0
+        slow_all_started = asyncio.Event()
+        shared_calls = 0
+
+        async def staged_inline_discover(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal slow_started, shared_calls
+            del self, config
+            if server_name.startswith("inline_slow_"):
+                slow_started += 1
+                if slow_started == len(stalled_servers):
+                    slow_all_started.set()
+                await slow_gate.wait()
+                return _mcp_tools(server_name, "ping")
+            if server_name == "inline_shared":
+                shared_calls += 1
+                slow_gate.set()
+            return _mcp_tools(server_name, "ping")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", staged_inline_discover
+        )
+
+        # Ensure busy_scope fills its inline slots and queues inline_shared
+        # before idle_scope starts discovering inline_shared.
+        orig_discover = HTTPMCPCompileCoordinator.discover_servers
+
+        async def delay_idle_scope(
+            self: HTTPMCPCompileCoordinator,
+            servers: list[MCPHttpServerConfig],
+            *,
+            cache_keys: Any,
+            fail_on_error: bool,
+        ) -> dict[str, MCPToolDefinition]:
+            if any(s["name"] == "inline_gate" for s in servers):
+                await slow_all_started.wait()
+                await asyncio.sleep(0)
+            return await orig_discover(
+                self, servers, cache_keys=cache_keys, fail_on_error=fail_on_error
+            )
+
+        monkeypatch.setattr(
+            HTTPMCPCompileCoordinator, "discover_servers", delay_idle_scope
+        )
+
+        async with asyncio.timeout(1.0):
+            result = await AgentActivities().build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="busy_inline",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[
+                                cast(Any, dict(s))
+                                for s in [*stalled_servers, shared_inline]
+                            ],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="idle_inline",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[
+                                cast(Any, dict(gate_inline)),
+                                cast(Any, dict(shared_inline)),
+                            ],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                    ],
+                )
+            )
+
+        assert shared_calls == 1
+        assert set(result.scopes["busy_inline"].tool_definitions) == {
+            "mcp__inline_slow_0__ping",
+            "mcp__inline_slow_1__ping",
+            "mcp__inline_shared__ping",
+        }
+        assert set(result.scopes["idle_inline"].tool_definitions) == {
+            "mcp__inline_gate__ping",
+            "mcp__inline_shared__ping",
+        }
 
 
 @pytest.fixture
