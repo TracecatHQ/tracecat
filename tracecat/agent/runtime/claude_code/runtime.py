@@ -1899,6 +1899,22 @@ class ClaudeAgentRuntime:
         transport: Transport | None = None
         exit_flush_attempted = False
 
+        async def flush_best_effort(reason: str) -> None:
+            nonlocal exit_flush_attempted
+            if exit_flush_attempted or not self._sdk_session_id:
+                return
+            exit_flush_attempted = True
+            try:
+                await self._emit_new_session_lines(
+                    is_approval_continuation=payload.is_approval_continuation
+                )
+            except Exception as flush_err:
+                logger.warning(
+                    "Failed to flush session lines",
+                    reason=reason,
+                    error=str(flush_err),
+                )
+
         # Stable per-session working directory for the Claude Code CLI.
         # IMPORTANT: Must be deterministic per session_id. The CLI indexes
         # sessions by project directory (cwd), so if cwd changes between
@@ -2104,16 +2120,7 @@ class ClaudeAgentRuntime:
             log_benchmark_phase("runtime_complete")
 
         except Exception as e:
-            if not exit_flush_attempted and self._sdk_session_id:
-                try:
-                    await self._emit_new_session_lines(
-                        is_approval_continuation=payload.is_approval_continuation
-                    )
-                except Exception as flush_err:
-                    logger.warning(
-                        "Failed to flush session lines after runtime error",
-                        error=str(flush_err),
-                    )
+            await flush_best_effort("runtime_error")
             # The SDK reports a dead sandbox process as a plain Exception, so
             # recover the exit code the transport recorded before attributing.
             error: Exception = _sandbox_process_exit_error(transport) or e
@@ -2143,5 +2150,6 @@ class ClaudeAgentRuntime:
                 session_flush_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await session_flush_task
+            await flush_best_effort("runtime_cleanup")
             self.client = None
             await self._event_writer.send_done()

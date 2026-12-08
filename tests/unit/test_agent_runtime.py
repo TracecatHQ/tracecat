@@ -3958,6 +3958,90 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         assert persisted_uuids == ["user-before-error"]
         assert order == ["session", "error", "done"]
 
+    @pytest.mark.anyio
+    async def test_run_flushes_completed_session_rows_on_hard_cancellation(
+        self,
+        mock_socket_writer: MagicMock,
+        mock_claude_sdk_client: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Rows completed during delta streaming are still flushed on task cancellation."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _options: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+            cwd_setup_path=tmp_path / "claude-project",
+        )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        user_bytes = self._line_bytes(
+            {
+                "type": "user",
+                "uuid": "user-during-deltas",
+                "message": {"role": "user", "content": "hello"},
+            }
+        )
+
+        ready_to_cancel = asyncio.Event()
+        order: list[str] = []
+
+        async def record_session_lines(
+            _sdk_session_id: str,
+            _lines: Sequence[SessionLine],
+        ) -> None:
+            order.append("session")
+
+        async def record_done() -> None:
+            order.append("done")
+
+        mock_socket_writer.send_session_lines.side_effect = record_session_lines
+        mock_socket_writer.send_done.side_effect = record_done
+
+        async def mock_receive() -> Any:
+            # message_start fires before the CLI finishes writing the user JSONL row.
+            yield StreamEvent(
+                uuid="se-start",
+                session_id=sdk_session_id,
+                event={"type": "message_start", "message": {"id": "msg_1"}},
+            )
+            await asyncio.sleep(0)
+            # CLI completes the row during token deltas, then runtime is hard-cancelled.
+            session_file.write_bytes(user_bytes)
+            yield StreamEvent(
+                uuid="se-delta-0",
+                session_id=sdk_session_id,
+                event={
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": "partial"},
+                },
+            )
+            ready_to_cancel.set()
+            await asyncio.Event().wait()
+
+        mock_claude_sdk_client.receive_response = mock_receive
+
+        with patch(
+            "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
+            return_value=mock_claude_sdk_client,
+        ):
+            run_task = asyncio.create_task(runtime.run(sample_init_payload))
+            await asyncio.wait_for(ready_to_cancel.wait(), timeout=1.0)
+            run_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run_task
+
+        persisted_uuids = [
+            orjson.loads(line.line)["uuid"]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
+        ]
+        assert persisted_uuids == ["user-during-deltas"]
+        assert order == ["session", "done"]
+
 
 @pytest.mark.anyio
 async def test_run_rebuilds_sandbox_process_exit_from_transport_exit_code(
