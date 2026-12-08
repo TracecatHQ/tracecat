@@ -4300,8 +4300,6 @@ export type CaseSnapshot = {
    * Null when the case is created: it is numbered later.
    */
   case_number?: number | null
-  summary: string
-  description: string
   status: CaseStatus
   priority: CasePriority
   severity: CaseSeverity
@@ -4323,6 +4321,8 @@ export type CaseSnapshot = {
   dropdowns?: {
     [key: string]: CaseSnapshotDropdown
   }
+  summary: string
+  description: string
 }
 
 /**
@@ -4339,6 +4339,73 @@ export type CaseSnapshotDropdown = {
 export type CaseSnapshotTag = {
   id: string
   ref: string
+}
+
+/**
+ * A case rebuilt from its change lines: a ``CaseSnapshot`` at a past moment.
+ *
+ * The same values, except that a summary or description over 64 KB was
+ * stored as a truncation stub, so it reads as one here. Each tag and
+ * dropdown has the ref recorded when it was last set (by the creation
+ * snapshot or its last change line).
+ */
+export type CaseState = {
+  id: string
+  /**
+   * Null when the case is created: it is numbered later.
+   */
+  case_number?: number | null
+  status: CaseStatus
+  priority: CasePriority
+  severity: CaseSeverity
+  verdict?: CaseVerdict | null
+  assignee_id?: string | null
+  parent_id?: string | null
+  case_type_version_id?: string | null
+  /**
+   * The payload, or a truncation stub if too large.
+   */
+  payload?: unknown
+  fields?: {
+    [key: string]: unknown
+  }
+  tags?: Array<CaseSnapshotTag>
+  /**
+   * Each dropdown's value, by definition ID.
+   */
+  dropdowns?: {
+    [key: string]: CaseSnapshotDropdown
+  }
+  summary: string | TruncatedValue
+  description: string | TruncatedValue
+}
+
+/**
+ * A case as it was at a moment, rebuilt from its change lines.
+ */
+export type CaseStateRead = {
+  case_id: string
+  /**
+   * The moment the state is for.
+   */
+  as_of: string
+  /**
+   * The case had been deleted by as_of; case is its last state.
+   */
+  deleted: boolean
+  case: CaseState
+  /**
+   * When the case was created. Null for a deleted case created before change lines were recorded.
+   */
+  created_at?: string | null
+  /**
+   * When the case was deleted, if by as_of.
+   */
+  deleted_at?: string | null
+  /**
+   * The change lines the state was built from, oldest first: the creation snapshot then each later line of a field in it up to as_of, or for a deleted case the deletion's last state.
+   */
+  applied_change_ids: Array<string>
 }
 
 /**
@@ -10917,6 +10984,10 @@ export type OverriddenChangeRead = {
    */
   id: string
   /**
+   * The value before it, in the same shape as value. Null when there was none, for example when it created the case or inserted the row.
+   */
+  old?: unknown
+  /**
    * The value it set: the field's value for a case, or the values of the overridden columns for a table row. Null if it cleared it.
    */
   value?: unknown
@@ -15348,6 +15419,40 @@ export type TableRowRead = {
   created_at: string
   updated_at: string
   [key: string]: unknown | string
+}
+
+/**
+ * A table row as it was at a moment, rebuilt from its history.
+ */
+export type TableRowStateRead = {
+  table_id: string
+  row_id: string
+  /**
+   * The moment the state is for.
+   */
+  as_of: string
+  /**
+   * The row had been deleted by as_of; row is its last values.
+   */
+  deleted: boolean
+  /**
+   * The row's visible columns. updated_at is the time of the last history line applied (the insert, if no update followed). A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
+   */
+  row: {
+    [key: string]: unknown
+  }
+  /**
+   * When the row was inserted.
+   */
+  inserted_at: string
+  /**
+   * When the row was deleted, if by as_of.
+   */
+  deleted_at?: string | null
+  /**
+   * The history lines the state was built from, oldest first: the insert, then each update and the delete up to as_of.
+   */
+  applied_change_ids: Array<string>
 }
 
 /**
@@ -21850,6 +21955,17 @@ export type CasesListEventsWithUsersData = {
 
 export type CasesListEventsWithUsersResponse = CaseEventsWithUsers
 
+export type CasesGetCaseStateData = {
+  /**
+   * The moment to rebuild the case at (ISO 8601). Defaults to now; a time without a zone is UTC.
+   */
+  at?: string | null
+  caseId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseStateResponse = CaseStateRead
+
 export type CasesListTasksData = {
   caseId: string
   workspaceId: string
@@ -22831,6 +22947,40 @@ export type OverridesListOverridesData = {
 }
 
 export type OverridesListOverridesResponse = OverrideListRead
+
+export type OverridesExportOverridesData = {
+  /**
+   * Only overrides of changes an agent made with this preset version.
+   */
+  agentPresetVersionId?: string | null
+  /**
+   * Only this case's overrides. Needs case:read.
+   */
+  caseId?: string | null
+  /**
+   * Resume an export cut short: the next_cursor of its last line. Pass the same filters.
+   */
+  cursor?: string | null
+  /**
+   * Only this row's overrides. Needs table_id.
+   */
+  rowId?: string | null
+  /**
+   * Only overrides made at or after this time. UTC if it has no zone.
+   */
+  since?: string | null
+  /**
+   * Only this table's row overrides. Needs table:read.
+   */
+  tableId?: string | null
+  /**
+   * Only overrides made before this time. UTC if it has no zone.
+   */
+  until?: string | null
+  workspaceId: string
+}
+
+export type OverridesExportOverridesResponse = unknown
 
 export type ProvidersCreateCustomProviderData = {
   requestBody: CustomOAuthProviderCreate
@@ -24265,6 +24415,18 @@ export type TablesListRowHistoryData = {
 }
 
 export type TablesListRowHistoryResponse = TableRowHistoryRead
+
+export type TablesGetRowStateData = {
+  /**
+   * The moment to rebuild the row at (ISO 8601). Defaults to now; a time without a zone is UTC.
+   */
+  at?: string | null
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetRowStateResponse = TableRowStateRead
 
 export type TagsListTagsData = {
   workspaceId: string
@@ -30033,6 +30195,21 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/cases/{case_id}/state": {
+    get: {
+      req: CasesGetCaseStateData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseStateRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/cases/{case_id}/tasks": {
     get: {
       req: CasesListTasksData
@@ -31776,6 +31953,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: OverrideListRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/overrides/export": {
+    get: {
+      req: OverridesExportOverridesData
+      res: {
+        /**
+         * One OverrideRecord JSON object per line, newest first. An export cut short ends with {"_export": {"complete": false, "next_cursor": "..."}}; a complete one has no such line.
+         */
+        200: unknown
         /**
          * Validation Error
          */
@@ -34587,6 +34779,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: TableRowHistoryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/state": {
+    get: {
+      req: TablesGetRowStateData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowStateRead
         /**
          * Validation Error
          */

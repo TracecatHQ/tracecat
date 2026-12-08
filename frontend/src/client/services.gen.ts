@@ -541,6 +541,8 @@ import type {
   CasesDeleteTaskResponse,
   CasesGetCaseData,
   CasesGetCaseResponse,
+  CasesGetCaseStateData,
+  CasesGetCaseStateResponse,
   CasesInsertCaseRowData,
   CasesInsertCaseRowResponse,
   CasesLinkCaseRowData,
@@ -837,6 +839,8 @@ import type {
   OrganizationTraceOrgMemberAccessResponse,
   OrganizationUpdateOrgMemberData,
   OrganizationUpdateOrgMemberResponse,
+  OverridesExportOverridesData,
+  OverridesExportOverridesResponse,
   OverridesListOverridesData,
   OverridesListOverridesResponse,
   ProvidersCreateCustomProviderData,
@@ -1170,6 +1174,8 @@ import type {
   TablesDeleteTableResponse,
   TablesGetRowData,
   TablesGetRowResponse,
+  TablesGetRowStateData,
+  TablesGetRowStateResponse,
   TablesGetTableCsvData,
   TablesGetTableCsvResponse,
   TablesGetTableData,
@@ -9763,6 +9769,45 @@ export const casesListEventsWithUsers = (
 }
 
 /**
+ * Get Case State
+ * Rebuild a case as it was at a moment from its change lines.
+ *
+ * Starts from the snapshot taken when the case was created and applies each
+ * later recorded change of a field in it (fixed fields, custom fields, tags,
+ * dropdowns, payload) up to ``at``, in order. Tags and dropdowns are
+ * matched by ID, so a rename doesn't split one in two. A case deleted by then reads as
+ * ``deleted`` with its last state. Works for deleted cases, by ID.
+ *
+ * Returns 404 when the case has no history or was created after ``at``, and
+ * 409 when its history can't be rebuilt: the case was created before change
+ * lines were recorded, or its snapshot was too large to store.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @param data.at The moment to rebuild the case at (ISO 8601). Defaults to now; a time without a zone is UTC.
+ * @returns CaseStateRead Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseState = (
+  data: CasesGetCaseStateData
+): CancelablePromise<CasesGetCaseStateResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/state",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      at: data.at,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Tasks
  * List all tasks for a case.
  * @param data The data for the request.
@@ -12876,14 +12921,14 @@ export const organizationSecretsDeleteOrgSecretById = (
  * by case_id or table_id without its scope returns 403.
  * @param data The data for the request.
  * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
  * @param data.caseId Only this case's overrides. Needs case:read.
  * @param data.tableId Only this table's row overrides. Needs table:read.
  * @param data.rowId Only this row's overrides. Needs table_id.
  * @param data.agentPresetVersionId Only overrides of changes an agent made with this preset version.
  * @param data.since Only overrides made at or after this time. UTC if it has no zone.
  * @param data.until Only overrides made before this time. UTC if it has no zone.
- * @param data.limit Maximum items per page
- * @param data.cursor Cursor for pagination
  * @returns OverrideListRead Successful Response
  * @throws ApiError
  */
@@ -12897,14 +12942,64 @@ export const overridesListOverrides = (
       workspace_id: data.workspaceId,
     },
     query: {
+      limit: data.limit,
+      cursor: data.cursor,
       case_id: data.caseId,
       table_id: data.tableId,
       row_id: data.rowId,
       agent_preset_version_id: data.agentPresetVersionId,
       since: data.since,
       until: data.until,
-      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Export Overrides
+ * Export overrides as NDJSON for feedback and evaluation datasets.
+ *
+ * Streams one ``OverrideRecord`` per line, newest first: the value before
+ * the agent's change, the agent's value, the person's value, and the agent
+ * preset, session, tool call and run behind it. Takes the same filters and
+ * scopes as ``GET /overrides``.
+ *
+ * A complete export ends after its last record. An export cut short (after
+ * 50,000 records, or when reading a later page fails) ends with one more
+ * line, ``{"_export": {"complete": false, "next_cursor": "..."}}``. To read
+ * the rest, call again with the same filters and ``cursor`` set to
+ * ``next_cursor``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.cursor Resume an export cut short: the next_cursor of its last line. Pass the same filters.
+ * @param data.caseId Only this case's overrides. Needs case:read.
+ * @param data.tableId Only this table's row overrides. Needs table:read.
+ * @param data.rowId Only this row's overrides. Needs table_id.
+ * @param data.agentPresetVersionId Only overrides of changes an agent made with this preset version.
+ * @param data.since Only overrides made at or after this time. UTC if it has no zone.
+ * @param data.until Only overrides made before this time. UTC if it has no zone.
+ * @returns unknown One OverrideRecord JSON object per line, newest first. An export cut short ends with {"_export": {"complete": false, "next_cursor": "..."}}; a complete one has no such line.
+ * @throws ApiError
+ */
+export const overridesExportOverrides = (
+  data: OverridesExportOverridesData
+): CancelablePromise<OverridesExportOverridesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/overrides/export",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
       cursor: data.cursor,
+      case_id: data.caseId,
+      table_id: data.tableId,
+      row_id: data.rowId,
+      agent_preset_version_id: data.agentPresetVersionId,
+      since: data.since,
+      until: data.until,
     },
     errors: {
       422: "Validation Error",
@@ -17849,6 +17944,49 @@ export const tablesListRowHistory = (
     query: {
       limit: data.limit,
       cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Row State
+ * Rebuild a row as it was at a moment from its history.
+ *
+ * Starts from the row's latest insert up to ``at`` and applies each later
+ * update. A row deleted by then reads as ``deleted`` with its last values.
+ * Works for deleted rows and for rows of deleted tables, by ID, while
+ * retention keeps their history.
+ *
+ * Returns 404 when the row has no history or was inserted after ``at``, and
+ * 409 when it can't be rebuilt: its insert isn't in its history (the row
+ * predates history, history was off for the table, or retention removed
+ * it), or a column was added, dropped, renamed or retyped, the table's
+ * history setting changed, or the table was deleted between its insert and
+ * ``at``, which row history doesn't record.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @param data.at The moment to rebuild the row at (ISO 8601). Defaults to now; a time without a zone is UTC.
+ * @returns TableRowStateRead Successful Response
+ * @throws ApiError
+ */
+export const tablesGetRowState = (
+  data: TablesGetRowStateData
+): CancelablePromise<TablesGetRowStateResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/state",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      at: data.at,
     },
     errors: {
       422: "Validation Error",

@@ -82,22 +82,14 @@ class CaseSnapshotDropdown(Schema):
     option_id: str | None = None
 
 
-class CaseSnapshot(Schema):
-    """A case's state at one moment, as a case created or deleted event records it.
-
-    Tags and dropdowns are identified by ID, the same IDs the ``tag:<tag_id>``
-    and ``dropdown:<definition_id>`` change lines use, so a snapshot still
-    matches its lines after a tag or definition is renamed. Each also keeps
-    its ref at the time, for display.
-    """
+class _CaseValues(Schema):
+    """The values ``CaseSnapshot`` and ``CaseState`` share: all but the summary and description."""
 
     id: uuid.UUID
     case_number: int | None = Field(
         default=None,
         description="Null when the case is created: it is numbered later.",
     )
-    summary: str
-    description: str
     status: CaseStatus
     priority: CasePriority
     severity: CaseSeverity
@@ -112,6 +104,62 @@ class CaseSnapshot(Schema):
     tags: list[CaseSnapshotTag] = Field(default_factory=list)
     dropdowns: dict[str, CaseSnapshotDropdown] = Field(
         default_factory=dict, description="Each dropdown's value, by definition ID."
+    )
+
+
+class CaseSnapshot(_CaseValues):
+    """A case's state at one moment, as a case created or deleted event records it.
+
+    Tags and dropdowns are identified by ID, the same IDs the ``tag:<tag_id>``
+    and ``dropdown:<definition_id>`` change lines use, so a snapshot still
+    matches its lines after a tag or definition is renamed. Each also keeps
+    its ref at the time, for display.
+    """
+
+    summary: str
+    description: str
+
+
+class CaseState(_CaseValues):
+    """A case rebuilt from its change lines: a ``CaseSnapshot`` at a past moment.
+
+    The same values, except that a summary or description over 64 KB was
+    stored as a truncation stub, so it reads as one here. Each tag and
+    dropdown has the ref recorded when it was last set (by the creation
+    snapshot or its last change line).
+    """
+
+    summary: str | TruncatedValue
+    description: str | TruncatedValue
+
+
+class CaseStateRead(Schema):
+    """A case as it was at a moment, rebuilt from its change lines."""
+
+    case_id: uuid.UUID
+    as_of: datetime = Field(..., description="The moment the state is for.")
+    deleted: bool = Field(
+        ...,
+        description="The case had been deleted by as_of; case is its last state.",
+    )
+    case: CaseState
+    created_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the case was created. Null for a deleted case created "
+            "before change lines were recorded."
+        ),
+    )
+    deleted_at: datetime | None = Field(
+        default=None, description="When the case was deleted, if by as_of."
+    )
+    applied_change_ids: list[uuid.UUID] = Field(
+        ...,
+        description=(
+            "The change lines the state was built from, oldest first: the "
+            "creation snapshot then each later line of a field in it up to "
+            "as_of, or for a deleted case the deletion's last state."
+        ),
     )
 
 

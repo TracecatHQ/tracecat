@@ -33,9 +33,11 @@ from tracecat.cases.enums import (
 from tracecat.cases.errors import CASE_REQUEST_ERRORS, case_http_error
 from tracecat.cases.event_schemas import (
     CaseEventsWithUsers,
+    CaseStateRead,
 )
 from tracecat.cases.filters import parse_assignee_filter, resolve_tag_ids
 from tracecat.cases.hierarchy import TOP_LEVEL, CaseHierarchyService
+from tracecat.cases.replay import CaseStateService
 from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.schemas import (
     CaseBatchClearParent,
@@ -1119,6 +1121,42 @@ async def list_events_with_users(
         return await service.events.list_events_with_users(case_id)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e
+
+
+@cases_router.get("/{case_id}/state", status_code=HTTP_200_OK)
+@require_scope("case:read")
+async def get_case_state(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    case_id: uuid.UUID,
+    at: datetime | None = Query(
+        None,
+        description=(
+            "The moment to rebuild the case at (ISO 8601). Defaults to now; "
+            "a time without a zone is UTC."
+        ),
+    ),
+) -> CaseStateRead:
+    """Rebuild a case as it was at a moment from its change lines.
+
+    Starts from the snapshot taken when the case was created and applies each
+    later recorded change of a field in it (fixed fields, custom fields, tags,
+    dropdowns, payload) up to ``at``, in order. Tags and dropdowns are
+    matched by ID, so a rename doesn't split one in two. A case deleted by then reads as
+    ``deleted`` with its last state. Works for deleted cases, by ID.
+
+    Returns 404 when the case has no history or was created after ``at``, and
+    409 when its history can't be rebuilt: the case was created before change
+    lines were recorded, or its snapshot was too large to store.
+    """
+    service = CaseStateService(session, role=role)
+    try:
+        return await service.state_at(case_id, at)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except TracecatConflictError as e:
+        raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(e)) from e
 
 
 # Case Tasks

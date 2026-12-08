@@ -69,6 +69,14 @@ class OverrideRow:
     created_at: datetime
     change_set_id: uuid.UUID
     overridden_id: uuid.UUID
+    overridden_old: Any
     overridden_value: Any
     overridden_at: datetime
     overridden_change_set_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class OverrideExportCutOff:
+    """An export stopped before its last record: resume it from ``next_cursor``."""
+
+    next_cursor: str

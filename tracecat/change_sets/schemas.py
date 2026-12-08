@@ -86,6 +86,13 @@ class OverriddenChangeRead(Schema):
     """The change an override replaced, made by an agent or via a workflow."""
 
     id: uuid.UUID = Field(..., description="The replaced change line.")
+    old: Any = Field(
+        default=None,
+        description=(
+            "The value before it, in the same shape as value. Null when there "
+            "was none, for example when it created the case or inserted the row."
+        ),
+    )
     value: Any = Field(
         default=None,
         description=(
@@ -144,4 +151,87 @@ class OverrideListRead(CursorPaginatedResponse[OverrideRead]):
     users: list[UserRead] = Field(
         default_factory=list,
         description="The people the page's actors name, by user ID.",
+    )
+
+
+class OverrideRecord(Schema):
+    """One override as a dataset record: the value before, the agent's, and the person's.
+
+    ``GET /overrides/export`` streams these as NDJSON and the
+    ``export_overrides`` MCP tool returns them in pages. The overridden
+    change is usually an agent's, and the ``agent_*`` fields describe whoever
+    made it. For a change made via a workflow, ``agent_actor_type`` is whoever
+    the workflow ran as (user, service_account or system), ``agent_via`` is
+    ``workflow`` and ``wf_exec_id`` is the run; ``agent_preset_id``,
+    ``agent_preset_version_id``, ``agent_session_id``, ``tool_call_id`` and
+    ``transcript_url`` are null. For an external MCP client,
+    ``agent_actor_type`` is ``agent`` and ``agent_via`` is ``mcp``, and the
+    same five fields are null.
+    """
+
+    kind: OverrideKind
+    override_id: uuid.UUID = Field(..., description="The person's change line.")
+    overridden_id: uuid.UUID = Field(
+        ..., description="The agent's (or workflow's) change line."
+    )
+    case_id: uuid.UUID | None = Field(default=None, description="For a case.")
+    field_key: str | None = Field(
+        default=None, description="For a case, the field (a case change line key)."
+    )
+    table_id: uuid.UUID | None = Field(default=None, description="For a table row.")
+    row_id: uuid.UUID | None = Field(default=None, description="For a table row.")
+    columns: list[str] | None = Field(
+        default=None,
+        description=(
+            "For a table row, the overridden columns. The three values below "
+            "hold only these columns."
+        ),
+    )
+    before_value: Any = Field(
+        default=None,
+        description="The value before the agent changed it. Null if there was none.",
+    )
+    agent_value: Any = Field(default=None, description="The value the agent set.")
+    human_value: Any = Field(
+        default=None,
+        description="The value the person set. Null if they cleared it or deleted the row.",
+    )
+    agent_changed_at: datetime
+    human_changed_at: datetime
+    agent_actor_type: ChangeActorType = Field(
+        ...,
+        description=(
+            "Who made the overridden change: agent, or for a change made via "
+            "a workflow, whoever the workflow ran as."
+        ),
+    )
+    agent_via: ChangeVia | None = Field(
+        default=None,
+        description="How: workflow, mcp (an external MCP client), or null for directly.",
+    )
+    agent_preset_id: uuid.UUID | None = None
+    agent_preset_version_id: uuid.UUID | None = None
+    agent_session_id: uuid.UUID | None = Field(
+        default=None,
+        description="The agent session. Null for MCP clients, which have none.",
+    )
+    tool_call_id: str | None = Field(
+        default=None, description="The agent tool call that made the change."
+    )
+    wf_exec_id: str | None = Field(
+        default=None,
+        description=(
+            "The run the change was made via, or for an agent the run that "
+            "started its session."
+        ),
+    )
+    transcript_url: str | None = Field(
+        default=None,
+        description=(
+            "App-relative link to the agent session's transcript. Null without "
+            "a session."
+        ),
+    )
+    human_user_id: uuid.UUID | None = Field(
+        default=None, description="The person who overrode the change."
     )

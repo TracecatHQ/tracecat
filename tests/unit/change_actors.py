@@ -59,9 +59,15 @@ def user_role(workspace: Workspace, user: User) -> Role:
 
 
 async def create_agent_session(
-    session: AsyncSession, workspace: Workspace
+    session: AsyncSession, workspace: Workspace, source_wf_exec_id: str | None = None
 ) -> AgentSession:
-    """A committed agent session on version 1 of a "Triage" preset."""
+    """A committed agent session on version 1 of a "Triage" preset.
+
+    Args:
+        session: The test's session.
+        workspace: The workspace.
+        source_wf_exec_id: The run that started the session, if any.
+    """
     preset = AgentPreset(
         workspace_id=workspace.id,
         name="Triage",
@@ -88,6 +94,7 @@ async def create_agent_session(
         entity_id=uuid.uuid4(),
         agent_preset_id=preset.id,
         agent_preset_version_id=version.id,
+        source_wf_exec_id=source_wf_exec_id,
     )
     session.add(agent)
     await session.commit()
@@ -95,28 +102,38 @@ async def create_agent_session(
 
 
 @contextmanager
-def as_agent(agent: AgentSession) -> Iterator[None]:
-    """Run as the agent's tool call."""
-    token = ctx_agent_session_id.set(agent.id)
+def as_agent(agent: AgentSession, tool_call_id: str | None = None) -> Iterator[None]:
+    """Run as the agent's tool call, with that tool call's ID if given."""
+    session_token = ctx_agent_session_id.set(agent.id)
+    provenance_token = (
+        ctx_executor_provenance.set(_provenance("t", tool_call_id))
+        if tool_call_id is not None
+        else None
+    )
     try:
         yield
     finally:
-        ctx_agent_session_id.reset(token)
+        if provenance_token is not None:
+            ctx_executor_provenance.reset(provenance_token)
+        ctx_agent_session_id.reset(session_token)
 
 
 @contextmanager
 def via_workflow() -> Iterator[None]:
     """Run as a workflow action (acting as the role's user)."""
-    workflow = WorkflowUUID.new(uuid.uuid4())
-    token = ctx_executor_provenance.set(
-        ExecutorProvenance(
-            wf_id=str(workflow),
-            wf_exec_id=f"{workflow.short()}/exec_{'w' * 22}",
-            service_account_id=None,
-            tool_call_id=None,
-        )
-    )
+    token = ctx_executor_provenance.set(_provenance("w", None))
     try:
         yield
     finally:
         ctx_executor_provenance.reset(token)
+
+
+def _provenance(exec_char: str, tool_call_id: str | None) -> ExecutorProvenance:
+    """A new workflow run's provenance; the execution ID repeats ``exec_char``."""
+    workflow = WorkflowUUID.new(uuid.uuid4())
+    return ExecutorProvenance(
+        wf_id=str(workflow),
+        wf_exec_id=f"{workflow.short()}/exec_{exec_char * 22}",
+        service_account_id=None,
+        tool_call_id=tool_call_id,
+    )

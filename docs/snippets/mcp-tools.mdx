@@ -543,6 +543,14 @@
   List activity events for a case. Events are system-generated audit entries that track every change to a case — status changes, priority changes, assignee changes, comments, tasks, tags, field changes, etc.
 </ResponseField>
 
+<ResponseField name="get_case_state_at" type="tool">
+  Rebuild a case as it was at a moment from its recorded changes.
+
+  Starts from the snapshot taken when the case was created and applies each later recorded change up to ``at``, in order: status, priority, severity, verdict, assignee, summary, description, payload, parent, custom ``fields``, ``tags`` (each ``id`` and ``ref``) and ``dropdowns`` (by definition ID, each ``ref`` and ``option_id``). Tags and dropdowns are matched by ID, so renames don't split them. Custom fields are matched by name and field renames are not recorded, so a field renamed since keeps its old name in the result. Comments, tasks and attachments are not part of the state. Works for deleted cases by ID; a case deleted by ``at`` has ``deleted`` true and its last state. ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
+
+  Fails when the case was created after ``at``, or when its history can't be rebuilt: cases created before change lines were recorded, or whose snapshot was too large to store.
+</ResponseField>
+
 <ResponseField name="list_case_types" type="tool">
   List the workspace's case types by ref.
 
@@ -720,10 +728,24 @@
   `actor` says who made the change (user, agent, service account or system) and how (`via`: workflow, MCP, or null for directly). It is null when the change has no recorded change set, and `actor_type` is `unknown` when the change set no longer says who. `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while retention keeps their history; a dropped column's values stay in earlier changes until retention removes them. Changes are recorded only while both the table's `audit_enabled` setting and the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are on.
 </ResponseField>
 
+<ResponseField name="get_table_row_state_at" type="tool">
+  Rebuild a table row as it was at a moment from its history. Needs `table:read`.
+
+  Starts from the row's latest insert up to `at` and applies each later update's new values in order. A row deleted by `at` has `deleted` true and its last values. `row` holds the visible columns; `updated_at` is the time of the last history line applied. `applied_change_ids` lists the history lines used. Works for deleted rows and rows of deleted tables while retention keeps their history.
+
+  Fails when the row was inserted after `at`, when its insert isn't in its history (the row predates history, history was off for the table, or retention removed it), or when a column was added, dropped, renamed or retyped, the table's history setting changed, or the table was deleted between its insert and `at`.
+</ResponseField>
+
 <ResponseField name="list_overrides" type="tool">
   List overrides, newest first.
 
-  An override is a person's direct change (not through a workflow or an MCP client) to a case field or a table row value that an agent (including an MCP client) or a workflow set. Each item has `kind` (`case` or `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and `overridden`: the replaced change (`value`, `created_at`, `actor`). `users` holds the people the actors name. Case overrides need `case:read` and table row overrides `table:read`. Without one, that kind is left out of an unfiltered list, and filtering by `case_id` or `table_id` without its scope fails.
+  An override is a person's direct change (not through a workflow or an MCP client) to a case field or a table row value that an agent (including an MCP client) or a workflow set. Each item has `kind` (`case` or `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and `overridden`: the replaced change (`old`, `value`, `created_at`, `actor`). `users` holds the people the actors name. Case overrides need `case:read` and table row overrides `table:read`. Without one, that kind is left out of an unfiltered list, and filtering by `case_id` or `table_id` without its scope fails.
+</ResponseField>
+
+<ResponseField name="export_overrides" type="tool">
+  Export overrides as flat dataset records, newest first, one page at a time.
+
+  The same overrides, filters and scopes as `list_overrides`, as records for feedback and evaluation datasets (`GET /overrides/export` streams the same records as NDJSON). Each record has `kind`, `override_id`, `overridden_id`, `case_id` and `field_key` or `table_id`, `row_id` and `columns`; `before_value` (before the agent's change), `agent_value` and `human_value` (for a table row, only the overridden columns); `agent_changed_at` and `human_changed_at`; the overridden change's `agent_actor_type`, `agent_via`, `agent_preset_id`, `agent_preset_version_id`, `agent_session_id`, `tool_call_id` and `wf_exec_id`; `transcript_url`, an app-relative link to the agent session (null without one, as for MCP clients and workflows); and `human_user_id`. For a change made via a workflow, `agent_actor_type` is whoever the workflow ran as and `agent_via` is `workflow`.
 </ResponseField>
 
 <ResponseField name="list_table_schema_events" type="tool">

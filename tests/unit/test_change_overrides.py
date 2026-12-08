@@ -92,12 +92,14 @@ async def _overrides(
     return await overrides_router.list_overrides(
         role=role,
         session=session,
-        case_id=case_id,
-        table_id=table_id,
-        row_id=row_id,
-        agent_preset_version_id=agent_preset_version_id,
-        since=since,
-        until=until,
+        filters=overrides_router.override_filters(
+            case_id=case_id,
+            table_id=table_id,
+            row_id=row_id,
+            agent_preset_version_id=agent_preset_version_id,
+            since=since,
+            until=until,
+        ),
         limit=100,
         cursor=None,
     )

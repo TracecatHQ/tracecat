@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Callable, Coroutine, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -90,21 +90,34 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseFieldReadType,
     CaseListLayout,
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
     CaseVerdict,
     CaseViewVisibility,
 )
-from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
+from tracecat.cases.event_schemas import (
+    CaseEventRead,
+    CaseEventsWithUsers,
+    CaseSnapshotTag,
+    CaseState,
+    CaseStateRead,
+)
+from tracecat.cases.replay import CaseStateService
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
-from tracecat.change_sets.overrides import OverridesService
+from tracecat.change_sets.overrides import (
+    OverridesService,
+)
 from tracecat.change_sets.schemas import (
     ChangeSetRead,
     OverriddenChangeRead,
     OverrideListRead,
     OverrideRead,
+    OverrideRecord,
 )
-from tracecat.change_sets.types import OverrideFilters
+from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
@@ -141,6 +154,7 @@ from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
     TableRowChangeRead,
     TableRowHistoryRead,
+    TableRowStateRead,
     TableSchemaChange,
     TableSchemaEventRead,
     TableSchemaEventsRead,
@@ -14045,6 +14059,234 @@ async def test_list_overrides_needs_the_kinds_read_scope(
             workspace_id=str(workspace_id), **filters
         )
     session.execute.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_export_overrides_returns_a_page_of_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    session_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    async def export_override_records(
+        role: Any, filters: OverrideFilters, cursor: str | None, max_records: int
+    ) -> AsyncIterator[OverrideRecord | OverrideExportCutOff]:
+        captured.update(filters=filters, cursor=cursor, max_records=max_records)
+        yield OverrideRecord(
+            kind=OverrideKind.CASE,
+            override_id=uuid.uuid4(),
+            overridden_id=uuid.uuid4(),
+            case_id=case_id,
+            field_key="severity",
+            before_value="low",
+            agent_value="high",
+            human_value="medium",
+            agent_changed_at=datetime.now(UTC),
+            human_changed_at=datetime.now(UTC),
+            agent_actor_type=ChangeActorType.AGENT,
+            agent_session_id=session_id,
+            transcript_url=f"/workspaces/{workspace_id}/chat/{session_id}",
+        )
+        yield OverrideExportCutOff(next_cursor="cursor-2")
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "export_override_records", export_override_records)
+
+    result = _payload(
+        await _tool(mcp_server.export_overrides)(
+            workspace_id=str(workspace_id),
+            case_id=str(case_id),
+            since=datetime(2026, 12, 1),
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    # The page size is capped, and a time without a zone is UTC.
+    assert captured == {
+        "filters": OverrideFilters(
+            case_id=case_id, since=datetime(2026, 12, 1, tzinfo=UTC)
+        ),
+        "cursor": "cursor-1",
+        "max_records": mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX,
+    }
+    [record] = result["items"]
+    assert (
+        record["before_value"],
+        record["agent_value"],
+        record["human_value"],
+    ) == ("low", "high", "medium")
+    assert record["agent_session_id"] == str(session_id)
+    assert record["transcript_url"] == f"/workspaces/{workspace_id}/chat/{session_id}"
+    # The cut-off is the next page's cursor.
+    assert (result["next_cursor"], result["has_more"]) == ("cursor-2", True)
+
+
+@pytest.mark.anyio
+async def test_get_case_state_at_returns_the_rebuilt_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    tag_id = uuid.uuid4()
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _StateService:
+        async def state_at(
+            self, cid: uuid.UUID, moment: datetime | None
+        ) -> CaseStateRead:
+            captured.update(case_id=cid, at=moment)
+            if moment is None:
+                raise TracecatConflictError("can't be rebuilt")
+            return CaseStateRead(
+                case_id=cid,
+                as_of=moment,
+                deleted=False,
+                case=CaseState(
+                    id=cid,
+                    summary="Phishing",
+                    description="Draft",
+                    status=CaseStatus.NEW,
+                    priority=CasePriority.LOW,
+                    severity=CaseSeverity.HIGH,
+                    tags=[CaseSnapshotTag(id=tag_id, ref="triage")],
+                ),
+                applied_change_ids=[uuid.uuid4()],
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.CaseStateService,
+        "with_session",
+        lambda role: _AsyncContext(_StateService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.get_case_state_at)(
+            workspace_id=str(workspace_id), case_id=str(case_id), at=at
+        )
+    )
+
+    assert captured == {"case_id": case_id, "at": at}
+    assert (result["case"]["severity"], result["case"]["tags"]) == (
+        "high",
+        [{"id": str(tag_id), "ref": "triage"}],
+    )
+    with pytest.raises(ToolError, match="can't be rebuilt"):
+        await _tool(mcp_server.get_case_state_at)(
+            workspace_id=str(workspace_id), case_id=str(case_id)
+        )
+
+
+@pytest.mark.anyio
+async def test_get_table_row_state_at_returns_the_rebuilt_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _HistoryService:
+        async def row_state_at(
+            self, tid: uuid.UUID, rid: uuid.UUID, moment: datetime | None
+        ) -> TableRowStateRead:
+            captured.update(table_id=tid, row_id=rid, at=moment)
+            return TableRowStateRead(
+                table_id=tid,
+                row_id=rid,
+                as_of=at,
+                deleted=True,
+                row={"severity": "high"},
+                inserted_at=at - timedelta(days=1),
+                deleted_at=at,
+                applied_change_ids=[uuid.uuid4(), uuid.uuid4()],
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableRowHistoryService,
+        "with_session",
+        lambda role: _AsyncContext(_HistoryService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.get_table_row_state_at)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            row_id=str(row_id),
+            at=at,
+        )
+    )
+
+    assert captured == {"table_id": table_id, "row_id": row_id, "at": at}
+    assert (result["deleted"], result["row"]) == (True, {"severity": "high"})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool", "service", "args", "missing"),
+    [
+        (
+            mcp_server.get_case_state_at,
+            CaseStateService,
+            {"case_id": str(uuid.uuid4())},
+            "case:read",
+        ),
+        (
+            mcp_server.get_table_row_state_at,
+            TableRowHistoryService,
+            {"table_id": str(uuid.uuid4()), "row_id": str(uuid.uuid4())},
+            "table:read",
+        ),
+        (mcp_server.export_overrides, OverridesService, {}, "case:read"),
+    ],
+)
+async def test_replay_and_export_tools_need_read_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    tool: Any,
+    service: Any,
+    args: dict[str, str],
+    missing: str,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"workflow:read"}),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        service, "with_session", lambda role: _AsyncContext(service(session, role))
+    )
+
+    with pytest.raises(ToolError, match=f"Missing required scope: .*{missing}"):
+        await _tool(tool)(workspace_id=str(workspace_id), **args)
+    session.execute.assert_not_called()
+    session.scalar.assert_not_called()
 
 
 @pytest.mark.anyio

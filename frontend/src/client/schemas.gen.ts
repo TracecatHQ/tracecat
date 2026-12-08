@@ -14982,6 +14982,85 @@ export const $CaseSnapshot = {
       title: "Case Number",
       description: "Null when the case is created: it is numbered later.",
     },
+    status: {
+      $ref: "#/components/schemas/CaseStatus",
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+    },
+    severity: {
+      $ref: "#/components/schemas/CaseSeverity",
+    },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    assignee_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee Id",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+    },
+    case_type_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Type Version Id",
+    },
+    payload: {
+      title: "Payload",
+      description: "The payload, or a truncation stub if too large.",
+    },
+    fields: {
+      additionalProperties: true,
+      type: "object",
+      title: "Fields",
+    },
+    tags: {
+      items: {
+        $ref: "#/components/schemas/CaseSnapshotTag",
+      },
+      type: "array",
+      title: "Tags",
+    },
+    dropdowns: {
+      additionalProperties: {
+        $ref: "#/components/schemas/CaseSnapshotDropdown",
+      },
+      type: "object",
+      title: "Dropdowns",
+      description: "Each dropdown's value, by definition ID.",
+    },
     summary: {
       type: "string",
       title: "Summary",
@@ -14989,6 +15068,81 @@ export const $CaseSnapshot = {
     description: {
       type: "string",
       title: "Description",
+    },
+  },
+  type: "object",
+  required: ["id", "status", "priority", "severity", "summary", "description"],
+  title: "CaseSnapshot",
+  description: `A case's state at one moment, as a case created or deleted event records it.
+
+Tags and dropdowns are identified by ID, the same IDs the \`\`tag:<tag_id>\`\`
+and \`\`dropdown:<definition_id>\`\` change lines use, so a snapshot still
+matches its lines after a tag or definition is renamed. Each also keeps
+its ref at the time, for display.`,
+} as const
+
+export const $CaseSnapshotDropdown = {
+  properties: {
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    option_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Option Id",
+    },
+  },
+  type: "object",
+  required: ["ref"],
+  title: "CaseSnapshotDropdown",
+  description:
+    "A dropdown's value on a case, with the definition's ref at the time.",
+} as const
+
+export const $CaseSnapshotTag = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+  },
+  type: "object",
+  required: ["id", "ref"],
+  title: "CaseSnapshotTag",
+  description:
+    "A tag on a case: its ID, which never changes, and its ref at the time.",
+} as const
+
+export const $CaseState = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    case_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Number",
+      description: "Null when the case is created: it is numbered later.",
     },
     status: {
       $ref: "#/components/schemas/CaseStatus",
@@ -15069,60 +15223,104 @@ export const $CaseSnapshot = {
       title: "Dropdowns",
       description: "Each dropdown's value, by definition ID.",
     },
-  },
-  type: "object",
-  required: ["id", "summary", "description", "status", "priority", "severity"],
-  title: "CaseSnapshot",
-  description: `A case's state at one moment, as a case created or deleted event records it.
-
-Tags and dropdowns are identified by ID, the same IDs the \`\`tag:<tag_id>\`\`
-and \`\`dropdown:<definition_id>\`\` change lines use, so a snapshot still
-matches its lines after a tag or definition is renamed. Each also keeps
-its ref at the time, for display.`,
-} as const
-
-export const $CaseSnapshotDropdown = {
-  properties: {
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-    option_id: {
+    summary: {
       anyOf: [
         {
           type: "string",
         },
         {
+          $ref: "#/components/schemas/TruncatedValue",
+        },
+      ],
+      title: "Summary",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          $ref: "#/components/schemas/TruncatedValue",
+        },
+      ],
+      title: "Description",
+    },
+  },
+  type: "object",
+  required: ["id", "status", "priority", "severity", "summary", "description"],
+  title: "CaseState",
+  description: `A case rebuilt from its change lines: a \`\`CaseSnapshot\`\` at a past moment.
+
+The same values, except that a summary or description over 64 KB was
+stored as a truncation stub, so it reads as one here. Each tag and
+dropdown has the ref recorded when it was last set (by the creation
+snapshot or its last change line).`,
+} as const
+
+export const $CaseStateRead = {
+  properties: {
+    case_id: {
+      type: "string",
+      format: "uuid",
+      title: "Case Id",
+    },
+    as_of: {
+      type: "string",
+      format: "date-time",
+      title: "As Of",
+      description: "The moment the state is for.",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description:
+        "The case had been deleted by as_of; case is its last state.",
+    },
+    case: {
+      $ref: "#/components/schemas/CaseState",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
           type: "null",
         },
       ],
-      title: "Option Id",
+      title: "Created At",
+      description:
+        "When the case was created. Null for a deleted case created before change lines were recorded.",
+    },
+    deleted_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Deleted At",
+      description: "When the case was deleted, if by as_of.",
+    },
+    applied_change_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "Applied Change Ids",
+      description:
+        "The change lines the state was built from, oldest first: the creation snapshot then each later line of a field in it up to as_of, or for a deleted case the deletion's last state.",
     },
   },
   type: "object",
-  required: ["ref"],
-  title: "CaseSnapshotDropdown",
-  description:
-    "A dropdown's value on a case, with the definition's ref at the time.",
-} as const
-
-export const $CaseSnapshotTag = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-  },
-  type: "object",
-  required: ["id", "ref"],
-  title: "CaseSnapshotTag",
-  description:
-    "A tag on a case: its ID, which never changes, and its ref at the time.",
+  required: ["case_id", "as_of", "deleted", "case", "applied_change_ids"],
+  title: "CaseStateRead",
+  description: "A case as it was at a moment, rebuilt from its change lines.",
 } as const
 
 export const $CaseStatus = {
@@ -34671,6 +34869,11 @@ export const $OverriddenChangeRead = {
       title: "Id",
       description: "The replaced change line.",
     },
+    old: {
+      title: "Old",
+      description:
+        "The value before it, in the same shape as value. Null when there was none, for example when it created the case or inserted the row.",
+    },
     value: {
       title: "Value",
       description:
@@ -48542,6 +48745,79 @@ export const $TableRowRead = {
   required: ["id", "created_at", "updated_at"],
   title: "TableRowRead",
   description: "Read model for a table row.",
+} as const
+
+export const $TableRowStateRead = {
+  properties: {
+    table_id: {
+      type: "string",
+      format: "uuid",
+      title: "Table Id",
+    },
+    row_id: {
+      type: "string",
+      format: "uuid",
+      title: "Row Id",
+    },
+    as_of: {
+      type: "string",
+      format: "date-time",
+      title: "As Of",
+      description: "The moment the state is for.",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description: "The row had been deleted by as_of; row is its last values.",
+    },
+    row: {
+      additionalProperties: true,
+      type: "object",
+      title: "Row",
+      description: `The row's visible columns. updated_at is the time of the last history line applied (the insert, if no update followed). A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.`,
+    },
+    inserted_at: {
+      type: "string",
+      format: "date-time",
+      title: "Inserted At",
+      description: "When the row was inserted.",
+    },
+    deleted_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Deleted At",
+      description: "When the row was deleted, if by as_of.",
+    },
+    applied_change_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "Applied Change Ids",
+      description:
+        "The history lines the state was built from, oldest first: the insert, then each update and the delete up to as_of.",
+    },
+  },
+  type: "object",
+  required: [
+    "table_id",
+    "row_id",
+    "as_of",
+    "deleted",
+    "row",
+    "inserted_at",
+    "applied_change_ids",
+  ],
+  title: "TableRowStateRead",
+  description: "A table row as it was at a moment, rebuilt from its history.",
 } as const
 
 export const $TableRowUnlinkedEventRead = {

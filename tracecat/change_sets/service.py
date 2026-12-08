@@ -12,8 +12,10 @@ from __future__ import annotations
 import uuid
 import weakref
 from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import SessionTransaction, load_only
 from sqlalchemy.orm.util import AliasedClass
 
@@ -40,6 +42,7 @@ from tracecat.db.models import (
     Workflow,
 )
 from tracecat.service import BaseWorkspaceService
+from tracecat.tables.common import coerce_to_utc_datetime
 from tracecat.triggers.chain_context import current_trigger_chain
 
 _CACHE_KEY = "tracecat.change_sets"
@@ -154,6 +157,19 @@ def is_automated(
 def is_direct_human(change_set: ChangeSet) -> bool:
     """Whether a person made the change set directly: a user, not via a workflow or MCP."""
     return change_set.actor_type == ChangeActorType.USER and change_set.via is None
+
+
+async def as_of(session: AsyncSession, at: datetime | None) -> datetime:
+    """The moment to rebuild at: ``at`` (UTC if it has no zone), or now.
+
+    Now is read from the database's clock, which stamps every change line,
+    so a change committed just before is always included.
+    """
+    if at is None:
+        now = await session.scalar(select(func.clock_timestamp()))
+        assert isinstance(now, datetime)
+        return now
+    return coerce_to_utc_datetime(at)
 
 
 def _read_change_set(
@@ -364,16 +380,23 @@ class ChangeSetService(BaseWorkspaceService):
 
         IDs of change sets outside the workspace are left out.
         """
+        return await self.named_actors(await self.by_id(ids))
+
+    async def by_id(self, ids: Iterable[uuid.UUID]) -> Sequence[ChangeSet]:
+        """The workspace's change sets with these IDs, in one query.
+
+        IDs of change sets outside the workspace are left out.
+        """
         unique_ids = set(ids)
         if not unique_ids:
-            return {}
+            return []
         change_sets = await self.session.scalars(
             select(ChangeSet).where(
                 ChangeSet.workspace_id == self.workspace_id,
                 ChangeSet.id.in_(unique_ids),
             )
         )
-        return await self.named_actors(change_sets.all())
+        return change_sets.all()
 
     async def users_named(
         self, actors: Iterable[ChangeSetRead], extra_ids: Iterable[uuid.UUID] = ()
