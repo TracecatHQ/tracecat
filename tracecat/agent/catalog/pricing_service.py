@@ -54,6 +54,8 @@ def _decimal(rate: float | None) -> Decimal | None:
     return None if rate is None else Decimal(str(rate))
 
 
+# getattr: the rate models and the pricing columns share the names in
+# TOKEN_RATE_FIELDS, so one tuple keeps every rate read and write in step.
 def _row_values(
     *,
     catalog_id: UUID,
