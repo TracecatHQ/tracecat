@@ -411,6 +411,7 @@ _MODEL_ERROR_KINDS = frozenset(
         RuntimeErrorKind.AGENT_LLM_GATEWAY_AUTH_FAILED,
         RuntimeErrorKind.AGENT_LLM_PROVIDER_AUTH_FAILED,
         RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
+        RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
         RuntimeErrorKind.AGENT_LLM_RATE_LIMITED,
         RuntimeErrorKind.AGENT_LLM_READ_TIMEOUT,
         RuntimeErrorKind.AGENT_LLM_STREAM_INTERRUPTED,
