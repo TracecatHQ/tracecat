@@ -665,18 +665,42 @@ class AgentActivities:
                 uuid.UUID, dict[str, MCPToolSummary]
             ] = {}
             if configs_with_integration_id:
-                loaded = (
-                    await http_mcp_coordinator.load_integrations()
-                    if http_mcp_coordinator is not None
-                    else await load_http_mcp_integrations(
+                if http_mcp_coordinator is not None:
+                    loaded_meta = await http_mcp_coordinator.load_integrations()
+                    integrations = loaded_meta.integrations
+                    tool_policies_by_integration_id = (
+                        loaded_meta.tool_policies_by_integration_id
+                    )
+                    http_ref_by_integration_id = loaded_meta.http_ref_by_integration_id
+                    resolvable_ids = list(
+                        dict.fromkeys(
+                            integration_id
+                            for _, integration_id in configs_with_integration_id
+                            if str(integration_id) in http_ref_by_integration_id
+                        )
+                    )
+                    resolved_secrets = await gather_or_cancel(
+                        *(
+                            http_mcp_coordinator.resolve_integration_secrets(
+                                integration_id
+                            )
+                            for integration_id in resolvable_ids
+                        )
+                    )
+                    secrets_by_integration_id = dict(
+                        zip(resolvable_ids, resolved_secrets, strict=True)
+                    )
+                else:
+                    loaded = await load_http_mcp_integrations(
                         [i for _, i in configs_with_integration_id],
                         role=role,
                     )
-                )
-                integrations = loaded.integrations
-                tool_policies_by_integration_id = loaded.tool_policies_by_integration_id
-                http_ref_by_integration_id = loaded.http_ref_by_integration_id
-                secrets_by_integration_id = loaded.secrets_by_integration_id
+                    integrations = loaded.integrations
+                    tool_policies_by_integration_id = (
+                        loaded.tool_policies_by_integration_id
+                    )
+                    http_ref_by_integration_id = loaded.http_ref_by_integration_id
+                    secrets_by_integration_id = loaded.secrets_by_integration_id
 
                 for hydrated, integration_id in configs_with_integration_id:
                     ref = http_ref_by_integration_id.get(str(integration_id))

@@ -37,6 +37,15 @@ class _ScopeWithMCPServers(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class LoadedHTTPMCPMetadata:
+    """Workspace-scoped HTTP MCP rows, stored policies, and secret-free refs."""
+
+    integrations: dict[uuid.UUID, MCPIntegration]
+    tool_policies_by_integration_id: dict[uuid.UUID, dict[str, MCPToolSummary]]
+    http_ref_by_integration_id: dict[str, MCPHttpServerConfig]
+
+
+@dataclass(frozen=True, slots=True)
 class LoadedHTTPMCPIntegrations:
     """Workspace-scoped HTTP MCP rows, policies, refs, and freshly resolved secrets."""
 
@@ -51,6 +60,7 @@ class _InlineCompileDiscoveryKey:
     server_name: str
     url: str
     transport: str
+    timeout: int | None
     headers_digest: bytes
 
 
@@ -162,7 +172,9 @@ class HTTPMCPCompileCoordinator:
         self._role = role
         self._integration_ids = integration_ids
         self._load_lock = asyncio.Lock()
-        self._loaded: LoadedHTTPMCPIntegrations | None = None
+        self._loaded: LoadedHTTPMCPMetadata | None = None
+        self._secret_locks: dict[uuid.UUID, asyncio.Lock] = {}
+        self._secrets_by_integration_id: dict[uuid.UUID, dict[str, str] | None] = {}
         self._tunnel_locks: dict[tuple[uuid.UUID, str], asyncio.Lock] = {}
         self._tunnel_outcomes: dict[tuple[uuid.UUID, str], str | Exception] = {}
         self._discovery_locks: dict[_CompileDiscoveryKey, asyncio.Lock] = {}
@@ -170,18 +182,81 @@ class HTTPMCPCompileCoordinator:
             _CompileDiscoveryKey, _CompiledServerDiscoveryOutcome
         ] = {}
         self._discovery_slots: asyncio.Semaphore | None = None
+        self._discovery_deadline: float | None = None
+        self._budget_exhausted = False
 
-    async def load_integrations(self) -> LoadedHTTPMCPIntegrations:
+    async def load_integrations(self) -> LoadedHTTPMCPMetadata:
+        """Load all unique HTTP MCP rows across scopes in one DB query.
+
+        Secret resolution runs separately per integration so independent scopes
+        do not serialize behind each other's OAuth refreshes or secret lookups.
+        """
         if self._loaded is not None:
             return self._loaded
         async with self._load_lock:
             if self._loaded is not None:
                 return self._loaded
-            self._loaded = await load_http_mcp_integrations(
-                sorted(self._integration_ids),
-                role=self._role,
+            if not self._integration_ids:
+                self._loaded = LoadedHTTPMCPMetadata(
+                    integrations={},
+                    tool_policies_by_integration_id={},
+                    http_ref_by_integration_id={},
+                )
+                return self._loaded
+
+            from tracecat.agent.preset.service import AgentPresetService
+
+            ordered_ids = sorted(self._integration_ids)
+            async with AgentPresetService.with_session(role=self._role) as svc:
+                integrations = await svc.load_mcp_integrations(
+                    set(self._integration_ids)
+                )
+                tool_policies_by_integration_id = svc.mcp_tool_policies(
+                    integrations.values()
+                )
+                http_ref_by_integration_id = _resolve_http_refs_by_integration_id(
+                    svc, ordered_ids, integrations
+                )
+
+            self._loaded = LoadedHTTPMCPMetadata(
+                integrations=integrations,
+                tool_policies_by_integration_id=tool_policies_by_integration_id,
+                http_ref_by_integration_id=http_ref_by_integration_id,
             )
             return self._loaded
+
+    async def resolve_integration_secrets(
+        self, integration_id: uuid.UUID
+    ) -> dict[str, str] | None:
+        """Resolve secrets once per unique integration without serializing peers."""
+        if integration_id in self._secrets_by_integration_id:
+            return self._secrets_by_integration_id[integration_id]
+
+        loaded = await self.load_integrations()
+        lock = self._secret_locks.setdefault(integration_id, asyncio.Lock())
+        async with lock:
+            if integration_id in self._secrets_by_integration_id:
+                return self._secrets_by_integration_id[integration_id]
+            integration = loaded.integrations.get(integration_id)
+            if (
+                integration is None
+                or str(integration_id) not in loaded.http_ref_by_integration_id
+            ):
+                self._secrets_by_integration_id[integration_id] = None
+                return None
+
+            from tracecat.agent.preset.service import AgentPresetService
+            from tracecat.integrations.mcp_validation import MCPSecretResolutionError
+
+            async with AgentPresetService.with_session(role=self._role) as svc:
+                try:
+                    secrets = await svc.resolve_loaded_mcp_integration_secrets(
+                        integration
+                    )
+                except (ValueError, MCPSecretResolutionError):
+                    secrets = None
+            self._secrets_by_integration_id[integration_id] = secrets
+            return secrets
 
     async def resolve_tunnel_proxy(
         self,
@@ -228,17 +303,27 @@ class HTTPMCPCompileCoordinator:
         cache_keys: Mapping[str, UserMCPDiscoveryCacheKey],
         fail_on_error: bool,
     ) -> dict[str, MCPToolDefinition]:
-        from tracecat.agent.mcp.user_client import (
-            MCP_DISCOVERY_CONCURRENCY,
-            discover_user_mcp_tools,
+        from tracecat.agent.common.exceptions import (
+            UserMCPDiscoveryBudgetExceededError,
+            UserMCPDiscoveryTimeoutError,
         )
+        from tracecat.agent.mcp import user_client
+        from tracecat.agent.mcp.user_client import discover_user_mcp_tools
 
         if not servers:
             return await discover_user_mcp_tools([], fail_on_error=fail_on_error)
 
+        loop = asyncio.get_running_loop()
         if self._discovery_slots is None:
-            self._discovery_slots = asyncio.Semaphore(MCP_DISCOVERY_CONCURRENCY)
+            self._discovery_slots = asyncio.Semaphore(
+                user_client.MCP_DISCOVERY_CONCURRENCY
+            )
+        if self._discovery_deadline is None:
+            self._discovery_deadline = (
+                loop.time() + user_client.MCP_DISCOVERY_TIMEOUT_SECONDS
+            )
         slots = self._discovery_slots
+        discovery_deadline = self._discovery_deadline
 
         async def _discover_one(
             server: MCPHttpServerConfig,
@@ -252,6 +337,7 @@ class HTTPMCPCompileCoordinator:
                     server_name=server_name,
                     url=server["url"],
                     transport=server.get("transport", "http"),
+                    timeout=server.get("timeout"),
                     headers_digest=compute_headers_digest(server.get("headers")),
                 )
             )
@@ -266,8 +352,8 @@ class HTTPMCPCompileCoordinator:
                     {server_name: cache_key} if cache_key is not None else None
                 )
                 try:
-                    # Skip the compile concurrency slot when the TTL cache is
-                    # already warm so cached servers never queue behind misses.
+                    # Skip the compile concurrency slot and shared network
+                    # deadline when the TTL cache is already warm.
                     if (
                         cache_key is not None
                         and USER_MCP_DISCOVERY_CACHE.contains_fresh(cache_key)
@@ -278,10 +364,25 @@ class HTTPMCPCompileCoordinator:
                             )
                     else:
                         async with slots:
-                            with user_mcp_discovery_cache_context(server_cache_keys):
-                                definitions = await discover_user_mcp_tools(
-                                    [server], fail_on_error=True
-                                )
+                            if (
+                                self._budget_exhausted
+                                or loop.time() >= discovery_deadline
+                            ):
+                                raise UserMCPDiscoveryBudgetExceededError(server_name)
+                            budget_timeout = asyncio.timeout_at(discovery_deadline)
+                            try:
+                                async with budget_timeout:
+                                    with user_mcp_discovery_cache_context(
+                                        server_cache_keys
+                                    ):
+                                        definitions = await discover_user_mcp_tools(
+                                            [server], fail_on_error=True
+                                        )
+                            except TimeoutError as exc:
+                                raise UserMCPDiscoveryTimeoutError(server_name) from exc
+                            finally:
+                                if budget_timeout.expired():
+                                    self._budget_exhausted = True
                 except Exception as exc:
                     outcome = _CompiledServerDiscoveryOutcome(error=exc)
                 else:
@@ -315,6 +416,7 @@ class HTTPMCPCompileCoordinator:
 
     def clear_secrets(self) -> None:
         self._loaded = None
+        self._secrets_by_integration_id.clear()
         self._tunnel_outcomes.clear()
 
 

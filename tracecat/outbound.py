@@ -190,18 +190,37 @@ def tunnel_proxy_url() -> str | None:
     return os.environ.get(TUNNEL_PROXY_ENV) or None
 
 
+def _ca_path_signature(path: str) -> tuple[int, int] | None:
+    """Return ``(mtime_ns, size)`` so in-place CA bundle rotations miss the cache."""
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
 @lru_cache(maxsize=16)
 def _cached_default_ssl_context(
     ssl_cert_file: str,
+    ssl_cert_file_sig: tuple[int, int] | None,
     ssl_cert_dir: str,
+    ssl_cert_dir_sig: tuple[int, int] | None,
     http2: bool,
 ) -> ssl.SSLContext:
-    """Return a cached SSLContext matching httpx's verify=True, trust_env=True.
+    """Return a shared, read-only default SSLContext matching verify=True, trust_env=True.
 
-    Keyed on the operator CA env vars that httpx reads and on ``http2`` because
-    httpcore sets ALPN protocols on the context per transport protocol mode.
+    Keyed on the operator CA env vars, their filesystem stat signature (so
+    in-place ConfigMap/Secret rotations take effect without restarting pods),
+    and ``http2`` (because httpcore sets ALPN protocols per protocol mode).
+
+    Invariant: callers must never mutate the returned ``SSLContext`` (for
+    example via ``load_cert_chain``, ``load_verify_locations``, or changing
+    ``verify_mode``/``check_hostname``). Transports with ``cert=`` bypass this
+    cache and construct a private context.
     """
-    del ssl_cert_file, ssl_cert_dir, http2
+    del ssl_cert_file, ssl_cert_file_sig, ssl_cert_dir, ssl_cert_dir_sig, http2
     return httpx.create_ssl_context(verify=True, trust_env=True)
 
 
@@ -230,9 +249,13 @@ class OutboundHTTPTransport(httpx.AsyncHTTPTransport):
             if kwargs.get("cert"):
                 kwargs["verify"] = httpx.create_ssl_context(verify=True, trust_env=True)
             else:
+                ssl_cert_file = os.environ.get("SSL_CERT_FILE") or ""
+                ssl_cert_dir = os.environ.get("SSL_CERT_DIR") or ""
                 kwargs["verify"] = _cached_default_ssl_context(
-                    os.environ.get("SSL_CERT_FILE") or "",
-                    os.environ.get("SSL_CERT_DIR") or "",
+                    ssl_cert_file,
+                    _ca_path_signature(ssl_cert_file),
+                    ssl_cert_dir,
+                    _ca_path_signature(ssl_cert_dir),
                     bool(kwargs.get("http2", False)),
                 )
         if tunnel_proxy is not None:

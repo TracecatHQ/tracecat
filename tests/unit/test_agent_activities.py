@@ -1985,6 +1985,230 @@ class TestBuildToolDefinitionsActivity:
         assert classification.kind is RuntimeErrorKind.AGENT_MCP_AUTH_FAILED
         USER_MCP_DISCOVERY_CACHE.clear()
 
+    @pytest.mark.anyio
+    async def test_multi_scope_discovery_enforces_shared_compile_budget(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Queued servers stop starting once the shared compile discovery budget expires."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        server_count = 10
+        integration_ids = [uuid.uuid4() for _ in range(server_count)]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now)
+            for iid in integration_ids
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": f"slow_{idx}",
+                "url": f"https://slow-{idx}.example.test/mcp",
+                "id": str(iid),
+            }
+            for idx, iid in enumerate(integration_ids)
+        ]
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda ids: {
+                i: integrations[i] for i in ids if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 2)
+        monkeypatch.setattr(
+            user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.05, raising=False
+        )
+        monkeypatch.setattr(
+            user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.12, raising=False
+        )
+
+        started_servers: list[str] = []
+
+        async def slow_discover(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            started_servers.append(server_name)
+            await asyncio.sleep(0.06)
+            return _mcp_tools(server_name, "ping")
+
+        monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", slow_discover)
+
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="child",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(refs[0]))],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                ],
+            )
+        )
+        elapsed = loop.time() - t0
+        # All 10 servers would have taken >= 0.30s; shared 0.12s budget stops early.
+        assert len(started_servers) < server_count
+        assert elapsed < 0.25
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_multi_scope_inline_dedup_respects_per_scope_timeout(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """An inline server with a short timeout does not poison a peer with a longer timeout."""
+        _patch_registry(monkeypatch)
+        seen_timeouts: list[int | None] = []
+
+        async def discover_by_timeout(
+            configs: list[dict[str, Any]], *, fail_on_error: bool = False
+        ) -> dict[str, MCPToolDefinition]:
+            del fail_on_error
+            cfg = configs[0]
+            timeout = cfg.get("timeout")
+            seen_timeouts.append(timeout)
+            if timeout == 1:
+                raise UserMCPDiscoveryTimeoutError(cfg["name"])
+            return _mcp_tools(cfg["name"], "query")
+
+        monkeypatch.setattr(user_client, "discover_user_mcp_tools", discover_by_timeout)
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="fast_fail",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[
+                            cast(
+                                Any,
+                                {
+                                    "type": "http",
+                                    "name": "inline_srv",
+                                    "url": "https://inline.example.test/mcp",
+                                    "timeout": 1,
+                                },
+                            )
+                        ],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="generous",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[
+                            cast(
+                                Any,
+                                {
+                                    "type": "http",
+                                    "name": "inline_srv",
+                                    "url": "https://inline.example.test/mcp",
+                                    "timeout": 20,
+                                },
+                            )
+                        ],
+                        fail_on_mcp_discovery_error=True,
+                    ),
+                ],
+            )
+        )
+
+        assert sorted(t for t in seen_timeouts if t is not None) == [1, 20]
+        assert result.scopes["fast_fail"].tool_definitions == {}
+        assert set(result.scopes["generous"].tool_definitions) == {
+            "mcp__inline_srv__query"
+        }
+
+    @pytest.mark.anyio
+    async def test_multi_scope_credential_hydration_runs_concurrently_for_distinct_integrations(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Distinct integrations across scopes resolve credentials concurrently."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        ids = [uuid.uuid4() for _ in range(3)]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now) for iid in ids
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": f"srv_{idx}",
+                "url": f"https://srv-{idx}.example.test/mcp",
+                "id": str(iid),
+            }
+            for idx, iid in enumerate(ids)
+        ]
+        all_started = asyncio.Event()
+        started_ids: set[uuid.UUID] = set()
+
+        async def barrier_secrets(row: MCPIntegration) -> dict[str, str]:
+            started_ids.add(row.id)
+            if len(started_ids) == 3:
+                all_started.set()
+            # Would time out if credential resolutions ran sequentially.
+            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            return {"authorization": f"Bearer {row.id}"}
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        preset_service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=barrier_secrets
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(
+            user_client,
+            "discover_user_mcp_tools",
+            AsyncMock(
+                side_effect=lambda cfgs, **_kw: _mcp_tools(cfgs[0]["name"], "ping")
+            ),
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope=f"scope_{idx}",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(refs[idx]))],
+                    )
+                    for idx in range(3)
+                ],
+            )
+        )
+
+        preset_service.load_mcp_integrations.assert_awaited_once_with(set(ids))
+        assert preset_service.resolve_loaded_mcp_integration_secrets.await_count == 3
+        assert len(result.scopes) == 3
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:

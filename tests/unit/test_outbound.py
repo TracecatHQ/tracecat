@@ -1010,3 +1010,24 @@ def test_outbound_skips_ssl_context_cache_when_client_cert_passed(
     assert vars(with_cert._pool)["_ssl_context"] is not default_ctx
     load_chain.assert_called_once_with("synthetic-cert.pem")
     _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_reloads_ssl_context_when_ca_bundle_changes_in_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ca_bundle = tmp_path / "ca-bundle.pem"
+    ca_bundle.write_bytes(Path(certifi.where()).read_bytes())
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca_bundle))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+
+    # Simulate an in-place ConfigMap/Secret rotation at the same path.
+    ca_bundle.write_bytes(ca_bundle.read_bytes() + b"\n")
+    rotated = OutboundHTTPTransport()
+    assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    _cached_default_ssl_context.cache_clear()
