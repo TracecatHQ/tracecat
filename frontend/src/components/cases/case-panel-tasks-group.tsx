@@ -123,6 +123,29 @@ export function CasePanelTasksGroup({
     []
   )
 
+  useEffect(() => {
+    if (!tasks) {
+      return
+    }
+    setPendingStatuses((prev) => {
+      const keys = Object.keys(prev)
+      if (keys.length === 0) {
+        return prev
+      }
+      const tasksById = new Map(tasks.map((task) => [task.id, task]))
+      let changed = false
+      const next = { ...prev }
+      for (const taskId of keys) {
+        const current = tasksById.get(taskId)
+        if (!current || current.status === prev[taskId]) {
+          delete next[taskId]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [tasks])
+
   const sortedTasks = useMemo(
     () => sortCaseTasksByUrgency(tasks ?? []),
     [tasks]
@@ -254,12 +277,6 @@ function CasePanelTaskRow({
     workspaceId,
     taskId: task.id,
   })
-
-  useEffect(() => {
-    if (pendingStatus === task.status) {
-      onClearPendingStatus(task.id, task.status)
-    }
-  }, [pendingStatus, task.id, task.status, onClearPendingStatus])
 
   const status = pendingStatus ?? task.status
   const statusDefinition = CASE_TASK_STATUSES[status]

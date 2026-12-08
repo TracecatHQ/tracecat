@@ -182,4 +182,81 @@ describe("CasePanelTasksGroup", () => {
     )
     expect(mockUseAllResponseActions).toHaveBeenCalledWith("ws-1", true)
   })
+
+  it("clears optimistic status even when completion pushes a task out of the top 5", async () => {
+    const user = userEvent.setup()
+    const initialTasks = [
+      makeTask({
+        id: "t-1",
+        title: "Top task",
+        status: "todo",
+        priority: "critical",
+      }),
+      makeTask({ id: "t-2", title: "Task 2", status: "todo", priority: "low" }),
+      makeTask({ id: "t-3", title: "Task 3", status: "todo", priority: "low" }),
+      makeTask({ id: "t-4", title: "Task 4", status: "todo", priority: "low" }),
+      makeTask({ id: "t-5", title: "Task 5", status: "todo", priority: "low" }),
+      makeTask({ id: "t-6", title: "Task 6", status: "todo", priority: "low" }),
+    ]
+
+    const { rerender } = render(
+      <CasePanelTasksGroup
+        caseId="case-1"
+        workspaceId="ws-1"
+        caseData={caseData}
+        tasks={initialTasks}
+        isLoading={false}
+        taskProgress={getCaseTaskProgress(initialTasks)}
+        onOpenTasksTab={jest.fn()}
+      />
+    )
+
+    // Complete the top task inline
+    const statusButtons = screen.getAllByRole("button", {
+      name: "Change status: To do",
+    })
+    await user.click(statusButtons[0])
+    await user.click(await screen.findByRole("menuitem", { name: "Completed" }))
+    expect(mockUpdateTask).toHaveBeenCalledTimes(1)
+
+    // Server confirms completion; Top task is pushed to 6th and unmounts
+    const completedTasks = initialTasks.map((task) =>
+      task.id === "t-1" ? { ...task, status: "completed" as const } : task
+    )
+    rerender(
+      <CasePanelTasksGroup
+        caseId="case-1"
+        workspaceId="ws-1"
+        caseData={caseData}
+        tasks={completedTasks}
+        isLoading={false}
+        taskProgress={getCaseTaskProgress(completedTasks)}
+        onOpenTasksTab={jest.fn()}
+      />
+    )
+    expect(screen.queryByText("Top task")).toBeNull()
+
+    // Someone reopens Top task; it returns to the top 5 and must not stay stuck on Completed
+    rerender(
+      <CasePanelTasksGroup
+        caseId="case-1"
+        workspaceId="ws-1"
+        caseData={caseData}
+        tasks={initialTasks}
+        isLoading={false}
+        taskProgress={getCaseTaskProgress(initialTasks)}
+        onOpenTasksTab={jest.fn()}
+      />
+    )
+    expect(screen.getByText("Top task")).toBeInTheDocument()
+    const reopenedStatusButtons = screen.getAllByRole("button", {
+      name: "Change status: To do",
+    })
+    expect(reopenedStatusButtons).toHaveLength(5)
+
+    // Completing Top task again triggers updateTask (not ignored as already completed)
+    await user.click(reopenedStatusButtons[0])
+    await user.click(await screen.findByRole("menuitem", { name: "Completed" }))
+    expect(mockUpdateTask).toHaveBeenCalledTimes(2)
+  })
 })
