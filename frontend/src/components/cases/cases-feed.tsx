@@ -1,6 +1,13 @@
 "use client"
 
-import { AlertCircle, Clock, Link2, PlusIcon, Unlink2 } from "lucide-react"
+import {
+  AlertCircle,
+  Clock,
+  Link2,
+  PlayIcon,
+  PlusIcon,
+  Unlink2,
+} from "lucide-react"
 import { useMemo, useState } from "react"
 import type { CaseEventRead, CaseFieldRead } from "@/client"
 import {
@@ -11,6 +18,7 @@ import {
   isOverrideEvent,
   OverriddenByBadge,
   usersById,
+  WorkflowLink,
 } from "@/components/audit/change-actor"
 import {
   CaseDeletedEvent,
@@ -108,7 +116,27 @@ const HANDLED_FEED_EVENT_TYPES = new Set([
   "description_changed",
   "task_updated",
   "duration_changed",
+  "response_action_run",
+  "response_action_pre_check",
+  "response_action_post_check",
+  "response_action_revert",
 ])
+
+const RESPONSE_ACTIVITY_LABELS = {
+  response_action_run: "response run",
+  response_action_pre_check: "pre-response check",
+  response_action_post_check: "post-response check",
+  response_action_revert: "revert run",
+}
+
+const RESPONSE_OUTCOMES = {
+  succeeded: "succeeded",
+  failed: "failed",
+  canceled: "canceled",
+  terminated: "terminated",
+  timed_out: "timed out",
+  start_unconfirmed: "start could not be confirmed",
+}
 
 function CaseFeedEvent({
   event,
@@ -307,6 +335,22 @@ function CaseFeedEvent({
 
         {event.type === "sub_cases_removed" && (
           <SubCasesRemovedEvent event={event} actor={actor} />
+        )}
+
+        {(event.type === "response_action_run" ||
+          event.type === "response_action_pre_check" ||
+          event.type === "response_action_post_check" ||
+          event.type === "response_action_revert") && (
+          <div className="flex items-center space-x-2 text-xs">
+            <EventIcon icon={PlayIcon} />
+            <span>
+              <EventActor user={actor} /> dispatched a{" "}
+              <WorkflowLink wfExecId={event.execution_id}>
+                {RESPONSE_ACTIVITY_LABELS[event.type]}
+              </WorkflowLink>
+              {event.outcome && ` · ${RESPONSE_OUTCOMES[event.outcome]}`}
+            </span>
+          </div>
         )}
 
         {event.type && !HANDLED_FEED_EVENT_TYPES.has(event.type) && (

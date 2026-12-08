@@ -351,6 +351,7 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
+from tracecat.response_actions.case_events import prepare_case_response_run
 from tracecat.response_actions.check_runs import start_check_run
 from tracecat.response_actions.defend import list_defend_techniques as list_defend
 from tracecat.response_actions.enums import (
@@ -9966,10 +9967,14 @@ async def run_case_task(
                 async with response_actions.starting(target):
                     run_text = await render_case_task_run_text(svc.session, role, task)
                     exec_service = await WorkflowExecutionsService.connect(role=role)
+                    execution_id = await prepare_case_response_run(
+                        svc.session, role, target.wf_id, case_id, response_action.id
+                    )
                     response = (
                         await exec_service.create_workflow_execution_wait_for_start(
                             dsl=target.dsl,
                             wf_id=target.wf_id,
+                            wf_exec_id=execution_id,
                             payload={
                                 **trigger_inputs,
                                 "case_id": str(case_id),
@@ -10040,10 +10045,18 @@ async def run_case_task(
 
         async with get_async_session_context_manager() as session:
             run_text = await render_case_task_run_text(session, role, task)
+            execution_id = (
+                await prepare_case_response_run(
+                    session, role, wf_id, case_id, response_action.id
+                )
+                if response_action is not None
+                else None
+            )
         exec_service = await WorkflowExecutionsService.connect(role=role)
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl_input,
             wf_id=wf_id,
+            wf_exec_id=execution_id,
             payload=payload,
             registry_lock=registry_lock,
             correlation_id=build_case_task_correlation_id(task_id),
@@ -10085,6 +10098,10 @@ async def list_case_events(
     """List activity events for a case. Events are system-generated audit
     entries that track every change to a case — status changes, priority
     changes, assignee changes, comments, tasks, tags, field changes, etc.
+
+    Case response runs, pre- and post-response checks, and revert attempts
+    record both a dispatch and its outcome. These events name the response
+    action and execution; post-checks and reverts also name the source run.
 
     Args:
         workspace_id: The workspace ID.
