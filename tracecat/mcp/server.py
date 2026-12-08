@@ -63,6 +63,17 @@ from tracecat_ee.cases.views.schemas import (
     CaseViewUpdate,
 )
 from tracecat_ee.cases.views.service import CaseViewsService
+from tracecat_ee.tunnels.gateways import TunnelGatewayUnavailableError
+from tracecat_ee.tunnels.pangolin import PangolinError
+from tracecat_ee.tunnels.schemas import (
+    NativeTunnelCreate,
+    NativeTunnelCreated,
+    NativeTunnelEnrollment,
+    TunnelRead,
+    TunnelStatusRead,
+    TunnelTarget,
+)
+from tracecat_ee.tunnels.service import TunnelsService
 from tracecat_ee.views.schemas import ViewCreate, ViewUpdate
 from tracecat_ee.workflow_run_views.service import WorkflowRunViewsService
 
@@ -15597,3 +15608,161 @@ async def run_agent_preset(
     except Exception as e:
         logger.error("Failed to run agent preset", error=str(e))
         raise ToolError(f"Failed to run agent preset: {e}") from None
+
+
+# ---------------------------------------------------------------------------
+# Tunnels
+# ---------------------------------------------------------------------------
+
+
+def _tunnel_tool_error(exc: Exception, action: str) -> ToolError:
+    """Map a tunnel tool failure to the message the REST routes would give."""
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case EntitlementRequired():
+            return ToolError(
+                "Tunnels need the tunnels entitlement on this organization's plan"
+            )
+        case IntegrityError():
+            return ToolError("A tunnel with this name already exists in the workspace")
+        case PaginationError():
+            return ToolError(str(exc.detail))
+        case PangolinError():
+            return ToolError("Failed to read the tunnel status from Pangolin")
+        case (
+            TunnelGatewayUnavailableError()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | ValueError()
+        ):
+            return ToolError(str(exc))
+    logger.error(f"Failed to {action}", error=str(exc))
+    return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def list_tunnels(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[TunnelRead]:
+    """List the workspace's network tunnels, oldest first.
+
+    A tunnel lets actions and agents reach hosts in a private network. Each
+    has a ``provider`` (``native`` or ``pangolin``), its ``allowed_targets``,
+    and whether it is ``enabled``.
+
+    Args:
+        workspace_id: The workspace ID.
+        limit: Maximum tunnels per page.
+        cursor: Cursor for the next page.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "tunnel:read")
+        page_params = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with TunnelsService.with_session(role=role) as svc:
+            page = await svc.list_tunnels(page_params)
+        return MCPPaginatedResponse[TunnelRead](
+            items=[TunnelRead.from_database(tunnel) for tunnel in page.items],
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except Exception as e:
+        raise _tunnel_tool_error(e, "list tunnels") from e
+
+
+@mcp.tool()
+async def get_tunnel_status(
+    workspace_id: uuid.UUID, tunnel_id: uuid.UUID
+) -> TunnelStatusRead:
+    """Get whether a tunnel's site is connected.
+
+    ``site_online`` is true while the site agent or connector is connected,
+    and null for a tunnel whose site Tracecat does not manage.
+
+    Args:
+        workspace_id: The workspace ID.
+        tunnel_id: The tunnel ID.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "tunnel:read")
+        async with TunnelsService.with_session(role=role) as svc:
+            tunnel = await svc.get_tunnel(_coerce_uuid_arg(tunnel_id, "tunnel_id"))
+            return await svc.get_tunnel_status(tunnel)
+    except Exception as e:
+        raise _tunnel_tool_error(e, "get tunnel status") from e
+
+
+@mcp.tool()
+async def create_native_tunnel(
+    workspace_id: uuid.UUID,
+    name: str,
+    allowed_targets: list[TunnelTarget],
+    description: str | None = None,
+) -> NativeTunnelCreated:
+    """Create a native tunnel, served by Tracecat's tunnel server.
+
+    Needs the tunnel server enabled on this deployment. Returns the tunnel and
+    a one-time enrollment: a code and the Docker and Linux commands that
+    install the site agent with it. The code is shown only here; call
+    issue_tunnel_enroll_code for a new one.
+
+    Args:
+        workspace_id: The workspace ID.
+        name: Workspace-unique name, lowercase letters, digits, ``-`` and ``_``.
+        allowed_targets: Hosts the tunnel may reach, each an exact hostname
+            or IP address with its TCP ports, e.g.
+            ``[{"host": "splunk.internal", "ports": [8089]}]``.
+        description: Optional description.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "tunnel:create")
+        params = NativeTunnelCreate(
+            name=name, description=description, allowed_targets=allowed_targets
+        )
+        async with TunnelsService.with_session(role=role) as svc:
+            return await svc.create_native_tunnel(params)
+    except Exception as e:
+        raise _tunnel_tool_error(e, "create native tunnel") from e
+
+
+@mcp.tool()
+async def issue_tunnel_enroll_code(
+    workspace_id: uuid.UUID, tunnel_id: uuid.UUID
+) -> NativeTunnelEnrollment:
+    """Issue a new enrollment code for a native tunnel's site agent.
+
+    Use it to install the agent again or move it to another host. Replaces
+    any unused code. The running agent keeps working until a site enrolls
+    with the new code, which revokes the earlier agent's certificate. The
+    code and install commands are shown only here.
+
+    Args:
+        workspace_id: The workspace ID.
+        tunnel_id: The native tunnel's ID.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "tunnel:update")
+        async with TunnelsService.with_session(role=role) as svc:
+            tunnel = await svc.get_tunnel(_coerce_uuid_arg(tunnel_id, "tunnel_id"))
+            return await svc.issue_enroll_code(tunnel)
+    except Exception as e:
+        raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
