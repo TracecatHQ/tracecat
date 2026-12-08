@@ -148,16 +148,18 @@ export function CasePanelView({
   const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
 
-  const { caseData, caseDataIsLoading, caseDataError } = useGetCase({
-    caseId,
-    workspaceId,
-  })
-  // Wait for the case: loading it records the view, and a duration can
-  // start or end on that view.
+  const { caseData, caseDataIsLoading, caseDataIsFetching, caseDataError } =
+    useGetCase({
+      caseId,
+      workspaceId,
+    })
+  // Wait for each case fetch to finish, cached data or not: fetching the case
+  // records the view, and a duration can start or end on that view. When the
+  // fetch finishes the query is enabled again and refetches its stale data.
   const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
     caseId,
     workspaceId,
-    enabled: caseAddonsEnabled && Boolean(caseData),
+    enabled: caseAddonsEnabled && Boolean(caseData) && !caseDataIsFetching,
   })
   const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
     useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)

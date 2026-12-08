@@ -49,7 +49,10 @@ export function invalidateCaseActivityQueries(
   invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
 }
 
-/** Refetch every view that shows parent/sub-case relationships. */
+/**
+ * Refetch every view that shows parent/sub-case relationships, and every
+ * case's durations, which a sub-case or parent change can start or end.
+ */
 export async function invalidateCaseHierarchy(
   queryClient: QueryClient
 ): Promise<void> {
@@ -57,5 +60,6 @@ export async function invalidateCaseHierarchy(
     queryClient.invalidateQueries({ queryKey: ["cases"] }),
     queryClient.invalidateQueries({ queryKey: ["case"] }),
     queryClient.invalidateQueries({ queryKey: ["case-events"] }),
+    queryClient.invalidateQueries({ queryKey: ["case-durations"] }),
   ])
 }

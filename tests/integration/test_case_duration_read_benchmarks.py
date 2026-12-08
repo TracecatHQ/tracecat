@@ -10,7 +10,7 @@ Run with:
 
 Tune the synthetic load with:
 
-    TRACECAT_CASE_DURATION_READ_BENCHMARK_CASES
+    TRACECAT_CASE_DURATION_READ_BENCHMARK_CASES  (at most the cursor page limit, 200)
     TRACECAT_CASE_DURATION_READ_BENCHMARK_DEFINITIONS
     TRACECAT_CASE_DURATION_READ_BENCHMARK_HISTORY_EVENTS
     TRACECAT_CASE_DURATION_READ_BENCHMARK_LOADS
@@ -72,7 +72,11 @@ pytestmark = [
 
 @dataclass(frozen=True, slots=True)
 class ReadBenchmarkConfig:
-    """Size of the synthetic workspace the reads run against."""
+    """Size of the synthetic workspace the reads run against.
+
+    ``case_count`` is also the list page size, so it can't exceed the cursor
+    pagination limit (``TRACECAT__LIMIT_CURSOR_MAX``, 200 by default).
+    """
 
     case_count: int = int(
         os.environ.get("TRACECAT_CASE_DURATION_READ_BENCHMARK_CASES") or 50
@@ -86,6 +90,14 @@ class ReadBenchmarkConfig:
     loads: int = int(
         os.environ.get("TRACECAT_CASE_DURATION_READ_BENCHMARK_LOADS") or 20
     )
+
+    def __post_init__(self) -> None:
+        if self.case_count > config.TRACECAT__LIMIT_CURSOR_MAX:
+            raise ValueError(
+                "TRACECAT_CASE_DURATION_READ_BENCHMARK_CASES is the list page "
+                f"size and can be at most {config.TRACECAT__LIMIT_CURSOR_MAX}, "
+                f"got {self.case_count}"
+            )
 
 
 def _latency_stats(values: list[float]) -> dict[str, float | int | None]:

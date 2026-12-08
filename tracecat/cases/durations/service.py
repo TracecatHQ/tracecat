@@ -234,7 +234,10 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         stmt = (
             select(CaseDurationDefinitionDB)
             .where(CaseDurationDefinitionDB.workspace_id == self.workspace_id)
-            .order_by(CaseDurationDefinitionDB.created_at.asc())
+            .order_by(
+                CaseDurationDefinitionDB.created_at.asc(),
+                CaseDurationDefinitionDB.id.asc(),
+            )
         )
         result = await self.session.execute(stmt)
         return [self._to_read_model(row) for row in result.scalars().all()]

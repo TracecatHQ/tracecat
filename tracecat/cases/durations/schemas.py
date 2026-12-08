@@ -238,13 +238,19 @@ class CaseDurationUpdate(BaseModel):
 
 
 class CaseDurationRead(CaseDurationBase):
-    """A case's duration for one definition, computed from its events."""
+    """A case's duration for one definition.
+
+    The list and get endpoints return durations computed from the case's
+    events. The deprecated create and update endpoints return the stored
+    record they wrote.
+    """
 
     id: uuid.UUID = Field(
         ...,
         description=(
-            "The duration definition's ID, the same as definition_id. Stored "
-            "records from the deprecated create endpoint carry their own ID."
+            "For a computed duration (list and get), the duration definition's "
+            "ID, the same as definition_id. For a stored record returned by the "
+            "deprecated create and update endpoints, the record's own ID."
         ),
     )
     case_id: uuid.UUID = Field(...)

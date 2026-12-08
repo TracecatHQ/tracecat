@@ -4011,6 +4011,7 @@ export function useGetCase(
   const {
     data: caseData,
     isLoading: caseDataIsLoading,
+    isFetching: caseDataIsFetching,
     error: caseDataError,
   } = useQuery<CaseRead, TracecatApiError>({
     queryKey: ["case", caseId],
@@ -4026,6 +4027,7 @@ export function useGetCase(
   return {
     caseData,
     caseDataIsLoading,
+    caseDataIsFetching,
     caseDataError,
   }
 }

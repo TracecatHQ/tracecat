@@ -1567,11 +1567,17 @@ async def test_sql_and_event_scan_definitions_keep_definition_order(
 
     durations = await duration_service.list_durations(case)
 
+    # Definitions created in one transaction share created_at, so the order
+    # comes from list_definitions; the merge must keep it.
+    definitions = await definition_service.list_definitions()
     assert [duration.definition_id for duration in durations] == [
+        definition.id for definition in definitions
+    ]
+    assert {duration.definition_id for duration in durations} == {
         first.id,
         legacy.id,
         third.id,
-    ]
+    }
 
 
 @pytest.mark.anyio
