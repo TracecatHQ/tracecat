@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
@@ -32,6 +32,7 @@ from tracecat.logger import logger
 
 MOVE_WORKFLOW_ID = "case-durations-change-anchor-move"
 _START_RETRY_SECONDS = 300
+_LOCK_TIMEOUT = "1min"
 _CHECK_INTERVAL_SECONDS = 3600
 """How often the worker checks that the move is running until it is done."""
 
@@ -46,11 +47,15 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
     can't be read is logged and left as it is, so one bad row doesn't hold
     up every other workspace.
     """
+    # Fail fast rather than wait on a long transaction; the activity retries.
+    await session.execute(text(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'"))
     definitions = (
         await session.scalars(
             select(CaseDurationDefinition)
             .order_by(CaseDurationDefinition.workspace_id, CaseDurationDefinition.id)
-            # Hold edits until the move commits, so none is overwritten.
+            # Edits wait for the move to commit, so it overwrites none. An edit
+            # that read the move as not done may still store an event anchor;
+            # it computes the same way.
             .with_for_update()
         )
     ).all()

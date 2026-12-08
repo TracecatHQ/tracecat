@@ -51,6 +51,15 @@ class CaseDurationMoveWorkflow:
 
     @workflow.run
     async def run(self) -> CaseDurationMoveReport:
+        # A worker can start a run just after another one finished.
+        if await workflow.execute_activity(
+            case_duration_move_done_activity,
+            start_to_close_timeout=timedelta(minutes=1),
+            retry_policy=_RETRY_POLICY,
+        ):
+            return CaseDurationMoveReport(
+                definitions_seen=0, definitions_moved=0, definitions_failed=0
+            )
         first = await self._backfill(start_after=0)
         await workflow.sleep(ROLLBACK_WINDOW)
         # Lines for events older app versions wrote during the rollout.
@@ -89,3 +98,13 @@ async def move_case_duration_definitions_activity() -> CaseDurationMoveReport:
 
     async with get_async_session_bypass_rls_context_manager() as session:
         return await move_definitions(session)
+
+
+@activity.defn
+async def case_duration_move_done_activity() -> bool:
+    """Whether the move is already recorded as done."""
+    from tracecat.cases.durations.conversion import move_is_done
+    from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+
+    async with get_async_session_bypass_rls_context_manager() as session:
+        return await move_is_done(session)
