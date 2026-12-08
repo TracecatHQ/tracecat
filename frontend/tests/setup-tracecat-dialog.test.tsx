@@ -2,7 +2,13 @@
  * @jest-environment jsdom
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import type { ReactNode } from "react"
 import type { ContentPackRead } from "@/client"
 import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
@@ -293,15 +299,27 @@ describe("SetupTracecatDialog", () => {
   })
 
   it("saves provider credentials inline, sets the default model, and continues without putting credentials in the URL", async () => {
-    const { rerender } = render(<SetupTracecatDialog workspaceId="ws-1" />)
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
 
     const apiKeyInput = screen.getByPlaceholderText("Enter your api key")
     expect(apiKeyInput).toHaveAttribute("type", "password")
+    const submitButtons = screen
+      .getAllByRole("button")
+      .filter((button) => button.getAttribute("type") === "submit")
+    expect(submitButtons).toHaveLength(1)
+    expect(submitButtons[0]).toHaveTextContent("Save and continue")
+    expect(submitButtons[0]).toHaveAttribute(
+      "form",
+      "setup-tracecat-model-credentials"
+    )
+    expect(
+      screen.queryByRole("button", { name: "Save credentials" })
+    ).not.toBeInTheDocument()
 
     fireEvent.change(apiKeyInput, {
       target: { value: "sk-test-secret-value-123" },
     })
-    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }))
 
     await waitFor(() => {
       expect(mockAgentCreateProviderCredentials).toHaveBeenCalledWith({
@@ -312,19 +330,13 @@ describe("SetupTracecatDialog", () => {
       })
     })
     expect(mockUpdateDefaultModel).toHaveBeenCalledWith("cat-1")
-    expect(mockRefetchBundle).toHaveBeenCalled()
-
-    // Re-render with updated ready bundle and advance via Continue.
-    mockBundle = baseBundle(true)
-    rerender(<SetupTracecatDialog workspaceId="ws-1" />)
-
-    expect(screen.getByText("openai / gpt-5.4")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }))
-
-    expect(mockRouterReplace).toHaveBeenCalledWith(
-      "/workspaces/ws-1/agents?setup=tools",
-      { scroll: false }
-    )
+    await waitFor(() => {
+      expect(mockRefetchBundle).toHaveBeenCalled()
+      expect(mockRouterReplace).toHaveBeenCalledWith(
+        "/workspaces/ws-1/agents?setup=tools",
+        { scroll: false }
+      )
+    })
     for (const call of mockRouterReplace.mock.calls) {
       expect(String(call[0])).not.toContain("sk-test-secret-value-123")
     }
@@ -353,13 +365,39 @@ describe("SetupTracecatDialog", () => {
     fireEvent.change(screen.getByPlaceholderText("Enter your api key"), {
       target: { value: "sk-test-secret-value-456" },
     })
-    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }))
 
     await waitFor(() => {
       expect(mockAgentCreateProviderCredentials).toHaveBeenCalled()
       expect(mockRefetchBundle).toHaveBeenCalled()
     })
     expect(mockUpdateDefaultModel).not.toHaveBeenCalled()
+  })
+
+  it("stays on the model step when saved credentials do not make a model ready", async () => {
+    mockBundle = baseBundle(false)
+    mockGetWorkspaceModels.mockResolvedValue({
+      items: [],
+      default_catalog_id: null,
+      has_org_default: false,
+      workspace_subset_disabled: false,
+    })
+    mockRefetchBundle.mockResolvedValue({ data: baseBundle(false) })
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    fireEvent.change(screen.getByPlaceholderText("Enter your api key"), {
+      target: { value: "synthetic-provider-key" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }))
+
+    await waitFor(() => {
+      expect(mockRefetchBundle).toHaveBeenCalled()
+    })
+    expect(
+      screen.getByRole("button", { name: "Save and continue" })
+    ).toBeInTheDocument()
+    expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 
   it("auto-opens once on an untouched OSS workspace even after auto-install", () => {
@@ -443,9 +481,11 @@ describe("SetupTracecatDialog", () => {
     }
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
+    expect(screen.getByText("Nothing activated yet.")).toBeInTheDocument()
+    expect(screen.queryByText(/Connected:/)).not.toBeInTheDocument()
     expect(
-      screen.getByText(/Install them from the Library page/)
-    ).toBeInTheDocument()
+      screen.queryByText(/Install them from the Library page/)
+    ).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute(
       "href",
       "/workspaces/ws-1/library"
@@ -476,10 +516,21 @@ describe("SetupTracecatDialog", () => {
     ).toBeInTheDocument()
   })
 
-  it("renders a Try <agent> chat link per ready builtin agent with its starter prompt", () => {
+  it("renders activated resource rows and a Try link for ready installed agents", () => {
     mockSearchParams = new URLSearchParams("setup=done")
     mockBundle = {
       ...baseBundle(true),
+      skills: [
+        {
+          slug: "tc-edr-hosts",
+          title: "EDR hosts",
+          description: "Retrieve endpoint hosts.",
+          category: "edr",
+          connection: "crowdstrike",
+          tools: [],
+          active: true,
+        },
+      ],
       agents: [
         {
           slug: "tc-identity-agent",
@@ -512,19 +563,40 @@ describe("SetupTracecatDialog", () => {
           needs_model: false,
         },
       ],
+      workflows: [
+        {
+          alias: "tc-edr-inventory",
+          title: "EDR inventory",
+          description: "Sync endpoint inventory.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          online: false,
+        },
+      ],
       install: {
         installed: true,
         agent_ids: {
           "tc-identity-agent": "11111111-1111-1111-1111-111111111111",
           "tc-detection-agent": "22222222-2222-2222-2222-222222222222",
         },
-        skill_ids: {},
+        skill_ids: { "tc-edr-hosts": "skill-1" },
+        workflow_ids: { "tc-edr-inventory": "workflow-1" },
         table_ids: {},
       },
     }
 
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
+    const table = screen.getByRole("table", { name: "Activated resources" })
+    const rows = within(table).getAllByRole("row").slice(1)
+    expect(
+      rows.map((row) => within(row).getAllByRole("cell")[0].textContent?.trim())
+    ).toEqual(["Agent", "Workflow", "Skill"])
+    expect(within(table).getByText("Identity agent")).toBeInTheDocument()
+    expect(within(table).getByText("EDR inventory")).toBeInTheDocument()
+    expect(within(table).getByText("EDR hosts")).toBeInTheDocument()
     const tryIdentity = screen.getByRole("link", {
       name: /Try Identity agent/i,
     })
@@ -535,7 +607,9 @@ describe("SetupTracecatDialog", () => {
     expect(
       screen.queryByRole("link", { name: /Try Detection agent/i })
     ).not.toBeInTheDocument()
-    expect(screen.getByText(/1 agent ready/)).toBeInTheDocument()
+    expect(screen.queryByText(/Connected:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Nothing connected yet/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/1 agent ready/)).not.toBeInTheDocument()
   })
 
   it("lists affected online built-in workflows before disconnecting a connected vendor", async () => {
@@ -740,7 +814,9 @@ describe("SetupTracecatDialog", () => {
     await waitFor(() => {
       expect(screen.getByText("Okta configured")).toBeInTheDocument()
     })
-    expect(screen.getByText(/Last test: Auth failed/)).toBeInTheDocument()
+    expect(screen.queryByText(/Last test:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Activated:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Now ready:/)).not.toBeInTheDocument()
   })
 
   it("saves without blocking when the advisory test hits a non-definitive network error", async () => {
@@ -772,14 +848,25 @@ describe("SetupTracecatDialog", () => {
         },
       ],
     }
+    const pendingSkill = {
+      slug: "tc-okta-users",
+      title: "Okta users",
+      description: "Retrieve Okta users.",
+      category: "identity",
+      connection: "okta",
+      tools: [],
+      active: false,
+    }
     mockBundle = {
       ...baseBundle(true),
       connections: [oktaConnection],
+      skills: [pendingSkill],
     }
     mockRefetchBundle.mockResolvedValue({
       data: {
         ...mockBundle,
         connections: [{ ...oktaConnection, status: "connected" }],
+        skills: [{ ...pendingSkill, active: true }],
       },
     })
     mockTestConnection.mockResolvedValue({
@@ -810,7 +897,14 @@ describe("SetupTracecatDialog", () => {
     await waitFor(() => {
       expect(screen.getByText("Okta configured")).toBeInTheDocument()
     })
-    expect(screen.getByText(/Last test: Error/)).toBeInTheDocument()
+    expect(
+      screen.getByRole("table", { name: "Activated resources" })
+    ).toBeInTheDocument()
+    expect(screen.getByText("Okta users")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Active" })).toBeInTheDocument()
+    expect(screen.queryByText(/Last test:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Activated:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Now ready:/)).not.toBeInTheDocument()
   })
 
   it("does not report 'Not configured' as the last test when no live test ran", async () => {
@@ -882,6 +976,8 @@ describe("SetupTracecatDialog", () => {
       screen.queryByText(/Last test: Not configured/)
     ).not.toBeInTheDocument()
     expect(screen.queryByText(/Last test:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Activated:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Now ready:/)).not.toBeInTheDocument()
     expect(
       screen.queryByText(/Splunk is not configured/)
     ).not.toBeInTheDocument()

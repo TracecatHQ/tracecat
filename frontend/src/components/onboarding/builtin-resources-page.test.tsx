@@ -247,6 +247,29 @@ describe("BuiltinResourcesPage", () => {
     expect(screen.queryByText(/^Connect an EDR$/)).not.toBeInTheDocument()
   })
 
+  it("shows readiness reasons in the status tooltip and accessible label", async () => {
+    const user = userEvent.setup()
+    const bundle = baseBundle()
+    bundle.agents[0].needs_model = true
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    const status = screen.getByRole("img", {
+      name: "Not ready · Needs a model",
+    })
+    expect(status).toBeInTheDocument()
+    expect(screen.queryByText("Needs a model")).not.toBeInTheDocument()
+    await user.hover(status)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Not ready · Needs a model"
+    )
+  })
+
   it("hides install CTA on managed rollout workspaces", () => {
     mockUseContentPack.mockReturnValue({
       contentPack: baseBundle({

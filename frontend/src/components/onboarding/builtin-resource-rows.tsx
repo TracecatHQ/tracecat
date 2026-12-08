@@ -5,6 +5,7 @@ import {
   CircleDashedIcon,
   ClockIcon,
   type LucideIcon,
+  MessageSquareIcon,
   MoreHorizontalIcon,
   MousePointerClickIcon,
   PlugIcon,
@@ -29,6 +30,8 @@ import {
   connectionById,
   formatScheduleCadence,
   skillReadiness,
+  type TurnsOnItem,
+  tryAgentHref,
   vendorInitials,
   workflowPrimarySchedule,
   workflowReadiness,
@@ -142,9 +145,12 @@ function ReadinessStatus({
   readiness: BuiltinReadiness
   showSchedule?: boolean
 }) {
+  const label = readiness.reason
+    ? `${readiness.label} · ${readiness.reason}`
+    : readiness.label
   return (
     <>
-      <StatusIcon on={readiness.on} label={readiness.label} />
+      <StatusIcon on={readiness.on} label={label} />
       {showSchedule && readiness.schedule && (
         <TooltipProvider>
           <Tooltip>
@@ -167,11 +173,6 @@ function ReadinessStatus({
             <TooltipContent>{readiness.schedule}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
-      )}
-      {readiness.reason && (
-        <span className="text-[11px] text-muted-foreground">
-          {readiness.reason}
-        </span>
       )}
     </>
   )
@@ -726,6 +727,247 @@ export function WorkflowRow({
         />
       )}
     </>
+  )
+}
+
+const ACTIVATED_GRID_COLUMNS = "96px minmax(0, 1fr) minmax(0, 200px) 56px 28px"
+
+/** Render the resources activated in Getting started or after connecting a tool. */
+export function ActivatedResourceRows({
+  workspaceId,
+  bundle,
+  items,
+}: {
+  workspaceId: string
+  bundle: ContentPackRead
+  items: TurnsOnItem[]
+}) {
+  const agents = items.flatMap((item) => {
+    if (item.kind !== "agent") return []
+    const agent = bundle.agents.find(
+      (candidate) => candidate.slug === item.agent.slug
+    )
+    return agent ? [agent] : []
+  })
+  const workflows = items.flatMap((item) => {
+    if (item.kind !== "workflow") return []
+    const workflow = bundle.workflows.find(
+      (candidate) => candidate.alias === item.workflow.alias
+    )
+    return workflow ? [workflow] : []
+  })
+  const skills = items.flatMap((item) => {
+    if (item.kind !== "skill") return []
+    const skill = bundle.skills.find(
+      (candidate) => candidate.slug === item.skill.slug
+    )
+    return skill ? [skill] : []
+  })
+
+  if (agents.length + workflows.length + skills.length === 0) return null
+
+  return (
+    <div role="table" aria-label="Activated resources" className="w-full">
+      <div role="rowgroup">
+        <div
+          role="row"
+          className="grid h-8 items-center gap-x-3 border-b pl-4 pr-3 text-xs font-medium text-muted-foreground"
+          style={{ gridTemplateColumns: ACTIVATED_GRID_COLUMNS }}
+        >
+          <div role="columnheader">Type</div>
+          <div role="columnheader">Name</div>
+          <div role="columnheader">Integrations</div>
+          <div role="columnheader">Status</div>
+          <div role="columnheader" aria-hidden="true" />
+        </div>
+      </div>
+      <div role="rowgroup">
+        {agents.map((agent) => {
+          const readiness = agentReadiness(bundle, agent, false)
+          const agentId = bundle.install.agent_ids?.[agent.slug]
+          const activeConnections = agent.slots
+            .flatMap((slot) => slot.active_skills)
+            .map(
+              (slug) =>
+                bundle.skills.find((skill) => skill.slug === slug)?.connection
+            )
+            .map((id) => (id ? connectionById(bundle, id) : undefined))
+            .filter(
+              (connection): connection is ConnectionRead =>
+                connection !== undefined
+            )
+          let tryHref: string | undefined
+          if (agent.ready && agentId) {
+            tryHref = tryAgentHref(workspaceId, agentId, agent.starter_prompt)
+          }
+          return (
+            <div
+              key={agent.slug}
+              role="row"
+              className="group/row grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
+              style={{ gridTemplateColumns: ACTIVATED_GRID_COLUMNS }}
+            >
+              <div role="cell" className="flex min-w-0 items-center gap-2">
+                <span className="flex size-[22px] shrink-0 items-center justify-center text-muted-foreground">
+                  <MousePointerClickIcon className="size-4" />
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  Agent
+                </span>
+              </div>
+              <div role="cell" className="min-w-0">
+                <span className="text-[12.5px] font-medium">{agent.name}</span>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  {agent.description}
+                </p>
+              </div>
+              <div
+                role="cell"
+                className="flex min-w-0 flex-wrap items-center gap-1.5"
+              >
+                {activeConnections.map((connection) => (
+                  <VendorChip
+                    key={connection.id}
+                    connection={connection}
+                    muted={false}
+                  />
+                ))}
+              </div>
+              <div role="cell" className="flex min-w-0 items-center gap-1.5">
+                <ReadinessStatus readiness={readiness} showSchedule={false} />
+              </div>
+              <div role="cell" className="flex items-center justify-end">
+                {tryHref && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          asChild
+                          variant="ghost"
+                          size="icon"
+                          className="size-6 p-0 text-muted-foreground transition-opacity hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100 opacity-0"
+                        >
+                          <Link href={tryHref} aria-label={`Try ${agent.name}`}>
+                            <MessageSquareIcon className="size-4" />
+                            <span className="sr-only">Try {agent.name}</span>
+                          </Link>
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Try {agent.name}</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+              </div>
+            </div>
+          )
+        })}
+        {workflows.map((workflow) => {
+          const readiness = workflowReadiness(bundle, workflow, false)
+          const requiredConnections = (workflow.requires ?? [])
+            .map((id) => connectionById(bundle, id))
+            .filter(
+              (connection): connection is ConnectionRead =>
+                connection !== undefined
+            )
+          const writesTables = workflow.writes_tables ?? []
+          const description = [
+            workflow.description,
+            writesTables.length > 0
+              ? `Writes ${writesTables.join(", ")}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+          return (
+            <div
+              key={workflow.alias}
+              role="row"
+              className="group/row grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
+              style={{ gridTemplateColumns: ACTIVATED_GRID_COLUMNS }}
+            >
+              <div role="cell" className="flex min-w-0 items-center gap-2">
+                <span className="flex size-[22px] shrink-0 items-center justify-center text-muted-foreground">
+                  <WorkflowIcon className="size-4" />
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  Workflow
+                </span>
+              </div>
+              <div role="cell" className="min-w-0">
+                <span className="text-[12.5px] font-medium">
+                  {workflow.title}
+                </span>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  {description}
+                </p>
+              </div>
+              <div
+                role="cell"
+                className="flex min-w-0 flex-wrap items-center gap-1.5"
+              >
+                {requiredConnections.map((connection) => (
+                  <VendorChip
+                    key={connection.id}
+                    connection={connection}
+                    muted={false}
+                  />
+                ))}
+              </div>
+              <div role="cell" className="flex min-w-0 items-center gap-1.5">
+                <ReadinessStatus readiness={readiness} showSchedule={false} />
+              </div>
+              <div role="cell" />
+            </div>
+          )
+        })}
+        {skills.map((skill) => {
+          const readiness = skillReadiness(bundle, skill, false)
+          const connection = connectionById(bundle, skill.connection)
+          return (
+            <div
+              key={skill.slug}
+              role="row"
+              className="group/row grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
+              style={{ gridTemplateColumns: ACTIVATED_GRID_COLUMNS }}
+            >
+              <div role="cell" className="flex min-w-0 items-center gap-2">
+                <span className="flex size-[22px] shrink-0 items-center justify-center text-muted-foreground">
+                  <PyramidIcon className="size-4" />
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  Skill
+                </span>
+              </div>
+              <div role="cell" className="min-w-0">
+                <span
+                  className={cn(
+                    "font-medium",
+                    skill.title ? "text-[12.5px]" : "font-mono text-xs"
+                  )}
+                >
+                  {skill.title ?? skill.slug}
+                </span>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  {skill.description}
+                </p>
+              </div>
+              <div
+                role="cell"
+                className="flex min-w-0 flex-wrap items-center gap-1.5"
+              >
+                {connection && (
+                  <VendorChip connection={connection} muted={false} />
+                )}
+              </div>
+              <div role="cell" className="flex min-w-0 items-center gap-1.5">
+                <ReadinessStatus readiness={readiness} showSchedule={false} />
+              </div>
+              <div role="cell" />
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 

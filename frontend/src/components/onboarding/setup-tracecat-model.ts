@@ -25,6 +25,19 @@ export function pluralize(
   return `${count} ${count === 1 ? singular : plural}`
 }
 
+/** Build a workspace chat URL for trying an installed agent preset. */
+export function tryAgentHref(
+  workspaceId: string,
+  agentId: string,
+  starterPrompt?: string
+): string {
+  const params = new URLSearchParams({ preset: agentId })
+  if (starterPrompt?.trim()) {
+    params.set("prompt", starterPrompt.trim())
+  }
+  return `/workspaces/${workspaceId}/chat?${params.toString()}`
+}
+
 /** Derive the two-letter initials badge for a vendor connection. */
 export function vendorInitials(connection: ConnectionRead): string {
   const fixed = VENDOR_INITIALS[connection.id]

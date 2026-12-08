@@ -41,6 +41,7 @@ import {
 import { useProviderCredentialConfig } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
+/** Props for the provider credentials form. */
 export interface AgentCredentialsFormProps {
   provider: string
   providerConfigured: boolean
@@ -48,6 +49,9 @@ export interface AgentCredentialsFormProps {
   layout?: "dialog" | "inline"
   submitLabel?: string
   submitClassName?: string
+  formId?: string
+  hideSubmit?: boolean
+  onPendingChange?: (pending: boolean) => void
 }
 
 interface AgentCredentialsDialogProps {
@@ -125,6 +129,7 @@ function getCredentialFieldRows(
   ]
 }
 
+/** Collect and save credentials for a single provider. */
 export function AgentCredentialsForm({
   provider,
   providerConfigured,
@@ -132,6 +137,9 @@ export function AgentCredentialsForm({
   layout = "dialog",
   submitLabel = "Save credentials",
   submitClassName,
+  formId,
+  hideSubmit = false,
+  onPendingChange,
 }: AgentCredentialsFormProps) {
   const [loading, setLoading] = useState(false)
 
@@ -174,6 +182,10 @@ export function AgentCredentialsForm({
       form.reset(defaults)
     }
   }, [provider, providerConfig, form])
+
+  useEffect(() => {
+    onPendingChange?.(loading)
+  }, [loading, onPendingChange])
 
   const onSubmit = async (data: Record<string, string>) => {
     if (!provider || !providerConfig) return
@@ -382,10 +394,12 @@ export function AgentCredentialsForm({
       {loading ? "Saving…" : submitLabel}
     </Button>
   )
+  const showSubmitButton = layout !== "inline" || !hideSubmit
 
   return (
     <Form {...form}>
       <form
+        id={formId}
         onSubmit={form.handleSubmit(onSubmit)}
         className={
           layout === "dialog"
@@ -401,9 +415,11 @@ export function AgentCredentialsForm({
         ) : (
           <>
             <div className="space-y-3">{fieldsContent}</div>
-            <div className="flex items-center justify-end gap-2">
-              {submitButton}
-            </div>
+            {showSubmitButton && (
+              <div className="flex items-center justify-end gap-2">
+                {submitButton}
+              </div>
+            )}
           </>
         )}
       </form>

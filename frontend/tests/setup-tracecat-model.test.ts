@@ -15,6 +15,7 @@ import {
   pickPreferredDefaultModel,
   pluralize,
   skillReadiness,
+  tryAgentHref,
   turnsOn,
   workflowReadiness,
 } from "@/components/onboarding/setup-tracecat-model"
@@ -119,6 +120,19 @@ describe("turnsOn", () => {
       "agent",
       "workflow",
     ])
+  })
+})
+
+describe("tryAgentHref", () => {
+  it("encodes a starter prompt and omits blank prompts", () => {
+    expect(
+      tryAgentHref("workspace-1", "agent-1", "  Find suspicious activity  ")
+    ).toBe(
+      "/workspaces/workspace-1/chat?preset=agent-1&prompt=Find+suspicious+activity"
+    )
+    expect(tryAgentHref("workspace-1", "agent-1", "  ")).toBe(
+      "/workspaces/workspace-1/chat?preset=agent-1"
+    )
   })
 })
 

@@ -328,15 +328,17 @@ describe("SkillsDashboard entitlement split", () => {
     }
   })
 
-  it("shows the missing connection as text without the connect scopes", () => {
+  it("keeps the missing connection reason in status accessibility text without connect scopes", () => {
     mockAppInfo.current = { ee_multi_tenant: false }
     mockContentPack.current = BUILTIN_SKILL_PACK
     mockScopeCheck.mockImplementation((scope) => scope !== "secret:update")
 
     renderDashboard()
 
-    expect(screen.getByRole("img", { name: "Inactive" })).toBeInTheDocument()
-    expect(screen.getByText("Connect Okta")).toBeInTheDocument()
+    expect(
+      screen.getByRole("img", { name: "Inactive · Connect Okta" })
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Connect Okta")).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Connect Okta" })
     ).not.toBeInTheDocument()

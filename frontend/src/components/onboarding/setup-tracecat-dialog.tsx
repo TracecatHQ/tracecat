@@ -6,7 +6,6 @@ import {
   CircleCheckIcon,
   FlagIcon,
   KeyRoundIcon,
-  MessageSquareIcon,
   RefreshCwIcon,
 } from "lucide-react"
 import Link from "next/link"
@@ -23,7 +22,10 @@ import {
 import { getModelLifecycleLabel } from "@/components/agents/agent-model-combobox"
 import { ProviderIcon } from "@/components/icons"
 import { Spinner } from "@/components/loading/spinner"
-import { VendorAvatar } from "@/components/onboarding/builtin-resource-rows"
+import {
+  ActivatedResourceRows,
+  VendorAvatar,
+} from "@/components/onboarding/builtin-resource-rows"
 import {
   affectedOnlineWorkflows,
   authLabel,
@@ -92,6 +94,7 @@ import { cn } from "@/lib/utils"
 /** Design sizes: 28px buttons with 12px text, 32px inputs with 13px text. */
 const BTN = "h-7 px-2.5 text-xs"
 const INPUT = "h-8 text-[13px]"
+const MODEL_CREDENTIALS_FORM_ID = "setup-tracecat-model-credentials"
 
 const MODEL_REASON: Record<ModelUnavailableReason, string> = {
   no_default: "Your organization has no default model yet.",
@@ -216,7 +219,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
     >
       <DialogContent
         size="lg"
-        className="max-w-[800px] text-[13px]"
+        className="max-w-[800px] text-[13px] outline-none focus:outline-none focus-visible:outline-none"
         title="Getting started"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
@@ -373,6 +376,9 @@ function ModelStep({
   const { model } = bundle
 
   const [showProviderForm, setShowProviderForm] = useState(!model.ready)
+  const [credentialsFormAvailable, setCredentialsFormAvailable] =
+    useState(false)
+  const [credentialsPending, setCredentialsPending] = useState(false)
   let modelStatusDescription: string | null = null
   if (!model.ready) {
     modelStatusDescription = model.reason
@@ -394,6 +400,9 @@ function ModelStep({
         model={model}
         showProviderForm={showProviderForm}
         onProviderFormChange={setShowProviderForm}
+        onFormAvailableChange={setCredentialsFormAvailable}
+        onPendingChange={setCredentialsPending}
+        onModelReady={onContinue}
       />
     )
   } else if (!model.ready) {
@@ -450,9 +459,21 @@ function ModelStep({
         {modelConfigBody}
       </DialogBody>
       <Footer>
-        <Button size="sm" className={BTN} onClick={onContinue}>
-          Continue
-        </Button>
+        {credentialsFormAvailable ? (
+          <Button
+            type="submit"
+            form={MODEL_CREDENTIALS_FORM_ID}
+            size="sm"
+            className={BTN}
+            disabled={credentialsPending}
+          >
+            {credentialsPending ? "Saving…" : "Save and continue"}
+          </Button>
+        ) : (
+          <Button size="sm" className={BTN} onClick={onContinue}>
+            Continue
+          </Button>
+        )}
       </Footer>
     </>
   )
@@ -489,11 +510,17 @@ function OrgModelConfigSection({
   model,
   showProviderForm,
   onProviderFormChange,
+  onFormAvailableChange,
+  onPendingChange,
+  onModelReady,
 }: {
   workspaceId: string
   model: ContentPackRead["model"]
   showProviderForm: boolean
   onProviderFormChange: (open: boolean) => void
+  onFormAvailableChange: (available: boolean) => void
+  onPendingChange: (pending: boolean) => void
+  onModelReady: () => void
 }) {
   const queryClient = useQueryClient()
   const { refetchContentPack: refetchBundle } = useContentPack(workspaceId)
@@ -535,6 +562,16 @@ function OrgModelConfigSection({
   const selectedProviderConfigured = Boolean(
     selectedProvider && providersStatus?.[selectedProvider]
   )
+  const credentialsFormAvailable = Boolean(
+    !providerConfigsLoading &&
+      providerConfigs?.length &&
+      selectedProvider &&
+      (!model.ready || showProviderForm)
+  )
+
+  useEffect(() => {
+    onFormAvailableChange(credentialsFormAvailable)
+  }, [credentialsFormAvailable, onFormAvailableChange])
 
   async function handleDefaultModelChange(catalogId: string) {
     if (!catalogId || catalogId === defaultCatalogId) return
@@ -595,6 +632,7 @@ function OrgModelConfigSection({
         title: "Model provider configured",
         description: `${refreshed.model.model_provider} / ${refreshed.model.model_name} is ready.`,
       })
+      onModelReady()
     } else {
       toast({ title: "Credentials saved" })
     }
@@ -643,6 +681,9 @@ function OrgModelConfigSection({
           <AgentCredentialsForm
             key={selectedProvider}
             layout="inline"
+            formId={MODEL_CREDENTIALS_FORM_ID}
+            hideSubmit
+            onPendingChange={onPendingChange}
             provider={selectedProvider}
             providerConfigured={selectedProviderConfigured}
             submitLabel={
@@ -888,7 +929,6 @@ function ConnectView({
   const [liveTest, setLiveTest] = useState<ConnectionTestRead | null>(null)
   const [pendingSaveProbe, setPendingSaveProbe] =
     useState<ConnectionTestRead | null>(null)
-  const [savedTest, setSavedTest] = useState<ConnectionTestRead | null>(null)
   const [saveInFlight, setSaveInFlight] = useState(false)
   // What this connection activates, captured before saving so the success
   // view can say what changed.
@@ -901,6 +941,7 @@ function ConnectView({
     [bundle, connection.id]
   )
   const [result, setResult] = useState<TurnsOnItem[] | null>(null)
+  const [resultBundle, setResultBundle] = useState<ContentPackRead | null>(null)
 
   const auth =
     connection.auth.find((a) => a.id === authId) ?? connection.auth[0]
@@ -964,7 +1005,6 @@ function ConnectView({
     try {
       await saveConnection({ connection, auth, secretValues, settingValues })
       // A "not_configured" probe means no live test ran, so it is not a result.
-      let recordedTest = probe?.outcome === "not_configured" ? null : probe
       if (
         probe &&
         probe.outcome !== "not_configured" &&
@@ -979,7 +1019,6 @@ function ConnectView({
             },
           })
           if (persisted) {
-            recordedTest = persisted
             setLiveTest(persisted)
           }
         } catch {
@@ -1004,7 +1043,7 @@ function ConnectView({
           return refreshed?.agents.find((a) => a.slug === item.agent.slug)
             ?.ready
         })
-        setSavedTest(recordedTest ?? now.last_test ?? null)
+        setResultBundle(refreshed ?? bundle)
         setResult(turnedOn)
       } else {
         toast({
@@ -1073,48 +1112,18 @@ function ConnectView({
   }
 
   if (result) {
-    const skills = result.filter((i) => i.kind === "skill")
-    const agents = result.filter((i) => i.kind === "agent")
-    const workflows = result.filter((i) => i.kind === "workflow")
     return (
       <>
         <DialogBody className="gap-0 p-0 text-[13px]">
           <div className="flex flex-col gap-3 px-4 py-4">
             <BackLink onBack={onBack} />
             <p className="font-semibold">{connection.name} configured</p>
-            {savedTest && (
-              <p className="text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">
-                  Last test: {lastTestLabel(savedTest)}
-                </span>
-                {" — "}
-                {savedTest.message}
-              </p>
-            )}
-            {skills.length > 0 && (
-              <p className="text-xs">
-                Activated:{" "}
-                <span className="font-mono">
-                  {skills
-                    .map((i) => (i.kind === "skill" ? i.skill.slug : ""))
-                    .join(", ")}
-                </span>
-              </p>
-            )}
-            {(agents.length > 0 || workflows.length > 0) && (
-              <p className="text-xs">
-                Now ready:{" "}
-                {[
-                  ...agents.map((i) =>
-                    i.kind === "agent" ? i.agent.name : ""
-                  ),
-                  ...workflows.map((i) =>
-                    i.kind === "workflow" ? i.workflow.title : ""
-                  ),
-                ].join(", ")}
-              </p>
-            )}
           </div>
+          <ActivatedResourceRows
+            workspaceId={workspaceId}
+            bundle={resultBundle ?? bundle}
+            items={result}
+          />
         </DialogBody>
         <Footer>
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
@@ -1503,18 +1512,6 @@ function AuthChoice({
 
 /* ── Step 3: activated resources ───────────────────────────────────────── */
 
-function tryAgentHref(
-  workspaceId: string,
-  agentId: string,
-  starterPrompt?: string
-): string {
-  const params = new URLSearchParams({ preset: agentId })
-  if (starterPrompt?.trim()) {
-    params.set("prompt", starterPrompt.trim())
-  }
-  return `/workspaces/${workspaceId}/chat?${params.toString()}`
-}
-
 function DoneStep({
   workspaceId,
   bundle,
@@ -1522,54 +1519,31 @@ function DoneStep({
   workspaceId: string
   bundle: ContentPackRead
 }) {
-  const counts = contentPackCounts(bundle)
-  const connected = bundle.connections.filter((c) => c.status === "connected")
-  const readyTryableAgents = bundle.agents.flatMap((agent) => {
-    const agentId = bundle.install.agent_ids?.[agent.slug]
-    return agent.ready && agentId ? [{ agent, agentId }] : []
-  })
-  const summaryParts = [
-    `${pluralize(counts.skillsActive, "skill")} active`,
-    `${pluralize(counts.agentsReady, "agent")} ready`,
-    ...(bundle.workflows.length > 0
-      ? [`${pluralize(counts.workflowsReady, "workflow")} ready`]
-      : []),
+  const items: TurnsOnItem[] = [
+    ...bundle.agents
+      .filter((agent) => agent.ready)
+      .map((agent) => ({ kind: "agent" as const, agent })),
+    ...bundle.workflows
+      .filter((workflow) => workflow.ready === true)
+      .map((workflow) => ({ kind: "workflow" as const, workflow })),
+    ...bundle.skills
+      .filter((skill) => skill.active)
+      .map((skill) => ({ kind: "skill" as const, skill })),
   ]
 
   return (
     <>
-      <DialogBody className="gap-2.5 px-4 py-3 text-[13px]">
-        <div>
-          <h2 className="text-sm font-semibold">{summaryParts.join(" · ")}</h2>
-          <p className="text-xs text-muted-foreground">
-            {connected.length > 0
-              ? `Connected: ${connected.map((c) => c.name).join(", ")}`
-              : "Nothing connected yet."}
+      <DialogBody className="gap-0 p-0 text-[13px]">
+        {items.length > 0 ? (
+          <ActivatedResourceRows
+            workspaceId={workspaceId}
+            bundle={bundle}
+            items={items}
+          />
+        ) : (
+          <p className="py-8 text-center text-xs text-muted-foreground">
+            Nothing activated yet.
           </p>
-          {!bundle.install.installed && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              Built-in resources aren&apos;t installed in this workspace yet.
-              Install them from the Library page.
-            </p>
-          )}
-        </div>
-        {readyTryableAgents.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            {readyTryableAgents.map(({ agent, agentId }) => (
-              <Button key={agent.slug} size="sm" className={BTN} asChild>
-                <Link
-                  href={tryAgentHref(
-                    workspaceId,
-                    agentId,
-                    agent.starter_prompt
-                  )}
-                >
-                  <MessageSquareIcon className="mr-1.5 size-3.5" />
-                  Try {agent.name}
-                </Link>
-              </Button>
-            ))}
-          </div>
         )}
       </DialogBody>
       <Footer>
