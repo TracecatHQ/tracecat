@@ -54,8 +54,8 @@ function openCaseInNewTab(workspaceId: string, caseId: string): void {
 /**
  * Every other case that links a row, all pages loaded. Rows match the
  * Sub-cases panel's: ID, title, status and priority. Hovering one shows all of
- * its properties and custom fields at full height, and clicking pins that card
- * open.
+ * its properties and custom fields in a fixed-height card that scrolls, and
+ * clicking pins that card open.
  */
 export function CaseRelatedCasesList({
   tableId,
@@ -249,7 +249,7 @@ function RelatedCaseRow({
         // A pinned card whose row scrolls out of view hides until the row is
         // back, rather than hanging clipped at the drawer's edge.
         hideWhenDetached
-        className="w-[min(24rem,calc(100vw-1rem))] p-0"
+        className="h-[min(24rem,var(--radix-hover-card-content-available-height,80vh))] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-0"
         onPointerDownOutside={(event) => {
           // A click on this row toggles the pin itself, and modifier or
           // middle clicks only open a case in a new tab.
