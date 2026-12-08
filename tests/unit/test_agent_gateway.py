@@ -1125,6 +1125,37 @@ def test_non_claude_bedrock_drops_thinking_without_a_level() -> None:
     assert data == {"model": "bedrock/amazon.nova-2-lite-v1:0"}
 
 
+@pytest.mark.parametrize(
+    ("max_tokens", "expected_thinking"),
+    [
+        pytest.param(
+            2048, {"type": "enabled", "budget_tokens": 2047}, id="lowers-budget"
+        ),
+        pytest.param(1024, {"type": "disabled"}, id="no-budget-fits"),
+        pytest.param(
+            8192, {"type": "enabled", "budget_tokens": 4096}, id="budget-fits"
+        ),
+    ],
+)
+def test_claude_thinking_budget_fits_max_tokens_from_model_settings(
+    max_tokens: int, expected_thinking: dict[str, object]
+) -> None:
+    data = {
+        "model": "claude-haiku-4-5",
+        "thinking": {"type": "enabled", "budget_tokens": 4096},
+        "output_config": {"effort": "high"},
+        "max_tokens": max_tokens,
+    }
+
+    send_reasoning_level_as_provider_parameter(data, "anthropic")
+
+    assert data == {
+        "model": "claude-haiku-4-5",
+        "thinking": expected_thinking,
+        "max_tokens": max_tokens,
+    }
+
+
 @pytest.mark.anyio
 async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthropic_provider(
     monkeypatch: pytest.MonkeyPatch,

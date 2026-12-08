@@ -14,6 +14,7 @@ import litellm
 
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import routes_to_claude
+from tracecat.agent.sandbox.llm_reasoning import fit_thinking_budget_to_max_tokens
 
 # Ollama's gpt-oss takes only low, medium and high.
 _GPT_OSS_THINK_LEVELS = {
@@ -81,6 +82,8 @@ def _keep_claude_reasoning_fields(data: dict) -> None:
             output_config["effort"] = "low"
         case _:
             pass
+    # Model settings can lower max_tokens after the host proxy set the budget.
+    fit_thinking_budget_to_max_tokens(data)
 
 
 def _openai_reasoning_effort(level: ReasoningLevel) -> str:
