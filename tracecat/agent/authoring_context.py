@@ -322,6 +322,83 @@ async def build_action_contexts(
     return action_contexts
 
 
+def has_credential_alternative(
+    requirements: Sequence[ActionRequirementPayload],
+    workspace_inventory: dict[str, set[str]],
+    oauth_inventory: set[ProviderKey],
+) -> bool:
+    """Whether an action that offers only optional OAuth grants can authenticate.
+
+    Templates list interchangeable credentials (for example a delegated and a
+    client-credentials grant, or a grant and a service account secret) as
+    optional requirements. Such an action needs at least one of them: a
+    connected OAuth grant or an optional secret with all its required keys.
+    Actions without OAuth requirements, or with a required one, pass.
+    """
+    oauth_reqs = [
+        cast(ActionOAuthRequirementPayload, req)
+        for req in requirements
+        if req.get("type") == "oauth"
+    ]
+    if not oauth_reqs or not all(req.get("optional", False) for req in oauth_reqs):
+        return True
+    for req in oauth_reqs:
+        provider_key = ProviderKey(
+            id=req["provider_id"], grant_type=OAuthGrantType(req["grant_type"])
+        )
+        if provider_key in oauth_inventory:
+            return True
+    for req in requirements:
+        if req.get("type") == "oauth":
+            continue
+        secret_req = cast(ActionSecretRequirementPayload, req)
+        available_keys = workspace_inventory.get(secret_req["name"])
+        if available_keys is not None and set(secret_req["required_keys"]) <= (
+            available_keys
+        ):
+            return True
+    return False
+
+
+async def list_unconfigured_actions(
+    *, role: Role, session: AsyncSession | None = None
+) -> list[str]:
+    """List registry actions whose required credentials are not set up.
+
+    Uses the same readiness rules as ``build_action_contexts``: an action is
+    unconfigured when a required workspace secret, secret key, or connected
+    OAuth integration is missing, or when none of its interchangeable optional
+    OAuth grants or secrets is set up. Without ``secret:read`` or
+    ``integration:read`` the inventories are empty, so every action that needs
+    credentials reads as unconfigured.
+    """
+    workspace_inventory = await load_secret_inventory(role, session=session)
+    oauth_inventory = await load_oauth_inventory(role, session=session)
+    async with RegistryActionsService.with_session(
+        role=role, session=session
+    ) as registry_svc:
+        entries = await registry_svc.list_actions_from_index()
+        action_names = [f"{entry.namespace}.{entry.name}" for entry, _ in entries]
+        indexed_actions = await registry_svc.get_actions_from_index(action_names)
+
+    unconfigured: list[str] = []
+    for action_name, indexed in indexed_actions.items():
+        secrets = RegistryActionsService.aggregate_secrets_from_manifest(
+            indexed.manifest, action_name
+        )
+        if not secrets:
+            continue
+        requirements = secrets_to_requirements(secrets)
+        configured, _ = evaluate_configuration(
+            requirements, workspace_inventory, oauth_inventory
+        )
+        if not configured or not has_credential_alternative(
+            requirements, workspace_inventory, oauth_inventory
+        ):
+            unconfigured.append(action_name)
+    return sorted(unconfigured)
+
+
 async def build_variable_hints(
     *, role: Role, session: AsyncSession | None = None
 ) -> list[dict[str, Any]]:

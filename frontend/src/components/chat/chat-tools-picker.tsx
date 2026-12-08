@@ -1,26 +1,17 @@
 "use client"
 
-import fuzzysort from "fuzzysort"
-import {
-  ArrowRightIcon,
-  ChevronRightIcon,
-  PlugZapIcon,
-  SearchIcon,
-  SlidersHorizontalIcon,
-} from "lucide-react"
+import { KeyRoundIcon, PlugZapIcon, SlidersHorizontalIcon } from "lucide-react"
 import Link from "next/link"
 import { useMemo, useState } from "react"
 import type { MCPIntegrationRead, RegistryActionReadMinimal } from "@/client"
 import { PromptInputButton } from "@/components/ai-elements/prompt-input"
+import { ToolPickerDialog } from "@/components/tools/tool-picker-dialog"
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
-import { Switch } from "@/components/ui/switch"
-import { toast } from "@/components/ui/use-toast"
+  buildToolIndex,
+  type ToolIndex,
+  type ToolSelectionValue,
+} from "@/lib/agent-preset-tools"
 import { isAgentToolSelectable } from "@/lib/agent-tools"
-import { cn } from "@/lib/utils"
 import type { ChatSurface } from "@/types/chat-surface"
 
 interface ChatToolsPickerProps {
@@ -40,25 +31,14 @@ interface ChatToolsPickerProps {
    */
   formsEnabled?: boolean
   /**
-   * Link to the workspace MCP servers page. When provided, the empty MCP
-   * state becomes a CTA pointing there.
+   * Actions missing a required credential or OAuth integration in this
+   * workspace. They are not offered until set up. Unknown while loading.
    */
+  unconfiguredActions?: ReadonlySet<string>
+  /** Link to the workspace MCP servers page, shown in the picker footer. */
   mcpIntegrationsHref?: string
-}
-
-type ToolOption = {
-  value: string
-  label: string
-  group: string
-  description: string
-  stale?: boolean
-}
-
-type McpOption = {
-  id: string
-  name: string
-  description?: string
-  stale?: boolean
+  /** Link to the workspace credentials page, shown in the picker footer. */
+  credentialsHref?: string
 }
 
 type CapabilityGroup = {
@@ -66,8 +46,6 @@ type CapabilityGroup = {
   label: string
   tools: string[]
 }
-
-const TOOL_SEARCH_LIMIT = 24
 
 /**
  * Maximum number of extra tools (and, separately, MCP integrations) that can be
@@ -82,7 +60,7 @@ export const MAX_SELECTABLE_TOOLS = 50
 /**
  * Always-on workspace chat capabilities, grouped for display. Mirrors
  * `WORKSPACE_CHAT_DEFAULT_TOOLS` in `tracecat/chat/tools.py` — keep in sync when
- * the backend default tool set changes. These are surfaced read-only so users
+ * the backend default tool set changes. The picker footer names them so users
  * can see what the agent can already do before adding anything.
  *
  * Exported so `chat-tools-picker.test.tsx` can pin the tool set and fail loudly
@@ -172,23 +150,125 @@ const FORMS_CAPABILITY_GROUP: CapabilityGroup = {
   ],
 }
 
-/** Humanize an action id (e.g. `core.table.list_tables` -> `List tables`). */
-function humanizeAction(action: string): string {
-  const last = action.split(".").pop() ?? action
-  const spaced = last.replace(/_/g, " ")
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+const UNAVAILABLE_GROUP = "No longer available"
+
+/** A registry row for a selected tool the registry no longer lists. */
+function unavailableAction(action: string): RegistryActionReadMinimal {
+  return {
+    id: action,
+    name: action,
+    action,
+    namespace: "unavailable",
+    type: "udf",
+    origin: "",
+    default_title: action,
+    display_group: UNAVAILABLE_GROUP,
+    description: "This tool is no longer available.",
+  }
 }
 
-/** "1 tool" / "4 tools" */
-function toolCountLabel(count: number): string {
-  return `${count} tool${count === 1 ? "" : "s"}`
+/** An MCP row for a selected integration the workspace no longer has. */
+function unavailableIntegration(id: string): MCPIntegrationRead {
+  return {
+    id,
+    workspace_id: "",
+    name: id,
+    description: "This MCP integration is no longer available.",
+    slug: `unavailable-${id}`,
+    server_type: "http",
+    server_uri: null,
+    auth_type: "NONE",
+    oauth_integration_id: null,
+    state: "error",
+    stdio_command: null,
+    stdio_args: null,
+    timeout: null,
+    created_at: "",
+    updated_at: "",
+  }
 }
 
 /**
- * Unified picker for inspecting always-on capabilities and attaching extra
- * registry tools and MCP integrations to a chat session. Tracecat platform
- * defaults are always on and merged at runtime; this control surfaces them
- * read-only and manages additions on top of that baseline.
+ * The tools a chat can add: connected registry actions and MCP integrations,
+ * minus the surface's always-on defaults. Selected tools stay listed even when
+ * they lost their credentials or left the registry, so they can be removed.
+ */
+export function buildChatToolIndex({
+  registryActions,
+  selectedTools,
+  mcpIntegrations,
+  selectedMcpIntegrations,
+  mcpEnabled,
+  defaultTools,
+  formsEnabled,
+  unconfiguredActions,
+}: {
+  registryActions: RegistryActionReadMinimal[]
+  selectedTools: string[]
+  mcpIntegrations: MCPIntegrationRead[]
+  selectedMcpIntegrations: string[]
+  mcpEnabled: boolean
+  defaultTools: ReadonlySet<string>
+  formsEnabled: boolean
+  unconfiguredActions?: ReadonlySet<string>
+}): ToolIndex {
+  const selected = new Set(selectedTools)
+  const listed = new Set<string>()
+  const actions: RegistryActionReadMinimal[] = []
+  for (const action of registryActions) {
+    const key = action.action
+    if (listed.has(key)) continue
+    // Without Forms the backend rejects a turn that names a form tool.
+    const offered =
+      isAgentToolSelectable(key) &&
+      (formsEnabled || !key.startsWith("core.forms.")) &&
+      !defaultTools.has(key) &&
+      !unconfiguredActions?.has(key)
+    if (offered || selected.has(key)) {
+      actions.push(action)
+      listed.add(key)
+    }
+  }
+  for (const key of selectedTools) {
+    if (!listed.has(key)) {
+      actions.push(unavailableAction(key))
+      listed.add(key)
+    }
+  }
+  const integrations: MCPIntegrationRead[] = []
+  if (mcpEnabled) {
+    const selectedIntegrations = new Set(selectedMcpIntegrations)
+    const listedIntegrations = new Set<string>()
+    for (const integration of mcpIntegrations) {
+      if (
+        integration.state === "connected" ||
+        selectedIntegrations.has(integration.id)
+      ) {
+        integrations.push(integration)
+        listedIntegrations.add(integration.id)
+      }
+    }
+    for (const id of selectedMcpIntegrations) {
+      if (!listedIntegrations.has(id)) {
+        integrations.push(unavailableIntegration(id))
+      }
+    }
+  }
+  return buildToolIndex(actions, integrations, { filterAgentTools: false })
+}
+
+/** Names the always-on capability groups, for the picker footer. */
+function defaultsLabel(groups: CapabilityGroup[]): string {
+  const labels = groups.map((group) => group.label.toLowerCase())
+  if (labels.length < 2) return `${labels.join("")} tools are always on`
+  return `${labels.slice(0, -1).join(", ")}, and ${labels.at(-1)} tools are always on`
+}
+
+/**
+ * Opens the agent preset tool picker for a chat session, offering only the
+ * registry tools and MCP integrations the workspace has set up. Tracecat
+ * platform defaults are always on and merged at runtime, so they are not
+ * listed as additions.
  */
 export function ChatToolsPicker({
   registryActions,
@@ -201,12 +281,13 @@ export function ChatToolsPicker({
   disabled = false,
   surface = "regular",
   formsEnabled = false,
+  unconfiguredActions,
   mcpIntegrationsHref,
+  credentialsHref,
 }: ChatToolsPickerProps) {
-  const [query, setQuery] = useState("")
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [open, setOpen] = useState(false)
   const isWorkspaceChat = surface === "workspace-chat"
-  const visibleCapabilityGroups = useMemo(() => {
+  const capabilityGroups = useMemo(() => {
     if (!isWorkspaceChat) {
       return []
     }
@@ -214,626 +295,104 @@ export function ChatToolsPicker({
       ? [...DEFAULT_CAPABILITY_GROUPS, FORMS_CAPABILITY_GROUP]
       : DEFAULT_CAPABILITY_GROUPS
   }, [isWorkspaceChat, formsEnabled])
-  const defaultToolValues = useMemo(
-    () => new Set(visibleCapabilityGroups.flatMap((group) => group.tools)),
-    [visibleCapabilityGroups]
+  const defaultTools = useMemo(
+    () => new Set(capabilityGroups.flatMap((group) => group.tools)),
+    [capabilityGroups]
   )
-
+  const index = useMemo(
+    () =>
+      buildChatToolIndex({
+        registryActions,
+        selectedTools,
+        mcpIntegrations,
+        selectedMcpIntegrations,
+        mcpEnabled,
+        defaultTools,
+        formsEnabled,
+        unconfiguredActions,
+      }),
+    [
+      registryActions,
+      selectedTools,
+      mcpIntegrations,
+      selectedMcpIntegrations,
+      mcpEnabled,
+      defaultTools,
+      formsEnabled,
+      unconfiguredActions,
+    ]
+  )
+  const value = useMemo<ToolSelectionValue>(
+    () => ({
+      actions: selectedTools,
+      mcpIntegrations: mcpEnabled ? selectedMcpIntegrations : [],
+    }),
+    [selectedTools, selectedMcpIntegrations, mcpEnabled]
+  )
   const addedCount =
     selectedTools.length + (mcpEnabled ? selectedMcpIntegrations.length : 0)
 
-  // The backend caps `tools` (and `mcp_integrations`) at MAX_SELECTABLE_TOOLS
-  // each. Track when either list is full so the picker can block additions and
-  // disable the relevant toggles instead of letting the update 422.
-  const toolsAtLimit = selectedTools.length >= MAX_SELECTABLE_TOOLS
-  const mcpAtLimit =
-    mcpEnabled && selectedMcpIntegrations.length >= MAX_SELECTABLE_TOOLS
-
-  // Only surface a limit message when it matters — at the cap — rather than a
-  // persistent counter that duplicates the trigger button and group counts.
-  const limitMessage = toolsAtLimit
-    ? `You've reached the ${MAX_SELECTABLE_TOOLS}-tool limit. Remove a tool to add another.`
-    : mcpAtLimit
-      ? `You've reached the ${MAX_SELECTABLE_TOOLS}-integration limit. Remove one to add another.`
-      : null
-
-  const toggleExpanded = (key: string) => {
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) {
-        next.delete(key)
-      } else {
-        next.add(key)
-      }
-      return next
-    })
+  function handleChange(next: ToolSelectionValue) {
+    if (next.actions !== value.actions) {
+      onToolsChange(next.actions)
+    }
+    if (mcpEnabled && next.mcpIntegrations !== value.mcpIntegrations) {
+      onMcpChange(next.mcpIntegrations)
+    }
   }
 
-  // Without Forms the backend rejects a turn that names a form tool, so they
-  // are not offered, and a selected one shows as no longer available.
-  const toolOptions = useMemo<ToolOption[]>(
-    () =>
-      registryActions
-        .filter(
-          (action) =>
-            isAgentToolSelectable(action.action) &&
-            (formsEnabled || !action.action.startsWith("core.forms."))
-        )
-        .map((action) => ({
-          value: action.action,
-          label: action.default_title || action.action,
-          group: action.display_group || action.namespace,
-          description: action.description,
-        }))
-        .sort((a, b) => a.value.localeCompare(b.value)),
-    [registryActions, formsEnabled]
-  )
-
-  const optionByValue = useMemo(
-    () => new Map(toolOptions.map((option) => [option.value, option])),
-    [toolOptions]
-  )
-
-  // Tools the user can add: everything except this surface's always-on defaults.
-  const addableTools = useMemo<ToolOption[]>(
-    () => toolOptions.filter((option) => !defaultToolValues.has(option.value)),
-    [defaultToolValues, toolOptions]
-  )
-
-  // Group addable tools by their integration (display group) for browsing.
-  const addableGroups = useMemo<
-    { group: string; tools: ToolOption[] }[]
-  >(() => {
-    const byGroup = new Map<string, ToolOption[]>()
-    for (const tool of addableTools) {
-      const list = byGroup.get(tool.group)
-      if (list) {
-        list.push(tool)
-      } else {
-        byGroup.set(tool.group, [tool])
-      }
-    }
-    return Array.from(byGroup.entries())
-      .map(([group, tools]) => ({ group, tools }))
-      .sort((a, b) => a.group.localeCompare(b.group))
-  }, [addableTools])
-
-  // Default tools should not be persisted as extras, but older sessions or the
-  // mention menu can still put them in selectedTools. Surface them as removable.
-  const selectedDefaultTools = useMemo<ToolOption[]>(
-    () =>
-      selectedTools
-        .filter((value) => defaultToolValues.has(value))
-        .map((value) => {
-          const option = optionByValue.get(value)
-          if (option) {
-            return {
-              ...option,
-              group: "Included by default",
-            }
-          }
-          return {
-            value,
-            label: humanizeAction(value),
-            group: "Included by default",
-            description: "This tool is already included by default.",
-          }
-        }),
-    [defaultToolValues, optionByValue, selectedTools]
-  )
-
-  // Selected tools that are no longer in the registry, surfaced so they can be
-  // removed even when the user is not searching.
-  const staleSelectedTools = useMemo<ToolOption[]>(
-    () =>
-      selectedTools
-        .filter(
-          (value) => !defaultToolValues.has(value) && !optionByValue.has(value)
-        )
-        .map((value) => ({
-          value,
-          label: value,
-          group: "No longer available",
-          description: "This tool is no longer available.",
-          stale: true,
-        })),
-    [defaultToolValues, optionByValue, selectedTools]
-  )
-
-  const searchResults = useMemo<ToolOption[]>(() => {
-    const needle = query.trim()
-    if (!needle) {
-      return []
-    }
-    return fuzzysort
-      .go<ToolOption>(
-        needle,
-        [...addableTools, ...selectedDefaultTools, ...staleSelectedTools],
-        {
-          keys: ["value", "label", "description", "group"],
-          limit: TOOL_SEARCH_LIMIT,
-        }
-      )
-      .map((result) => result.obj)
-  }, [query, addableTools, selectedDefaultTools, staleSelectedTools])
-
-  const mcpOptionById = useMemo(
-    () =>
-      new Map(
-        mcpIntegrations.map((integration) => [integration.id, integration])
-      ),
-    [mcpIntegrations]
-  )
-
-  const visibleMcpIntegrations = useMemo<McpOption[]>(
-    () => [
-      ...mcpIntegrations.map((integration) => ({
-        id: integration.id,
-        name: integration.name,
-        description: integration.description ?? undefined,
-      })),
-      ...selectedMcpIntegrations
-        .filter((id) => !mcpOptionById.has(id))
-        .map((id) => ({
-          id,
-          name: id,
-          description: "This MCP integration is no longer available.",
-          stale: true,
-        })),
-    ],
-    [mcpIntegrations, mcpOptionById, selectedMcpIntegrations]
-  )
-
-  const toggleTool = (value: string) => {
-    if (selectedTools.includes(value)) {
-      onToolsChange(selectedTools.filter((tool) => tool !== value))
-      return
-    }
-    if (selectedTools.length >= MAX_SELECTABLE_TOOLS) {
-      toast({
-        title: "Tool limit reached",
-        description: `You can add at most ${MAX_SELECTABLE_TOOLS} tools. Remove one before adding another.`,
-      })
-      return
-    }
-    onToolsChange([...selectedTools, value])
-  }
-
-  const toggleGroup = (tools: ToolOption[]) => {
-    const values = tools.map((tool) => tool.value)
-    const allSelected = values.every((value) => selectedTools.includes(value))
-    if (allSelected) {
-      const remove = new Set(values)
-      onToolsChange(selectedTools.filter((tool) => !remove.has(tool)))
-      return
-    }
-    const next = new Set(selectedTools)
-    for (const value of values) {
-      next.add(value)
-    }
-    // Adding a group is all-or-nothing: if it would push past the cap, add none
-    // and tell the user how many they'd need to make room for.
-    if (next.size > MAX_SELECTABLE_TOOLS) {
-      const additional = next.size - selectedTools.length
-      toast({
-        title: "Tool limit reached",
-        description: `Adding these ${additional} tools would exceed the ${MAX_SELECTABLE_TOOLS}-tool limit. Remove some tools first.`,
-      })
-      return
-    }
-    onToolsChange(Array.from(next))
-  }
-
-  const toggleMcp = (id: string) => {
-    if (selectedMcpIntegrations.includes(id)) {
-      onMcpChange(selectedMcpIntegrations.filter((value) => value !== id))
-      return
-    }
-    if (selectedMcpIntegrations.length >= MAX_SELECTABLE_TOOLS) {
-      toast({
-        title: "MCP integration limit reached",
-        description: `You can add at most ${MAX_SELECTABLE_TOOLS} MCP integrations. Remove one before adding another.`,
-      })
-      return
-    }
-    onMcpChange([...selectedMcpIntegrations, id])
-  }
-
-  const isSearching = query.trim().length > 0
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <PromptInputButton disabled={disabled} className="h-7 text-xs">
-          <SlidersHorizontalIcon className="size-4" />
-          <span>{addedCount > 0 ? `Tools (${addedCount})` : "Tools"}</span>
-        </PromptInputButton>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="w-80 p-0 font-normal text-[13px]"
-      >
-        <div className="flex items-center gap-2 border-b px-3 py-2">
-          <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search capabilities & tools..."
-            className="w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
-          />
-        </div>
-
-        <div className="max-h-80 overflow-y-auto py-1.5">
-          {isSearching ? (
-            <>
-              <GroupLabel>Add tools</GroupLabel>
-              {searchResults.length > 0 ? (
-                searchResults.map((tool) => {
-                  const isSelected = selectedTools.includes(tool.value)
-                  return (
-                    <Row
-                      key={tool.value}
-                      dotClassName={
-                        tool.stale ? "bg-muted-foreground" : "bg-amber-500"
-                      }
-                      title={tool.label}
-                      subtitle={tool.group}
-                      checked={isSelected}
-                      disabled={!isSelected && toolsAtLimit}
-                      onToggle={() => toggleTool(tool.value)}
-                    />
-                  )
-                })
-              ) : (
-                <EmptyHint>No tools found.</EmptyHint>
-              )}
-            </>
-          ) : (
-            <>
-              {isWorkspaceChat ? (
-                <>
-                  <GroupLabel pill="Always on">Active capabilities</GroupLabel>
-                  {visibleCapabilityGroups.map((group) => (
-                    <CapabilityRow
-                      key={group.id}
-                      group={group}
-                      optionByValue={optionByValue}
-                      open={expanded.has(`cap:${group.id}`)}
-                      onToggle={() => toggleExpanded(`cap:${group.id}`)}
-                    />
-                  ))}
-                </>
-              ) : null}
-
-              {mcpEnabled && (
-                <>
-                  <GroupLabel>MCP integrations</GroupLabel>
-                  {visibleMcpIntegrations.length > 0 ? (
-                    visibleMcpIntegrations.map((integration) => {
-                      const isSelected = selectedMcpIntegrations.includes(
-                        integration.id
-                      )
-                      return (
-                        <Row
-                          key={integration.id}
-                          dotClassName={
-                            integration.stale
-                              ? "bg-muted-foreground"
-                              : "bg-sky-500"
-                          }
-                          title={integration.name}
-                          subtitle={integration.description}
-                          checked={isSelected}
-                          disabled={!isSelected && mcpAtLimit}
-                          onToggle={() => toggleMcp(integration.id)}
-                        />
-                      )
-                    })
-                  ) : mcpIntegrationsHref ? (
-                    <Link
-                      href={mcpIntegrationsHref}
-                      className="mx-2.5 my-1 flex items-center gap-3 rounded-md border border-dashed px-3 py-2.5 text-foreground hover:bg-muted"
-                    >
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                        <PlugZapIcon className="size-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[13px] font-medium">
-                          Connect an MCP server
-                        </div>
-                        <p className="truncate text-[11px] text-muted-foreground">
-                          Bring your own tools into chat.
-                        </p>
-                      </div>
-                      <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    </Link>
-                  ) : (
-                    <EmptyHint>
-                      No MCP integrations connected in this workspace.
-                    </EmptyHint>
-                  )}
-                </>
-              )}
-
-              <GroupLabel>Add tools</GroupLabel>
-              {selectedDefaultTools.map((tool) => (
-                <Row
-                  key={tool.value}
-                  dotClassName="bg-emerald-500"
-                  title={tool.label}
-                  subtitle={tool.group}
-                  checked
-                  onToggle={() => toggleTool(tool.value)}
-                />
-              ))}
-              {staleSelectedTools.map((tool) => (
-                <Row
-                  key={tool.value}
-                  dotClassName="bg-muted-foreground"
-                  title={tool.label}
-                  subtitle={tool.group}
-                  checked
-                  onToggle={() => toggleTool(tool.value)}
-                />
-              ))}
-              {addableGroups.length > 0 ? (
-                addableGroups.map(({ group, tools }) => {
-                  const values = tools.map((tool) => tool.value)
-                  const selectedInGroup = values.filter((value) =>
-                    selectedTools.includes(value)
-                  ).length
-                  return (
-                    <AddGroupRow
-                      key={group}
-                      group={group}
-                      tools={tools}
-                      selectedCount={selectedInGroup}
-                      allSelected={selectedInGroup === values.length}
-                      open={expanded.has(`add:${group}`)}
-                      onToggleOpen={() => toggleExpanded(`add:${group}`)}
-                      onToggleGroup={() => toggleGroup(tools)}
-                      onToggleTool={toggleTool}
-                      selectedTools={selectedTools}
-                      atLimit={toolsAtLimit}
-                    />
-                  )
-                })
-              ) : staleSelectedTools.length === 0 &&
-                selectedDefaultTools.length === 0 ? (
-                <EmptyHint>No registry tools available.</EmptyHint>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        {limitMessage ? (
-          <div className="border-t px-3 py-2 text-[11px] text-muted-foreground">
-            {limitMessage}
-          </div>
-        ) : isWorkspaceChat ? (
-          <div className="border-t px-3 py-2 text-[11px] text-muted-foreground">
-            Tracecat defaults always included
-          </div>
-        ) : null}
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-function GroupLabel({
-  children,
-  pill,
-}: {
-  children: React.ReactNode
-  pill?: string
-}) {
-  return (
-    <div className="flex items-center gap-2 px-3 pb-1 pt-2">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-        {children}
-      </span>
-      {pill ? (
-        <span className="rounded border px-1 py-0 text-[9px] leading-4 text-muted-foreground">
-          {pill}
+  const footer = (
+    <div className="flex min-w-0 items-center gap-3 text-muted-foreground">
+      {capabilityGroups.length > 0 ? (
+        <span className="hidden truncate lg:inline">
+          {defaultsLabel(capabilityGroups)}
         </span>
       ) : null}
-    </div>
-  )
-}
-
-function Dot({ className }: { className?: string }) {
-  return <span className={cn("size-2 shrink-0 rounded-full", className)} />
-}
-
-function Chevron({ open }: { open: boolean }) {
-  return (
-    <ChevronRightIcon
-      className={cn(
-        "size-3.5 shrink-0 text-muted-foreground transition-transform",
-        open && "rotate-90"
-      )}
-    />
-  )
-}
-
-function EmptyHint({ children }: { children: React.ReactNode }) {
-  return <p className="px-3 py-1.5 text-xs text-muted-foreground">{children}</p>
-}
-
-function Row({
-  dotClassName,
-  title,
-  subtitle,
-  checked,
-  onToggle,
-  disabled = false,
-}: {
-  dotClassName: string
-  title: string
-  subtitle?: string
-  checked: boolean
-  onToggle: () => void
-  disabled?: boolean
-}) {
-  return (
-    <label
-      className={cn(
-        "flex items-center gap-2.5 px-3 py-1.5",
-        disabled
-          ? "cursor-not-allowed opacity-50"
-          : "cursor-pointer hover:bg-muted"
-      )}
-    >
-      <Dot className={dotClassName} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] text-foreground/70">{title}</div>
-        {subtitle ? (
-          <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
-        ) : null}
-      </div>
-      <Switch
-        checked={checked}
-        onCheckedChange={onToggle}
-        disabled={disabled}
-      />
-    </label>
-  )
-}
-
-/** Collapsible always-on capability group (read-only). */
-function CapabilityRow({
-  group,
-  optionByValue,
-  open,
-  onToggle,
-}: {
-  group: CapabilityGroup
-  optionByValue: Map<string, ToolOption>
-  open: boolean
-  onToggle: () => void
-}) {
-  return (
-    <div>
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left hover:bg-muted"
-      >
-        <Chevron open={open} />
-        <Dot className="bg-emerald-500" />
-        <span className="flex-1 truncate text-[13px] text-foreground/70">
-          {group.label}
-        </span>
-        <span className="text-[11px] text-muted-foreground">
-          {toolCountLabel(group.tools.length)}
-        </span>
-      </button>
-      {open ? (
-        <div className="bg-muted/30">
-          {group.tools.map((value) => (
-            <div
-              key={value}
-              className="flex items-center gap-2.5 py-1 pl-9 pr-3"
-            >
-              <span className="size-1.5 shrink-0 rounded-full bg-emerald-500/50" />
-              <span className="flex-1 truncate text-[13px] text-foreground/70">
-                {optionByValue.get(value)?.label ?? humanizeAction(value)}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-/** Collapsible integration group of addable tools with a group-level toggle. */
-function AddGroupRow({
-  group,
-  tools,
-  selectedCount,
-  allSelected,
-  open,
-  onToggleOpen,
-  onToggleGroup,
-  onToggleTool,
-  selectedTools,
-  atLimit,
-}: {
-  group: string
-  tools: ToolOption[]
-  selectedCount: number
-  allSelected: boolean
-  open: boolean
-  onToggleOpen: () => void
-  onToggleGroup: () => void
-  onToggleTool: (value: string) => void
-  selectedTools: string[]
-  atLimit: boolean
-}) {
-  // At the cap, block adding the whole group (unless it's already fully on, so
-  // it can still be turned off) and any individual unselected tool in it.
-  const groupSwitchDisabled = atLimit && !allSelected
-  return (
-    <div>
-      <div className="flex items-center gap-2.5 px-3 py-1.5 hover:bg-muted">
-        <button
-          type="button"
-          onClick={onToggleOpen}
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+      {credentialsHref ? (
+        <Link
+          href={credentialsHref}
+          className="flex shrink-0 items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <Chevron open={open} />
-          <Dot className="bg-amber-500" />
-          <span className="flex-1 truncate text-[13px] text-foreground/70">
-            {group}
-          </span>
-          <span className="text-[11px] text-muted-foreground">
-            {selectedCount > 0
-              ? `${selectedCount}/${tools.length} on`
-              : toolCountLabel(tools.length)}
-          </span>
-        </button>
-        <Switch
-          checked={allSelected}
-          onCheckedChange={onToggleGroup}
-          disabled={groupSwitchDisabled}
-        />
-      </div>
-      {open ? (
-        <div className="bg-muted/30">
-          {tools.map((tool) => {
-            const isSelected = selectedTools.includes(tool.value)
-            const toolDisabled = atLimit && !isSelected
-            return (
-              <label
-                key={tool.value}
-                className={cn(
-                  "flex items-center gap-2.5 py-1 pl-9 pr-3",
-                  toolDisabled
-                    ? "cursor-not-allowed opacity-50"
-                    : "cursor-pointer hover:bg-muted"
-                )}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] text-foreground/70">
-                    {tool.label}
-                  </div>
-                  {tool.description ? (
-                    <p className="truncate text-[11px] text-muted-foreground">
-                      {tool.description}
-                    </p>
-                  ) : null}
-                </div>
-                <Switch
-                  checked={isSelected}
-                  onCheckedChange={() => onToggleTool(tool.value)}
-                  disabled={toolDisabled}
-                />
-              </label>
-            )
-          })}
-        </div>
+          <KeyRoundIcon className="size-3.5" />
+          Add credentials
+        </Link>
+      ) : null}
+      {mcpEnabled && mcpIntegrationsHref ? (
+        <Link
+          href={mcpIntegrationsHref}
+          className="flex shrink-0 items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <PlugZapIcon className="size-3.5" />
+          Connect MCP server
+        </Link>
       ) : null}
     </div>
+  )
+
+  return (
+    <>
+      <PromptInputButton
+        disabled={disabled}
+        className="h-7 text-xs"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <SlidersHorizontalIcon className="size-4" />
+        <span>{addedCount > 0 ? `Tools (${addedCount})` : "Tools"}</span>
+      </PromptInputButton>
+      <ToolPickerDialog
+        index={index}
+        open={open}
+        onOpenChange={setOpen}
+        value={value}
+        onChange={handleChange}
+        maxTools={MAX_SELECTABLE_TOOLS}
+        maxMcpIntegrations={mcpEnabled ? MAX_SELECTABLE_TOOLS : null}
+        disabled={disabled}
+        approvalsEnabled={false}
+        mcpEnabled={mcpEnabled}
+        footer={footer}
+      />
+    </>
   )
 }

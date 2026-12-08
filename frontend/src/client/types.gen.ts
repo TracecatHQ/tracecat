@@ -12068,6 +12068,16 @@ export type RegistryActionReadMinimal = {
   readonly action: string
 }
 
+/**
+ * Registry actions whose required credentials a workspace has not set up.
+ */
+export type RegistryActionReadinessRead = {
+  /**
+   * Actions missing a required workspace secret, secret key, or connected OAuth integration
+   */
+  unconfigured_actions?: Array<string>
+}
+
 export type RegistryActionTemplateImpl = {
   type?: "template"
   /**
@@ -23529,6 +23539,13 @@ export type RegistryActionsListRegistryActionsData = {
 export type RegistryActionsListRegistryActionsResponse =
   Array<RegistryActionReadMinimal>
 
+export type RegistryActionsGetRegistryActionReadinessData = {
+  workspaceId: string
+}
+
+export type RegistryActionsGetRegistryActionReadinessResponse =
+  RegistryActionReadinessRead
+
 export type RegistryActionsGetRegistryActionData = {
   actionName: string
 }
@@ -32831,6 +32848,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: Array<RegistryActionReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/actions/readiness": {
+    get: {
+      req: RegistryActionsGetRegistryActionReadinessData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RegistryActionReadinessRead
         /**
          * Validation Error
          */

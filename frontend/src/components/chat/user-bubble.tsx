@@ -1,4 +1,12 @@
-import { createContext, useContext } from "react"
+import { ChevronDownIcon } from "lucide-react"
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import type { SessionChannelThread } from "@/client"
 import {
   Message,
@@ -18,6 +26,7 @@ import { SmoothResponse } from "@/components/chat/smooth-response"
 import { SlackIcon } from "@/components/icons"
 import { useChannelThreadChannel } from "@/hooks/use-agent-channel-bots"
 import type { ChannelMessageData, MessageActor } from "@/lib/chat"
+import { cn } from "@/lib/utils"
 import { useOptionalWorkspaceId } from "@/providers/workspace-id"
 
 /** The session's linked channel thread, which names where Slack messages came from. */
@@ -81,17 +90,19 @@ function MessageBubble({
   const content = (
     <MessageContent variant="flat">
       {text && (
-        <SmoothResponse
-          text={
-            channelMessage
-              ? withChannelMentionNames(text, channelMessage)
-              : text
-          }
-          animate={false}
-          components={
-            linksFrom ? channelMarkdownComponents(linksFrom) : undefined
-          }
-        />
+        <CollapsibleText>
+          <SmoothResponse
+            text={
+              channelMessage
+                ? withChannelMentionNames(text, channelMessage)
+                : text
+            }
+            animate={false}
+            components={
+              linksFrom ? channelMarkdownComponents(linksFrom) : undefined
+            }
+          />
+        </CollapsibleText>
       )}
       {channelMessage && <ChannelMessageContext message={channelMessage} />}
     </MessageContent>
@@ -121,7 +132,7 @@ function MessageBubble({
           }
         />
         <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-          <span className="pt-1.5 text-xs text-muted-foreground">
+          <span className="text-sm leading-6 text-muted-foreground">
             <span className={channelPersonClassName(actor.linked)}>
               {actor.name}
             </span>
@@ -130,6 +141,61 @@ function MessageBubble({
         </div>
       </div>
     </Message>
+  )
+}
+
+/** Height a user message folds to; longer messages open with a toggle. */
+export const COLLAPSED_MESSAGE_HEIGHT = 160
+
+/** Folds long text to a few lines, with a toggle to read the rest. */
+function CollapsibleText({ children }: { children: ReactNode }) {
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [overflows, setOverflows] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+
+  useLayoutEffect(() => {
+    const content = contentRef.current
+    if (!content) return
+    const measure = () =>
+      setOverflows(content.scrollHeight > COLLAPSED_MESSAGE_HEIGHT)
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(measure)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
+
+  const collapsed = overflows && !expanded
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      <div
+        data-collapsed={collapsed ? "true" : undefined}
+        className={cn(
+          "w-full min-w-0",
+          collapsed &&
+            "overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]"
+        )}
+        style={collapsed ? { maxHeight: COLLAPSED_MESSAGE_HEIGHT } : undefined}
+      >
+        <div ref={contentRef}>{children}</div>
+      </div>
+      {overflows ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="flex items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          {expanded ? "Show less" : "Show more"}
+          <ChevronDownIcon
+            className={cn(
+              "size-3.5 transition-transform",
+              expanded && "rotate-180"
+            )}
+          />
+        </button>
+      ) : null}
+    </div>
   )
 }
 
