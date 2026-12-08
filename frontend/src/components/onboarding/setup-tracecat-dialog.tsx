@@ -156,7 +156,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const isWorkspaceIndexRoute =
     pathname === `/workspaces/${workspaceId}` ||
     pathname === `/workspaces/${workspaceId}/` ||
-    pathname === `/workspaces/${workspaceId}/resources`
+    pathname === `/workspaces/${workspaceId}/library`
 
   // Record the workspace as seen only after `?setup=` is actually observed in
   // the URL, so a concurrent redirect can never swallow the first-run dialog.
@@ -1549,7 +1549,7 @@ function DoneStep({
           {!bundle.install.installed && (
             <p className="mt-1 text-xs text-muted-foreground">
               Built-in resources aren&apos;t installed in this workspace yet.
-              Install them from the Resources page.
+              Install them from the Library page.
             </p>
           )}
         </div>
@@ -1574,9 +1574,7 @@ function DoneStep({
       </DialogBody>
       <Footer>
         <Button size="sm" className={BTN} asChild>
-          <Link href={`/workspaces/${workspaceId}/resources`}>
-            Open Resources
-          </Link>
+          <Link href={`/workspaces/${workspaceId}/library`}>Open Library</Link>
         </Button>
       </Footer>
     </>

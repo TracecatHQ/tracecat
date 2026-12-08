@@ -14,7 +14,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
  * Readiness of a built-in row on the Agents, Skills or Workflows page, read
- * from the same content pack status as the Resources page. The connect
+ * from the same content pack status as the Library page. The connect
  * action opens Getting started at the missing connection. Renders nothing for
  * other resources, detached copies, and multi-tenant deployments.
  */
@@ -30,7 +30,7 @@ export function BuiltinReadinessBadge({
   const { contentPack } = useContentPack(workspaceId, {
     enabled: ossSetupEnabled,
   })
-  // Same scopes as the Resources page's Connect action.
+  // Same scopes as the Library page's Connect action.
   const canCreateSecrets = useScopeCheck("secret:create")
   const canUpdateSecrets = useScopeCheck("secret:update")
   const canCreateVariables = useScopeCheck("variable:create")

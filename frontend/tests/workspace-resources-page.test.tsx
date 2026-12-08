@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react"
-import WorkspaceResourcesPage from "@/app/workspaces/[workspaceId]/resources/page"
+import WorkspaceResourcesPage from "@/app/workspaces/[workspaceId]/library/page"
 
 const mockNotFound = jest.fn(() => {
   throw new Error("NEXT_NOT_FOUND")

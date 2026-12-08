@@ -32,7 +32,7 @@ jest.mock("@/hooks/use-feature-flags", () => ({
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
-  usePathname: () => "/workspaces/ws-1/resources",
+  usePathname: () => "/workspaces/ws-1/library",
   useSearchParams: () => new URLSearchParams(),
 }))
 
@@ -433,7 +433,7 @@ describe("BuiltinResourcesPage", () => {
     })
   })
 
-  it("renders the Resources columns in the requested order", () => {
+  it("renders the Library columns in the requested order", () => {
     mockUseContentPack.mockReturnValue({
       contentPack: baseBundle(),
       contentPackLoading: false,

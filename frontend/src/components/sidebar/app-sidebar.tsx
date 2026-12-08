@@ -387,10 +387,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         visible: canViewAgents === true,
       },
       {
-        title: "Resources",
-        url: `${basePath}/resources`,
+        title: "Library",
+        url: `${basePath}/library`,
         icon: LibraryIcon,
-        isActive: pathname?.startsWith(`${basePath}/resources`),
+        isActive: pathname?.startsWith(`${basePath}/library`),
         visible: canViewAgents === true && ossSetupEnabled,
         tag: "new",
       },

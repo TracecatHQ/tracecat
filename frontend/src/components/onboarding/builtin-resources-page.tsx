@@ -181,7 +181,7 @@ function ResourcesView({
   return (
     <div className="flex size-full flex-col overflow-hidden">
       <div className="flex items-center gap-2 border-b px-4 py-2">
-        <h1 className="flex-1 text-sm font-semibold">Resources</h1>
+        <h1 className="flex-1 text-sm font-semibold">Library</h1>
         {canConnectTools && (
           <Button
             size="sm"
@@ -208,9 +208,9 @@ function ResourcesView({
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <SearchIcon className="size-3.5 text-muted-foreground" />
         <input
-          aria-label="Search resources"
+          aria-label="Search library"
           className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          placeholder="Search resources..."
+          placeholder="Search library..."
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

@@ -44,6 +44,8 @@ jest.mock("next/navigation", () => ({
 }))
 
 jest.mock("@/client", () => ({
+  $WebhookMethod: { enum: ["GET", "POST"] },
+  $WebhookStatus: { enum: ["online", "offline"] },
   agentCreateProviderCredentials: (...args: unknown[]) =>
     mockAgentCreateProviderCredentials(...args),
   agentUpdateProviderCredentials: (...args: unknown[]) =>
@@ -428,7 +430,7 @@ describe("SetupTracecatDialog", () => {
     expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 
-  it("points to the Resources page when the pack is not installed", () => {
+  it("points to the Library page when the pack is not installed", () => {
     mockSearchParams = new URLSearchParams("setup=done")
     mockBundle = {
       ...baseBundle(true),
@@ -442,11 +444,12 @@ describe("SetupTracecatDialog", () => {
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
     expect(
-      screen.getByText(/Install them from the Resources page/)
+      screen.getByText(/Install them from the Library page/)
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole("link", { name: "Open Resources" })
-    ).toHaveAttribute("href", "/workspaces/ws-1/resources")
+    expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute(
+      "href",
+      "/workspaces/ws-1/library"
+    )
     expect(
       screen.queryByRole("button", { name: /schedule/i })
     ).not.toBeInTheDocument()

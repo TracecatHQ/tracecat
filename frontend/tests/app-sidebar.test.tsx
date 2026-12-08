@@ -459,7 +459,7 @@ describe("AppSidebar", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("shows Getting started, Resources, and the setup dialog on OSS deployments for users with write scopes", () => {
+  it("shows Getting started, Library, and the setup dialog on OSS deployments for users with write scopes", () => {
     mockScopes = { "agent:read": true, "secret:create": true }
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
@@ -467,7 +467,7 @@ describe("AppSidebar", () => {
     render(<AppSidebar />)
 
     expect(screen.getByText("Getting started")).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Library/i })).toBeInTheDocument()
     expect(screen.getByTestId("setup-tracecat-dialog")).toBeInTheDocument()
   })
 
@@ -479,10 +479,10 @@ describe("AppSidebar", () => {
     render(<AppSidebar />)
 
     expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Library/i })).toBeInTheDocument()
   })
 
-  it("hides Getting started, Resources, and the setup dialog on multi-tenant deployments", () => {
+  it("hides Getting started, Library, and the setup dialog on multi-tenant deployments", () => {
     mockScopes = { "agent:read": true }
     mockAppInfo = { ee_multi_tenant: true }
     mockAppInfoIsLoading = false
@@ -491,14 +491,14 @@ describe("AppSidebar", () => {
 
     expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
     expect(
-      screen.queryByRole("link", { name: /Resources/i })
+      screen.queryByRole("link", { name: /Library/i })
     ).not.toBeInTheDocument()
     expect(
       screen.queryByTestId("setup-tracecat-dialog")
     ).not.toBeInTheDocument()
   })
 
-  it("hides Getting started, Resources, and the setup dialog on OSS with the builtin-content-pack flag off", () => {
+  it("hides Getting started, Library, and the setup dialog on OSS with the builtin-content-pack flag off", () => {
     mockScopes = { "agent:read": true, "secret:create": true }
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
@@ -508,7 +508,7 @@ describe("AppSidebar", () => {
 
     expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
     expect(
-      screen.queryByRole("link", { name: /Resources/i })
+      screen.queryByRole("link", { name: /Library/i })
     ).not.toBeInTheDocument()
     expect(
       screen.queryByTestId("setup-tracecat-dialog")

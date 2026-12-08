@@ -351,7 +351,7 @@ describe("builtinSecretGap", () => {
 })
 
 describe("built-in readiness", () => {
-  it("matches the Resources page labels for skills and agents", () => {
+  it("matches the Library page labels for skills and agents", () => {
     const pack = makeBundle({ installed: true, needsModel: false })
 
     expect(skillReadiness(pack, pack.skills[0], true)).toMatchObject({

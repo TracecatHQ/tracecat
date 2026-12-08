@@ -1,10 +1,10 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Resources",
+  title: "Library",
 }
 
-/** Applies shared metadata and renders the Resources route content. */
+/** Applies shared metadata and renders the Library route content. */
 export default function ResourcesLayout({
   children,
 }: {

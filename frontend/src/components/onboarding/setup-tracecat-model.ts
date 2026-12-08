@@ -303,7 +303,7 @@ export type BuiltinConnectTarget = {
   label: string
 }
 
-/** Readiness of one built-in resource, as the Resources page shows it. */
+/** Readiness of one built-in resource, as the Library page shows it. */
 export type BuiltinReadiness = {
   on: boolean
   /** "Active"/"Inactive" for skills, "Ready"/"Not ready" for agents and workflows. */
