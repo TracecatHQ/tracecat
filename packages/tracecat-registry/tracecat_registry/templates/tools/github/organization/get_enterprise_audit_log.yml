@@ -61,7 +61,7 @@ definition:
         url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/enterprises/${{ FN.url_encode(inputs.enterprise) }}/audit-log
         method: GET
         headers:
-          Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
+          Authorization: Bearer ${{ SECRETS.github_oauth.GITHUB_USER_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN }}
           Accept: application/vnd.github+json
           X-GitHub-Api-Version: '2022-11-28'
         params:
