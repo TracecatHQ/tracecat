@@ -231,7 +231,6 @@ class AdminTierService(BasePlatformService):
                 self.session,
                 org_id,
                 Entitlement.CASE_ADDONS,
-                use_cache=False,
             )
         except DefaultTierNotConfiguredError:
             return False

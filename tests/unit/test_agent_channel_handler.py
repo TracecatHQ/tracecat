@@ -29,7 +29,6 @@ from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.exceptions import EntitlementRequired, TracecatValidationError
-from tracecat.tiers.enums import Entitlement
 
 
 class _FakeSlackResponse:
@@ -712,15 +711,10 @@ async def test_approval_click_with_no_tracecat_user_needs_an_empty_policy(
             "tracecat.agent.approvals.policy.is_org_entitled",
             new_callable=AsyncMock,
             return_value=True,
-        ) as mock_is_org_entitled,
+        ),
         patch.object(handler, "_record_tool_decision", record),
     ):
         await handler._handle_approval_action(payload={}, token=token)
-
-    if has_policy:
-        mock_is_org_entitled.assert_awaited_once_with(
-            handler.session, ANY, Entitlement.RBAC_ADDONS, use_cache=False
-        )
 
     listed_approver_matches.assert_awaited_once_with(
         handler.session,

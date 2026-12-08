@@ -741,15 +741,8 @@ def starts(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> _Starts:
         del role
         yield object()
 
-    async def _entitled(
-        _: Any,
-        __: Any,
-        entitlement: Entitlement,
-        *,
-        use_cache: bool = True,
-    ) -> bool:
+    async def _entitled(_: Any, __: Any, entitlement: Entitlement) -> bool:
         assert entitlement == Entitlement.TRIGGER_TARGETS
-        assert use_cache is False
         return recorded.entitled
 
     monkeypatch.setattr(

@@ -110,13 +110,7 @@ def plan(monkeypatch: pytest.MonkeyPatch) -> Plan:
             return state.trigger_targets
         return True
 
-    async def _org_has(
-        _: Any,
-        __: uuid.UUID,
-        entitlement: Entitlement,
-        *,
-        use_cache: bool = True,  # noqa: ARG001
-    ) -> bool:
+    async def _org_has(_: Any, __: uuid.UUID, entitlement: Entitlement) -> bool:
         if entitlement == Entitlement.TRIGGER_TARGETS:
             return state.trigger_targets
         return True

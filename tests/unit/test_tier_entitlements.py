@@ -24,7 +24,11 @@ from tracecat.db.models import Organization, OrganizationTier, Tier
 from tracecat.exceptions import EntitlementRequired
 from tracecat.tiers import access as tiers_access
 from tracecat.tiers import defaults as tier_defaults
-from tracecat.tiers.access import invalidate_org_entitlement_cache, is_org_entitled
+from tracecat.tiers.access import (
+    invalidate_org_entitlement_cache,
+    is_org_entitled,
+    require_org_entitlement,
+)
 from tracecat.tiers.entitlements import Entitlement, EntitlementService
 from tracecat.tiers.schemas import OrganizationTierUpdate, TierUpdate
 from tracecat.tiers.service import TierService
@@ -363,28 +367,58 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
     sync_engine = sync_conn.sync_connection.engine
     event.listen(sync_engine, "before_cursor_execute", _on_execute)
     try:
-        # Cold misses load each org independently.
-        assert await is_org_entitled(session, org_a_id, Entitlement.CASE_ADDONS) is True
-        assert await is_org_entitled(session, org_a_id, Entitlement.FORMS) is False
-        assert await is_org_entitled(session, org_a_id, Entitlement.TUNNELS) is False
+        # Cold misses load each org independently when caching is enabled.
+        assert (
+            await is_org_entitled(
+                session, org_a_id, Entitlement.CASE_ADDONS, use_cache=True
+            )
+            is True
+        )
+        assert (
+            await is_org_entitled(session, org_a_id, Entitlement.FORMS, use_cache=True)
+            is False
+        )
+        assert (
+            await is_org_entitled(
+                session, org_a_id, Entitlement.TUNNELS, use_cache=True
+            )
+            is False
+        )
 
         assert (
-            await is_org_entitled(session, org_b_id, Entitlement.CASE_ADDONS) is False
+            await is_org_entitled(
+                session, org_b_id, Entitlement.CASE_ADDONS, use_cache=True
+            )
+            is False
         )
-        assert await is_org_entitled(session, org_b_id, Entitlement.FORMS) is True
-        assert await is_org_entitled(session, org_b_id, Entitlement.TUNNELS) is True
+        assert (
+            await is_org_entitled(session, org_b_id, Entitlement.FORMS, use_cache=True)
+            is True
+        )
+        assert (
+            await is_org_entitled(
+                session, org_b_id, Entitlement.TUNNELS, use_cache=True
+            )
+            is True
+        )
         assert len(statements) == 2
 
-        # Warm hits run zero DB queries and preserve strict tenant isolation.
+        # Warm hits (including fail-closed require_org_entitlement) run zero DB
+        # queries and preserve strict tenant isolation.
         statements.clear()
-        assert await is_org_entitled(session, org_a_id, Entitlement.CASE_ADDONS) is True
-        assert await is_org_entitled(session, org_a_id, Entitlement.FORMS) is False
-        assert await is_org_entitled(session, org_a_id, Entitlement.TUNNELS) is False
+        await require_org_entitlement(session, org_a_id, Entitlement.CASE_ADDONS)
+        with pytest.raises(EntitlementRequired):
+            await require_org_entitlement(session, org_a_id, Entitlement.FORMS)
         assert (
-            await is_org_entitled(session, org_b_id, Entitlement.CASE_ADDONS) is False
+            await is_org_entitled(
+                session, org_a_id, Entitlement.TUNNELS, use_cache=True
+            )
+            is False
         )
-        assert await is_org_entitled(session, org_b_id, Entitlement.FORMS) is True
-        assert await is_org_entitled(session, org_b_id, Entitlement.TUNNELS) is True
+        with pytest.raises(EntitlementRequired):
+            await require_org_entitlement(session, org_b_id, Entitlement.CASE_ADDONS)
+        await require_org_entitlement(session, org_b_id, Entitlement.FORMS)
+        await require_org_entitlement(session, org_b_id, Entitlement.TUNNELS)
         assert statements == []
 
         # Per-org update via AdminTierService invalidates org A without affecting org B.
@@ -407,20 +441,39 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
         # Org A was evicted (1 fresh load reflects the committed override);
         # Org B stays warm & unchanged (0 additional queries).
         statements.clear()
-        assert await is_org_entitled(session, org_a_id, Entitlement.FORMS) is True
+        assert (
+            await is_org_entitled(session, org_a_id, Entitlement.FORMS, use_cache=True)
+            is True
+        )
         assert len(statements) == 1
         assert (
-            await is_org_entitled(session, org_b_id, Entitlement.CASE_ADDONS) is False
+            await is_org_entitled(
+                session, org_b_id, Entitlement.CASE_ADDONS, use_cache=True
+            )
+            is False
         )
-        assert await is_org_entitled(session, org_b_id, Entitlement.TUNNELS) is True
+        assert (
+            await is_org_entitled(
+                session, org_b_id, Entitlement.TUNNELS, use_cache=True
+            )
+            is True
+        )
         assert len(statements) == 1
 
         # Explicit per-org invalidation evicts only org A, leaving org B cached.
         statements.clear()
         invalidate_org_entitlement_cache(org_a_id)
-        assert await is_org_entitled(session, org_a_id, Entitlement.FORMS) is True
+        assert (
+            await is_org_entitled(session, org_a_id, Entitlement.FORMS, use_cache=True)
+            is True
+        )
         assert len(statements) == 1
-        assert await is_org_entitled(session, org_b_id, Entitlement.TUNNELS) is True
+        assert (
+            await is_org_entitled(
+                session, org_b_id, Entitlement.TUNNELS, use_cache=True
+            )
+            is True
+        )
         assert len(statements) == 1
 
         # Shared tier update invalidates globally so org A sees the updated tier flag.
@@ -432,9 +485,15 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
             ),
         )
         assert (
-            await is_org_entitled(session, org_a_id, Entitlement.CASE_ADDONS) is False
+            await is_org_entitled(
+                session, org_a_id, Entitlement.CASE_ADDONS, use_cache=True
+            )
+            is False
         )
-        assert await is_org_entitled(session, org_b_id, Entitlement.FORMS) is True
+        assert (
+            await is_org_entitled(session, org_b_id, Entitlement.FORMS, use_cache=True)
+            is True
+        )
 
         # TTL expiration evicts entries and re-queries on next call.
         now = tiers_access.time.monotonic()
@@ -444,7 +503,10 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
             lambda: now + tiers_access.ENTITLEMENT_CACHE_TTL_SECONDS + 1.0,
         )
         statements.clear()
-        assert await is_org_entitled(session, org_a_id, Entitlement.FORMS) is True
+        assert (
+            await is_org_entitled(session, org_a_id, Entitlement.FORMS, use_cache=True)
+            is True
+        )
         assert len(statements) == 1
     finally:
         event.remove(sync_engine, "before_cursor_execute", _on_execute)
@@ -510,7 +572,10 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
             assert is_auth_pool_session(auth_session) is True
             assert (
                 await is_org_entitled(
-                    auth_session, org_id, Entitlement.SERVICE_ACCOUNTS
+                    auth_session,
+                    org_id,
+                    Entitlement.SERVICE_ACCOUNTS,
+                    use_cache=True,
                 )
                 is True
             )
@@ -518,7 +583,10 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
 
             # Warm hit inside AuthSession runs 0 DB queries.
             assert (
-                await is_org_entitled(auth_session, org_id, Entitlement.FORMS) is False
+                await is_org_entitled(
+                    auth_session, org_id, Entitlement.FORMS, use_cache=True
+                )
+                is False
             )
             assert len(queries) == 1
 
@@ -526,23 +594,23 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
         # and a non-AuthSession handle is never misclassified as an auth handle.
         async with get_async_session_bypass_rls_context_manager() as main_session:
             assert is_auth_pool_session(main_session) is False
-            assert (
-                await is_org_entitled(
-                    main_session, org_id, Entitlement.SERVICE_ACCOUNTS
-                )
-                is True
+            await require_org_entitlement(
+                main_session, org_id, Entitlement.SERVICE_ACCOUNTS
             )
             assert len(queries) == 1
             async with get_async_session_auth_context_manager() as active_auth:
                 assert is_auth_pool_session(active_auth) is True
                 assert is_auth_pool_session(main_session) is False
 
-        # Durable consumers passing use_cache=False bypass stale cached denials
-        # immediately (e.g. worker A enables CASE_ADDONS and queues a backfill
-        # consumed by worker B before worker B's 30s cache expires).
+        # Default is_org_entitled() (use_cache=False) reads live committed state
+        # even when a stale denial exists in the process cache, so mutations,
+        # restrictions, and durable consumers never act on stale denials.
         async with get_async_session_bypass_rls_context_manager() as main_session:
             assert (
-                await is_org_entitled(main_session, org_id, Entitlement.FORMS) is False
+                await is_org_entitled(
+                    main_session, org_id, Entitlement.FORMS, use_cache=True
+                )
+                is False
             )
             await main_session.execute(
                 delete(OrganizationTier).where(
@@ -558,16 +626,16 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
                 )
             )
             await main_session.commit()
-            # Cached call still returns stale False without invalidation...
-            assert (
-                await is_org_entitled(main_session, org_id, Entitlement.FORMS) is False
-            )
-            # ...while use_cache=False reads the live committed True immediately.
+            # Opt-in cached call returns stale False until invalidation/TTL...
             assert (
                 await is_org_entitled(
-                    main_session, org_id, Entitlement.FORMS, use_cache=False
+                    main_session, org_id, Entitlement.FORMS, use_cache=True
                 )
-                is True
+                is False
+            )
+            # ...while default is_org_entitled() reads the live committed True immediately.
+            assert (
+                await is_org_entitled(main_session, org_id, Entitlement.FORMS) is True
             )
     finally:
         event.remove(auth_engine.sync_engine, "before_cursor_execute", _on_execute)

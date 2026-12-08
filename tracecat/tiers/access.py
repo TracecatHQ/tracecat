@@ -188,16 +188,16 @@ async def is_org_entitled(
     org_id: OrganizationID,
     entitlement: Entitlement,
     *,
-    use_cache: bool = True,
+    use_cache: bool = False,
 ) -> bool:
     """Check if an organization has a specific entitlement.
 
-    Pass ``use_cache=False`` on security restrictions that fail open on denial,
-    durable background consumers, and tier-mutation transition checks where a
-    stale cross-worker cached denial would disable a restriction or permanently
-    discard queued work. Callers passing ``use_cache=False`` must supply a
-    session that is either RLS-bypassed or scoped to ``org_id`` so
-    ``organization_tier`` is visible to the query.
+    Reads live database state by default so conditional branches in mutations,
+    restrictions that fail open on denial, and durable background consumers
+    never act on a stale cross-worker denial. Pass ``use_cache=True`` only on
+    fail-closed request gates (such as ``require_org_entitlement`` and API key
+    or SCIM credential checks) where a cached denial rejects the request
+    without mutating state or discarding durable work.
     """
     if not config.TRACECAT__EE_MULTI_TENANT:
         # Single-tenant mode: use static OSS/self-host defaults instead of DB tiers.
@@ -217,7 +217,9 @@ async def require_org_entitlement(
     session: AsyncSession,
     org_id: OrganizationID,
     entitlement: Entitlement,
+    *,
+    use_cache: bool = True,
 ) -> None:
-    """Require a specific organization entitlement."""
-    if not await is_org_entitled(session, org_id, entitlement):
+    """Require a specific organization entitlement (fail-closed, cached by default)."""
+    if not await is_org_entitled(session, org_id, entitlement, use_cache=use_cache):
         raise EntitlementRequired(entitlement.value)

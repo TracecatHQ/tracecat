@@ -374,7 +374,6 @@ async def test_consumer_skips_backfill_fanout_without_entitlement(
         session,
         organization_id,
         Entitlement.CASE_ADDONS,
-        use_cache=False,
     )
     session.execute.assert_not_awaited()
     publish_mock.assert_not_awaited()
