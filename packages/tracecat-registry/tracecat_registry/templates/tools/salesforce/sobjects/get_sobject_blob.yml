@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Get sObject blob
+  description: "Gets the specified blob field from an individual record and returns it as binary data. For example, download an event log file's CSV with sObject `EventLogFile` and blobField `LogFile`."
+  display_group: Salesforce
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_blob_retrieve.htm
+  namespace: tools.salesforce
+  name: get_sobject_blob
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+  expects:
+    sObject:
+      type: str
+      description: "The name of the object. For example, Account."
+    id:
+      type: str
+      description: "The identifier of the record. For example, 001R0000005hDFYIA2."
+    blobField:
+      type: str
+      description: "The name of the blob field. For example, `LogFile` on EventLogFile or `VersionData` on ContentVersion."
+    base_url:
+      type: str | None
+      description: "Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v67.0/sobjects/${{ FN.url_encode(inputs.sObject) }}/${{ FN.url_encode(inputs.id) }}/${{ FN.url_encode(inputs.blobField) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

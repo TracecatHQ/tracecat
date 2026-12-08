@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Describe sObject
+  description: "Completely describes the individual metadata at all levels for the specified object, including its fields, URLs, and child relationships."
+  display_group: Salesforce
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_describe.htm
+  namespace: tools.salesforce
+  name: describe_sobject
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+  expects:
+    sObject:
+      type: str
+      description: "The name of the object. For example, Account."
+    base_url:
+      type: str | None
+      description: "Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v67.0/sobjects/${{ FN.url_encode(inputs.sObject) }}/describe
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

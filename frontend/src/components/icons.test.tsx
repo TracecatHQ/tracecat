@@ -11,6 +11,7 @@ import {
   MicrosoftOutlookIcon,
   OnePasswordIcon,
   providerIcons,
+  SalesforceIcon,
   SecretIcon,
   SnowflakeIcon,
   secretIcons,
@@ -557,5 +558,23 @@ describe("SecretIcon integration fallbacks", () => {
     expect(svgMarkup(<SecretIcon secretName="slack" />)).toBe(
       svgMarkup(secretIcons.slack({}))
     )
+  })
+})
+
+describe("Salesforce brand mark", () => {
+  it("renders the official Salesforce cloud logo", () => {
+    const salesforce = renderIcon(<SalesforceIcon />)
+    expect(salesforce.querySelector("svg > title")?.textContent).toBe(
+      "Salesforce"
+    )
+    expect(salesforce.querySelector('[fill="#00A1E0"]')).not.toBeNull()
+  })
+
+  it.each([
+    ["tool namespace", UDFIcons["tools.salesforce"]],
+    ["OAuth provider", providerIcons.salesforce],
+    ["credential", secretIcons.salesforce],
+  ])("maps the %s to the Salesforce mark", (_label, Icon) => {
+    expect(svgTitle(<Icon />)).toBe("Salesforce")
   })
 })

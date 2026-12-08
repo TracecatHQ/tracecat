@@ -69,6 +69,10 @@ from tracecat.integrations.providers.proofpoint.oauth import (
     ProofpointThreatProtectionOAuthProvider,
 )
 from tracecat.integrations.providers.runreveal.mcp import RunRevealMCPProvider
+from tracecat.integrations.providers.salesforce import (
+    SalesforceACProvider,
+    SalesforceCCProvider,
+)
 from tracecat.integrations.providers.secureannex.mcp import SecureAnnexMCPProvider
 from tracecat.integrations.providers.sentry.mcp import SentryMCPProvider
 from tracecat.integrations.providers.servicenow.oauth import ServiceNowOAuthProvider
@@ -150,6 +154,8 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     ZendeskOAuthProvider,
     WorkdayOAuthProvider,
     HubSpotOAuthProvider,
+    SalesforceACProvider,
+    SalesforceCCProvider,
 ]
 
 

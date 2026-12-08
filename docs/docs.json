@@ -360,6 +360,7 @@
               "tools/recorded_future",
               "tools/rippling",
               "tools/rootly",
+              "tools/salesforce",
               "tools/scanner",
               "tools/sentinel_one",
               "tools/servicenow",

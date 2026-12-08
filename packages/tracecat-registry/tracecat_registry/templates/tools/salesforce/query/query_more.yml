@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Query more results
+  description: "Returns the next batch of results from a SOQL query using a query locator. Continue until `done` is true."
+  display_group: Salesforce
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_query_more_results.htm
+  namespace: tools.salesforce
+  name: query_more
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+  expects:
+    queryLocator:
+      type: str
+      description: "The query locator: the last segment of the previous response's `nextRecordsUrl`, for example 01gD0000002HU6KIAW-2000."
+    base_url:
+      type: str | None
+      description: "Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v67.0/query/${{ FN.url_encode(inputs.queryLocator) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}
