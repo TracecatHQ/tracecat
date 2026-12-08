@@ -32,6 +32,8 @@ from tracecat.logger import logger
 
 MOVE_WORKFLOW_ID = "case-durations-change-anchor-move"
 _START_RETRY_SECONDS = 300
+_CHECK_INTERVAL_SECONDS = 3600
+"""How often the worker checks that the move is running until it is done."""
 
 
 async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
@@ -46,9 +48,10 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
     """
     definitions = (
         await session.scalars(
-            select(CaseDurationDefinition).order_by(
-                CaseDurationDefinition.workspace_id, CaseDurationDefinition.id
-            )
+            select(CaseDurationDefinition)
+            .order_by(CaseDurationDefinition.workspace_id, CaseDurationDefinition.id)
+            # Hold edits until the move commits, so none is overwritten.
+            .with_for_update()
         )
     ).all()
     moved = 0
@@ -89,27 +92,31 @@ async def start_move_unless_done(client: Client, task_queue: str) -> bool:
         CaseDurationMoveWorkflow.run,
         id=MOVE_WORKFLOW_ID,
         task_queue=task_queue,
-        execution_timeout=timedelta(days=7),
-        # A failed run starts again on a later worker start; the platform
-        # setting, not the workflow ID, says when it is finished for good.
+        execution_timeout=timedelta(days=30),
+        # A failed or timed-out run starts again on the next check; the
+        # platform setting, not the workflow ID, says when it is finished.
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
     return True
 
 
-async def _start_move(client: Client, task_queue: str) -> None:
+async def _keep_move_going(client: Client, task_queue: str) -> None:
+    """Start the move, then check back until it is done, so a run that failed
+    starts again without waiting for the next worker start."""
     while True:
+        delay = _CHECK_INTERVAL_SECONDS
         try:
-            await start_move_unless_done(client, task_queue)
-            return
+            if not await start_move_unless_done(client, task_queue):
+                return
         except Exception as exc:
+            delay = _START_RETRY_SECONDS
             logger.warning(
                 "Failed to start the case duration move; retrying in 5 minutes",
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
-        await asyncio.sleep(_START_RETRY_SECONDS)
+        await asyncio.sleep(delay)
 
 
 @asynccontextmanager
@@ -117,7 +124,7 @@ async def case_duration_move_lifespan(
     client: Client, task_queue: str
 ) -> AsyncIterator[None]:
     """Start the move in the background without delaying worker startup."""
-    task = asyncio.create_task(_start_move(client, task_queue))
+    task = asyncio.create_task(_keep_move_going(client, task_queue))
     try:
         yield
     finally:

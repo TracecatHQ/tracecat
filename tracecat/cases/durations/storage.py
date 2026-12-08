@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal
 
+from pydantic import ValidationError
+
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
     CaseDurationAnchorSelection,
@@ -259,7 +261,12 @@ def filters_from_storage(
         return CaseDurationEventFilters(), False
 
     if _storage_filters_are_typed(raw_filters):
-        return CaseDurationEventFilters.model_validate(raw_filters), False
+        try:
+            return CaseDurationEventFilters.model_validate(raw_filters), False
+        except ValidationError:
+            # Typed keys with values of the wrong shape (a hand-edited Git
+            # spec, say) are treated like any other filter SQL can't match.
+            return CaseDurationEventFilters(), True
 
     filters = _known_legacy_filters_to_typed(event_type, raw_filters)
     if filters is not None:

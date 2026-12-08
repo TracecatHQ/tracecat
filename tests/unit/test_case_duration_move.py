@@ -2,11 +2,12 @@
 
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.client import Client
 
 from tracecat.auth.types import Role
 from tracecat.cases.durations import move as move_module
@@ -191,3 +192,19 @@ async def test_move_skips_a_definition_it_cannot_read(
 
     assert report.definitions_failed == 1
     assert report.definitions_moved == 1
+
+
+@pytest.mark.anyio
+async def test_worker_keeps_checking_until_the_move_is_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that failed is started again on the next check, not only at the
+    next worker start."""
+    start = AsyncMock(side_effect=[True, RuntimeError("temporal down"), True, False])
+    monkeypatch.setattr(move_module, "start_move_unless_done", start)
+    monkeypatch.setattr(move_module, "_CHECK_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(move_module, "_START_RETRY_SECONDS", 0)
+
+    await move_module._keep_move_going(Mock(spec=Client), "background")
+
+    assert start.await_count == 4

@@ -1724,3 +1724,14 @@ async def test_list_durations_for_cases_computes_only_requested_definitions(
         [case], definition_ids=[]
     ) == {case.id: []}
     assert len((await duration_service.list_durations_for_cases([case]))[case.id]) == 2
+
+
+def test_malformed_typed_filters_read_as_legacy() -> None:
+    """A typed filter key with a value of the wrong shape, as a hand-edited
+    Git spec can have, reads as a legacy filter instead of failing."""
+    filters, unsupported = filters_from_storage(
+        CaseEventType.STATUS_CHANGED, {"new_values": "closed"}
+    )
+
+    assert unsupported
+    assert filters == CaseDurationEventFilters()

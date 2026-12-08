@@ -75,7 +75,7 @@ Durations you build on a field change before then can show as not started for ca
 Durations synced from Git with version 1 specs move the same way. After the move, the next export writes them as version 2.
 
 <Note>
-Rolling back to a version before durations on field changes is safe until the move runs, a day after the upgrade. After that, moved durations need the newer version.
+Rolling back to a version before durations on field changes is safe until the move runs, a day after the upgrade, as long as nobody has built a duration on a field change. Durations on field changes, built or moved, need the newer version.
 </Note>
 
 ## Read durations from workflows

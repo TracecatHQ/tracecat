@@ -24,9 +24,24 @@ with workflow.unsafe.imports_passed_through():
 
 
 ROLLBACK_WINDOW = timedelta(days=1)
-"""How long after the first backfill the move waits. Until it runs, nothing is
-converted, so rolling the app back needs nothing undone; and by then older app
-versions that write events without change lines have rolled out."""
+"""How long after the first backfill the move waits. Until it runs, no stored
+definition is converted, so rolling the app back is safe unless someone built
+a duration on a field change; and by then older app versions that write events
+without change lines have rolled out."""
+
+_RESCAN_MARGIN = 10_000
+"""How far before the first backfill's last event the second one starts. An
+event whose ID was taken before the first scan passed it but that committed
+after would otherwise be skipped; rescanning lines that exist is a no-op."""
+
+# Retry until it works: a failed run would otherwise wait for the next worker
+# start, which can be weeks away. During a rolling deploy, an old worker can
+# poll an activity it doesn't have yet.
+_RETRY_POLICY = RetryPolicy(
+    initial_interval=timedelta(seconds=10),
+    maximum_interval=timedelta(minutes=10),
+    maximum_attempts=0,
+)
 
 
 @workflow.defn
@@ -38,11 +53,13 @@ class CaseDurationMoveWorkflow:
         first = await self._backfill(start_after=0)
         await workflow.sleep(ROLLBACK_WINDOW)
         # Lines for events older app versions wrote during the rollout.
-        await self._backfill(start_after=first.last_surrogate_id)
+        await self._backfill(
+            start_after=max(first.last_surrogate_id - _RESCAN_MARGIN, 0)
+        )
         return await workflow.execute_activity(
             move_case_duration_definitions_activity,
             start_to_close_timeout=timedelta(minutes=30),
-            retry_policy=RetryPolicy(maximum_attempts=3),
+            retry_policy=_RETRY_POLICY,
         )
 
     async def _backfill(self, *, start_after: int) -> CaseEventChangeBackfillReport:
@@ -51,7 +68,7 @@ class CaseDurationMoveWorkflow:
             start_after,
             start_to_close_timeout=timedelta(days=1),
             heartbeat_timeout=timedelta(minutes=5),
-            retry_policy=RetryPolicy(maximum_attempts=3),
+            retry_policy=_RETRY_POLICY,
         )
         if report.parse_failures:
             workflow.logger.warning(
