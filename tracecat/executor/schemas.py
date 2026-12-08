@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -8,6 +7,7 @@ from pydantic import UUID4, BaseModel, Field, PrivateAttr
 
 from tracecat.config import TRACECAT__APP_ENV
 from tracecat.executor.secret_preprocessors import SecretEnvProjection
+from tracecat.executor.types import CompiledTemplateAction
 from tracecat.secrets.common import CapturedFailure, MaskedSecretError
 
 if TYPE_CHECKING:
@@ -49,19 +49,6 @@ class ExecutorSyncInput(BaseModel):
     repository_id: UUID4
 
 
-@dataclass(frozen=True, slots=True)
-class _CompiledTemplateAction:
-    """Cached validated template definition and compiled args model.
-
-    Bound by identity to the `template_definition` dict it was derived from so
-    replacing or copying `template_definition` cannot return stale artifacts.
-    """
-
-    source: dict[str, Any]
-    definition: TemplateActionDefinition
-    args_model: type[BaseModel] | None = None
-
-
 class ActionImplementation(BaseModel):
     """Action implementation metadata for sandbox execution.
 
@@ -86,12 +73,17 @@ class ActionImplementation(BaseModel):
     """Function name for UDF actions (e.g., 'reshape')."""
 
     template_definition: dict[str, Any] | None = None
-    """Template action definition for template actions."""
+    """Read-only template action definition for template actions.
+
+    Treated as immutable after construction; callers replacing it must assign a
+    new dict (or use `model_copy(update=...)`) so the identity-bound template
+    cache invalidates.
+    """
 
     origin: str | None = None
     """Origin URL for the action's registry (e.g., 'tracecat_registry' or 'git+ssh://...')."""
 
-    _compiled_template: _CompiledTemplateAction | None = PrivateAttr(default=None)
+    _compiled_template: CompiledTemplateAction | None = PrivateAttr(default=None)
 
     def __eq__(self, other: object) -> bool:
         if type(self) is not type(other):
@@ -132,7 +124,7 @@ class ActionImplementation(BaseModel):
             and existing.args_model is not None
         ):
             return
-        self._compiled_template = _CompiledTemplateAction(
+        self._compiled_template = CompiledTemplateAction(
             source=self.template_definition,
             definition=definition,
             args_model=args_model,

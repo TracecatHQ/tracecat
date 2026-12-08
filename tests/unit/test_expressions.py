@@ -1,4 +1,5 @@
 import re
+import threading
 from collections.abc import AsyncGenerator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -1868,20 +1869,27 @@ def test_expr_parser_lru_cache_hits_eviction_bounds_and_errors(
 
 
 def test_expr_parser_cache_thread_safety() -> None:
-    """Concurrent threads safely share ExprParser's LRU cache."""
-    expr_parser = ExprParser(cache_maxsize=16)
-    exprs = [f"ACTIONS.step_{i}.result.value" for i in range(8)]
+    """Concurrent threads safely share and evict entries from ExprParser's LRU cache."""
+    cache_maxsize = 4
+    worker_count = 8
+    expr_parser = ExprParser(cache_maxsize=cache_maxsize)
+    exprs = [f"ACTIONS.step_{i}.result.value" for i in range(16)]
+    barrier = threading.Barrier(worker_count)
 
-    def worker(idx: int) -> bool:
-        expr = exprs[idx % len(exprs)]
-        tree = expr_parser.parse(expr)
-        return tree is not None
+    def worker(worker_id: int) -> bool:
+        barrier.wait(timeout=5)
+        for step in range(32):
+            expr = exprs[(worker_id + step) % len(exprs)]
+            tree = expr_parser.parse(expr)
+            if tree is None:
+                return False
+        return True
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(worker, range(64)))
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        results = list(pool.map(worker, range(worker_count)))
 
     assert all(results)
-    assert len(expr_parser._cache) == len(exprs)
+    assert len(expr_parser._cache) <= cache_maxsize
 
 
 def test_eval_templated_object_plain_string_fast_path_and_custom_pattern() -> None:
