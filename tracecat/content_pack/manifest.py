@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
+from tracecat import config
 from tracecat.agent.skill.frontmatter import SkillFrontmatter, parse_skill_markdown
 from tracecat.content_pack.types import (
     BUILTIN_NAME_PREFIX,
@@ -22,10 +23,7 @@ from tracecat.content_pack.types import (
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
-PACK_DIR = Path(__file__).parent
-MANIFEST_PATH = PACK_DIR / "manifest.yml"
-SKILLS_DIR = PACK_DIR / "skills"
-WORKFLOWS_DIR = PACK_DIR / "workflows"
+MANIFEST_FILENAME = "manifest.yml"
 SKILL_FILENAME = "SKILL.md"
 
 
@@ -33,13 +31,29 @@ class ContentPackManifestError(ValueError):
     """The shipped content pack manifest is inconsistent."""
 
 
+def pack_dir() -> Path:
+    """Return the content pack directory from ``TRACECAT__CONTENT_PACK_DIR``.
+
+    Raises:
+        ContentPackManifestError: When the directory does not exist, so a
+            missing pack fails loudly instead of loading as empty.
+    """
+    path = Path(config.TRACECAT__CONTENT_PACK_DIR)
+    if not path.is_dir():
+        raise ContentPackManifestError(
+            f"content pack directory {path} does not exist; "
+            "set TRACECAT__CONTENT_PACK_DIR to the pack's content directory"
+        )
+    return path
+
+
 def skill_markdown_path(skill: ContentPackSkill) -> Path:
-    """Return the package-data SKILL.md path for a builtin skill."""
-    return SKILLS_DIR / skill.slug / SKILL_FILENAME
+    """Return the SKILL.md path for a builtin skill."""
+    return pack_dir() / "skills" / skill.slug / SKILL_FILENAME
 
 
 def read_skill_markdown(skill: ContentPackSkill) -> str:
-    """Read a builtin skill's packaged SKILL.md."""
+    """Read a builtin skill's SKILL.md."""
     path = skill_markdown_path(skill)
     if not path.is_file():
         raise ContentPackManifestError(
@@ -73,12 +87,12 @@ def skill_tools(skill: ContentPackSkill) -> list[str]:
 
 
 def workflow_yaml_path(workflow: ContentPackWorkflow) -> Path:
-    """Return the package-data YAML path for a builtin workflow."""
-    return WORKFLOWS_DIR / f"{workflow.alias}.yml"
+    """Return the YAML path for a builtin workflow."""
+    return pack_dir() / "workflows" / f"{workflow.alias}.yml"
 
 
 def read_workflow_yaml(workflow: ContentPackWorkflow) -> str:
-    """Read a builtin workflow's packaged YAML file."""
+    """Read a builtin workflow's YAML file."""
     path = workflow_yaml_path(workflow)
     if not path.is_file():
         raise ContentPackManifestError(
@@ -88,7 +102,7 @@ def read_workflow_yaml(workflow: ContentPackWorkflow) -> str:
 
 
 def load_workflow_spec(workflow: ContentPackWorkflow) -> WorkflowResourceSpec:
-    """Parse a builtin workflow's packaged YAML into a ``WorkflowResourceSpec``."""
+    """Parse a builtin workflow's YAML into a ``WorkflowResourceSpec``."""
     raw = yaml.safe_load(read_workflow_yaml(workflow))
     if not isinstance(raw, dict):
         raise ContentPackManifestError(
@@ -289,7 +303,10 @@ def load_manifest() -> ContentPackManifest:
     Raises:
         ContentPackManifestError: When the manifest is inconsistent.
     """
-    raw = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8"))
+    manifest_path = pack_dir() / MANIFEST_FILENAME
+    if not manifest_path.is_file():
+        raise ContentPackManifestError(f"missing {manifest_path}")
+    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     manifest = ContentPackManifest.model_validate(raw)
     validate_manifest(manifest, check_skills=True, check_workflows=True)
     return manifest

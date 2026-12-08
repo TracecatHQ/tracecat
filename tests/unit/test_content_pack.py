@@ -27,6 +27,7 @@ from tracecat.content_pack.gate import (
 from tracecat.content_pack.manifest import (
     ContentPackManifestError,
     load_manifest,
+    pack_dir,
     skill_tools,
     validate_manifest,
 )
@@ -94,6 +95,14 @@ def test_shipped_manifest_is_valid() -> None:
     assert {a.slug: a.starter_prompt for a in bundle.agents} == {
         a.slug: a.starter_prompt for a in manifest.agents
     }
+
+
+def test_pack_dir_missing_fails_loudly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing"))
+    with pytest.raises(ContentPackManifestError, match="TRACECAT__CONTENT_PACK_DIR"):
+        pack_dir()
 
 
 def test_validate_manifest_rejects_duplicates_and_empty_required_slots() -> None:
