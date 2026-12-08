@@ -2304,6 +2304,110 @@ class TestBuildToolDefinitionsActivity:
         }
         USER_MCP_DISCOVERY_CACHE.clear()
 
+    @pytest.mark.anyio
+    async def test_concurrent_multi_scope_waiters_do_not_starve_healthy_servers(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Waiters on peer builds' slow failing servers hold no slots and keep healthy tools."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        failing_ids = [uuid.uuid4() for _ in range(4)]
+        healthy_id = uuid.uuid4()
+        all_ids = [*failing_ids, healthy_id]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now)
+            for iid in all_ids
+        }
+        refs: list[dict[str, Any]] = [
+            *(
+                {
+                    "type": "http",
+                    "name": f"fail_{idx}",
+                    "url": f"https://fail-{idx}.example.test/mcp",
+                    "id": str(iid),
+                }
+                for idx, iid in enumerate(failing_ids)
+            ),
+            {
+                "type": "http",
+                "name": "healthy",
+                "url": "https://healthy.example.test/mcp",
+                "id": str(healthy_id),
+            },
+        ]
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 4)
+        monkeypatch.setattr(
+            user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.07, raising=False
+        )
+        monkeypatch.setattr(
+            user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.16, raising=False
+        )
+
+        failing_calls = 0
+
+        async def discover_slow_fail_or_healthy(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal failing_calls
+            if server_name.startswith("fail_"):
+                failing_calls += 1
+                await asyncio.sleep(0.06)
+                request = httpx.Request("POST", config["url"])
+                response = httpx.Response(401, request=request)
+                raise httpx.HTTPStatusError(
+                    "Unauthorized", request=request, response=response
+                )
+            return _mcp_tools("healthy", "ping")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", discover_slow_fail_or_healthy
+        )
+
+        args = BuildAgentToolDefsArgs(
+            role=mock_role,
+            scopes=[
+                BuildAgentScopeToolDefsArgs(
+                    scope="root",
+                    tool_filters=ToolFilters(actions=[]),
+                    mcp_servers=[cast(Any, dict(r)) for r in refs],
+                    fail_on_mcp_discovery_error=False,
+                ),
+                BuildAgentScopeToolDefsArgs(
+                    scope="child",
+                    tool_filters=ToolFilters(actions=[]),
+                    mcp_servers=[cast(Any, dict(refs[-1]))],
+                    fail_on_mcp_discovery_error=False,
+                ),
+            ],
+        )
+
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        results = await asyncio.gather(
+            *(AgentActivities().build_agent_tool_definitions(args) for _ in range(4))
+        )
+        elapsed = loop.time() - t0
+
+        assert elapsed < 0.15
+        assert failing_calls == 4
+        assert [
+            "mcp__healthy__ping" in r.scopes["root"].tool_definitions for r in results
+        ] == [True, True, True, True]
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:

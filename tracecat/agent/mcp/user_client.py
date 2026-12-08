@@ -393,7 +393,13 @@ class UserMCPClient:
                                 tools_by_server[
                                     server_name
                                 ] = await self._discovery_cache.get_or_discover(
-                                    cache_key, _discover_with_slot
+                                    cache_key,
+                                    _discover_with_slot,
+                                    share_error=lambda exc: (
+                                        not isinstance(
+                                            exc, UserMCPDiscoveryBudgetExceededError
+                                        )
+                                    ),
                                 )
                         finally:
                             if wait_timeout.expired():

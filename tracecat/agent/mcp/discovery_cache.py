@@ -67,6 +67,7 @@ class _InflightDiscovery:
     generation: int = 0
     payload: bytes | None = None
     definitions: dict[str, MCPToolDefinition] | None = None
+    error: Exception | None = None
     succeeded: bool = False
 
 
@@ -200,6 +201,36 @@ class UserMCPDiscoveryCache:
             return False
         return True
 
+    def is_inflight(self, key: UserMCPDiscoveryCacheKey) -> bool:
+        """Return whether a peer task is currently discovering ``key``."""
+        return key in self._inflight
+
+    async def wait_inflight(
+        self, key: UserMCPDiscoveryCacheKey
+    ) -> tuple[bool, dict[str, MCPToolDefinition] | None, Exception | None]:
+        """Await an active in-flight discovery without starting a new one.
+
+        Returns ``(handled, definitions, error)``. When ``handled`` is False,
+        either no discovery was in flight or the leader was cancelled,
+        invalidated, or hit an unshared caller-local error.
+        """
+        inflight = self._inflight.get(key)
+        if inflight is None:
+            return (False, None, None)
+        inflight.waiters += 1
+        try:
+            await inflight.done.wait()
+        finally:
+            inflight.waiters -= 1
+        if inflight.succeeded:
+            if inflight.payload is not None:
+                return (True, _deserialize_definitions(inflight.payload), None)
+            if inflight.definitions is not None:
+                return (True, clone_tool_definitions(inflight.definitions), None)
+        if inflight.error is not None:
+            return (True, None, inflight.error)
+        return (False, None, None)
+
     def get(self, key: UserMCPDiscoveryCacheKey) -> dict[str, MCPToolDefinition] | None:
         """Return freshly deserialized tool definitions if present and unexpired."""
         entry = self._entries.get(key)
@@ -215,33 +246,32 @@ class UserMCPDiscoveryCache:
         self,
         key: UserMCPDiscoveryCacheKey,
         fetch: Callable[[], Awaitable[dict[str, MCPToolDefinition]]],
+        *,
+        share_error: Callable[[Exception], bool] | None = None,
     ) -> dict[str, MCPToolDefinition]:
         """Return cached definitions or coalesce concurrent misses per key.
 
         In-flight results are shared across concurrent waiters even when an
         oversized payload is skipped from TTL retention, preventing concurrent
-        callers from serializing into repeated discoveries. Errors raised by
-        ``fetch`` are never cached. If ``invalidate`` runs while ``fetch`` is
-        in flight, the stale result is neither cached nor shared with waiters.
+        callers from serializing into repeated discoveries. Upstream errors
+        raised by ``fetch`` are broadcast to current waiters (when allowed by
+        ``share_error``) without ever being retained in the TTL cache, so
+        subsequent callers retry fresh. If ``invalidate`` runs while ``fetch``
+        is in flight, the stale result is neither cached nor shared with waiters.
         """
         while True:
             if (cached := self.get(key)) is not None:
                 return cached
 
-            inflight = self._inflight.get(key)
-            if inflight is not None:
-                inflight.waiters += 1
-                try:
-                    await inflight.done.wait()
-                finally:
-                    inflight.waiters -= 1
-                if inflight.succeeded:
-                    if inflight.payload is not None:
-                        return _deserialize_definitions(inflight.payload)
-                    if inflight.definitions is not None:
-                        return clone_tool_definitions(inflight.definitions)
-                # Leader failed, was cancelled, or was invalidated mid-flight;
-                # re-check cache or elect a new leader.
+            if key in self._inflight:
+                handled, definitions, error = await self.wait_inflight(key)
+                if handled:
+                    if error is not None:
+                        raise error
+                    if definitions is not None:
+                        return definitions
+                # Leader was cancelled, invalidated, or hit a caller-local
+                # error; re-check cache or elect a new leader.
                 continue
 
             inflight = _InflightDiscovery(done=asyncio.Event())
@@ -260,6 +290,12 @@ class UserMCPDiscoveryCache:
                 if payload is not None:
                     return _deserialize_definitions(payload)
                 return clone_tool_definitions(definitions)
+            except Exception as exc:
+                if inflight.generation == start_generation and (
+                    share_error is None or share_error(exc)
+                ):
+                    inflight.error = exc
+                raise
             finally:
                 if self._inflight.get(key) is inflight:
                     del self._inflight[key]

@@ -649,3 +649,43 @@ async def test_retained_cache_stores_compact_serialized_bytes() -> None:
     loaded = cache.get(key)
     assert loaded is not None
     assert loaded["mcp__nested__tool"].parameters_json_schema == nested_schema
+
+
+@pytest.mark.anyio
+async def test_inflight_failure_broadcasts_to_concurrent_waiters_without_caching() -> (
+    None
+):
+    """Concurrent waiters share an upstream failure once, while later callers still retry."""
+    cache = UserMCPDiscoveryCache(ttl_seconds=60.0, max_size=16)
+    key = _make_key(workspace_id=uuid.uuid4(), server_name="flaky")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def fail_first_wave_then_succeed() -> dict[str, MCPToolDefinition]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+            raise RuntimeError("upstream down")
+        return _tool_defs("flaky", "recovered")
+
+    tasks = [
+        asyncio.create_task(cache.get_or_discover(key, fail_first_wave_then_succeed))
+        for _ in range(4)
+    ]
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    release.set()
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert calls == 1
+    assert all(isinstance(r, RuntimeError) for r in results)
+    assert len(cache) == 0
+    assert cache._inflight == {}
+
+    # Next sequential caller retries fresh and succeeds.
+    recovered = await cache.get_or_discover(key, fail_first_wave_then_succeed)
+    assert calls == 2
+    assert set(recovered) == {"mcp__flaky__recovered"}

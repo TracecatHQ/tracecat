@@ -305,10 +305,14 @@ class HTTPMCPCompileCoordinator:
     ) -> dict[str, MCPToolDefinition]:
         from tracecat.agent.common.exceptions import (
             UserMCPDiscoveryBudgetExceededError,
+            UserMCPDiscoveryError,
             UserMCPDiscoveryTimeoutError,
         )
         from tracecat.agent.mcp import user_client
-        from tracecat.agent.mcp.user_client import discover_user_mcp_tools
+        from tracecat.agent.mcp.user_client import (
+            _typed_discovery_error,
+            discover_user_mcp_tools,
+        )
 
         if not servers:
             return await discover_user_mcp_tools([], fail_on_error=fail_on_error)
@@ -352,9 +356,48 @@ class HTTPMCPCompileCoordinator:
                     {server_name: cache_key} if cache_key is not None else None
                 )
                 try:
+                    definitions: dict[str, MCPToolDefinition] | None = None
+                    # Await any peer build's in-flight discovery without holding
+                    # one of this compile's concurrency slots so healthy servers
+                    # in this compile can proceed immediately.
+                    if cache_key is not None:
+                        while USER_MCP_DISCOVERY_CACHE.is_inflight(cache_key):
+                            if (
+                                self._budget_exhausted
+                                or loop.time() >= discovery_deadline
+                            ):
+                                raise UserMCPDiscoveryBudgetExceededError(server_name)
+                            wait_timeout = asyncio.timeout_at(discovery_deadline)
+                            try:
+                                async with wait_timeout:
+                                    (
+                                        handled,
+                                        shared_defs,
+                                        shared_error,
+                                    ) = await USER_MCP_DISCOVERY_CACHE.wait_inflight(
+                                        cache_key
+                                    )
+                            except TimeoutError as exc:
+                                raise UserMCPDiscoveryTimeoutError(server_name) from exc
+                            finally:
+                                if wait_timeout.expired():
+                                    self._budget_exhausted = True
+                            if handled:
+                                if shared_error is not None:
+                                    if isinstance(shared_error, UserMCPDiscoveryError):
+                                        raise shared_error
+                                    raise _typed_discovery_error(
+                                        server_name, shared_error
+                                    ) from shared_error
+                                if shared_defs is not None:
+                                    definitions = shared_defs
+                                    break
+
+                    if definitions is not None:
+                        pass
                     # Skip the compile concurrency slot and shared network
                     # deadline when the TTL cache is already warm.
-                    if (
+                    elif (
                         cache_key is not None
                         and USER_MCP_DISCOVERY_CACHE.contains_fresh(cache_key)
                     ):
