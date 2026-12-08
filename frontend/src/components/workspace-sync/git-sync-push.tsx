@@ -155,7 +155,8 @@ export function GitSyncPushTab({
       branch: targetBranch,
       create_pr: outcome.createPr,
       pr_base_branch: baseBranch,
-      include_schedules: includeSchedules,
+      // Package projections never carry schedules.
+      include_schedules: !isSource && includeSchedules,
       // `null` keeps the include file already on the branch.
       ...(isSource ? { package_include: packageInclude } : {}),
     },
@@ -382,12 +383,14 @@ export function GitSyncPushTab({
           onChange={(event) => setMessage(event.target.value)}
           className="h-8 min-w-48 flex-1"
         />
-        <GitSyncSchedulesToggle
-          direction="push"
-          include={includeSchedules}
-          disabled={exportWorkspaceIsPending}
-          onIncludeChange={setIncludeSchedules}
-        />
+        {!sourcePackage && (
+          <GitSyncSchedulesToggle
+            direction="push"
+            include={includeSchedules}
+            disabled={exportWorkspaceIsPending}
+            onIncludeChange={setIncludeSchedules}
+          />
+        )}
         {visiblePreview && (
           <GitSyncPreviewButton
             hasPreview
@@ -623,13 +626,17 @@ function getPushConfirmation({
   const files = `${fileCount} changed ${fileCount === 1 ? "file" : "files"}`
   const subject = isPackage ? `the package (${files})` : files
   const commit = `This commits ${subject} to ${targetBranch}`
+  const target = createPr
+    ? `${commit} and opens a ${reviewRequest} into ${baseBranch ?? "the base branch"}.`
+    : `${commit} without a ${reviewRequest}.`
+  // Packages never carry schedules, so there is no choice to restate.
+  if (isPackage) {
+    return target
+  }
   const schedules = includeSchedules
     ? "Workflow schedules are included."
     : "Workflow schedules are excluded."
-  if (createPr) {
-    return `${commit} and opens a ${reviewRequest} into ${baseBranch ?? "the base branch"}. ${schedules}`
-  }
-  return `${commit} without a ${reviewRequest}. ${schedules}`
+  return `${target} ${schedules}`
 }
 
 function getPushToastTitle({

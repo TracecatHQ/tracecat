@@ -1,7 +1,7 @@
 "use client"
 
 import { CalendarClockIcon } from "lucide-react"
-import { useId } from "react"
+import { type KeyboardEvent, useId, useRef } from "react"
 import {
   Tooltip,
   TooltipContent,
@@ -27,6 +27,13 @@ const SCHEDULE_HINTS: Record<
   },
 }
 
+const ARROW_STEPS: Record<string, number> = {
+  ArrowLeft: -1,
+  ArrowUp: -1,
+  ArrowRight: 1,
+  ArrowDown: 1,
+}
+
 const OPTION_CLASS_NAME =
   "flex h-full items-center px-2.5 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
 
@@ -46,11 +53,21 @@ export function GitSyncSchedulesToggle({
   onIncludeChange: (include: boolean) => void
 }) {
   const labelId = useId()
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
   const hints = SCHEDULE_HINTS[direction]
   const options = [
     { value: true, label: "Include", hint: hints.include },
     { value: false, label: "Exclude", hint: hints.exclude },
   ]
+  // Radio group keyboard model: arrows move the choice, one tab stop.
+  function handleKeyDown(event: KeyboardEvent, index: number) {
+    const step = ARROW_STEPS[event.key]
+    if (step === undefined) return
+    event.preventDefault()
+    const next = (index + step + options.length) % options.length
+    onIncludeChange(options[next].value)
+    optionRefs.current[next]?.focus()
+  }
   return (
     <div className="flex shrink-0 items-center gap-2">
       <span
@@ -75,8 +92,13 @@ export function GitSyncSchedulesToggle({
                     type="button"
                     role="radio"
                     aria-checked={isActive}
+                    tabIndex={isActive ? 0 : -1}
+                    ref={(element) => {
+                      optionRefs.current[index] = element
+                    }}
                     disabled={disabled}
                     onClick={() => onIncludeChange(option.value)}
+                    onKeyDown={(event) => handleKeyDown(event, index)}
                     className={cn(
                       OPTION_CLASS_NAME,
                       index > 0 && "border-l",

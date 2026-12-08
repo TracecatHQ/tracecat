@@ -472,7 +472,15 @@ describe("GitSyncView connected", () => {
         screen.getByRole("button", { name: "Push and open PR" })
       ).toBeEnabled()
     )
-    await user.click(within(schedules).getByRole("radio", { name: "Include" }))
+    // One tab stop; arrow keys move the choice.
+    within(schedules).getByRole("radio", { name: "Exclude" }).focus()
+    await user.keyboard("{ArrowLeft}")
+    expect(
+      within(schedules).getByRole("radio", { name: "Include" })
+    ).toHaveFocus()
+    expect(
+      within(schedules).getByRole("radio", { name: "Exclude" })
+    ).toHaveAttribute("tabindex", "-1")
 
     expect(
       within(schedules).getByRole("radio", { name: "Include" })
