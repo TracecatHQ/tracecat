@@ -82,6 +82,7 @@ from tracecat.registry.repositories.schemas import RegistryRepositoryCreate
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.secrets import secrets_manager
 from tracecat.tiers import defaults as tier_defaults
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.workspaces.service import WorkspaceService
 
 # Test-specific organization ID (not UUID(0) since we removed that default)
@@ -1332,6 +1333,7 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
         try:
             yield async_session
         finally:
+            invalidate_org_entitlement_cache()
             try:
                 await async_session.close()
                 # Rollback the outer transaction, invalidating everything done in the test

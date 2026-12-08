@@ -19,7 +19,7 @@ from tracecat.db.models import Organization, OrganizationTier, Tier
 from tracecat.logger import logger
 from tracecat.service import BasePlatformService
 from tracecat.tiers import defaults as tier_defaults
-from tracecat.tiers.access import is_org_entitled
+from tracecat.tiers.access import invalidate_org_entitlement_cache, is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.exceptions import (
     CannotDeleteDefaultTierError,
@@ -108,6 +108,7 @@ class AdminTierService(BasePlatformService):
             raise TierNotFoundError(
                 f"Tier with display_name '{params.display_name}' already exists"
             ) from e
+        invalidate_org_entitlement_cache()
         await self.session.refresh(tier)
         now_entitled_org_ids = await self._case_addons_entitled_org_ids(
             candidate_org_ids
@@ -170,6 +171,7 @@ class AdminTierService(BasePlatformService):
             setattr(tier, field, value)
 
         await self.session.commit()
+        invalidate_org_entitlement_cache()
         self.session.expire_all()
         await self.session.refresh(tier)
         now_entitled_org_ids = await self._case_addons_entitled_org_ids(
@@ -211,6 +213,7 @@ class AdminTierService(BasePlatformService):
 
         await self.session.delete(tier)
         await self.session.commit()
+        invalidate_org_entitlement_cache()
 
     async def _unset_other_defaults(self, exclude_tier_id: uuid.UUID | None) -> None:
         """Unset is_default on all tiers except the specified one."""
@@ -401,6 +404,7 @@ class AdminTierService(BasePlatformService):
             setattr(org_tier, field, value)
 
         await self.session.commit()
+        invalidate_org_entitlement_cache(org_id)
         org_tier_id = org_tier.id
         self.session.expire_all()
         now_entitled = await self._is_org_case_addons_entitled(org_id)

@@ -103,6 +103,16 @@ class AuthSession:
         await self._session.commit()
 
 
+def is_auth_pool_session(session: SupportsExecute) -> bool:
+    """Return whether ``session`` is the task's active RLS-bypassed auth handle."""
+    active = _ctx_auth_pool_session.get()
+    return (
+        active is not None
+        and isinstance(session, AuthSession)
+        and session._session is active
+    )
+
+
 def _assert_main_pool_checkout_allowed() -> None:
     """Reject a main-pool checkout while the current task holds the auth pool.
 

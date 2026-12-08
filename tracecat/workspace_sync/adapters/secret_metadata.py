@@ -584,6 +584,7 @@ class SecretMetadataAdapter(EnvironmentScopedManifestAdapter):
                 workspace_service.session,
                 workspace_service.role,
                 Entitlement.EXTERNAL_SECRET_STORES,
+                use_cache=False,
             )
             references = SecretReferencesService(
                 session=workspace_service.session, role=workspace_service.role

@@ -215,7 +215,10 @@ class WorkspaceService(BaseOrgService):
         await self._lock_workspace_creation()
         if await self._has_workspaces():
             await check_entitlement(
-                self.session, self.role, Entitlement.MULTI_WORKSPACE
+                self.session,
+                self.role,
+                Entitlement.MULTI_WORKSPACE,
+                use_cache=False,
             )
 
         workspace = Workspace(name=name, organization_id=self.organization_id)
