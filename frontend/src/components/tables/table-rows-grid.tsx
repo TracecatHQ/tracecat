@@ -166,7 +166,7 @@ export interface TableRowsGridProps {
    */
   rowQuery?: TableRowQuery
   /**
-   * Extra columns pinned to the left of the table's own, e.g. derived
+   * Extra columns pinned to the right of the table's own, e.g. derived
    * per-row metadata. They stay put while the table's columns scroll
    * horizontally. Pass a memoized array.
    */
@@ -281,10 +281,10 @@ export function TableRowsGrid({
     }
     if (!pinnedColumnDefs?.length) return defs
     return [
-      ...pinnedColumnDefs.map(
-        (def): ColDef<TableRowRead> => ({ ...def, pinned: "left" })
-      ),
       ...defs,
+      ...pinnedColumnDefs.map(
+        (def): ColDef<TableRowRead> => ({ ...def, pinned: "right" })
+      ),
     ]
   }, [
     cellPanel,

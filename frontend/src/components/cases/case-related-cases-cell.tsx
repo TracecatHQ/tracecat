@@ -63,7 +63,7 @@ function RelatedCasesCell({
         </span>
       </HoverCardTrigger>
       <HoverCardContent
-        side="right"
+        side="left"
         align="start"
         collisionPadding={8}
         className="w-80 p-1"
@@ -155,11 +155,11 @@ export function buildRelatedCasesColumnDef({
 }): ColDef<TableRowRead> {
   return {
     colId: RELATED_CASES_COLUMN_ID,
-    headerName: "Cases",
+    headerName: "",
     headerTooltip: "Other cases linking this row",
-    width: 76,
-    minWidth: 76,
-    maxWidth: 76,
+    width: 64,
+    minWidth: 64,
+    maxWidth: 64,
     resizable: false,
     sortable: false,
     editable: false,
