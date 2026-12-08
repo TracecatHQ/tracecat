@@ -304,15 +304,27 @@ function CaseRowProfileDrawerContent({
     return () => window.removeEventListener("keydown", handleArrowKey)
   }, [handleArrowKey])
 
+  const isLoadingRow =
+    rowsPending ||
+    isSearching ||
+    pendingEdge !== null ||
+    (target.rowId === null && rows.length > 0)
+
   // A row clicked in the grid leaves focus there, where the arrow keys are the
-  // grid's; move it here so they step through the profile instead.
+  // grid's; move it here so they step through the profile instead. Focus also
+  // comes back here when the loading state unmounts a focused tab, so Escape
+  // still reaches the drawer.
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const focused = document.activeElement
-    if (focused instanceof Element && focused.closest(".ag-root-wrapper")) {
+    if (
+      focused === null ||
+      focused === document.body ||
+      focused.closest(".ag-root-wrapper")
+    ) {
       rootRef.current?.focus({ preventScroll: true })
     }
-  }, [focusKey])
+  }, [focusKey, isLoadingRow])
 
   const relatedCount = row?.related_case_count ?? null
   const isRowAvailable = row
@@ -324,12 +336,7 @@ function CaseRowProfileDrawerContent({
   )
 
   let body: ReactNode
-  if (
-    rowsPending ||
-    isSearching ||
-    pendingEdge !== null ||
-    (target.rowId === null && rows.length > 0)
-  ) {
+  if (isLoadingRow) {
     body = (
       <div className="space-y-3 p-5">
         <Skeleton className="h-6 w-1/2 rounded" />

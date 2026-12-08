@@ -194,6 +194,16 @@ describe("CaseRowProfileDrawer", () => {
     expect(screen.queryByText("hostname")).toBeNull()
   })
 
+  it("takes focus back when loading a row unmounts a focused tab", () => {
+    const { rerender } = renderDrawer({ tableId: "table-1", rowId: "r1" })
+    screen.getByRole("tab", { name: /Entity/ }).focus()
+
+    setRows(ROWS, true)
+    rerender()
+
+    expect(document.activeElement).toHaveAttribute("data-drawer-autofocus")
+  })
+
   it("keeps the chosen tab while stepping to another row", async () => {
     const user = userEvent.setup()
     const { rerender } = renderDrawer({ tableId: "table-1", rowId: "r1" })
