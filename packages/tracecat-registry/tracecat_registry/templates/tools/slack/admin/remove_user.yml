@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Remove user
+  description: "Remove a user from a workspace. Requires a Slack user token with the `admin.users:write` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/admin.users.remove/
+  namespace: tools.slack
+  name: remove_user
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    team_id:
+      type: str
+      description: "The ID (T1234) of the workspace."
+    user_id:
+      type: str
+      description: "The ID of the user to remove."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/admin.users.remove
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+          Content-Type: application/json; charset=utf-8
+        payload:
+          team_id: ${{ inputs.team_id }}
+          user_id: ${{ inputs.user_id }}
+  returns: ${{ steps.request.result }}

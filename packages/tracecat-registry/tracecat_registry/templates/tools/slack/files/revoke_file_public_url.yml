@@ -1,0 +1,28 @@
+type: action
+definition:
+  title: Revoke file public URL
+  description: "Revokes public/external sharing access for a file. Requires a Slack user token with the `files:write` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/files.revokePublicURL/
+  namespace: tools.slack
+  name: revoke_file_public_url
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    file:
+      type: str
+      description: "File to revoke."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/files.revokePublicURL
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+          Content-Type: application/json; charset=utf-8
+        payload:
+          file: ${{ inputs.file }}
+  returns: ${{ steps.request.result }}

@@ -128,6 +128,70 @@ Default: `null`.
 
 </ParamField>
 
+## Approve app
+
+Action ID: `tools.slack.approve_app`
+
+Approve an app for installation on a workspace or across an Enterprise organization. Either app_id or request_id is required. Requires a Slack user token with the `admin.apps:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.apps.approve/](https://docs.slack.dev/reference/methods/admin.apps.approve/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="app_id" type="string | null">
+
+The id of the app.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="bot_scopes" type="string | null">
+
+Bot scopes to approve for the app. Example: emoji:read,pins:read
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="enterprise_id" type="string | null">
+
+The ID of the enterprise. One of team_id or enterprise_id is required, not both.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="request_id" type="string | null">
+
+The id of the app install request.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+The ID of the workspace. One of team_id or enterprise_id is required, not both.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="user_scopes" type="string | null">
+
+User scopes to approve for the app. Example: emoji:read,pins:read
+
+Default: `null`.
+
+</ParamField>
+
 ## Archive channel
 
 Action ID: `tools.slack.archive_channel`
@@ -464,6 +528,28 @@ Default: `null`.
 
 </ParamField>
 
+## Delete file
+
+Action ID: `tools.slack.delete_file`
+
+Deletes a file. Requires a Slack user token with the `files:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/files.delete/](https://docs.slack.dev/reference/methods/files.delete/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="file" type="string" required>
+
+ID of file to delete.
+
+</ParamField>
+
 ## Delete message
 
 Action ID: `tools.slack.delete_message`
@@ -486,6 +572,36 @@ Timestamp of the message to delete.
 
 </ParamField>
 
+## Disconnect shared channel
+
+Action ID: `tools.slack.disconnect_shared_channel`
+
+Disconnect a connected channel from one or more workspaces. For a channel connected to other organizations, only the originating organization may call this method. Requires a Slack user token with the `admin.conversations:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.conversations.disconnectShared/](https://docs.slack.dev/reference/methods/admin.conversations.disconnectShared/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="channel_id" type="string" required>
+
+The channel to be disconnected from some workspaces.
+
+</ParamField>
+
+<ParamField path="leaving_team_ids" type="array[string] | null">
+
+Used for disconnecting a team from a shared channel. Only one team ID may be passed at a time.
+
+Default: `null`.
+
+</ParamField>
+
 ## Edit canvas
 
 Action ID: `tools.slack.edit_canvas`
@@ -505,6 +621,142 @@ Encoded ID of the canvas to update.
 <ParamField path="changes" type="array[object]" required>
 
 List of changes to apply to the canvas.
+
+</ParamField>
+
+## Get access logs
+
+Action ID: `tools.slack.get_access_logs`
+
+Gets the access logs for the current team. Each entry is a user accessing Slack from a specific IP address and user agent combination. Requires a Slack user token with the `admin` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/team.accessLogs/](https://docs.slack.dev/reference/methods/team.accessLogs/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="before" type="string | null">
+
+End of time range of logs to include in results (inclusive). Default: now. Example: 1457989166
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="count" type="string | null">
+
+Number of items to return per page (classic pagination). Default: 100
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="cursor" type="string | null">
+
+Parameter for pagination. Set cursor equal to the next_cursor attribute returned by the previous request's response_metadata.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="limit" type="integer | null">
+
+The maximum number of items to return. Fewer than the requested number of items may be returned, even if the end of the list hasn't been reached. If specified, result is returned using a cursor-based approach instead of a classic one.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="string | null">
+
+Page number of results to return (classic pagination). Default: 1
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+encoded team id to get logs from, required if org token is used
+
+Default: `null`.
+
+</ParamField>
+
+## Get integration logs
+
+Action ID: `tools.slack.get_integration_logs`
+
+Gets the integration logs for the current team, including when integrations are added, modified and removed. Requires a Slack user token with the `admin` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/team.integrationLogs/](https://docs.slack.dev/reference/methods/team.integrationLogs/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="app_id" type="string | null">
+
+Filter logs to this Slack app. Defaults to all logs.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="change_type" type="string | null">
+
+Filter logs with this change type. Possible values are added, removed, enabled, disabled, and updated. Defaults to all logs.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="count" type="string | null">
+
+Number of items to return per page. Default: 100
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="string | null">
+
+Page number of results to return. Default: 1
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="service_id" type="string | null">
+
+Filter logs to this service. Defaults to all logs.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+encoded team id to get logs from, required if org token is used
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="user" type="string | null">
+
+Filter logs generated by this user's actions. Defaults to all logs.
+
+Default: `null`.
 
 </ParamField>
 
@@ -543,6 +795,34 @@ Reference: [https://docs.slack.dev/reference/methods/users.profile.get/](https:/
 <ParamField path="user" type="string" required>
 
 ID of the user to get the profile of.
+
+</ParamField>
+
+## Invalidate user session
+
+Action ID: `tools.slack.invalidate_user_session`
+
+Revoke a single session for a user. The user will be forced to login to Slack; their other sessions are unaffected. Requires a Slack user token with the `admin.users:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.users.session.invalidate/](https://docs.slack.dev/reference/methods/admin.users.session.invalidate/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="session_id" type="integer" required>
+
+ID of the session to invalidate.
+
+</ParamField>
+
+<ParamField path="user_id" type="string" required>
+
+ID of the user that the session belongs to.
 
 </ParamField>
 
@@ -587,6 +867,118 @@ ID of the channel to kick members from.
 <ParamField path="user" type="string" required>
 
 ID of the user to kick from the channel.
+
+</ParamField>
+
+## List app requests
+
+Action ID: `tools.slack.list_app_requests`
+
+List pending app install requests for a team/workspace that have not yet been approved or restricted. Requires a Slack user token with the `admin.apps:read` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.apps.requests.list/](https://docs.slack.dev/reference/methods/admin.apps.requests.list/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="certified" type="boolean | null">
+
+Include requests for certified apps. Default: false
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="cursor" type="string | null">
+
+Set cursor to next_cursor returned by the previous call to list items in the next page.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="enterprise_id" type="string | null">
+
+The ID of the enterprise. Cannot be used with team_id.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="limit" type="integer | null">
+
+The maximum number of items to return. Must be between 1 - 1000 both inclusive. Default: 100
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+The ID of the workspace. Cannot be used with enterprise_id.
+
+Default: `null`.
+
+</ParamField>
+
+## List approved apps
+
+Action ID: `tools.slack.list_approved_apps`
+
+List approved apps for an org or workspace. Requires a Slack user token with the `admin.apps:read` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.apps.approved.list/](https://docs.slack.dev/reference/methods/admin.apps.approved.list/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="certified" type="boolean | null">
+
+Limit the results to only include certified apps. When false, no certified apps will appear in the result. Default: false
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="cursor" type="string | null">
+
+Set cursor to next_cursor returned by the previous call to list items in the next page.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="enterprise_id" type="string | null">
+
+The ID of the enterprise. Cannot be used with team_id.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="limit" type="integer | null">
+
+The maximum number of items to return. Must be between 1 - 1000 both inclusive. Default: 100
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+The ID of the workspace. Cannot be used with enterprise_id.
+
+Default: `null`.
 
 </ParamField>
 
@@ -662,6 +1054,94 @@ ID of the channel to list replies from.
 <ParamField path="ts" type="string" required>
 
 Timestamp of the thread's parent message or message in the thread to list replies from. Also known as `thread_ts` in some Slack responses.
+
+</ParamField>
+
+## List files
+
+Action ID: `tools.slack.list_files`
+
+List files for a team, in a channel, or from a user with applied filters. Requires a Slack user token with the `files:read` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/files.list/](https://docs.slack.dev/reference/methods/files.list/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="channel" type="string | null">
+
+Filter files appearing in a specific channel, indicated by its ID.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="count" type="integer | null">
+
+Number of items to return per page. Default: 100
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="integer | null">
+
+Page number of results to return. Default: 1
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="show_files_hidden_by_limit" type="boolean | null">
+
+Show truncated file info for files hidden due to being too old, and the team who owns the file being over the file limit.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+encoded team id to list files in, required if org token is used
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="ts_from" type="string | null">
+
+Filter files created after this timestamp (inclusive).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="ts_to" type="string | null">
+
+Filter files created before this timestamp (inclusive).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="types" type="string | null">
+
+Filter files by type. You can pass multiple values in the types argument, like types=spaces,snippets. The default value is all, which does not filter the list.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="user" type="string | null">
+
+Filter files created by a single user.
+
+Default: `null`.
 
 </ParamField>
 
@@ -750,6 +1230,110 @@ Reference: [https://docs.slack.dev/reference/methods/pins.list/](https://docs.sl
 <ParamField path="channel" type="string" required>
 
 ID of the channel to list pins for.
+
+</ParamField>
+
+## List restricted apps
+
+Action ID: `tools.slack.list_restricted_apps`
+
+List restricted apps for an org or workspace. Requires a Slack user token with the `admin.apps:read` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.apps.restricted.list/](https://docs.slack.dev/reference/methods/admin.apps.restricted.list/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="certified" type="boolean | null">
+
+Limit the results to only include certified apps. When false, no certified apps will appear in the result.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="cursor" type="string | null">
+
+Set cursor to next_cursor returned by the previous call to list items in the next page.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="enterprise_id" type="string | null">
+
+The ID of the enterprise. Cannot be used with team_id.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="limit" type="integer | null">
+
+The maximum number of items to return. Must be between 1 - 1000 both inclusive. Default: 100
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+The ID of the workspace. Cannot be used with enterprise_id.
+
+Default: `null`.
+
+</ParamField>
+
+## List user sessions
+
+Action ID: `tools.slack.list_user_sessions`
+
+List active user sessions for an organization. Pass user_id and team_id together to list one user's sessions on a workspace. Requires a Slack user token with the `admin.users:read` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.users.session.list/](https://docs.slack.dev/reference/methods/admin.users.session.list/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="cursor" type="string | null">
+
+Set cursor to next_cursor returned by the previous call to list items in the next page.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="limit" type="integer | null">
+
+The maximum number of items to return. Must be between 1 - 1000 both inclusive. Default: 1000
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+The ID of the workspace you'd like active sessions for. If you pass a team_id, you'll need to pass a user_id as well.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="user_id" type="string | null">
+
+The ID of user you'd like active sessions for. If you pass a user_id, you'll need to pass a team_id as well.
+
+Default: `null`.
 
 </ParamField>
 
@@ -1104,6 +1688,104 @@ Name of the reaction to remove.
 <ParamField path="timestamp" type="string" required>
 
 Timestamp of the message to remove the reaction from.
+
+</ParamField>
+
+## Remove user
+
+Action ID: `tools.slack.remove_user`
+
+Remove a user from a workspace. Requires a Slack user token with the `admin.users:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.users.remove/](https://docs.slack.dev/reference/methods/admin.users.remove/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="team_id" type="string" required>
+
+The ID (T1234) of the workspace.
+
+</ParamField>
+
+<ParamField path="user_id" type="string" required>
+
+The ID of the user to remove.
+
+</ParamField>
+
+## Restrict app
+
+Action ID: `tools.slack.restrict_app`
+
+Restrict an app for installation on a workspace or across an Enterprise organization, or deny an install request. Restricting does not remove existing installations. Either app_id or request_id is required. Requires a Slack user token with the `admin.apps:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.apps.restrict/](https://docs.slack.dev/reference/methods/admin.apps.restrict/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="app_id" type="string | null">
+
+The id of the app.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="enterprise_id" type="string | null">
+
+The ID of the enterprise. One of team_id or enterprise_id is required, not both.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="request_id" type="string | null">
+
+The id of the app install request.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_id" type="string | null">
+
+The ID of the workspace. One of team_id or enterprise_id is required, not both.
+
+Default: `null`.
+
+</ParamField>
+
+## Revoke file public URL
+
+Action ID: `tools.slack.revoke_file_public_url`
+
+Revokes public/external sharing access for a file. Requires a Slack user token with the `files:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/files.revokePublicURL/](https://docs.slack.dev/reference/methods/files.revokePublicURL/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="file" type="string" required>
+
+File to revoke.
 
 </ParamField>
 
@@ -1512,6 +2194,44 @@ Default: `null`.
 <ParamField path="metadata" type="object | null">
 
 Slack message metadata with event_type and event_payload fields.
+
+Default: `null`.
+
+</ParamField>
+
+## Uninstall app
+
+Action ID: `tools.slack.uninstall_app`
+
+Uninstall an app from one or many workspaces, or an entire enterprise organization. Exactly one of team_ids or enterprise_id is required. Uninstalling an app cannot be undone. Requires a Slack user token with the `admin.apps:write` scope; add it to the Slack integration scopes before connecting.
+
+Reference: [https://docs.slack.dev/reference/methods/admin.apps.uninstall/](https://docs.slack.dev/reference/methods/admin.apps.uninstall/)
+
+### Secrets
+
+Required secrets:
+
+- `slack_oauth`: OAuth token `SLACK_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="app_id" type="string" required>
+
+The ID of the app to uninstall.
+
+</ParamField>
+
+<ParamField path="enterprise_id" type="string | null">
+
+The enterprise to completely uninstall the application from (across all workspaces). With an org-level token, this or team_ids is required.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="team_ids" type="string | null">
+
+IDs of the teams to uninstall from (max 100). With an org-level token, this or enterprise_id is required.
 
 Default: `null`.
 

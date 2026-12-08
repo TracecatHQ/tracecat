@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: List user sessions
+  description: "List active user sessions for an organization. Pass user_id and team_id together to list one user's sessions on a workspace. Requires a Slack user token with the `admin.users:read` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/admin.users.session.list/
+  namespace: tools.slack
+  name: list_user_sessions
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    user_id:
+      type: str | None
+      description: "The ID of user you'd like active sessions for. If you pass a user_id, you'll need to pass a team_id as well."
+      default: null
+    team_id:
+      type: str | None
+      description: "The ID of the workspace you'd like active sessions for. If you pass a team_id, you'll need to pass a user_id as well."
+      default: null
+    limit:
+      type: int | None
+      description: "The maximum number of items to return. Must be between 1 - 1000 both inclusive. Default: 1000"
+      default: null
+    cursor:
+      type: str | None
+      description: "Set cursor to next_cursor returned by the previous call to list items in the next page."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/admin.users.session.list
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+          Content-Type: application/json; charset=utf-8
+        payload:
+          user_id: ${{ inputs.user_id }}
+          team_id: ${{ inputs.team_id }}
+          limit: ${{ inputs.limit }}
+          cursor: ${{ inputs.cursor }}
+  returns: ${{ steps.request.result }}

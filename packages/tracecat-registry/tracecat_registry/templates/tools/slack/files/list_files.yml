@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: List files
+  description: "List files for a team, in a channel, or from a user with applied filters. Requires a Slack user token with the `files:read` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/files.list/
+  namespace: tools.slack
+  name: list_files
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    channel:
+      type: str | None
+      description: "Filter files appearing in a specific channel, indicated by its ID."
+      default: null
+    user:
+      type: str | None
+      description: "Filter files created by a single user."
+      default: null
+    ts_from:
+      type: str | None
+      description: "Filter files created after this timestamp (inclusive)."
+      default: null
+    ts_to:
+      type: str | None
+      description: "Filter files created before this timestamp (inclusive)."
+      default: null
+    types:
+      type: str | None
+      description: "Filter files by type. You can pass multiple values in the types argument, like types=spaces,snippets. The default value is all, which does not filter the list."
+      default: null
+    count:
+      type: int | None
+      description: "Number of items to return per page. Default: 100"
+      default: null
+    page:
+      type: int | None
+      description: "Page number of results to return. Default: 1"
+      default: null
+    show_files_hidden_by_limit:
+      type: bool | None
+      description: "Show truncated file info for files hidden due to being too old, and the team who owns the file being over the file limit."
+      default: null
+    team_id:
+      type: str | None
+      description: "encoded team id to list files in, required if org token is used"
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/files.list
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+        params:
+          channel: ${{ inputs.channel }}
+          user: ${{ inputs.user }}
+          ts_from: ${{ inputs.ts_from }}
+          ts_to: ${{ inputs.ts_to }}
+          types: ${{ inputs.types }}
+          count: ${{ inputs.count }}
+          page: ${{ inputs.page }}
+          show_files_hidden_by_limit: ${{ inputs.show_files_hidden_by_limit }}
+          team_id: ${{ inputs.team_id }}
+  returns: ${{ steps.request.result }}

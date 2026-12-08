@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: List approved apps
+  description: "List approved apps for an org or workspace. Requires a Slack user token with the `admin.apps:read` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/admin.apps.approved.list/
+  namespace: tools.slack
+  name: list_approved_apps
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    limit:
+      type: int | None
+      description: "The maximum number of items to return. Must be between 1 - 1000 both inclusive. Default: 100"
+      default: null
+    cursor:
+      type: str | None
+      description: "Set cursor to next_cursor returned by the previous call to list items in the next page."
+      default: null
+    team_id:
+      type: str | None
+      description: "The ID of the workspace. Cannot be used with enterprise_id."
+      default: null
+    enterprise_id:
+      type: str | None
+      description: "The ID of the enterprise. Cannot be used with team_id."
+      default: null
+    certified:
+      type: bool | None
+      description: "Limit the results to only include certified apps. When false, no certified apps will appear in the result. Default: false"
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/admin.apps.approved.list
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+        params:
+          limit: ${{ inputs.limit }}
+          cursor: ${{ inputs.cursor }}
+          team_id: ${{ inputs.team_id }}
+          enterprise_id: ${{ inputs.enterprise_id }}
+          certified: ${{ inputs.certified }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: Get access logs
+  description: "Gets the access logs for the current team. Each entry is a user accessing Slack from a specific IP address and user agent combination. Requires a Slack user token with the `admin` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/team.accessLogs/
+  namespace: tools.slack
+  name: get_access_logs
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    before:
+      type: str | None
+      description: "End of time range of logs to include in results (inclusive). Default: now. Example: 1457989166"
+      default: null
+    cursor:
+      type: str | None
+      description: "Parameter for pagination. Set cursor equal to the next_cursor attribute returned by the previous request's response_metadata."
+      default: null
+    limit:
+      type: int | None
+      description: "The maximum number of items to return. Fewer than the requested number of items may be returned, even if the end of the list hasn't been reached. If specified, result is returned using a cursor-based approach instead of a classic one."
+      default: null
+    count:
+      type: str | None
+      description: "Number of items to return per page (classic pagination). Default: 100"
+      default: null
+    page:
+      type: str | None
+      description: "Page number of results to return (classic pagination). Default: 1"
+      default: null
+    team_id:
+      type: str | None
+      description: "encoded team id to get logs from, required if org token is used"
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/team.accessLogs
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+        params:
+          before: ${{ inputs.before }}
+          cursor: ${{ inputs.cursor }}
+          limit: ${{ inputs.limit }}
+          count: ${{ inputs.count }}
+          page: ${{ inputs.page }}
+          team_id: ${{ inputs.team_id }}
+  returns: ${{ steps.request.result }}

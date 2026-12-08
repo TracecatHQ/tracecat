@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Disconnect shared channel
+  description: "Disconnect a connected channel from one or more workspaces. For a channel connected to other organizations, only the originating organization may call this method. Requires a Slack user token with the `admin.conversations:write` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/admin.conversations.disconnectShared/
+  namespace: tools.slack
+  name: disconnect_shared_channel
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    channel_id:
+      type: str
+      description: "The channel to be disconnected from some workspaces."
+    leaving_team_ids:
+      type: list[str] | None
+      description: "Used for disconnecting a team from a shared channel. Only one team ID may be passed at a time."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/admin.conversations.disconnectShared
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+          Content-Type: application/json; charset=utf-8
+        payload:
+          channel_id: ${{ inputs.channel_id }}
+          leaving_team_ids: ${{ inputs.leaving_team_ids }}
+  returns: ${{ steps.request.result }}
