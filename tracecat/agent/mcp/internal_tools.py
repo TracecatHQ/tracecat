@@ -359,7 +359,7 @@ async def update_preset(args: dict[str, Any], claims: MCPTokenClaims) -> dict[st
     except Exception as e:
         raise InternalToolError(f"Invalid update parameters: {e}") from e
 
-    if not params.model_fields_set:
+    if not params.model_fields_set and not params.keeps_thinking_on:
         raise InternalToolError("Provide at least one field to update.")
 
     async with AgentPresetService.with_session(role=role) as service:
