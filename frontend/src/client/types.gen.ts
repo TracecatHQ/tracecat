@@ -4475,6 +4475,10 @@ export type CaseTableRowRead = {
     [key: string]: unknown
   } | null
   is_row_available?: boolean
+  /**
+   * Other cases in the workspace linked to the same row. Set when listing one case's linked rows; None elsewhere.
+   */
+  related_case_count?: number | null
   created_at: string
   updated_at: string
 }

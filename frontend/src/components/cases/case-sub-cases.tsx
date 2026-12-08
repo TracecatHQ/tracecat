@@ -19,7 +19,7 @@ import {
   PRIORITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
-import { CasePropertiesCard } from "@/components/cases/case-related-cases-drawer"
+import { CasePropertiesCard } from "@/components/cases/case-related-cases-list"
 import {
   CASE_PANEL_ACTION_ROW_CLASS,
   CASE_PANEL_BOX_CLASS,

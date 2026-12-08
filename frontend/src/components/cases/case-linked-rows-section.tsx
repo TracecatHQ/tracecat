@@ -1,22 +1,21 @@
 "use client"
 
 import { Link2 } from "lucide-react"
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CaseLinkRowsDialog } from "@/components/cases/case-link-rows-dialog"
 import { CaseLinkedTable } from "@/components/cases/case-linked-table"
+import {
+  CaseRowProfileDrawer,
+  type CaseRowProfileTarget,
+} from "@/components/cases/case-row-profile-drawer"
 import {
   CASE_PANEL_ACTION_BOX_CLASS,
   CASE_PANEL_ACTION_ROW_CLASS,
   CASE_PANEL_BOX_CLASS,
 } from "@/components/cases/case-task-fields"
-import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
-import {
-  TABLE_PANEL_TITLES,
-  TablePanelProvider,
-  useTablePanel,
-} from "@/components/tables/table-panel-context"
-import { TableSidePanelContent } from "@/components/tables/table-side-panel"
+import { TableCellValueDialog } from "@/components/tables/table-cell-value-dialog"
+import { TablePanelProvider } from "@/components/tables/table-panel-context"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCaseLinkedTables } from "@/hooks/use-case-rows"
 import { cn } from "@/lib/utils"
@@ -44,8 +43,9 @@ export interface CaseLinkedRowsSectionProps {
  * follows `table:update`. Without those the grids stay read-only, long text
  * and JSON still open in a read-only view, and the empty state is plain text.
  *
- * The inline grids share one cell panel, shown in the case page's value
- * drawer. An expanded table brings its own, inside its dialog.
+ * The inline grids share one cell value dialog. An expanded table brings its
+ * own, stacked over its dialog. Clicking a row opens its profile in the case
+ * page's left drawer, which steps through rows and switches tables.
  */
 export function CaseLinkedRowsSection({
   caseId,
@@ -65,6 +65,9 @@ export function CaseLinkedRowsSection({
   const canEditCells = useScopeCheck("table:update") === true
   const [linkDialogOpen, setLinkDialogOpen] = useState(false)
   const [linkDialogTableId, setLinkDialogTableId] = useState<string>()
+  const [profileTarget, setProfileTarget] =
+    useState<CaseRowProfileTarget | null>(null)
+  const closeProfile = useCallback(() => setProfileTarget(null), [])
 
   function openDialog(tableId?: string) {
     setLinkDialogTableId(tableId)
@@ -110,6 +113,14 @@ export function CaseLinkedRowsSection({
             canAddRow={canAddRow && linkedTable.table_name != null}
             canEditCells={canEditCells}
             onLinkRows={() => openDialog(linkedTable.table_id)}
+            onOpenRowProfile={(rowId) =>
+              setProfileTarget({ tableId: linkedTable.table_id, rowId })
+            }
+            activeRowId={
+              profileTarget?.tableId === linkedTable.table_id
+                ? profileTarget.rowId
+                : null
+            }
           />
         ))}
         {canLink && (
@@ -137,32 +148,16 @@ export function CaseLinkedRowsSection({
         workspaceId={workspaceId}
         initialTableId={linkDialogTableId}
       />
-      <CaseRowCellDrawer />
+      <TableCellValueDialog />
+      <CaseRowProfileDrawer
+        target={profileTarget}
+        onTargetChange={setProfileTarget}
+        onClose={closeProfile}
+        caseId={caseId}
+        workspaceId={workspaceId}
+        linkedTables={linkedTables}
+      />
     </TablePanelProvider>
-  )
-}
-
-/**
- * Puts the cell panel the grids open for long text and JSON in the case
- * page's left drawer, which stays out of the way of the chat on the right.
- * The tables route docks the same panel in a sidebar. Headed by the cell's
- * column, with the mode underneath.
- */
-function CaseRowCellDrawer() {
-  const { panelOpen, panelContent, closePanel } = useTablePanel()
-  const modeTitle = panelContent ? TABLE_PANEL_TITLES[panelContent.mode] : ""
-
-  return (
-    <CaseValueDrawer
-      open={panelOpen && panelContent !== null}
-      onOpenChange={(open) => {
-        if (!open) closePanel()
-      }}
-      title={panelContent?.title ?? modeTitle}
-      description={panelContent?.title ? modeTitle : undefined}
-    >
-      <TableSidePanelContent />
-    </CaseValueDrawer>
   )
 }
 

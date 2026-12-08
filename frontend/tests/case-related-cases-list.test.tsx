@@ -4,13 +4,17 @@
 
 import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ReactNode } from "react"
 import type { CaseReadMinimal } from "@/client"
-import { CaseRelatedCasesDrawer } from "@/components/cases/case-related-cases-drawer"
+import { CaseRelatedCasesList } from "@/components/cases/case-related-cases-list"
 import { useLinkedCases } from "@/hooks/use-linked-cases"
+import { useMediaQuery } from "@/hooks/use-media-query"
 
 jest.mock("@/hooks/use-linked-cases", () => ({
   useLinkedCases: jest.fn(),
+}))
+
+jest.mock("@/hooks/use-media-query", () => ({
+  useMediaQuery: jest.fn(),
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({
@@ -31,47 +35,6 @@ jest.mock("@/lib/hooks", () => ({
   }),
 }))
 
-jest.mock("@/components/json-viewer", () => ({
-  JsonViewWithControls: ({ src }: { src: unknown }) => (
-    <pre data-testid="row-json">{JSON.stringify(src)}</pre>
-  ),
-}))
-
-jest.mock("@/components/cases/case-value-drawer", () => ({
-  CaseValueDrawer: ({
-    open,
-    title,
-    description,
-    children,
-  }: {
-    open: boolean
-    title: string
-    description?: string
-    children: ReactNode
-  }) =>
-    open ? (
-      <div>
-        <h2>{title}</h2>
-        <p>{description}</p>
-        {children}
-      </div>
-    ) : null,
-}))
-
-jest.mock("@/components/cases/case-item", () => ({
-  CaseItem: ({
-    caseData,
-    onClick,
-  }: {
-    caseData: CaseReadMinimal
-    onClick: () => void
-  }) => (
-    <button type="button" onClick={onClick}>
-      {caseData.summary}
-    </button>
-  ),
-}))
-
 const relatedCase = {
   id: "case-2",
   short_id: "CASE-0002",
@@ -88,23 +51,18 @@ const relatedCase = {
   updated_at: "2026-10-07T00:00:00Z",
 } as unknown as CaseReadMinimal
 
-function renderDrawer() {
+function renderList() {
   return render(
-    <CaseRelatedCasesDrawer
-      target={{
-        tableId: "table-1",
-        tableName: "investigation_assets",
-        rowId: "row-1",
-        rowData: { hostname: "gateway-01", owner: null },
-      }}
-      onClose={jest.fn()}
+    <CaseRelatedCasesList
+      tableId="table-1"
+      rowId="row-1"
       caseId="case-1"
       workspaceId="ws-1"
     />
   )
 }
 
-describe("CaseRelatedCasesDrawer", () => {
+describe("CaseRelatedCasesList", () => {
   beforeEach(() => {
     jest.mocked(useLinkedCases).mockReturnValue({
       linkedCases: [relatedCase],
@@ -115,27 +73,33 @@ describe("CaseRelatedCasesDrawer", () => {
       fetchNextPage: jest.fn(),
     } as unknown as ReturnType<typeof useLinkedCases>)
     jest.spyOn(window, "open").mockImplementation(() => null)
+    jest.mocked(useMediaQuery).mockReturnValue(true)
   })
 
   afterEach(() => {
     jest.restoreAllMocks()
   })
 
-  it("shows the row's contents above its related cases", () => {
-    renderDrawer()
+  it("lists the other cases as rows with ID, title, status and priority", () => {
+    renderList()
 
-    expect(
-      screen.getByText("Cases related to selected linked row")
-    ).toBeInTheDocument()
-    expect(screen.getByText("Linked row in investigation_assets")).toBeVisible()
-    expect(screen.getByTestId("row-json")).toHaveTextContent(
-      JSON.stringify({ hostname: "gateway-01", owner: null })
-    )
+    const row = screen.getByRole("button", {
+      name: /CASE-0002\s*Unexpected administrator login/,
+    })
+    expect(row).toBeVisible()
+    expect(row).toHaveTextContent("In Progress")
+    expect(row).toHaveTextContent("High")
+    expect(jest.mocked(useLinkedCases)).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      tableId: "table-1",
+      rowId: "row-1",
+      excludeCaseId: "case-1",
+    })
   })
 
   it("pins a case's card on click, with a link that opens it in a new tab", async () => {
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.click(screen.getByText("Unexpected administrator login"))
 
@@ -150,7 +114,7 @@ describe("CaseRelatedCasesDrawer", () => {
 
   it("opens the case in a new tab on Ctrl-click instead of pinning", async () => {
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.keyboard("{Control>}")
     await user.click(screen.getByText("Unexpected administrator login"))
@@ -163,7 +127,9 @@ describe("CaseRelatedCasesDrawer", () => {
     )
     expect(screen.queryByRole("link", { name: /Open case/ })).toBeNull()
     // A focused row would reopen its card when the tab comes back.
-    expect(screen.getByText("Unexpected administrator login")).not.toHaveFocus()
+    expect(
+      screen.getByText("Unexpected administrator login").closest("button")
+    ).not.toHaveFocus()
   })
 
   it("keeps a pinned card when another case is Ctrl-clicked", async () => {
@@ -184,7 +150,7 @@ describe("CaseRelatedCasesDrawer", () => {
       fetchNextPage: jest.fn(),
     } as unknown as ReturnType<typeof useLinkedCases>)
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.click(screen.getByText("Unexpected administrator login"))
     await user.keyboard("{Control>}")
@@ -207,7 +173,7 @@ describe("CaseRelatedCasesDrawer", () => {
 
   it("drops a hovered card when the window loses focus", async () => {
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.hover(screen.getByText("Unexpected administrator login"))
     expect(

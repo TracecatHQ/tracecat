@@ -1615,6 +1615,43 @@ async def test_list_linked_cases_returns_only_cases_linking_the_row(
 
 
 @pytest.mark.anyio
+async def test_list_rows_counts_other_cases_linking_each_row(
+    cases_service: CasesService,
+    case_rows_service: CaseTableRowsService,
+    tables_service: TablesService,
+) -> None:
+    table_id, row_ids = await _create_table_with_rows(
+        tables_service,
+        name=f"case_rows_related_counts_{uuid.uuid4().hex[:8]}",
+        values=["shared", "solo"],
+    )
+    shared_row_id, solo_row_id = row_ids
+    case = await _create_case(cases_service)
+    others = [await _create_case(cases_service) for _ in range(2)]
+    await case_rows_service.link_rows(case=case, table_id=table_id, row_ids=row_ids)
+    for other in others:
+        await case_rows_service.link_row(
+            case=other,
+            params=CaseTableRowLinkCreate(table_id=table_id, row_id=shared_row_id),
+        )
+
+    expected = {shared_row_id: 2, solo_row_id: 0}
+    by_link_order = await case_rows_service.list_rows(
+        case_id=case.id, limit=10, include_row_data=False
+    )
+    assert {
+        item.row_id: item.related_case_count for item in by_link_order.items
+    } == expected
+
+    by_row_data = await case_rows_service.list_rows(
+        case_id=case.id, limit=10, table_id=table_id, order_by="value", sort="asc"
+    )
+    assert {
+        item.row_id: item.related_case_count for item in by_row_data.items
+    } == expected
+
+
+@pytest.mark.anyio
 async def test_list_linked_cases_paginates(
     cases_service: CasesService,
     case_rows_service: CaseTableRowsService,

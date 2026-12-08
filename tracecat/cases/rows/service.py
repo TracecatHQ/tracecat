@@ -249,9 +249,11 @@ class CaseTableRowsService(BaseWorkspaceService):
                 CaseTableRow.id.desc(),
             ),
         )
-        hydrated = await self._hydrate_links(
-            page.items,
-            include_row_data=include_row_data,
+        hydrated = await self._with_related_case_counts(
+            await self._hydrate_links(
+                page.items,
+                include_row_data=include_row_data,
+            )
         )
 
         total_estimate = None
@@ -328,7 +330,7 @@ class CaseTableRowsService(BaseWorkspaceService):
             )
 
         return CursorPaginatedResponse(
-            items=items,
+            items=await self._with_related_case_counts(items),
             next_cursor=page.next_cursor,
             prev_cursor=page.prev_cursor,
             has_more=page.has_more,
@@ -763,6 +765,46 @@ class CaseTableRowsService(BaseWorkspaceService):
         return await CaseRowHydrator(
             self.session, self.role, tables=self.tables
         ).hydrate_case_rows(case_ids=case_ids, include_row_data=include_row_data)
+
+    async def _with_related_case_counts(
+        self, rows: list[CaseTableRowRead]
+    ) -> list[CaseTableRowRead]:
+        """Set each row's count of other cases linked to the same source row.
+
+        One grouped query per page. Workspace-scoped like ``list_linked_cases``,
+        so the count matches the cases that endpoint returns for the row.
+        """
+        if not rows:
+            return rows
+        pairs = {(row.table_id, row.row_id) for row in rows}
+        stmt = (
+            select(
+                CaseTableRow.table_id,
+                CaseTableRow.row_id,
+                func.count(func.distinct(CaseTableRow.case_id)),
+            )
+            .where(
+                CaseTableRow.workspace_id == self.workspace_id,
+                CaseTableRow.row_id.in_({row_id for _, row_id in pairs}),
+                CaseTableRow.table_id.in_({table_id for table_id, _ in pairs}),
+            )
+            .group_by(CaseTableRow.table_id, CaseTableRow.row_id)
+        )
+        counts = {
+            (table_id, row_id): int(count)
+            for table_id, row_id, count in (await self.session.execute(stmt)).tuples()
+        }
+        return [
+            row.model_copy(
+                update={
+                    # The case the row is listed under links it too.
+                    "related_case_count": max(
+                        counts.get((row.table_id, row.row_id), 1) - 1, 0
+                    )
+                }
+            )
+            for row in rows
+        ]
 
     async def _hydrate_links(
         self, links: Sequence[CaseTableRow], *, include_row_data: bool
