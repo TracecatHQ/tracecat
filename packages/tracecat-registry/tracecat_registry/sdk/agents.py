@@ -6,6 +6,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 from tracecat_registry.sdk.types import UNSET, Unset, is_set
+from tracecat_registry.types import ReasoningEffort
 
 if TYPE_CHECKING:
     from tracecat_registry.sdk.client import TracecatClient
@@ -24,11 +25,6 @@ type OutputType = (
     ]
     | dict[str, object]
 )
-
-type ReasoningEffort = Literal[
-    "off", "minimal", "low", "medium", "high", "xhigh", "max"
-]
-"""Reasoning effort levels, mirroring ``tracecat.agent.catalog.enums.ReasoningLevel``."""
 
 
 class CursorPage(TypedDict):
