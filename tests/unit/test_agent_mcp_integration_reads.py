@@ -106,7 +106,10 @@ def discovered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     urls: list[str] = []
 
     async def discover(
-        configs: list[dict[str, Any]], *, fail_on_error: bool = False
+        configs: list[dict[str, Any]],
+        *,
+        fail_on_error: bool = False,
+        **_kwargs: Any,
     ) -> dict[str, MCPToolDefinition]:
         tools: dict[str, MCPToolDefinition] = {}
         for config in configs:

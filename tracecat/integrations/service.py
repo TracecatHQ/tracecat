@@ -23,6 +23,7 @@ from pydantic import SecretStr
 from slugify import slugify
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import TerminatedError
@@ -4278,6 +4279,9 @@ class IntegrationService(BaseWorkspaceService):
             mcp_integration_id=mcp_integration.id,
         )
         mcp_integration.tools = [tool.model_dump() for tool in merged_tools]
+        # Force an UPDATE even if names/descriptions match so updated_at bumps
+        # and remote workers miss stale cached inputSchemas after re-verify.
+        flag_modified(mcp_integration, "tools")
         self.session.add(mcp_integration)
         await self.session.commit()
         await self.session.refresh(mcp_integration)
@@ -5095,6 +5099,7 @@ class IntegrationService(BaseWorkspaceService):
                 mcp_integration_id=mcp_integration.id,
             )
             mcp_integration.tools = [tool.model_dump() for tool in merged_tools]
+            flag_modified(mcp_integration, "tools")
 
         self.session.add(mcp_integration)
         await self._commit_integration()

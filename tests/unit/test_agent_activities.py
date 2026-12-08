@@ -14,12 +14,13 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from opentelemetry import context as otel_context
 from opentelemetry import trace
@@ -85,12 +86,14 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.mcp import plugin_tools, user_client
+from tracecat.agent.mcp.discovery_cache import USER_MCP_DISCOVERY_CACHE
 from tracecat.agent.mcp.plugin_tools import (
     PluginInternalTool,
     PluginToolGroup,
     SessionPluginGrant,
     SessionPluginTools,
 )
+from tracecat.agent.mcp.user_client import UserMCPClient
 from tracecat.agent.metrics import TurnOutcome
 from tracecat.agent.otel_config import AgentOtelConfig, ResolvedAgentOtelConfig
 from tracecat.agent.otel_delivery import OtelDeliveryPool
@@ -772,6 +775,7 @@ class TestBuildToolDefinitionsActivity:
             _configs: list[dict[str, Any]],
             *,
             fail_on_error: bool = False,
+            **_kwargs: Any,
         ) -> dict[str, Any]:
             discover_fail_flags.append(fail_on_error)
             if timed_out:
@@ -834,6 +838,7 @@ class TestBuildToolDefinitionsActivity:
             configs: list[dict[str, Any]],
             *,
             fail_on_error: bool = False,
+            **_kwargs: Any,
         ) -> dict[str, MCPToolDefinition]:
             assert fail_on_error is False
             assert configs[0]["headers"] == {"authorization": "Bearer test-token"}
@@ -1075,7 +1080,10 @@ class TestBuildToolDefinitionsActivity:
         discovered: list[dict[str, Any]] = []
 
         async def mock_discover_user_mcp_tools(
-            configs: list[dict[str, Any]], *, fail_on_error: bool = False
+            configs: list[dict[str, Any]],
+            *,
+            fail_on_error: bool = False,
+            **_kwargs: Any,
         ) -> dict[str, MCPToolDefinition]:
             discovered.extend(configs)
             return _mcp_tools("Private", "search")
@@ -1521,6 +1529,7 @@ class TestBuildToolDefinitionsActivity:
             *,
             role: Role,
             plugin_grant: SessionPluginGrant,
+            **_kwargs: Any,
         ) -> BuildToolDefsResult:
             del role, plugin_grant
             started_scopes.append(scope.scope)
@@ -1613,6 +1622,7 @@ class TestBuildToolDefinitionsActivity:
             *,
             role: Role,
             plugin_grant: SessionPluginGrant,
+            **_kwargs: Any,
         ) -> BuildToolDefsResult:
             del role, plugin_grant
             if scope.scope == "root":
@@ -1650,6 +1660,412 @@ class TestBuildToolDefinitionsActivity:
             )
 
         assert sibling_cancelled.is_set()
+
+    @pytest.mark.anyio
+    async def test_build_agent_tool_definitions_deduplicates_http_mcp_across_scopes(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Shared HTTP MCP servers load metadata, secrets, tunnels, and tools once per compile."""
+        from tracecat.integrations import mcp_tunnel
+
+        USER_MCP_DISCOVERY_CACHE.clear()
+        jira_id = uuid.uuid4()
+        slack_id = uuid.uuid4()
+        tunnel_id = str(uuid.uuid4())
+        updated_at = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+        integrations = {
+            jira_id: MagicMock(spec=MCPIntegration, id=jira_id, updated_at=updated_at),
+            slack_id: MagicMock(
+                spec=MCPIntegration, id=slack_id, updated_at=updated_at
+            ),
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": "jira",
+                "url": "https://jira-mcp.example.test/mcp",
+                "id": str(jira_id),
+                "tunnel_id": tunnel_id,
+            },
+            {
+                "type": "http",
+                "name": "slack",
+                "url": "https://slack-mcp.example.test/mcp",
+                "id": str(slack_id),
+            },
+        ]
+        policies = {
+            jira_id: {
+                "getIssue": MCPToolSummary(name="getIssue", requires_approval=True),
+                "deleteIssue": MCPToolSummary(name="deleteIssue", enabled=False),
+                "searchIssues": MCPToolSummary(name="searchIssues"),
+            },
+            slack_id: {
+                "postMessage": MCPToolSummary(name="postMessage"),
+            },
+        }
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies=policies,
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda ids: {
+                i: integrations[i] for i in ids if i in integrations
+            }
+        )
+        preset_service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=lambda row: {"authorization": f"Bearer secret-{row.id}"}
+        )
+        _patch_registry(monkeypatch)
+        resolve_proxy = AsyncMock(return_value="http://token@gateway.internal:8080")
+        monkeypatch.setattr(mcp_tunnel, "resolve_mcp_tunnel_proxy", resolve_proxy)
+
+        remote_calls: list[str] = []
+
+        async def fake_discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            remote_calls.append(server_name)
+            if server_name == "jira":
+                assert config["tunnel_proxy"] == "http://token@gateway.internal:8080"
+                assert config["headers"] == {
+                    "authorization": f"Bearer secret-{jira_id}"
+                }
+                return _mcp_tools("jira", "getIssue", "deleteIssue", "searchIssues")
+            assert config["headers"] == {"authorization": f"Bearer secret-{slack_id}"}
+            return _mcp_tools("slack", "postMessage")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", fake_discover_once
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="triage",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[
+                            cast(
+                                Any,
+                                {
+                                    **refs[0],
+                                    "tools": [{"name": "getIssue"}],
+                                },
+                            )
+                        ],
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="notifier",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                    ),
+                ],
+            )
+        )
+
+        # Loaded, hydrated, tunneled, and discovered once per unique server.
+        preset_service.load_mcp_integrations.assert_awaited_once_with(
+            {jira_id, slack_id}
+        )
+        assert preset_service.resolve_loaded_mcp_integration_secrets.await_count == 2
+        assert resolve_proxy.await_count == 1
+        assert sorted(remote_calls) == ["jira", "slack"]
+
+        # Each scope gets its own filtered definitions and approvals.
+        assert set(result.scopes["root"].tool_definitions) == {
+            "mcp__jira__getIssue",
+            "mcp__jira__searchIssues",
+            "mcp__slack__postMessage",
+        }
+        assert result.scopes["root"].tool_approvals == {"mcp.jira.getIssue": True}
+        assert set(result.scopes["triage"].tool_definitions) == {"mcp__jira__getIssue"}
+        assert result.scopes["triage"].tool_approvals == {"mcp.jira.getIssue": True}
+        assert set(result.scopes["notifier"].tool_definitions) == {
+            "mcp__jira__getIssue",
+            "mcp__jira__searchIssues",
+            "mcp__slack__postMessage",
+        }
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_mcp_discovery_cache_hit_applies_fresh_db_policy_and_misses_on_updated_at(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Warm cache hits skip remote discovery while enforcing fresh DB policies."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        integration_id = uuid.uuid4()
+        t1 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        t2 = t1 + timedelta(seconds=5)
+        current_row = MagicMock(spec=MCPIntegration, id=integration_id, updated_at=t1)
+        current_policies: dict[uuid.UUID, dict[str, MCPToolSummary]] = {
+            integration_id: {
+                "getIssue": MCPToolSummary(name="getIssue", requires_approval=False),
+                "deleteIssue": MCPToolSummary(name="deleteIssue", enabled=True),
+            }
+        }
+        ref: dict[str, Any] = {
+            "type": "http",
+            "name": "jira",
+            "url": "https://jira-mcp.example.test/mcp",
+            "id": str(integration_id),
+        }
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies=current_policies,
+            secrets={"authorization": "Bearer synthetic-token"},
+            refs=[ref],
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda _ids: {integration_id: current_row}
+        )
+        preset_service.mcp_tool_policies = MagicMock(
+            side_effect=lambda _rows: current_policies
+        )
+        _patch_registry(monkeypatch)
+
+        remote_calls = 0
+
+        async def fake_discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal remote_calls
+            remote_calls += 1
+            return _mcp_tools(server_name, "getIssue", "deleteIssue")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", fake_discover_once
+        )
+        args = BuildToolDefsArgs(
+            role=mock_role,
+            tool_filters=ToolFilters(actions=[]),
+            mcp_servers=[cast(Any, dict(ref))],
+        )
+
+        # Cold run populates cache.
+        first = await AgentActivities().build_tool_definitions(args)
+        assert remote_calls == 1
+        assert set(first.tool_definitions) == {
+            "mcp__jira__getIssue",
+            "mcp__jira__deleteIssue",
+        }
+        assert first.tool_approvals is None
+
+        # Change DB policy without changing updated_at -> cache hit, fresh policy applied.
+        current_policies[integration_id] = {
+            "getIssue": MCPToolSummary(name="getIssue", requires_approval=True),
+            "deleteIssue": MCPToolSummary(name="deleteIssue", enabled=False),
+        }
+        second = await AgentActivities().build_tool_definitions(args)
+        assert remote_calls == 1
+        assert set(second.tool_definitions) == {"mcp__jira__getIssue"}
+        assert second.tool_approvals == {"mcp.jira.getIssue": True}
+
+        # Bump integration.updated_at -> cache miss triggers fresh remote discovery.
+        current_row.updated_at = t2
+        third = await AgentActivities().build_tool_definitions(args)
+        assert remote_calls == 2
+        assert set(third.tool_definitions) == {"mcp__jira__getIssue"}
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_multi_scope_discovery_preserves_per_scope_error_policy(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Broken servers fail once per compile and honor each scope's fail_on_error."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        good_id = uuid.uuid4()
+        bad_id = uuid.uuid4()
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            good_id: MagicMock(spec=MCPIntegration, id=good_id, updated_at=now),
+            bad_id: MagicMock(spec=MCPIntegration, id=bad_id, updated_at=now),
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": "good",
+                "url": "https://good.example.test/mcp",
+                "id": str(good_id),
+            },
+            {
+                "type": "http",
+                "name": "bad",
+                "url": "https://bad.example.test/mcp",
+                "id": str(bad_id),
+            },
+        ]
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda ids: {
+                i: integrations[i] for i in ids if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+
+        bad_calls = 0
+
+        async def fake_discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal bad_calls
+            if server_name == "bad":
+                bad_calls += 1
+                await asyncio.sleep(0.01)
+                request = httpx.Request("POST", config["url"])
+                response = httpx.Response(401, request=request)
+                raise httpx.HTTPStatusError(
+                    "Unauthorized", request=request, response=response
+                )
+            return _mcp_tools("good", "ping")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", fake_discover_once
+        )
+
+        # Non-strict scopes skip the broken server once and keep the healthy one.
+        non_strict = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="child",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                ],
+            )
+        )
+        assert bad_calls == 1
+        assert set(non_strict.scopes["root"].tool_definitions) == {"mcp__good__ping"}
+        assert set(non_strict.scopes["child"].tool_definitions) == {"mcp__good__ping"}
+
+        # Strict child scope fails with typed error while broken error stays uncached.
+        with pytest.raises(ApplicationError) as exc_info:
+            await AgentActivities().build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="root",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(refs[1]))],
+                            fail_on_mcp_discovery_error=False,
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="child",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(refs[1]))],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                    ],
+                )
+            )
+        assert bad_calls == 2
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.kind is RuntimeErrorKind.AGENT_MCP_AUTH_FAILED
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_multi_scope_credential_hydration_runs_concurrently_for_distinct_integrations(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Distinct integrations across scopes resolve credentials concurrently."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        ids = [uuid.uuid4() for _ in range(3)]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now) for iid in ids
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": f"srv_{idx}",
+                "url": f"https://srv-{idx}.example.test/mcp",
+                "id": str(iid),
+            }
+            for idx, iid in enumerate(ids)
+        ]
+        all_started = asyncio.Event()
+        started_ids: set[uuid.UUID] = set()
+
+        async def barrier_secrets(row: MCPIntegration) -> dict[str, str]:
+            started_ids.add(row.id)
+            if len(started_ids) == 3:
+                all_started.set()
+            # Would time out if credential resolutions ran sequentially.
+            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            return {"authorization": f"Bearer {row.id}"}
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        preset_service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=barrier_secrets
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(
+            user_client,
+            "discover_user_mcp_tools",
+            AsyncMock(
+                side_effect=lambda cfgs, **_kw: _mcp_tools(cfgs[0]["name"], "ping")
+            ),
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope=f"scope_{idx}",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(refs[idx]))],
+                    )
+                    for idx in range(3)
+                ],
+            )
+        )
+
+        preset_service.load_mcp_integrations.assert_awaited_once_with(set(ids))
+        assert preset_service.resolve_loaded_mcp_integration_secrets.await_count == 3
+        assert len(result.scopes) == 3
+        USER_MCP_DISCOVERY_CACHE.clear()
 
 
 @pytest.fixture

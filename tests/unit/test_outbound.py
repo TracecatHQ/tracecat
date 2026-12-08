@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import socket
 import ssl
+import threading
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
@@ -33,6 +35,7 @@ from litellm.proxy._types import UserAPIKeyAuth
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
+from tracecat import outbound as outbound_module
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.gateway_outbound import OutboundLLMHTTPHandler
 from tracecat.agent.mcp.user_client import _create_transport, list_remote_mcp_tools
@@ -45,8 +48,10 @@ from tracecat.integrations.schemas import MCPHttpIntegrationTestConnectionReques
 from tracecat.integrations.service import IntegrationService
 from tracecat.network import DisallowedUrlError
 from tracecat.outbound import (
+    OutboundHTTPTransport,
     OutboundNetworkBackend,
     SocketOption,
+    _cached_default_ssl_context,
     create_outbound_http_client,
     resolve_outbound_addresses,
 )
@@ -951,3 +956,177 @@ def test_explicit_tunnel_proxy_routes_through_gateway(
     )
     assert type(vars(direct._transport)["_pool"]).__name__ == "AsyncConnectionPool"
     assert type(vars(tunneled._transport)["_pool"]).__name__ == "AsyncHTTPProxy"
+
+
+def test_outbound_memoizes_default_ssl_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    create_context = Mock(wraps=ssl.create_default_context)
+    monkeypatch.setattr(ssl, "create_default_context", create_context)
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+    assert create_context.call_count == 1
+
+    # http2=True uses a distinct cached context so ALPN settings cannot collide.
+    h2 = OutboundHTTPTransport(http2=True)
+    h2_second = OutboundHTTPTransport(http2=True)
+    assert vars(h2._pool)["_ssl_context"] is vars(h2_second._pool)["_ssl_context"]
+    assert vars(h2._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    assert create_context.call_count == 2
+
+    # Operator CA env overrides miss the default cache key and take effect.
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    custom_dir = OutboundHTTPTransport()
+    assert (
+        vars(custom_dir._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    )
+    assert create_context.call_count == 3
+
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_skips_ssl_context_cache_when_client_cert_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    default_transport = OutboundHTTPTransport()
+    default_ctx = vars(default_transport._pool)["_ssl_context"]
+
+    fresh_ctx = ssl.create_default_context()
+    load_chain = Mock()
+    monkeypatch.setattr(
+        "tracecat.outbound.httpx.create_ssl_context",
+        Mock(return_value=fresh_ctx),
+    )
+    monkeypatch.setattr(fresh_ctx, "load_cert_chain", load_chain)
+
+    with_cert = OutboundHTTPTransport(cert="synthetic-cert.pem")
+    assert vars(with_cert._pool)["_ssl_context"] is fresh_ctx
+    assert vars(with_cert._pool)["_ssl_context"] is not default_ctx
+    load_chain.assert_called_once_with("synthetic-cert.pem")
+
+    # verify=False must never reuse the memoized verify=True context.
+    unverified = OutboundHTTPTransport(verify=False)
+    unverified_ctx = vars(unverified._pool)["_ssl_context"]
+    assert unverified_ctx is not default_ctx
+    assert unverified_ctx.verify_mode == ssl.CERT_NONE
+    assert not unverified_ctx.check_hostname
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_reloads_ssl_context_when_ca_bundle_changes_in_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ca_bundle = tmp_path / "ca-bundle.pem"
+    ca_bundle.write_bytes(Path(certifi.where()).read_bytes())
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca_bundle))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+
+    # Simulate an in-place ConfigMap/Secret rotation at the same path.
+    ca_bundle.write_bytes(ca_bundle.read_bytes() + b"\n")
+    rotated = OutboundHTTPTransport()
+    assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_reloads_ssl_context_when_ssl_cert_dir_file_changes_in_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ca_dir = tmp_path / "certs"
+    ca_dir.mkdir()
+    ca_file = ca_dir / "deadbeef.0"
+    ca_file.write_bytes(Path(certifi.where()).read_bytes())
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("SSL_CERT_DIR", str(ca_dir))
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    outbound_module._ca_dir_signature_cache.clear()
+
+    now = [100.0]
+    monkeypatch.setattr(outbound_module, "_ca_signature_clock", lambda: now[0])
+    scandir_spy = Mock(wraps=os.scandir)
+    monkeypatch.setattr(outbound_module.os, "scandir", scandir_spy)
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+    # Directory scan is memoized within the TTL window so hot paths do not rescan.
+    assert scandir_spy.call_count == 1
+
+    # Overwrite the existing CA file in place without changing ca_dir's own mtime.
+    ca_file.write_bytes(ca_file.read_bytes() + b"\n")
+    now[0] += outbound_module._CA_DIR_SIGNATURE_TTL_SECONDS + 1.0
+    rotated = OutboundHTTPTransport()
+    assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    assert scandir_spy.call_count == 2
+    _cached_default_ssl_context.cache_clear()
+    outbound_module._ca_dir_signature_cache.clear()
+
+
+def test_outbound_ssl_context_cache_keys_on_sslkeylogfile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    without_keylog = OutboundHTTPTransport()
+    keylog_path = tmp_path / "sslkeys.log"
+    monkeypatch.setenv("SSLKEYLOGFILE", str(keylog_path))
+    with_keylog = OutboundHTTPTransport()
+    assert (
+        vars(with_keylog._pool)["_ssl_context"]
+        is not vars(without_keylog._pool)["_ssl_context"]
+    )
+
+    # Clearing SSLKEYLOGFILE restores the non-keylog context instead of reusing the keylog one.
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    cleared = OutboundHTTPTransport()
+    assert (
+        vars(cleared._pool)["_ssl_context"]
+        is vars(without_keylog._pool)["_ssl_context"]
+    )
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_ssl_context_cache_isolates_across_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    main_ctx = vars(OutboundHTTPTransport()._pool)["_ssl_context"]
+    worker_ctxs: list[ssl.SSLContext] = []
+
+    def _build_in_worker() -> None:
+        worker_ctxs.append(vars(OutboundHTTPTransport()._pool)["_ssl_context"])
+        worker_ctxs.append(vars(OutboundHTTPTransport()._pool)["_ssl_context"])
+
+    thread = threading.Thread(target=_build_in_worker)
+    thread.start()
+    thread.join(timeout=5.0)
+    assert not thread.is_alive()
+
+    assert len(worker_ctxs) == 2
+    assert worker_ctxs[0] is worker_ctxs[1]
+    assert worker_ctxs[0] is not main_ctx
+    _cached_default_ssl_context.cache_clear()
