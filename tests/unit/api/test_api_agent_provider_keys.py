@@ -68,8 +68,19 @@ async def test_create_key_response_omits_values(
     response = client.post("/organization/agent-provider-keys", json=CREATE_BODY)
 
     assert response.status_code == status.HTTP_201_CREATED
-    assert response.json()["credential_keys"] == ["OPENAI_API_KEY"]
-    assert "sk-plaintext" not in response.text
+    body = response.json()
+    # A literal set, so any new response field, such as a value, fails here.
+    assert body.keys() == {
+        "id",
+        "provider",
+        "name",
+        "auth_method",
+        "credential_keys",
+        "is_corrupted",
+        "created_at",
+        "updated_at",
+    }
+    assert body["credential_keys"] == ["OPENAI_API_KEY"]
     params = mock_service.create_key.await_args.args[0]
     assert params.credentials["OPENAI_API_KEY"].get_secret_value() == "sk-plaintext"
 
