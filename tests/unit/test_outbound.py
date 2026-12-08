@@ -1031,3 +1031,26 @@ def test_outbound_reloads_ssl_context_when_ca_bundle_changes_in_place(
     rotated = OutboundHTTPTransport()
     assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
     _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_reloads_ssl_context_when_ssl_cert_dir_file_changes_in_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ca_dir = tmp_path / "certs"
+    ca_dir.mkdir()
+    ca_file = ca_dir / "deadbeef.0"
+    ca_file.write_bytes(Path(certifi.where()).read_bytes())
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("SSL_CERT_DIR", str(ca_dir))
+    _cached_default_ssl_context.cache_clear()
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+
+    # Overwrite the existing CA file in place without changing ca_dir's own mtime.
+    ca_file.write_bytes(ca_file.read_bytes() + b"\n")
+    rotated = OutboundHTTPTransport()
+    assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    _cached_default_ssl_context.cache_clear()

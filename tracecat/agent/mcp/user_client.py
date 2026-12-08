@@ -355,40 +355,36 @@ class UserMCPClient:
                     else None
                 )
 
-                async def _discover_with_slot() -> dict[str, MCPToolDefinition]:
+                async def _discover_after_slot() -> dict[str, MCPToolDefinition]:
                     nonlocal budget_exhausted
-                    async with slots:
-                        # Never start another connection after the shared budget expires.
-                        if budget_exhausted or loop.time() >= discovery_deadline:
-                            raise UserMCPDiscoveryBudgetExceededError(server_name)
-                        server_timeout = min(
-                            config.get("timeout")
-                            or MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
-                            MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
-                        )
-                        server_deadline = min(
-                            loop.time() + server_timeout, discovery_deadline
-                        )
-                        timeout = asyncio.timeout_at(server_deadline)
-                        try:
-                            async with timeout:
-                                return await self._discover_server_tools(
-                                    server_name, config
-                                )
-                        finally:
-                            # Timer callbacks can fire slightly before the clock reaches
-                            # their deadline. Once the shared timeout fired, never start
-                            # a queued server even if its clock read is still earlier.
-                            if (
-                                server_deadline == discovery_deadline
-                                and timeout.expired()
-                            ):
-                                budget_exhausted = True
+                    # Never start another connection after the shared budget expires.
+                    if budget_exhausted or loop.time() >= discovery_deadline:
+                        raise UserMCPDiscoveryBudgetExceededError(server_name)
+                    server_timeout = min(
+                        config.get("timeout") or MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
+                        MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
+                    )
+                    server_deadline = min(
+                        loop.time() + server_timeout, discovery_deadline
+                    )
+                    timeout = asyncio.timeout_at(server_deadline)
+                    try:
+                        async with timeout:
+                            return await self._discover_server_tools(
+                                server_name, config
+                            )
+                    finally:
+                        # Timer callbacks can fire slightly before the clock reaches
+                        # their deadline. Once the shared timeout fired, never start
+                        # a queued server even if its clock read is still earlier.
+                        if server_deadline == discovery_deadline and timeout.expired():
+                            budget_exhausted = True
 
                 try:
                     if self._discovery_cache is not None and cache_key is not None:
-                        # Waiters on a peer's single-flight lock don't hold a
-                        # concurrency slot, but still respect the shared budget.
+                        # Acquire slots only to start network I/O (not while
+                        # waiting on a peer, and never claim global leadership
+                        # while still queued on local slots).
                         wait_timeout = asyncio.timeout_at(discovery_deadline)
                         try:
                             async with wait_timeout:
@@ -396,7 +392,8 @@ class UserMCPClient:
                                     server_name
                                 ] = await self._discovery_cache.get_or_discover(
                                     cache_key,
-                                    _discover_with_slot,
+                                    _discover_after_slot,
+                                    slots=slots,
                                     share_error=lambda exc: (
                                         not isinstance(
                                             exc, UserMCPDiscoveryBudgetExceededError
@@ -407,7 +404,8 @@ class UserMCPClient:
                             if wait_timeout.expired():
                                 budget_exhausted = True
                     else:
-                        tools_by_server[server_name] = await _discover_with_slot()
+                        async with slots:
+                            tools_by_server[server_name] = await _discover_after_slot()
                 except UserMCPDiscoveryBudgetExceededError as budget_error:
                     logger.error(
                         "Skipped user MCP server after the discovery budget expired",

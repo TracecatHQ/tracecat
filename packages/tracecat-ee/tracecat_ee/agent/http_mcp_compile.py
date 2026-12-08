@@ -352,21 +352,20 @@ class HTTPMCPCompileCoordinator:
                 if (existing := self._discovery_outcomes.get(dedup_key)) is not None:
                     return existing
 
-                async def _fetch_with_slot() -> dict[str, MCPToolDefinition]:
-                    async with slots:
-                        if self._budget_exhausted or loop.time() >= discovery_deadline:
-                            raise UserMCPDiscoveryBudgetExceededError(server_name)
-                        budget_timeout = asyncio.timeout_at(discovery_deadline)
-                        try:
-                            async with budget_timeout:
-                                return await discover_user_mcp_tools(
-                                    [server], fail_on_error=True
-                                )
-                        except TimeoutError as exc:
-                            raise UserMCPDiscoveryTimeoutError(server_name) from exc
-                        finally:
-                            if budget_timeout.expired():
-                                self._budget_exhausted = True
+                async def _fetch_after_slot() -> dict[str, MCPToolDefinition]:
+                    if self._budget_exhausted or loop.time() >= discovery_deadline:
+                        raise UserMCPDiscoveryBudgetExceededError(server_name)
+                    budget_timeout = asyncio.timeout_at(discovery_deadline)
+                    try:
+                        async with budget_timeout:
+                            return await discover_user_mcp_tools(
+                                [server], fail_on_error=True
+                            )
+                    except TimeoutError as exc:
+                        raise UserMCPDiscoveryTimeoutError(server_name) from exc
+                    finally:
+                        if budget_timeout.expired():
+                            self._budget_exhausted = True
 
                 try:
                     if cache_key is not None:
@@ -376,16 +375,17 @@ class HTTPMCPCompileCoordinator:
                         ) is not None:
                             definitions = cached
                         else:
-                            # Acquire the compile semaphore only inside the
-                            # atomically elected single-flight leader callback
-                            # so peer waiters never hold local slots.
+                            # Pass `slots` into get_or_discover so queued tasks
+                            # never claim global leadership while waiting for a
+                            # slot, and waiters release slots before waiting.
                             wait_timeout = asyncio.timeout_at(discovery_deadline)
                             try:
                                 async with wait_timeout:
                                     definitions = (
                                         await USER_MCP_DISCOVERY_CACHE.get_or_discover(
                                             cache_key,
-                                            _fetch_with_slot,
+                                            _fetch_after_slot,
+                                            slots=slots,
                                             share_error=lambda exc: (
                                                 not isinstance(
                                                     exc,
@@ -400,7 +400,8 @@ class HTTPMCPCompileCoordinator:
                                 if wait_timeout.expired():
                                     self._budget_exhausted = True
                     else:
-                        definitions = await _fetch_with_slot()
+                        async with slots:
+                            definitions = await _fetch_after_slot()
                 except Exception as exc:
                     typed_exc = (
                         exc

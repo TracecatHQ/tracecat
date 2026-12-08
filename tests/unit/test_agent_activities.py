@@ -2522,6 +2522,126 @@ class TestBuildToolDefinitionsActivity:
             assert f"mcp__shared_{idx}__ping" in root_tools
         USER_MCP_DISCOVERY_CACHE.clear()
 
+    @pytest.mark.anyio
+    async def test_queued_compile_does_not_claim_leadership_or_block_idle_compile(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """A compile queued behind stalled servers does not block an idle peer needing the healthy server."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        stalled_ids = [uuid.uuid4() for _ in range(12)]
+        healthy_id = uuid.uuid4()
+        all_ids = [*stalled_ids, healthy_id]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now)
+            for iid in all_ids
+        }
+        stalled_refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": f"stalled_{idx}",
+                "url": f"https://stalled-{idx}.example.test/mcp",
+                "id": str(iid),
+            }
+            for idx, iid in enumerate(stalled_ids)
+        ]
+        healthy_ref: dict[str, Any] = {
+            "type": "http",
+            "name": "healthy",
+            "url": "https://healthy.example.test/mcp",
+            "id": str(healthy_id),
+        }
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=[*stalled_refs, healthy_ref],
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 4)
+        monkeypatch.setattr(
+            user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.04, raising=False
+        )
+        monkeypatch.setattr(
+            user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.12, raising=False
+        )
+
+        stalled_started = asyncio.Event()
+
+        async def discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            del config
+            if server_name.startswith("stalled_"):
+                stalled_started.set()
+                await asyncio.Event().wait()
+            await asyncio.sleep(0.01)
+            return _mcp_tools(server_name, "ping")
+
+        monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", discover_once)
+
+        compile_a = asyncio.create_task(
+            AgentActivities().build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="root",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[
+                                cast(Any, dict(r)) for r in (*stalled_refs, healthy_ref)
+                            ],
+                            fail_on_mcp_discovery_error=False,
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="child",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(healthy_ref))],
+                            fail_on_mcp_discovery_error=False,
+                        ),
+                    ],
+                )
+            )
+        )
+        await asyncio.wait_for(stalled_started.wait(), timeout=1.0)
+        await asyncio.sleep(0)
+
+        # Idle Compile B needs only healthy and must complete fast without waiting on A.
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        compile_b = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(healthy_ref))],
+                        fail_on_mcp_discovery_error=True,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="child",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(healthy_ref))],
+                        fail_on_mcp_discovery_error=True,
+                    ),
+                ],
+            )
+        )
+        b_elapsed = loop.time() - t0
+        await compile_a
+
+        assert b_elapsed < 0.06
+        assert "mcp__healthy__ping" in compile_b.scopes["root"].tool_definitions
+        assert "mcp__healthy__ping" in compile_b.scopes["child"].tool_definitions
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:

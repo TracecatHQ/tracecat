@@ -202,14 +202,38 @@ class UserMCPDiscoveryCache:
         self._entries.move_to_end(key)
         return _deserialize_definitions(entry.payload)
 
+    async def _await_inflight(
+        self, inflight: _InflightDiscovery
+    ) -> tuple[bool, dict[str, MCPToolDefinition] | None]:
+        """Wait for an active peer discovery; returns ``(handled, definitions)``."""
+        inflight.waiters += 1
+        try:
+            await inflight.done.wait()
+        finally:
+            inflight.waiters -= 1
+        if inflight.succeeded:
+            if inflight.payload is not None:
+                return (True, _deserialize_definitions(inflight.payload))
+            if inflight.definitions is not None:
+                return (True, clone_tool_definitions(inflight.definitions))
+        if inflight.error is not None:
+            raise inflight.error
+        return (False, None)
+
     async def get_or_discover(
         self,
         key: UserMCPDiscoveryCacheKey,
         fetch: Callable[[], Awaitable[dict[str, MCPToolDefinition]]],
         *,
+        slots: asyncio.Semaphore | None = None,
         share_error: Callable[[Exception], bool] | None = None,
     ) -> dict[str, MCPToolDefinition]:
         """Return cached definitions or coalesce concurrent misses per key.
+
+        When ``slots`` is provided, a concurrency slot is acquired *before*
+        registering global in-flight ownership so a queued task never blocks an
+        idle peer, and is released *before* awaiting any peer that registered
+        first so waiters never hold local slots.
 
         In-flight results are shared across concurrent waiters even when an
         oversized payload is skipped from TTL retention, preventing concurrent
@@ -223,50 +247,61 @@ class UserMCPDiscoveryCache:
             if (cached := self.get(key)) is not None:
                 return cached
 
-            inflight = self._inflight.get(key)
-            if inflight is not None:
-                inflight.waiters += 1
-                try:
-                    await inflight.done.wait()
-                finally:
-                    inflight.waiters -= 1
-                if inflight.succeeded:
-                    if inflight.payload is not None:
-                        return _deserialize_definitions(inflight.payload)
-                    if inflight.definitions is not None:
-                        return clone_tool_definitions(inflight.definitions)
-                if inflight.error is not None:
-                    raise inflight.error
-                # Leader was cancelled, invalidated, or hit a caller-local
-                # error; re-check cache or elect a new leader.
+            if (inflight := self._inflight.get(key)) is not None:
+                handled, shared = await self._await_inflight(inflight)
+                if handled and shared is not None:
+                    return shared
                 continue
 
-            inflight = _InflightDiscovery(done=asyncio.Event())
-            self._inflight[key] = inflight
-            start_generation = inflight.generation
+            if slots is not None:
+                await slots.acquire()
+
+            slot_held = slots is not None
+            peer_inflight: _InflightDiscovery | None = None
             try:
-                definitions = await fetch()
-                payload = _serialize_definitions(definitions)
-                if inflight.generation == start_generation:
-                    if payload is not None:
-                        self._store_payload(key, payload)
-                        inflight.payload = payload
-                    else:
-                        inflight.definitions = definitions
-                    inflight.succeeded = True
-                if payload is not None:
-                    return _deserialize_definitions(payload)
-                return clone_tool_definitions(definitions)
-            except Exception as exc:
-                if inflight.generation == start_generation and (
-                    share_error is None or share_error(exc)
-                ):
-                    inflight.error = exc
-                raise
+                if (cached := self.get(key)) is not None:
+                    return cached
+
+                if (existing := self._inflight.get(key)) is not None:
+                    # A peer elected itself leader while we waited for a slot;
+                    # release our slot immediately before awaiting the peer.
+                    peer_inflight = existing
+                else:
+                    inflight = _InflightDiscovery(done=asyncio.Event())
+                    self._inflight[key] = inflight
+                    start_generation = inflight.generation
+                    try:
+                        definitions = await fetch()
+                        payload = _serialize_definitions(definitions)
+                        if inflight.generation == start_generation:
+                            if payload is not None:
+                                self._store_payload(key, payload)
+                                inflight.payload = payload
+                            else:
+                                inflight.definitions = definitions
+                            inflight.succeeded = True
+                        if payload is not None:
+                            return _deserialize_definitions(payload)
+                        return clone_tool_definitions(definitions)
+                    except Exception as exc:
+                        if inflight.generation == start_generation and (
+                            share_error is None or share_error(exc)
+                        ):
+                            inflight.error = exc
+                        raise
+                    finally:
+                        if self._inflight.get(key) is inflight:
+                            del self._inflight[key]
+                        inflight.done.set()
             finally:
-                if self._inflight.get(key) is inflight:
-                    del self._inflight[key]
-                inflight.done.set()
+                if slot_held and slots is not None:
+                    slots.release()
+
+            if peer_inflight is not None:
+                handled, shared = await self._await_inflight(peer_inflight)
+                if handled and shared is not None:
+                    return shared
+                continue
 
     def _store_payload(
         self,

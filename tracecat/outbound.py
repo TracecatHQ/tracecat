@@ -190,23 +190,54 @@ def tunnel_proxy_url() -> str | None:
     return os.environ.get(TUNNEL_PROXY_ENV) or None
 
 
-def _ca_path_signature(path: str) -> tuple[int, int] | None:
-    """Return ``(mtime_ns, size)`` so in-place CA bundle rotations miss the cache."""
+type _CAPathSignature = (
+    tuple[int, int, int] | tuple[tuple[str, int, int, int], ...] | None
+)
+
+
+def _ca_path_signature(path: str) -> _CAPathSignature:
+    """Return a filesystem stat signature so in-place CA rotations miss the cache.
+
+    For ``SSL_CERT_FILE``, returns ``(ino, mtime_ns, size)``. For ``SSL_CERT_DIR``,
+    fingerprints every entry (following symlinks) because overwriting a hashed CA
+    file in place does not change the parent directory's own mtime or size.
+    """
     if not path:
         return None
     try:
         st = os.stat(path)
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    if os.path.isdir(path):
+        entries: list[tuple[str, int, int, int]] = []
+        try:
+            with os.scandir(path) as it:
+                for entry in it:
+                    try:
+                        entry_st = entry.stat(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    entries.append(
+                        (
+                            entry.name,
+                            entry_st.st_ino,
+                            entry_st.st_mtime_ns,
+                            entry_st.st_size,
+                        )
+                    )
+        except OSError:
+            return None
+        entries.sort()
+        return tuple(entries)
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
 @lru_cache(maxsize=16)
 def _cached_default_ssl_context(
     ssl_cert_file: str,
-    ssl_cert_file_sig: tuple[int, int] | None,
+    ssl_cert_file_sig: _CAPathSignature,
     ssl_cert_dir: str,
-    ssl_cert_dir_sig: tuple[int, int] | None,
+    ssl_cert_dir_sig: _CAPathSignature,
     http2: bool,
 ) -> ssl.SSLContext:
     """Return a shared, read-only default SSLContext matching verify=True, trust_env=True.
