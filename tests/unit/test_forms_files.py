@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import delete, event, select, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 
@@ -21,7 +21,9 @@ from tests._forms_utils import (
     PDF,
     FakeBlobStore,
     FakeTemporal,
+    create_file,
     create_form,
+    create_submission,
     create_workflow,
     publish_workflow,
     use_session,
@@ -29,7 +31,7 @@ from tests._forms_utils import (
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.db.models import Form, FormFile, FormSubmission, Workspace
+from tracecat.db.models import Form, FormFile, FormSubmission, FormView, Workspace
 from tracecat.exceptions import TracecatException
 from tracecat.forms import router as forms_router
 from tracecat.forms import storage
@@ -714,6 +716,64 @@ async def test_downloads_are_scoped_to_the_form_and_the_workspace(
 # ----- Deletion -----
 
 
+@pytest.mark.parametrize("owner", ["submission", "form", "workflow"])
+async def test_deleting_an_owner_deletes_its_rows_and_blobs(
+    session: AsyncSession,
+    builder_role: Role,
+    blob_store: FakeBlobStore,
+    svc_workspace: Workspace,
+    owner: str,
+) -> None:
+    form = await create_form(session, await create_workflow(session, svc_workspace.id))
+    other_form = await create_form(
+        session, await create_workflow(session, svc_workspace.id, title="Other")
+    )
+    submission = await create_submission(session, form)
+    other_submission = await create_submission(session, form)
+    session.add(
+        FormView(
+            workspace_id=form.workspace_id,
+            form_id=form.id,
+            window_start=datetime.now(UTC),
+        )
+    )
+    claimed = await create_file(session, form, submission)
+    pending = await create_file(session, form)
+    kept = [
+        await create_file(session, other_form),
+        await create_file(session, form, other_submission),
+    ]
+
+    match owner:
+        case "submission":
+            await FormSubmissionsService(session, builder_role).delete_submission(
+                submission
+            )
+            gone = [claimed]
+            kept.append(pending)
+        case "form":
+            await FormsService(session, builder_role).delete_form(form)
+            gone = [claimed, pending, kept.pop()]
+        case _:
+            await WorkflowsManagementService(
+                session, role=builder_role
+            ).delete_workflow(WorkflowUUID.new(form.workflow_id))
+            gone = [claimed, pending, kept.pop()]
+
+    deleted = {_key(form, file.id) for file in gone}
+    assert set(blob_store.deleted) == deleted
+    remaining = (await session.execute(select(FormFile.id))).scalars().all()
+    assert set(remaining) == {file.id for file in kept}
+    if owner != "submission":
+        for model in (Form, FormSubmission, FormView):
+            count = (
+                select(func.count())
+                .select_from(model)
+                .where(model.workspace_id == form.workspace_id)
+            )
+            assert await session.scalar(count) == (1 if model is Form else 0)
+
+
 @pytest.mark.parametrize("owner", ["form", "workflow"])
 async def test_deleting_a_form_locks_it_before_collecting_its_file_keys(
     session: AsyncSession,
@@ -764,6 +824,21 @@ async def test_an_upload_to_a_form_deleted_meanwhile_stores_nothing(
     assert await _upload_error(files, form) is FormErrorCode.NOT_FOUND
     assert (await _rows(session)) == {}
     assert blob_store.objects == {}
+
+
+async def test_deleting_a_workflow_without_a_form_touches_no_blob(
+    session: AsyncSession,
+    builder_role: Role,
+    blob_store: FakeBlobStore,
+    svc_workspace: Workspace,
+) -> None:
+    workflow = await create_workflow(session, svc_workspace.id, title="Plain")
+
+    await WorkflowsManagementService(session, role=builder_role).delete_workflow(
+        WorkflowUUID.new(workflow.id)
+    )
+
+    assert blob_store.deleted == []
 
 
 async def test_blob_deletion_is_best_effort_and_covers_every_key(

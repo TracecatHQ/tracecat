@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -24,8 +24,11 @@ from tests._forms_utils import (
     publish_workflow,
 )
 from tracecat.auth.types import Role
+from tracecat.authz.controls import require_action_scope
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.contexts import ctx_role
 from tracecat.db.models import Form, FormSubmission, User, Workflow, Workspace
+from tracecat.exceptions import ScopeDeniedError
 from tracecat.forms import internal_router
 from tracecat.forms import router as forms_router
 from tracecat.forms.enums import FormErrorCode, FormFieldErrorCode, FormStatus
@@ -34,7 +37,7 @@ from tracecat.forms.schemas import FormSubmissionCreate, FormSubmissionReceipt
 from tracecat.forms.submissions import FormSubmissionsService
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
-from tracecat.workflow.executions.enums import TriggerType
+from tracecat.workflow.executions.enums import TemporalSearchAttr, TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
@@ -561,6 +564,65 @@ async def test_a_lost_start_is_settled_by_claiming_the_runs_id(
     # A delayed original start is rejected once anything held the ID.
     assert kwargs["id_reuse_policy"] is WorkflowIDReusePolicy.REJECT_DUPLICATE
     assert tombstone.terminate.await_count == (outcome == "not_started")
+
+
+async def test_the_run_executes_as_the_runner_on_behalf_of_the_requester(
+    service: FormSubmissionsService,
+    temporal: FakeTemporal,
+    intake_role: Role,
+    requester: User,
+    form: Form,
+) -> None:
+    await _submit(service, form, VALID)
+    run_role = temporal.run_role
+    start = temporal.start_kwargs
+
+    assert (run_role.type, run_role.service_id) == ("service", "tracecat-runner")
+    assert (run_role.workspace_id, run_role.organization_id) == (
+        intake_role.workspace_id,
+        intake_role.organization_id,
+    )
+    assert run_role.scopes == SERVICE_PRINCIPAL_SCOPES["tracecat-runner"]
+    # The executor checks action scopes against the run role. The requester's
+    # own role fails that check for every action; the run role passes it.
+    for role, allowed in ((intake_role, False), (run_role, True)):
+        token = ctx_role.set(role)
+        try:
+            if allowed:
+                require_action_scope("core.http_request")
+            else:
+                with pytest.raises(ScopeDeniedError):
+                    require_action_scope("core.http_request")
+        finally:
+            ctx_role.reset(token)
+
+    # The real executions service records the requester as triggered-by.
+    client = Mock(spec=Client)
+    client.start_workflow = AsyncMock(return_value=Mock())
+    executions = WorkflowExecutionsService(client=client, role=run_role)
+    with patch.object(
+        executions, "_resolve_execution_timeout", AsyncMock(return_value=None)
+    ):
+        await executions.create_workflow_execution_wait_for_start(
+            dsl=start["dsl"],
+            wf_id=start["wf_id"],
+            payload=None,
+            trigger_type=start["trigger_type"],
+            wf_exec_id=start["wf_exec_id"],
+            memo=start["memo"],
+        )
+    assert client.start_workflow.await_args is not None
+    kwargs = client.start_workflow.await_args.kwargs
+    attributes = {
+        pair.key.name: pair.value
+        for pair in kwargs["search_attributes"].search_attributes
+    }
+    assert attributes[TemporalSearchAttr.TRIGGERED_BY_USER_ID.value] == str(
+        requester.id
+    )
+    assert attributes[TemporalSearchAttr.TRIGGER_TYPE.value] == "form"
+    assert (kwargs["id"], kwargs["memo"]) == (start["wf_exec_id"], start["memo"])
+    assert client.start_workflow.await_args.args[1].role.user_id == requester.id
 
 
 # ----- Reading and deleting -----

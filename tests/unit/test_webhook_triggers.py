@@ -49,6 +49,10 @@ from tracecat.triggers.schemas import (
 from tracecat.triggers.service import TriggersService
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookUpdate
+from tracecat.workflow.management.management import WorkflowsManagementService
+from tracecat.workflow.schedules import bridge
+from tracecat.workflow.store.import_service import WorkflowImportService
+from tracecat.workflow.store.schemas import RemoteWebhook
 from tracecat.workspace_sync.enums import SyncResourceType
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
@@ -98,6 +102,18 @@ def _config(workflow: SimpleNamespace, **settings: Any) -> WebhookTriggerConfig:
     )
 
 
+async def _turn(
+    session: AsyncSession, role: Role, workflow: SimpleNamespace, status: str
+) -> Webhook:
+    """Turn the webhook on or off as the workflow page does."""
+    return await webhook_service.update_webhook(
+        role=role,
+        session=session,
+        workflow_id=WorkflowUUID.new(workflow.id),
+        params=WebhookUpdate.model_validate({"status": status}),
+    )
+
+
 async def _webhook(session: AsyncSession, workflow: SimpleNamespace) -> Webhook:
     webhook = await session.scalar(
         select(Webhook)
@@ -134,6 +150,17 @@ async def _count(session: AsyncSession, table: str, workspace_id: uuid.UUID) -> 
     return result.scalar_one()
 
 
+def _shape(trigger: Trigger, bindings: list[TriggerBinding]) -> tuple[Any, ...]:
+    [binding] = bindings
+    return (
+        trigger.kind,
+        trigger.status,
+        binding.target_type,
+        binding.workflow_id,
+        binding.status,
+    )
+
+
 # ----- Turning a webhook on makes it a trigger -----
 
 
@@ -149,6 +176,35 @@ async def test_settings_changes_alone_do_not_make_a_trigger(
 
     assert (await _webhook(session, workflow)).trigger_id is None
     assert await _count(session, "trigger", workflow.workspace_id) == 0
+
+
+async def test_importing_an_online_webhook_gives_it_a_trigger(
+    session: AsyncSession, svc_role: Role, workflow: SimpleNamespace
+) -> None:
+    """Git sync and managed rollouts write webhooks through the import."""
+    loaded = await session.scalar(select(Workflow).where(Workflow.id == workflow.id))
+    assert loaded is not None
+    await session.refresh(loaded, ["webhook"])
+    importer = WorkflowImportService(session, role=svc_role)
+
+    await importer._update_webhook(
+        loaded, RemoteWebhook(methods=["POST"], status="online")
+    )
+    await session.commit()
+
+    webhook = await _webhook(session, workflow)
+    assert webhook.status == "online"
+    assert webhook.trigger_id is not None
+    trigger, bindings = await _rows(session, webhook.trigger_id)
+    assert _shape(trigger, bindings)[:2] == ("webhook", "online")
+
+    # An import that turns it off keeps the row, in step.
+    await importer._update_webhook(
+        loaded, RemoteWebhook(methods=["POST"], status="offline")
+    )
+    await session.commit()
+    trigger, _ = await _rows(session, webhook.trigger_id)
+    assert trigger.status == "offline"
 
 
 # ----- The Triggers tab -----
@@ -316,6 +372,27 @@ async def test_a_webhook_cannot_move_to_another_workflow(
 
     assert exc.value.code is TriggerErrorCode.INVALID
     assert (await _webhook(session, other)).trigger_id is None
+
+
+async def test_deleting_the_workflow_deletes_its_webhook_trigger(
+    session: AsyncSession,
+    svc_role: Role,
+    triggers: TriggersService,
+    workflow: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bridge, "delete_schedule", AsyncMock())
+    await _turn(session, svc_role, workflow, "online")
+    trigger_id = (await _webhook(session, workflow)).trigger_id
+    assert trigger_id is not None
+
+    await WorkflowsManagementService(session, role=svc_role).delete_workflow(
+        WorkflowUUID.new(workflow.id)
+    )
+
+    assert await _count(session, "trigger", workflow.workspace_id) == 0
+    assert await _count(session, "trigger_binding", workflow.workspace_id) == 0
+    assert (await triggers.list_triggers(PageParams(limit=10))).items == []
 
 
 # ----- Managed workflows -----

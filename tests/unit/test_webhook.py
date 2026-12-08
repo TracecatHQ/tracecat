@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,6 +22,7 @@ from tracecat.webhooks.dependencies import (
     validate_incoming_webhook,
     validate_workflow_definition,
 )
+from tracecat.webhooks.router import _incoming_webhook
 from tracecat.webhooks.schemas import normalize_cidrs
 
 _JSON_BODY = orjson.dumps({"key": "value", "number": 42})
@@ -433,6 +435,61 @@ class TestValidateWorkflowDefinition:
             )
 
         assert exc_info.value.status_code == 401
+
+
+class TestIncomingWebhook:
+    @staticmethod
+    def _definition() -> WorkflowDefinition:
+        return cast(
+            WorkflowDefinition,
+            SimpleNamespace(
+                content={
+                    "title": "Webhook test workflow",
+                    "description": "Test workflow",
+                    "entrypoint": {"ref": "start"},
+                    "actions": [{"ref": "start", "action": "core.noop"}],
+                    "config": {"enable_runtime_tests": False},
+                },
+                registry_lock=None,
+            ),
+        )
+
+    @pytest.mark.anyio
+    async def test_returns_success_only_after_start_acknowledged(self):
+        workflow_id = WorkflowUUID.new("wf_4itKqkgCZrLhgYiq5L211X")
+        payload = {"key": "value"}
+        expected_response = {
+            "message": "Workflow execution started",
+            "wf_id": workflow_id,
+            "wf_exec_id": f"{workflow_id.short()}/exec_123",
+        }
+
+        request = MagicMock(spec=Request)
+        request.headers = {}
+        request.json = AsyncMock(return_value=payload)
+
+        mock_service = AsyncMock()
+        mock_service.create_workflow_execution_wait_for_start = AsyncMock(
+            return_value=expected_response
+        )
+
+        with patch(
+            "tracecat.webhooks.router.WorkflowExecutionsService.connect",
+            AsyncMock(return_value=mock_service),
+        ):
+            response = await _incoming_webhook(
+                workflow_id=workflow_id,
+                defn=self._definition(),
+                payload=payload,
+                echo=False,
+                empty_echo=False,
+                vendor=None,
+                request=request,
+                content_type="application/json",
+            )
+
+        assert response == expected_response
+        mock_service.create_workflow_execution_wait_for_start.assert_awaited_once()
 
 
 class TestWebhookSecret:

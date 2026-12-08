@@ -160,6 +160,33 @@ def _trigger_ids(search_attributes: TypedSearchAttributes) -> list[str]:
 
 
 @pytest.mark.usefixtures("registered")
+@pytest.mark.parametrize(
+    ("method", "temporal_method"),
+    [
+        ("create_workflow_execution_wait_for_start", "start_workflow"),
+        ("create_workflow_execution", "execute_workflow"),
+    ],
+)
+@pytest.mark.parametrize("with_trigger", [True, False])
+async def test_workflow_starts_carry_the_trigger_id_only_when_given(
+    svc_role: Role, method: str, temporal_method: str, with_trigger: bool
+) -> None:
+    client = Mock(spec=Client)
+    setattr(client, temporal_method, AsyncMock(return_value=Mock()))
+    service = WorkflowExecutionsService(client=client, role=svc_role)
+    trigger_id = uuid.uuid4() if with_trigger else None
+
+    with patch.object(service, "_resolve_execution_timeout", return_value=None):
+        await getattr(service, method)(
+            dsl=_dsl(), wf_id=WorkflowUUID.new_uuid4(), trigger_id=trigger_id
+        )
+
+    call = getattr(client, temporal_method).await_args
+    expected = [str(trigger_id)] if trigger_id else []
+    assert _trigger_ids(call.kwargs["search_attributes"]) == expected
+
+
+@pytest.mark.usefixtures("registered")
 async def test_a_nowait_start_carries_the_trigger_id(svc_role: Role) -> None:
     """The case-trigger consumer starts its runs without waiting."""
     client = Mock(spec=Client)
@@ -182,6 +209,27 @@ async def test_a_nowait_start_carries_the_trigger_id(svc_role: Role) -> None:
     call = client.start_workflow.await_args
     assert call is not None
     assert _trigger_ids(call.kwargs["search_attributes"]) == [str(trigger_id)]
+
+
+@pytest.mark.usefixtures("fresh_probe")
+async def test_a_start_before_registration_carries_no_trigger_id(
+    svc_role: Role,
+) -> None:
+    client = Mock(spec=Client)
+    client.count_workflows = AsyncMock(
+        side_effect=RPCError("unknown", RPCStatusCode.INVALID_ARGUMENT, b"")
+    )
+    client.start_workflow = AsyncMock(return_value=Mock())
+    service = WorkflowExecutionsService(client=client, role=svc_role)
+
+    with patch.object(service, "_resolve_execution_timeout", return_value=None):
+        await service.create_workflow_execution_wait_for_start(
+            dsl=_dsl(), wf_id=WorkflowUUID.new_uuid4(), trigger_id=uuid.uuid4()
+        )
+
+    call = client.start_workflow.await_args
+    assert call is not None
+    assert _trigger_ids(call.kwargs["search_attributes"]) == []
 
 
 def test_build_query_rejects_a_quoted_workflow_type() -> None:
@@ -530,6 +578,27 @@ async def _schedule_trigger(
     trigger = await triggers.get_trigger(created.id)
     assert isinstance(trigger.config, ScheduleTriggerConfigRead)
     return _ScheduleTrigger(trigger.id, trigger.config.schedule_id, workflow_id)
+
+
+def test_build_query_combines_the_schedule_with_the_run_filters() -> None:
+    workspace_id = uuid.uuid4()
+    workflow_id = WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a")
+    query = build_query(
+        workspace_id=workspace_id,
+        scheduled_by=ScheduleUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
+        workflow_types={DSL_WORKFLOW_TYPE},
+        workflow_id=workflow_id,
+        statuses={"FAILED", "RUNNING"},
+    )
+
+    assert query == (
+        f"TracecatWorkspaceId = '{workspace_id}'"
+        f" AND (WorkflowId STARTS_WITH '{workflow_id.short()}'"
+        f" OR WorkflowId STARTS_WITH '{workflow_id.to_legacy()}')"
+        " AND (ExecutionStatus = 'Failed' OR ExecutionStatus = 'Running')"
+        " AND TemporalScheduledById = 'sch-96b9fcb9b366466583977564d58d1e2a'"
+        " AND (WorkflowType = 'DSLWorkflow')"
+    )
 
 
 async def test_a_rejected_schedule_query_is_an_error_not_no_runs(
