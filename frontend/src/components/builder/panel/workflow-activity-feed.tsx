@@ -18,7 +18,6 @@ import {
   workflowsGetWorkflowActivity,
 } from "@/client"
 import {
-  ActorVia,
   EventActor,
   getFeedActor,
   getOnBehalfOf,
@@ -27,8 +26,12 @@ import {
 import { HistoryPagesView } from "@/components/audit/history-pages"
 import { EventIcon } from "@/components/cases/cases-feed-event"
 import { getExecutionStatusIcon } from "@/components/executions/nav"
-import { InlineDotSeparator } from "@/components/separator"
 import { RUN_STATUS_OPTIONS } from "@/components/triggers/trigger-runs"
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card"
 import { TRIGGER_LABELS } from "@/components/workflow-runs/workflow-run-item"
 import { useHistoryPages } from "@/hooks/use-history-pages"
 import type { User } from "@/lib/auth"
@@ -105,8 +108,8 @@ function ScheduleLine({ change }: { change: WorkflowScheduleChange }) {
   )
 }
 
-/** The changes an update made: old and new settings, and action refs. */
-function WorkflowUpdateDetails({ event }: { event: WorkflowUpdatedActivity }) {
+/** The changes an update made, one list item each: old and new settings, and action refs. */
+function WorkflowUpdateLines({ event }: { event: WorkflowUpdatedActivity }) {
   const { metadata, definition, schedules, case_trigger } = event
   const definitionLines = definition
     ? [
@@ -120,7 +123,7 @@ function WorkflowUpdateDetails({ event }: { event: WorkflowUpdatedActivity }) {
       ]
     : []
   return (
-    <ul className="ml-6 mt-1 space-y-0.5 text-xs text-muted-foreground">
+    <>
       {metadata && <SettingLines change={metadata} />}
       {definitionLines.map(({ label, values }) =>
         values?.length ? (
@@ -135,8 +138,65 @@ function WorkflowUpdateDetails({ event }: { event: WorkflowUpdatedActivity }) {
       {case_trigger && (
         <SettingLines label="Case trigger" change={case_trigger} />
       )}
-    </ul>
+    </>
   )
+}
+
+function runLink(wfExecId: string) {
+  return (
+    <WorkflowLink wfExecId={wfExecId}>
+      <span className="font-medium">run</span>
+    </WorkflowLink>
+  )
+}
+
+/** The details of an event, one list item each, or none for a bare event. */
+function eventDetails(
+  event: WorkflowActivityEvent,
+  onBehalfOf: User | null
+): React.ReactNode[] {
+  const details: React.ReactNode[] = []
+  if (onBehalfOf) {
+    details.push(
+      <li key="for">
+        On behalf of{" "}
+        <span className="font-medium text-foreground">
+          {onBehalfOf.getDisplayName()}
+        </span>
+      </li>
+    )
+  }
+  if (event.actor?.via === "workflow") {
+    details.push(
+      <li key="via">
+        Via{" "}
+        <WorkflowLink wfExecId={event.actor.wf_exec_id}>
+          <span className="font-medium text-foreground">
+            {event.actor.wf_title ?? "a workflow"}
+          </span>
+        </WorkflowLink>
+      </li>
+    )
+  }
+  if (event.type === "run_started") {
+    details.push(
+      <li key="trigger">
+        Trigger: {TRIGGER_LABELS[event.trigger_type] ?? event.trigger_type}
+      </li>
+    )
+    if (event.status) {
+      details.push(
+        <li key="status" className="flex items-center gap-1">
+          Status: {getExecutionStatusIcon(event.status, "size-3.5")}
+          {RUN_STATUS_LABELS.get(event.status) ?? event.status.toLowerCase()}
+        </li>
+      )
+    }
+  }
+  if (event.type === "workflow_updated") {
+    details.push(<WorkflowUpdateLines key="changes" event={event} />)
+  }
+  return details
 }
 
 function WorkflowActivityItem({
@@ -152,71 +212,45 @@ function WorkflowActivityItem({
     <span className="font-medium">Unknown</span>
   )
   const onBehalfOf = event.actor ? getOnBehalfOf(event.actor, users) : null
-
+  // The actor leads, outside the hover target: a person's name has its own card.
+  let subject: React.ReactNode = actor
   let icon: LucideIcon
-  let content: React.ReactNode
+  let verb: React.ReactNode
   switch (event.type) {
     case "workflow_created":
       icon = PlusIcon
-      content = <>{actor} created the workflow</>
+      verb = "created the workflow"
       break
     case "workflow_updated":
       icon = PencilIcon
-      content = <>{actor} updated the workflow</>
+      verb = "updated the workflow"
       break
     case "workflow_published":
       icon = GitCommitHorizontalIcon
-      content = (
-        <>
-          {actor} published version {event.version}
-        </>
-      )
+      verb = `published version ${event.version}`
       break
     case "workflow_deleted":
       icon = Trash2Icon
-      content = (
+      verb = (
         <>
-          {actor} deleted the workflow{" "}
+          deleted the workflow{" "}
           <span className="font-medium">{event.title}</span>
         </>
       )
       break
     case "run_viewed":
       icon = EyeIcon
-      content = (
-        <>
-          {actor} viewed a{" "}
-          <WorkflowLink wfExecId={event.wf_exec_id}>
-            <span className="font-medium">run</span>
-          </WorkflowLink>
-        </>
-      )
+      verb = <>viewed a {runLink(event.wf_exec_id)}</>
       break
-    case "run_started": {
-      const status = event.status
+    case "run_started":
       icon = PlayIcon
-      content = (
-        <>
-          {event.actor?.actor_type === "user" ? <>{actor} started a </> : "A "}
-          <WorkflowLink wfExecId={event.wf_exec_id}>
-            <span className="font-medium">run</span>
-          </WorkflowLink>{" "}
-          <span className="text-muted-foreground">
-            via{" "}
-            {(
-              TRIGGER_LABELS[event.trigger_type] ?? event.trigger_type
-            ).toLowerCase()}
-          </span>
-          {status && (
-            <span className="ml-1 inline-flex items-center gap-1 align-middle text-muted-foreground">
-              {getExecutionStatusIcon(status, "size-3.5")}
-              {RUN_STATUS_LABELS.get(status) ?? status.toLowerCase()}
-            </span>
-          )}
-        </>
-      )
+      if (event.actor?.actor_type === "user") {
+        verb = <>started a {runLink(event.wf_exec_id)}</>
+      } else {
+        subject = null
+        verb = <>A {runLink(event.wf_exec_id)} started</>
+      }
       break
-    }
     default: {
       // Generated discriminants are optional, so only `undefined` may remain.
       const _exhaustive: undefined = event.type
@@ -224,27 +258,46 @@ function WorkflowActivityItem({
     }
   }
 
+  const details = eventDetails(event, onBehalfOf)
+  const summary = (
+    <span>
+      {verb}
+      <span className="text-muted-foreground">
+        {" · "}
+        {TIME_FORMATTER.format(new Date(event.created_at))}
+      </span>
+    </span>
+  )
   return (
-    <div className="relative">
-      <div className="flex items-center space-x-1">
-        <div className="flex items-center space-x-2 text-xs">
-          <EventIcon icon={icon} />
-          <span>{content}</span>
-        </div>
-        <InlineDotSeparator />
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          <span>{TIME_FORMATTER.format(new Date(event.created_at))}</span>
-          {onBehalfOf && (
-            <span>
-              for <EventActor user={onBehalfOf} />
-            </span>
-          )}
-          {event.actor && <ActorVia actor={event.actor} />}
-        </div>
-      </div>
-      {event.type === "workflow_updated" && (
-        <WorkflowUpdateDetails event={event} />
-      )}
+    <div className="flex items-start gap-2 text-xs">
+      <EventIcon icon={icon} />
+      <span className="min-w-0 leading-5">
+        {subject && <>{subject} </>}
+        {details.length > 0 ? (
+          <HoverCard openDelay={150} closeDelay={100}>
+            <HoverCardTrigger asChild>
+              {/* Focusable, so the card also opens from the keyboard. */}
+              <span
+                tabIndex={0}
+                className="cursor-default underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
+              >
+                {summary}
+              </span>
+            </HoverCardTrigger>
+            <HoverCardContent
+              side="top"
+              align="start"
+              className="w-auto max-w-sm p-3"
+            >
+              <ul className="space-y-1 break-words text-xs text-muted-foreground">
+                {details}
+              </ul>
+            </HoverCardContent>
+          </HoverCard>
+        ) : (
+          summary
+        )}
+      </span>
     </div>
   )
 }

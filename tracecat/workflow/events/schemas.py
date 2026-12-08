@@ -66,7 +66,7 @@ class WorkflowDefinitionChange(Schema):
         default_factory=list,
         description=(
             "Other definition settings that changed: entrypoint, expects, "
-            "expects_order, returns or config."
+            "returns or config."
         ),
     )
 

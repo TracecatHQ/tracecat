@@ -56234,7 +56234,7 @@ export const $WorkflowDefinitionChange = {
       type: "array",
       title: "Settings",
       description:
-        "Other definition settings that changed: entrypoint, expects, expects_order, returns or config.",
+        "Other definition settings that changed: entrypoint, expects, returns or config.",
     },
   },
   type: "object",

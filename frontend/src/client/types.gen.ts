@@ -17788,7 +17788,7 @@ export type WorkflowDefinitionChange = {
    */
   actions_edited?: Array<string>
   /**
-   * Other definition settings that changed: entrypoint, expects, expects_order, returns or config.
+   * Other definition settings that changed: entrypoint, expects, returns or config.
    */
   settings?: Array<string>
 }

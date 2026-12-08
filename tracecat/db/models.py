@@ -4589,8 +4589,8 @@ class CaseEventChange(Base):
 class ChangeSet(WorkspaceModel):
     """The receipt for the changes one transaction made: who made them and why.
 
-    Each change line (a case event, a table row change or a table schema
-    event) points at one change set. Rows are only ever inserted, never
+    Each change line (a case event, a table row change, a table schema event
+    or a workflow event) points at one change set. Rows are only ever inserted, never
     updated.
     """
 
@@ -4802,7 +4802,11 @@ class WorkflowEvent(Base):
     change_set_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         nullable=True,
-        doc="Who did it and how. No foreign key, like case events.",
+        doc=(
+            "The ``change_set.id`` of the transaction that wrote this event: "
+            "who did it, on whose behalf, and through what. No foreign key, "
+            "like case events."
+        ),
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False

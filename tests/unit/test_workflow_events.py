@@ -62,6 +62,7 @@ from tracecat.workflow.events.schemas import (
     WorkflowUpdatedEvent,
 )
 from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.types import DRAFT_SECTIONS
 from tracecat.workflow.executions.enums import (
     TemporalSearchAttr,
     TriggerType,
@@ -262,6 +263,23 @@ async def test_action_edits_record_refs_only(
     )
     stored = [event.data for event in await _events(session, wf_id)]
     assert "secret-ish" not in str(stored)
+
+
+@pytest.mark.anyio
+async def test_expects_reorder_records_expects_not_internal_order(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    wf_id = await _create_workflow(session, svc_role)
+    events = WorkflowEventsService(session, role=svc_role)
+    async with events.recording_update(wf_id, DRAFT_SECTIONS):
+        await session.execute(
+            update(Workflow)
+            .where(Workflow.id == wf_id)
+            .values(expects_order=["b", "a"])
+        )
+
+    [reordered] = await _updates(session, wf_id)
+    assert reordered.definition == WorkflowDefinitionChange(settings=["expects"])
 
 
 @pytest.mark.anyio

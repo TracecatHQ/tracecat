@@ -237,6 +237,11 @@ class WorkflowEventsService(BaseWorkspaceService):
                     definition = _settings(
                         _DEFINITION_COLUMNS, workflow[metadata_size:]
                     )
+                    # A reorder is an expects change; expects_order stays internal.
+                    definition["expects"] = (
+                        definition["expects"],
+                        definition.pop("expects_order"),
+                    )
         return WorkflowState(
             metadata=metadata,
             definition=definition,
