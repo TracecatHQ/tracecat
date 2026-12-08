@@ -446,6 +446,7 @@ from tracecat.views.schemas import ViewSort, ViewVisibility
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookMethod, WebhookRead, WebhookUpdate
 from tracecat.workflow.case_triggers.schemas import (
+    CASE_TRIGGER_EVENT_TYPES,
     CaseTriggerConfig,
     CaseTriggerRead,
     CaseTriggerUpdate,
@@ -2686,7 +2687,7 @@ def _build_csv_export_payload(
 
 auth = create_mcp_auth()
 
-_CASE_EVENT_TYPE_VALUES = [event_type.value for event_type in CaseEventType]
+_CASE_EVENT_TYPE_VALUES = [event_type.value for event_type in CASE_TRIGGER_EVENT_TYPES]
 _CASE_EVENT_TYPE_VALUES_CSV = ", ".join(_CASE_EVENT_TYPE_VALUES)
 
 # Named placeholders substituted into the prompt literals below. The prompt
