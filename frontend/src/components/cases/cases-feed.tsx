@@ -476,8 +476,11 @@ function ResponseActivityAccordion({
   )
   const actor = getFeedActor(latest.actor, eventProps.users)
   const actorName = actor instanceof User ? actor.getDisplayName() : actor.name
-  const status = latest.outcome
-    ? RESPONSE_OUTCOMES[latest.outcome]
+  const outcome = group.events.findLast(
+    (event) => event.execution_id === latest.execution_id && event.outcome
+  )?.outcome
+  const status = outcome
+    ? RESPONSE_OUTCOMES[outcome]
     : latest.started_at
       ? "running"
       : "dispatched"

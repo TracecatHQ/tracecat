@@ -76,6 +76,19 @@ it("shows no execution link for the dispatch or outcome of a run that never star
   }
 })
 
+it.each([
+  ["2026-01-01T12:00:00Z", "failure returned first at the same timestamp"],
+  ["2026-01-01T11:59:59Z", "failure timestamp earlier than dispatch"],
+])("shows the recorded failure at %s (%s)", (created_at) => {
+  renderFeed([{ ...dispatch, created_at, outcome: "failed" }, dispatch])
+
+  expect(
+    screen.getByRole("button", {
+      name: /Quarantine device response run failed/,
+    })
+  ).toHaveAttribute("aria-expanded", "false")
+})
+
 it("groups follow-ups at the latest event while keeping pre-checks and orphaned runs separate", () => {
   const postCheck = {
     ...dispatch,
