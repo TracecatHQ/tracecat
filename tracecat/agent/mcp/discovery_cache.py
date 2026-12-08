@@ -60,6 +60,15 @@ class _DiscoveryCacheEntry:
     payload: bytes
 
 
+class SharedDiscoveryError(RuntimeError):
+    """Per-waiter wrapper around a shared in-flight discovery failure.
+
+    Each concurrent waiter gets its own exception instance chained to the
+    leader's failure via ``__cause__`` so waiters never alias or mutate one
+    exception object's traceback or cause chain.
+    """
+
+
 @dataclass(slots=True)
 class _InflightDiscovery:
     done: asyncio.Event
@@ -217,7 +226,9 @@ class UserMCPDiscoveryCache:
             if inflight.definitions is not None:
                 return (True, clone_tool_definitions(inflight.definitions))
         if inflight.error is not None:
-            raise inflight.error
+            raise SharedDiscoveryError(
+                type(inflight.error).__name__
+            ) from inflight.error
         return (False, None)
 
     async def get_or_discover(

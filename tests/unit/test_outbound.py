@@ -7,6 +7,7 @@ import ipaddress
 import os
 import socket
 import ssl
+import threading
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
@@ -1095,4 +1096,30 @@ def test_outbound_ssl_context_cache_keys_on_sslkeylogfile(
         vars(cleared._pool)["_ssl_context"]
         is vars(without_keylog._pool)["_ssl_context"]
     )
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_ssl_context_cache_isolates_across_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    main_ctx = vars(OutboundHTTPTransport()._pool)["_ssl_context"]
+    worker_ctxs: list[ssl.SSLContext] = []
+
+    def _build_in_worker() -> None:
+        worker_ctxs.append(vars(OutboundHTTPTransport()._pool)["_ssl_context"])
+        worker_ctxs.append(vars(OutboundHTTPTransport()._pool)["_ssl_context"])
+
+    thread = threading.Thread(target=_build_in_worker)
+    thread.start()
+    thread.join(timeout=5.0)
+    assert not thread.is_alive()
+
+    assert len(worker_ctxs) == 2
+    assert worker_ctxs[0] is worker_ctxs[1]
+    assert worker_ctxs[0] is not main_ctx
     _cached_default_ssl_context.cache_clear()

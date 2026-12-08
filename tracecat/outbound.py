@@ -12,6 +12,7 @@ import ipaddress
 import os
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Iterable
 from functools import lru_cache
@@ -253,7 +254,7 @@ def _ca_path_signature(path: str) -> _CAPathSignature:
     return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def _cached_default_ssl_context(
     ssl_cert_file: str,
     ssl_cert_file_sig: _CAPathSignature,
@@ -261,13 +262,15 @@ def _cached_default_ssl_context(
     ssl_cert_dir_sig: _CAPathSignature,
     ssl_keylog_file: str,
     http2: bool,
+    thread_id: int,
 ) -> ssl.SSLContext:
-    """Return a shared, read-only default SSLContext matching verify=True, trust_env=True.
+    """Return a per-thread, read-only default SSLContext matching verify=True, trust_env=True.
 
     Keyed on the operator CA and TLS keylog env vars, their filesystem stat
     signatures (so in-place ConfigMap/Secret rotations take effect without
-    restarting pods), and ``http2`` (because httpcore sets ALPN protocols per
-    protocol mode).
+    restarting pods), ``http2`` (because httpcore sets ALPN protocols per
+    protocol mode), and ``thread_id`` (so concurrent threads cannot race
+    ``set_alpn_protocols`` against ``SSL_new`` on a shared ``SSLContext``).
 
     Invariant: callers must never mutate the returned ``SSLContext`` (for
     example via ``load_cert_chain``, ``load_verify_locations``, or changing
@@ -281,6 +284,7 @@ def _cached_default_ssl_context(
         ssl_cert_dir_sig,
         ssl_keylog_file,
         http2,
+        thread_id,
     )
     return httpx.create_ssl_context(verify=True, trust_env=True)
 
@@ -320,6 +324,7 @@ class OutboundHTTPTransport(httpx.AsyncHTTPTransport):
                     _ca_path_signature(ssl_cert_dir),
                     ssl_keylog_file,
                     bool(kwargs.get("http2", False)),
+                    threading.get_ident(),
                 )
         if tunnel_proxy is not None:
             kwargs["proxy"] = httpx.Proxy(tunnel_proxy)

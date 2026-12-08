@@ -37,6 +37,7 @@ from tracecat.agent.common.exceptions import (
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
 from tracecat.agent.mcp.discovery_cache import (
     USER_MCP_DISCOVERY_CACHE,
+    SharedDiscoveryError,
     UserMCPDiscoveryCache,
     UserMCPDiscoveryCacheKey,
     current_user_mcp_discovery_cache_keys,
@@ -242,8 +243,9 @@ def _typed_discovery_error(
     exc: BaseException,
 ) -> UserMCPDiscoveryError:
     """Map a discovery failure onto a fresh typed error that carries its owner."""
-    if isinstance(exc, UserMCPDiscoveryError):
-        return _clone_discovery_error(server_name, exc)
+    for chained in _iter_exception_chain(exc):
+        if isinstance(chained, UserMCPDiscoveryError):
+            return _clone_discovery_error(server_name, chained)
     status_codes = _discovery_error_status_codes(exc)
     if status_codes & {
         int(httpx.codes.UNAUTHORIZED),
@@ -276,6 +278,8 @@ def _safe_discovery_error_summary(
     if id(exc) in seen:
         return type(exc).__name__
     seen.add(id(exc))
+    if isinstance(exc, SharedDiscoveryError) and exc.__cause__ is not None:
+        return _safe_discovery_error_summary(exc.__cause__, seen)
     if isinstance(exc, httpx.HTTPStatusError):
         return f"{type(exc).__name__}(status_code={exc.response.status_code})"
     if isinstance(exc, McpError):
@@ -464,6 +468,10 @@ class UserMCPClient:
                         typed_error = _typed_discovery_error(server_name, e)
                         if isinstance(e, UserMCPDiscoveryError):
                             raise typed_error from e.__cause__
+                        if isinstance(e, SharedDiscoveryError) and isinstance(
+                            e.__cause__, UserMCPDiscoveryError
+                        ):
+                            raise typed_error from e.__cause__.__cause__
                         raise typed_error from e
 
             first_error: Exception | None = None

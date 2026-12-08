@@ -682,6 +682,8 @@ async def test_inflight_failure_broadcasts_to_concurrent_waiters_without_caching
 
     assert calls == 1
     assert all(isinstance(r, RuntimeError) for r in results)
+    # Each caller gets a distinct exception instance (never aliasing inflight.error).
+    assert len({id(r) for r in results}) == len(results)
     assert len(cache) == 0
     assert cache._inflight == {}
 
