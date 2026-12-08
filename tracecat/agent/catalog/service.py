@@ -95,6 +95,10 @@ def _visible_to_organization(org_id: UUID) -> sa.ColumnElement[bool]:
     )
 
 
+type SelectedModel = tuple[UUID | None, str, str]
+"""An agent's model as its catalog ID, provider, and name."""
+
+
 def _selected_model_row(
     catalog_id: UUID | None, model_provider: str, model_name: str
 ) -> sa.ColumnElement[bool]:
@@ -206,13 +210,50 @@ class AgentCatalogService(BaseService):
         model_name: str,
     ) -> CatalogModelFacts:
         """Return the facts of the selection's row visible to ``org_id``."""
-        metadata = await self.session.scalar(
-            select(AgentCatalog.model_metadata).where(
-                _selected_model_row(catalog_id, model_provider, model_name),
+        selection = (catalog_id, model_provider, model_name)
+        facts = await self.get_selected_models_facts(
+            org_id=org_id, selections=[selection]
+        )
+        return facts[selection]
+
+    async def get_selected_models_facts(
+        self, *, org_id: UUID, selections: Sequence[SelectedModel]
+    ) -> dict[SelectedModel, CatalogModelFacts]:
+        """Return each selection's facts from one query over rows visible to ``org_id``."""
+        unique_selections = list(dict.fromkeys(selections))
+        if not unique_selections:
+            return {}
+        rows = await self.session.execute(
+            select(
+                AgentCatalog.id,
+                AgentCatalog.organization_id,
+                AgentCatalog.model_provider,
+                AgentCatalog.model_name,
+                AgentCatalog.model_metadata,
+            ).where(
+                sa.or_(
+                    *(
+                        _selected_model_row(*selection)
+                        for selection in unique_selections
+                    )
+                ),
                 _visible_to_organization(org_id),
             )
         )
-        return CatalogModelFacts.from_metadata(metadata)
+        metadata_by_id: dict[UUID, dict[str, Any] | None] = {}
+        platform_metadata_by_model: dict[tuple[str, str], dict[str, Any] | None] = {}
+        for row_id, organization_id, provider, name, metadata in rows.tuples():
+            metadata_by_id[row_id] = metadata
+            if organization_id is None:
+                platform_metadata_by_model[(provider, name)] = metadata
+        return {
+            selection: CatalogModelFacts.from_metadata(
+                metadata_by_id.get(selection[0])
+                if selection[0] is not None
+                else platform_metadata_by_model.get((selection[1], selection[2]))
+            )
+            for selection in unique_selections
+        }
 
     async def is_catalog_id_enabled(
         self,
