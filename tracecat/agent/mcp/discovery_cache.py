@@ -26,10 +26,14 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 
+import orjson
+
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
 
 USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 90.0
 USER_MCP_DISCOVERY_CACHE_MAX_SIZE = 512
+USER_MCP_DISCOVERY_CACHE_MAX_BYTES = 32 * 1024 * 1024
+USER_MCP_DISCOVERY_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024
 
 # Process-local HMAC key so cache keys bind to resolved credentials without
 # storing plaintext secrets or allowing offline dictionary guesses against keys.
@@ -54,6 +58,7 @@ class UserMCPDiscoveryCacheKey:
 class _DiscoveryCacheEntry:
     expires_at: float
     definitions: dict[str, MCPToolDefinition]
+    size_bytes: int
 
 
 @dataclass(slots=True)
@@ -117,6 +122,18 @@ def clone_tool_definitions(
     }
 
 
+def _estimate_definitions_bytes(
+    definitions: Mapping[str, MCPToolDefinition],
+) -> int | None:
+    """Estimate serialized JSON byte size for cache memory budgeting."""
+    try:
+        return len(
+            orjson.dumps([tool_def.to_dict() for tool_def in definitions.values()])
+        )
+    except TypeError:
+        return None
+
+
 class UserMCPDiscoveryCache:
     """Bounded LRU+TTL single-flight cache for raw HTTP MCP tool discovery."""
 
@@ -125,22 +142,43 @@ class UserMCPDiscoveryCache:
         *,
         ttl_seconds: float = USER_MCP_DISCOVERY_CACHE_TTL_SECONDS,
         max_size: int = USER_MCP_DISCOVERY_CACHE_MAX_SIZE,
+        max_bytes: int = USER_MCP_DISCOVERY_CACHE_MAX_BYTES,
+        max_entry_bytes: int = USER_MCP_DISCOVERY_CACHE_MAX_ENTRY_BYTES,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive")
         if max_size <= 0:
             raise ValueError("max_size must be positive")
+        if max_bytes <= 0:
+            raise ValueError("max_bytes must be positive")
+        if max_entry_bytes <= 0:
+            raise ValueError("max_entry_bytes must be positive")
         self._ttl_seconds = ttl_seconds
         self._max_size = max_size
+        self._max_bytes = max_bytes
+        self._max_entry_bytes = max_entry_bytes
         self._clock = clock
         self._entries: OrderedDict[UserMCPDiscoveryCacheKey, _DiscoveryCacheEntry] = (
             OrderedDict()
         )
+        self._total_bytes = 0
         self._locks: dict[UserMCPDiscoveryCacheKey, _KeyLock] = {}
 
     def __len__(self) -> int:
         return len(self._entries)
+
+    @property
+    def total_bytes(self) -> int:
+        """Total estimated serialized bytes currently retained in the cache."""
+        return self._total_bytes
+
+    def _pop_entry(self, key: UserMCPDiscoveryCacheKey) -> bool:
+        entry = self._entries.pop(key, None)
+        if entry is None:
+            return False
+        self._total_bytes -= entry.size_bytes
+        return True
 
     def contains_fresh(self, key: UserMCPDiscoveryCacheKey) -> bool:
         """Return whether an unexpired entry exists without cloning definitions."""
@@ -148,7 +186,7 @@ class UserMCPDiscoveryCache:
         if entry is None:
             return False
         if entry.expires_at <= self._clock():
-            self._entries.pop(key, None)
+            self._pop_entry(key)
             return False
         return True
 
@@ -158,7 +196,7 @@ class UserMCPDiscoveryCache:
         if entry is None:
             return None
         if entry.expires_at <= self._clock():
-            self._entries.pop(key, None)
+            self._pop_entry(key)
             return None
         self._entries.move_to_end(key)
         return clone_tool_definitions(entry.definitions)
@@ -208,16 +246,31 @@ class UserMCPDiscoveryCache:
             if entry.expires_at <= now
         ]
         for expired_key in expired_keys:
-            self._entries.pop(expired_key, None)
+            self._pop_entry(expired_key)
+
+        self._pop_entry(key)
+
+        size_bytes = _estimate_definitions_bytes(definitions)
+        if (
+            size_bytes is None
+            or size_bytes > self._max_entry_bytes
+            or size_bytes > self._max_bytes
+        ):
+            return
 
         self._entries[key] = _DiscoveryCacheEntry(
             expires_at=now + self._ttl_seconds,
             definitions=clone_tool_definitions(definitions),
+            size_bytes=size_bytes,
         )
+        self._total_bytes += size_bytes
         self._entries.move_to_end(key)
 
-        while len(self._entries) > self._max_size:
-            self._entries.popitem(last=False)
+        while (
+            len(self._entries) > self._max_size or self._total_bytes > self._max_bytes
+        ):
+            oldest_key = next(iter(self._entries))
+            self._pop_entry(oldest_key)
 
     def invalidate(
         self,
@@ -236,7 +289,7 @@ class UserMCPDiscoveryCache:
 
         matching_keys = [key for key in self._entries if _matches(key)]
         for key in matching_keys:
-            self._entries.pop(key, None)
+            self._pop_entry(key)
 
         for key, key_lock in self._locks.items():
             if _matches(key):

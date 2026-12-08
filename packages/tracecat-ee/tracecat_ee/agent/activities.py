@@ -679,17 +679,17 @@ class AgentActivities:
                             if str(integration_id) in http_ref_by_integration_id
                         )
                     )
-                    resolved_secrets = await gather_or_cancel(
-                        *(
-                            http_mcp_coordinator.resolve_integration_secrets(
-                                integration_id
-                            )
-                            for integration_id in resolvable_ids
+                    # Resolve this scope's integrations sequentially so a single
+                    # scope holds at most one outer DB session at a time (leaving
+                    # pool headroom for nested OAuth token refreshes), while
+                    # independent scopes still resolve concurrently in parallel.
+                    secrets_by_integration_id = {}
+                    for integration_id in resolvable_ids:
+                        secrets_by_integration_id[
+                            integration_id
+                        ] = await http_mcp_coordinator.resolve_integration_secrets(
+                            integration_id
                         )
-                    )
-                    secrets_by_integration_id = dict(
-                        zip(resolvable_ids, resolved_secrets, strict=True)
-                    )
                 else:
                     loaded = await load_http_mcp_integrations(
                         [i for _, i in configs_with_integration_id],

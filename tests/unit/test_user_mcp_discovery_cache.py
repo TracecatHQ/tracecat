@@ -522,3 +522,48 @@ async def test_persist_mcp_integration_tools_invalidates_discovery_cache(
 
     assert flag_calls == [(integration, "tools")]
     assert USER_MCP_DISCOVERY_CACHE.get(key) is None
+
+
+@pytest.mark.anyio
+async def test_byte_budget_evicts_lru_and_skips_oversized_entries() -> None:
+    cache = UserMCPDiscoveryCache(
+        ttl_seconds=60.0,
+        max_size=512,
+        max_bytes=5_000,
+        max_entry_bytes=2_000,
+    )
+    ws = uuid.uuid4()
+
+    def _sized_tools(server: str, payload_len: int) -> dict[str, MCPToolDefinition]:
+        return {
+            f"mcp__{server}__big": MCPToolDefinition(
+                name=f"mcp__{server}__big",
+                description="x" * payload_len,
+                parameters_json_schema={"type": "object"},
+            )
+        }
+
+    # Entry exceeding max_entry_bytes is returned to caller but never retained.
+    oversized_key = _make_key(workspace_id=ws, server_name="oversized")
+    oversized = await cache.get_or_discover(
+        oversized_key, AsyncMock(return_value=_sized_tools("oversized", 2_500))
+    )
+    assert "mcp__oversized__big" in oversized
+    assert len(cache) == 0
+    assert cache.total_bytes == 0
+
+    # Sequential ~1.5 KiB entries evict oldest once total_bytes > 5_000.
+    keys = [_make_key(workspace_id=ws, server_name=f"s{i}") for i in range(6)]
+    for i, key in enumerate(keys):
+        await cache.get_or_discover(
+            key, AsyncMock(return_value=_sized_tools(f"s{i}", 1_500))
+        )
+        assert cache.total_bytes <= 5_000
+
+    assert len(cache) <= 3
+    assert cache.get(keys[0]) is None
+    assert cache.get(keys[-1]) is not None
+
+    cache.clear()
+    assert len(cache) == 0
+    assert cache.total_bytes == 0

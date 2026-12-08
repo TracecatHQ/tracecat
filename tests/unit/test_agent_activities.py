@@ -2209,6 +2209,101 @@ class TestBuildToolDefinitionsActivity:
         assert len(result.scopes) == 3
         USER_MCP_DISCOVERY_CACHE.clear()
 
+    @pytest.mark.anyio
+    async def test_single_scope_with_multiple_integrations_does_not_starve_nested_db_pool(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """One scope resolves its own integrations sequentially so nested OAuth refresh fits in a 2-slot pool."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        ids = [uuid.uuid4(), uuid.uuid4()]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now) for iid in ids
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": f"oauth_{idx}",
+                "url": f"https://oauth-{idx}.example.test/mcp",
+                "id": str(iid),
+            }
+            for idx, iid in enumerate(ids)
+        ]
+
+        pool = asyncio.Semaphore(2)
+        in_flight_outer = 0
+        max_outer = 0
+
+        async def nested_refresh_secrets(row: MCPIntegration) -> dict[str, str]:
+            # Simulate OAuth token refresh checking out a second connection while
+            # the outer AgentPresetService session holds one connection.
+            await asyncio.wait_for(pool.acquire(), timeout=0.5)
+            try:
+                await asyncio.sleep(0.01)
+                return {"authorization": f"Bearer refreshed-{row.id}"}
+            finally:
+                pool.release()
+
+        service = MagicMock(spec=AgentPresetService)
+        service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        service.mcp_tool_policies = MagicMock(return_value={})
+        service.mcp_integration_refs = MagicMock(return_value=refs)
+        service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=nested_refresh_secrets
+        )
+
+        @asynccontextmanager
+        async def pooled_session(*_a: Any, **_kw: Any) -> AsyncIterator[MagicMock]:
+            nonlocal in_flight_outer, max_outer
+            await asyncio.wait_for(pool.acquire(), timeout=0.5)
+            in_flight_outer += 1
+            max_outer = max(max_outer, in_flight_outer)
+            try:
+                yield service
+            finally:
+                in_flight_outer -= 1
+                pool.release()
+
+        monkeypatch.setattr(AgentPresetService, "with_session", pooled_session)
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(
+            user_client,
+            "discover_user_mcp_tools",
+            AsyncMock(
+                side_effect=lambda cfgs, **_kw: _mcp_tools(cfgs[0]["name"], "ping")
+            ),
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="child_without_mcp",
+                        tool_filters=ToolFilters(actions=[]),
+                    ),
+                ],
+            )
+        )
+
+        assert max_outer == 1
+        assert set(result.scopes["root"].tool_definitions) == {
+            "mcp__oauth_0__ping",
+            "mcp__oauth_1__ping",
+        }
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:
