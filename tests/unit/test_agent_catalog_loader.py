@@ -2,11 +2,22 @@
 
 import orjson
 import pytest
+from pydantic import ConfigDict, Field
 
 from tracecat.agent.catalog import bundled, loader
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.service import PlatformCatalogEntry
-from tracecat.agent.catalog.types import ModelKey, ModelProfile
+from tracecat.agent.catalog.types import AgentCatalogTokenRates, ModelKey
+
+
+class ModelProfile(AgentCatalogTokenRates):
+    """Facts every first-party platform row's metadata must carry."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    max_input_tokens: int = Field(gt=0)
+    max_output_tokens: int = Field(gt=0)
+    reasoning_levels: tuple[ReasoningLevel, ...] = Field(min_length=1)
 
 
 class _CatalogResource:
