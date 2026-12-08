@@ -16245,7 +16245,7 @@ export type TruncatedValue = {
  */
 export type TunnelAvailabilityRead = {
   /**
-   * False when Tracecat runs without a tunnel gateway backend.
+   * False when Tracecat runs without a tunnel gateway backend, or with the tunnel server backend but no `TRACECAT__TUNNEL_PUBLIC_HOST`.
    */
   available: boolean
   /**

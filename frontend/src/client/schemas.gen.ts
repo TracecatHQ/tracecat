@@ -51322,7 +51322,8 @@ export const $TunnelAvailabilityRead = {
     available: {
       type: "boolean",
       title: "Available",
-      description: "False when Tracecat runs without a tunnel gateway backend.",
+      description:
+        "False when Tracecat runs without a tunnel gateway backend, or with the tunnel server backend but no `TRACECAT__TUNNEL_PUBLIC_HOST`.",
     },
     provider: {
       anyOf: [

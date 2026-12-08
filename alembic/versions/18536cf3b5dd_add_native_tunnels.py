@@ -69,6 +69,8 @@ def _timestamps() -> list[sa.Column[datetime]]:
 
 
 def upgrade() -> None:
+    # Fail fast rather than queue tunnel reads behind a long transaction.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     for column, type_ in _PANGOLIN_COLUMNS:
         op.alter_column("workspace_tunnel", column, existing_type=type_, nullable=True)
     # Every existing row is a Pangolin tunnel with all three settings.

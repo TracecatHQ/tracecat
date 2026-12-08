@@ -254,7 +254,10 @@ class TunnelAvailabilityRead(BaseModel):
 
     available: bool = Field(
         ...,
-        description="False when Tracecat runs without a tunnel gateway backend.",
+        description=(
+            "False when Tracecat runs without a tunnel gateway backend, or with "
+            "the tunnel server backend but no `TRACECAT__TUNNEL_PUBLIC_HOST`."
+        ),
     )
     provider: TunnelProvider | None = Field(
         default=None,

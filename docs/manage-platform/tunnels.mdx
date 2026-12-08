@@ -30,6 +30,8 @@ Actions use a tunnel when you select it on the action or as the workflow's defau
 
 This guide takes you from nothing to a workflow that calls an internal URL, using an on-premises Splunk at `https://splunk.internal:8089` as the example. On Tracecat Cloud you only run the site connector inside your network; Tracecat runs the gateway.
 
+These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Create tunnel** creates native tunnels, so follow [Create a native tunnel](#create-a-native-tunnel) instead.
+
 ### Before you start
 
 - The `tunnels` entitlement and the `tunnel:create` scope in the workspace.
@@ -225,7 +227,7 @@ When the tunnel server is enabled, **Create tunnel** creates native tunnels.
 
 <Steps>
   <Step title="Create the tunnel">
-    In the workspace sidebar, open **Tunnels** and select **Create tunnel**. Enter a name and list one target per line as `host:port`. With the API, send the same fields to `POST /tunnels/native`:
+    In the workspace sidebar, open **Tunnels** and select **Create tunnel**. Enter a name and list one target per line as `host:port`, or `host:port,port` for several ports. With the API, send the same fields to `POST /tunnels/native`:
 
     ```bash
     curl -X POST "https://<tracecat-host>/api/tunnels/native?workspace_id=<workspace_id>" \
@@ -238,9 +240,9 @@ When the tunnel server is enabled, **Create tunnel** creates native tunnels.
     ```
   </Step>
   <Step title="Copy an install command">
-    Tracecat shows a Docker command and a Linux command once. Each contains a single-use enrollment code that expires after 24 hours. Tracecat stores only a hash of the code. The API returns the same commands in `enrollment.docker_install_command` and `enrollment.linux_install_command`.
+    Tracecat shows the install commands once. Each contains a single-use enrollment code that expires after `TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS`, 24 hours by default. Tracecat stores only a hash of the code. The API returns the commands in `enrollment.docker_install_command` and `enrollment.linux_install_command`.
 
-    The Linux command appears once the tunnel server has started and reported in. Until then, use the Docker command or issue a new code later.
+    The Docker command appears when `TRACECAT__TUNNEL_AGENT_IMAGE` is set. The Linux command appears once the tunnel server has started and reported its install script. Until then, use the Docker command or issue a new code later.
   </Step>
   <Step title="Run the agent on a host in your network">
     The host needs outbound TCP access to the tunnel server's public host and port, and must reach every target. With Docker:
@@ -286,7 +288,18 @@ TRACECAT__TUNNEL_AGENT_IMAGE=<agent-image>
 
 `TRACECAT__TUNNEL_PUBLIC_HOST` is the hostname or IP address agents dial. The `tunnel-server` service publishes `TRACECAT__TUNNEL_PUBLIC_PORT`; pick another port if Caddy already uses `443`. Without `TRACECAT__TUNNEL_AGENT_IMAGE`, Tracecat shows only the Linux command.
 
-On Kubernetes, enable `tunnelServer` in the Helm chart. This needs a chart release with tunnel server support.
+On Kubernetes, enable the tunnel server in the Helm chart's values. This needs a chart release with tunnel server support:
+
+```yaml
+tunnelServer:
+  enabled: true
+  publicHost: tunnels.example.com
+  publicPort: 443
+  image:
+    tag: <tunnel-server-image-tag>
+```
+
+The chart exposes port `8443` through a `LoadBalancer` Service by default. See the chart's `values.yaml` for the Service type and the agent image.
 
 ## Route actions through a tunnel
 

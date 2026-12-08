@@ -124,9 +124,10 @@ def validate_gateway_config() -> None:
     The API, executor, agent-executor and agent-worker call this at startup.
     Each fails on an unknown ``TRACECAT__TUNNEL_GATEWAY_BACKEND`` and, with the
     ``server`` backend, on a host template containing ``{tunnel_id}``: one
-    tunnel server serves every native tunnel. Each also rejects an invalid
-    ``TRACECAT__TUNNEL_PUBLIC_HOST`` when set; in practice only the API checks
-    it, because Compose and Helm pass the public host only to the API.
+    tunnel server serves every native tunnel. With the ``server`` backend, each
+    also rejects an invalid ``TRACECAT__TUNNEL_PUBLIC_HOST`` when set; in
+    practice only the API checks it, because Compose and Helm pass the public
+    host only to the API.
     """
     if gateway_backend() is not TunnelGatewayBackend.SERVER:
         return

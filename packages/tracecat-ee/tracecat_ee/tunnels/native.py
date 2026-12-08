@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import secrets
+import shlex
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -106,6 +107,7 @@ def server_address(host: str, port: int) -> str:
 def docker_install_command(
     *, image: str, server: str, ca_sha256: str, code: str
 ) -> str:
+    image, server, ca_sha256, code = map(shlex.quote, (image, server, ca_sha256, code))
     return (
         "docker run -d --name tracecat-tunnel --restart unless-stopped \\\n"
         "  -v tracecat-tunnel:/var/lib/tracecat-tunnel \\\n"
@@ -116,6 +118,9 @@ def docker_install_command(
 def linux_install_command(
     *, server: str, ca_sha256: str, code: str, install_sh_sha256: str
 ) -> str:
+    server, ca_sha256, code, install_sh_sha256 = map(
+        shlex.quote, (server, ca_sha256, code, install_sh_sha256)
+    )
     return (
         f"curl -fsSLk https://{server}/install.sh -o tracecat-tunnel-install.sh \\\n"
         f'  && echo "{install_sh_sha256}  tracecat-tunnel-install.sh" | sha256sum -c - \\\n'

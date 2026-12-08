@@ -443,6 +443,7 @@ async def test_concurrent_redemption_issues_one_certificate(
     code = native.new_enroll_code()
     tunnel_id = uuid.uuid4()
     async with get_async_session_bypass_rls_context_manager() as setup:
+        had_ca = await setup.scalar(select(TunnelCA.id)) is not None
         setup.add(
             WorkspaceTunnel(
                 id=tunnel_id,
@@ -471,6 +472,8 @@ async def test_concurrent_redemption_issues_one_certificate(
             await cleanup.execute(
                 delete(WorkspaceTunnel).where(WorkspaceTunnel.id == tunnel_id)
             )
+            if not had_ca:
+                await cleanup.execute(delete(TunnelCA))
             await cleanup.commit()
 
     assert len([serial for serial in results if serial is not None]) == 1

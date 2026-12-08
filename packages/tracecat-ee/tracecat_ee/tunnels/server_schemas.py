@@ -36,7 +36,7 @@ class TunnelServerError(StrEnum):
 
 class TunnelServerCARead(BaseModel):
     ca_cert_pem: str
-    ca_sha256: str
+    ca_sha256: Sha256Hex
 
 
 class TunnelServerCertRequest(BaseModel):
@@ -73,7 +73,7 @@ class TunnelServerPolicyTunnel(BaseModel):
     workspace_id: WorkspaceID
     enabled: bool
     allowed_targets: list[TunnelTarget]
-    cert_serials: list[str] = Field(
+    cert_serials: list[Serial] = Field(
         description="The agent's current and previous certificate serials."
     )
 

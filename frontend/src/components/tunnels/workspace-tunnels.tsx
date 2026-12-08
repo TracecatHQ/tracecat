@@ -681,8 +681,9 @@ export function SiteAgentInstallDialog({
                   />
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Available once the tunnel server is running. Choose Install
-                    site agent from the tunnel&apos;s menu to get a new code.
+                    Available once the tunnel server has started and reported
+                    its install script. Choose Install site agent from the
+                    tunnel&apos;s menu later to get a new code.
                   </p>
                 )}
               </div>

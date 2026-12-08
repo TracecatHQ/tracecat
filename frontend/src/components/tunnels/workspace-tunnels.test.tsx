@@ -93,13 +93,13 @@ describe("SiteAgentInstallDialog", () => {
       screen.getByText("docker run tracecat-tunnel --enroll TT-ABC")
     ).toBeInTheDocument()
     expect(
-      screen.getByText(/Available once the tunnel server is running/)
+      screen.getByText(/Available once the tunnel server has started/)
     ).toBeInTheDocument()
   })
 
   it("renders nothing without an enrollment", () => {
     render(<SiteAgentInstallDialog enrollment={null} onClose={jest.fn()} />)
-    expect(screen.queryByText("Install the site agent")).not.toBeInTheDocument()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 })
 
