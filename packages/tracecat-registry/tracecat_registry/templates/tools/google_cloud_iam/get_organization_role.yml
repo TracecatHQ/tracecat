@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get organization custom role
+  description: >-
+    Gets the definition of a Role.
+  display_group: Google Cloud IAM
+  doc_url: https://cloud.google.com/iam/docs/reference/rest/v1/organizations.roles/get
+  namespace: tools.google_cloud_iam
+  name: get_organization_role
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The `name` parameter's value depends on the target resource for the request, namely
+        roles, projects, or organizations. Each resource type's `name` value format is described
+        below: * roles.get: `roles/{ROLE_NAME}`. This method returns results from all predefined
+        roles in IAM.
+  steps:
+    - ref: get_organization_role
+      action: tools.google_api.call_api
+      args:
+        service_name: iam
+        version: v1
+        resource: organizations.roles
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_organization_role.result }}
