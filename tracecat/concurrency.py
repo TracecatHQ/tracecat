@@ -2,7 +2,14 @@ import asyncio
 import contextvars
 import os
 import threading
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Sequence,
+)
 from concurrent.futures import (
     Executor,
     Future,
@@ -10,7 +17,7 @@ from concurrent.futures import (
     ThreadPoolExecutor,
 )
 from enum import Enum
-from typing import Any, TypeVar, override
+from typing import Any, TypeVar, overload, override
 
 import cloudpickle
 
@@ -196,6 +203,63 @@ def apartial[T](coro: Callable[..., Awaitable[T]], /, *bind_args, **bind_kwargs)
         return await coro(*bind_args, *args, **keywords)
 
     return wrapped
+
+
+@overload
+async def gather_or_cancel[T1, T2](
+    coro1: Coroutine[Any, Any, T1],
+    coro2: Coroutine[Any, Any, T2],
+    /,
+) -> tuple[T1, T2]: ...
+
+
+@overload
+async def gather_or_cancel[T1, T2, T3](
+    coro1: Coroutine[Any, Any, T1],
+    coro2: Coroutine[Any, Any, T2],
+    coro3: Coroutine[Any, Any, T3],
+    /,
+) -> tuple[T1, T2, T3]: ...
+
+
+@overload
+async def gather_or_cancel[T](
+    *coros: Coroutine[Any, Any, T],
+) -> tuple[T, ...]: ...
+
+
+async def gather_or_cancel(*coros: Coroutine[Any, Any, Any]) -> tuple[Any, ...]:
+    """Run coroutines concurrently, cancelling and draining siblings on failure.
+
+    Unlike ``asyncio.TaskGroup``, re-raises the first failing exception directly
+    without wrapping it in an ``ExceptionGroup``. Unlike ``asyncio.gather``,
+    cancels all unfinished sibling tasks and waits for them to finish before
+    propagating the error so no background work outlives the call.
+    """
+    if not coros:
+        return ()
+
+    tasks: list[asyncio.Task[Any]] = []
+    scheduled = 0
+    try:
+        for coro in coros:
+            tasks.append(asyncio.create_task(coro))
+            scheduled += 1
+        return tuple(await asyncio.gather(*tasks))
+    except BaseException:
+        for unscheduled in coros[scheduled:]:
+            unscheduled.close()
+        pending = [task for task in tasks if not task.done()]
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            await drain_future_through_cancellation(task)
+        for task in tasks:
+            if not task.cancelled():
+                # Retrieve any secondary failure so asyncio does not log
+                # "Task exception was never retrieved" without mutating tracebacks.
+                task.exception()
+        raise
 
 
 class GatheringTaskGroup[T: Any](asyncio.TaskGroup):

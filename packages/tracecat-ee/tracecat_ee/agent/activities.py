@@ -64,6 +64,7 @@ from tracecat.agent.tools import build_agent_tools
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.common import all_activities
+from tracecat.concurrency import gather_or_cancel
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
@@ -979,6 +980,11 @@ class AgentActivities:
         # Compile all agent scopes in one activity while preserving partitioned
         # outputs for MCP tokens, approvals, user MCP claims, and registry locks.
         ctx_role.set(args.role)
+        if len({scope.scope for scope in args.scopes}) != len(args.scopes):
+            raise_application_error_from_classification(
+                agent_preparation_failed(retryable=False)
+            )
+
         root_session_id = next(
             (scope.session_id for scope in args.scopes if scope.session_id), None
         )
@@ -987,18 +993,21 @@ class AgentActivities:
         subagent_grant = SessionPluginGrant(
             superseded_namespaces=root_grant.superseded_namespaces
         )
-        results: dict[str, BuildToolDefsResult] = {}
-        for scope in args.scopes:
-            if scope.scope in results:
-                raise_application_error_from_classification(
-                    agent_preparation_failed(retryable=False)
-                )
-            results[scope.scope] = await self._build_scope_tool_definitions(
-                scope,
-                role=args.role,
-                plugin_grant=root_grant if scope.session_id else subagent_grant,
-            )
 
+        compiled = await gather_or_cancel(
+            *(
+                self._build_scope_tool_definitions(
+                    scope,
+                    role=args.role,
+                    plugin_grant=root_grant if scope.session_id else subagent_grant,
+                )
+                for scope in args.scopes
+            )
+        )
+        results = {
+            scope.scope: scope_result
+            for scope, scope_result in zip(args.scopes, compiled, strict=True)
+        }
         return BuildAgentToolDefsResult(scopes=results)
 
     @activity.defn

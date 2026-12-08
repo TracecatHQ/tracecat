@@ -15,6 +15,7 @@ from tracecat.concurrency import (
     cooperative,
     cooperative_every,
     drain_future_through_cancellation,
+    gather_or_cancel,
     get_blocking_io_executor,
     map_bounded,
     rejoin_future_through_cancellation,
@@ -512,3 +513,69 @@ async def test_run_blocking_aborts_queued_work_if_thread_start_fails(
         assert abandoned_ran == []
     finally:
         pool.shutdown(wait=True)
+
+
+@pytest.mark.anyio
+async def test_gather_or_cancel_returns_results_in_input_order() -> None:
+    """Results preserve coroutine input order regardless of completion order."""
+    release_first = asyncio.Event()
+
+    async def first() -> str:
+        await asyncio.wait_for(release_first.wait(), timeout=1.0)
+        return "first"
+
+    async def second() -> int:
+        release_first.set()
+        return 2
+
+    assert await gather_or_cancel() == ()
+    a, b = await gather_or_cancel(first(), second())
+    assert (a, b) == ("first", 2)
+
+
+@pytest.mark.anyio
+async def test_gather_or_cancel_cancels_siblings_and_propagates_original_error() -> (
+    None
+):
+    """A failing sibling cancels and drains other tasks without ExceptionGroup wrapping."""
+    sibling_started = asyncio.Event()
+    sibling_cleaned_up = asyncio.Event()
+
+    async def failing() -> str:
+        await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+        raise ValueError("boom")
+
+    async def slow_sibling() -> str:
+        sibling_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            sibling_cleaned_up.set()
+        return "unreachable"
+
+    with pytest.raises(ValueError, match="^boom$"):
+        await gather_or_cancel(failing(), slow_sibling())
+
+    assert sibling_cleaned_up.is_set()
+
+
+@pytest.mark.anyio
+async def test_gather_or_cancel_drains_children_on_outer_cancellation() -> None:
+    """Cancelling the caller cancels and awaits all child tasks before returning."""
+    child_started = asyncio.Event()
+    child_cleaned_up = asyncio.Event()
+
+    async def child() -> None:
+        child_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            child_cleaned_up.set()
+
+    parent = asyncio.create_task(gather_or_cancel(child(), child()))
+    await asyncio.wait_for(child_started.wait(), timeout=1.0)
+    parent.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await parent
+
+    assert child_cleaned_up.is_set()
