@@ -1,7 +1,7 @@
 import Cookies from "js-cookie"
 import { AlertTriangleIcon, CircleCheck } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   type ActionLockStatus,
   type ActionRead,
@@ -4344,6 +4344,28 @@ export function useCaseFields(workspaceId: string, enabled = true) {
     caseFieldsError,
   }
 }
+/**
+ * Refetch a case's durations when its comment agent invocations settle.
+ *
+ * An agent's reply is written after the comment mutation returns, and a
+ * reply can start or end a duration. Comment polling sees the invocation
+ * finish; this turns that into one durations refresh.
+ */
+function useRefreshDurationsWhenInvocationsSettle(
+  hasActiveInvocations: boolean,
+  caseId: string,
+  workspaceId: string
+) {
+  const queryClient = useQueryClient()
+  const wasActive = useRef(hasActiveInvocations)
+  useEffect(() => {
+    if (wasActive.current && !hasActiveInvocations) {
+      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
+    }
+    wasActive.current = hasActiveInvocations
+  }, [hasActiveInvocations, queryClient, caseId, workspaceId])
+}
+
 export function useCaseComments({
   caseId,
   workspaceId,
@@ -4362,6 +4384,11 @@ export function useCaseComments({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshDurationsWhenInvocationsSettle(
+    hasActiveCaseCommentInvocations(caseComments),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseComments,
@@ -4388,6 +4415,11 @@ export function useCaseCommentThreads({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshDurationsWhenInvocationsSettle(
+    hasActiveCaseCommentThreadInvocations(caseCommentThreads),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseCommentThreads,

@@ -13,6 +13,7 @@ import {
   caseCommentQueryKeys,
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
+import { caseDurationsQueryKey } from "@/lib/cases/invalidation"
 import { ENTITY_TO_INVALIDATION } from "@/lib/chat"
 import {
   useCaseComments,
@@ -201,6 +202,35 @@ describe("case comment query behavior", () => {
     })
     expect(casesListComments).toHaveBeenCalledTimes(3)
     expect(casesListCommentThreads).toHaveBeenCalledTimes(3)
+
+    unmount()
+  })
+
+  it("refreshes durations once when an agent invocation settles", async () => {
+    const queryClient = createQueryClient()
+    const durationsKey = caseDurationsQueryKey(caseId, workspaceId)
+    queryClient.setQueryData(durationsKey, [])
+    // clearAllMocks keeps queued responses from earlier tests; drop them.
+    jest
+      .mocked(casesListCommentThreads)
+      .mockReset()
+      .mockResolvedValueOnce([makeThread(makeComment("source", "running"))])
+      .mockResolvedValue([makeThread(makeComment("source", "succeeded"))])
+
+    const { unmount } = renderHook(
+      () => useCaseCommentThreads({ caseId, workspaceId }),
+      { wrapper: createWrapper(queryClient) }
+    )
+    await flushImmediateTimers()
+    // Still running: the agent reply hasn't been written yet.
+    expect(queryClient.getQueryState(durationsKey)?.isInvalidated).toBe(false)
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS)
+    })
+    await waitFor(() =>
+      expect(queryClient.getQueryState(durationsKey)?.isInvalidated).toBe(true)
+    )
 
     unmount()
   })
