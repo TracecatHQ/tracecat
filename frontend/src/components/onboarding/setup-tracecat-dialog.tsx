@@ -521,9 +521,11 @@ function lastTestDisplay(lastTest: ConnectionTestRead | null | undefined): {
   dotClassName: string
   bannerClassName: string
 } {
-  if (!lastTest) {
+  // No result, or a probe that could not run (outcome "not_configured"), both
+  // mean no live test has run yet.
+  if (!lastTest || lastTest.outcome === "not_configured") {
     return {
-      label: "Not tested",
+      label: "Not run",
       badgeClassName: "border-border text-muted-foreground",
       dotClassName: "bg-muted-foreground/60",
       bannerClassName: "border-border bg-muted/30 text-muted-foreground",
@@ -555,7 +557,7 @@ function lastTestDisplay(lastTest: ConnectionTestRead | null | undefined): {
     }
   }
   return {
-    label: "Not configured",
+    label: "Not run",
     badgeClassName: "border-border text-muted-foreground",
     dotClassName: "bg-muted-foreground/60",
     bannerClassName: "border-border bg-muted/30 text-muted-foreground",
@@ -1099,7 +1101,8 @@ function ConnectView({
     setPendingSaveProbe(null)
     try {
       await saveConnection({ connection, auth, secretValues, settingValues })
-      let recordedTest = probe
+      // A "not_configured" probe means no live test ran, so it is not a result.
+      let recordedTest = probe?.outcome === "not_configured" ? null : probe
       if (
         probe &&
         probe.outcome !== "not_configured" &&

@@ -810,6 +810,114 @@ describe("SetupTracecatDialog", () => {
     expect(screen.getByText(/Last test: Error/)).toBeInTheDocument()
   })
 
+  it("does not report 'Not configured' as the last test when no live test ran", async () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=splunk")
+    const splunkConnection = {
+      id: "splunk",
+      name: "Splunk",
+      category: "siem",
+      namespace: "tools.splunk",
+      status: "not_connected" as const,
+      settings_variable: "splunk",
+      settings: [
+        {
+          key: "base_url",
+          name: "Splunk URL",
+          placeholder: "https://splunk.example.com:8089",
+          required: true,
+          is_set: false,
+        },
+      ],
+      auth: [
+        {
+          id: "api_key",
+          name: "API key",
+          kind: "secret" as const,
+          secret: "splunk",
+          keys: ["SPLUNK_API_KEY"],
+          satisfied: false,
+        },
+      ],
+    }
+    mockBundle = {
+      ...baseBundle(true),
+      connections: [splunkConnection],
+    }
+    mockRefetchBundle.mockResolvedValue({
+      data: {
+        ...mockBundle,
+        connections: [
+          { ...splunkConnection, status: "connected", last_test: null },
+        ],
+      },
+    })
+    mockTestConnection.mockResolvedValue({
+      connection_id: "splunk",
+      outcome: "not_configured",
+      definitive_auth_failure: false,
+      http_status: null,
+      message: "Splunk is not configured.",
+      tested_at: "2026-12-06T12:00:00Z",
+    })
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    fireEvent.change(
+      screen.getByPlaceholderText("https://splunk.example.com:8089"),
+      { target: { value: "https://splunk.acme.test:8089" } }
+    )
+    fireEvent.change(screen.getByPlaceholderText("Value"), {
+      target: { value: "good-key" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Create credential" }))
+
+    await waitFor(() => {
+      expect(screen.getByText("Splunk configured")).toBeInTheDocument()
+    })
+    expect(mockSaveConnection).toHaveBeenCalledTimes(1)
+    expect(
+      screen.queryByText(/Last test: Not configured/)
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/Last test:/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Splunk is not configured/)
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows 'Last test: Not run' for a configured vendor that was never tested", () => {
+    mockSearchParams = new URLSearchParams("setup=tools")
+    mockBundle = {
+      ...baseBundle(true),
+      categories: [{ id: "siem", name: "SIEM" }],
+      connections: [
+        {
+          id: "splunk",
+          name: "Splunk",
+          category: "siem",
+          namespace: "tools.splunk",
+          status: "connected",
+          auth: [
+            {
+              id: "api_key",
+              name: "API key",
+              kind: "secret",
+              secret: "splunk",
+              keys: ["SPLUNK_API_KEY"],
+              satisfied: true,
+            },
+          ],
+          last_test: null,
+        },
+      ],
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.getByText("Configured")).toBeInTheDocument()
+    expect(screen.getByText("Last test: Not run")).toBeInTheDocument()
+    expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument()
+  })
+
   it("allows rotating a single key on a configured multi-key vendor secret", () => {
     mockSearchParams = new URLSearchParams("setup=tools&connect=crowdstrike")
     mockBundle = {
