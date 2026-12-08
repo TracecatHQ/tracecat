@@ -74,8 +74,8 @@ class TunnelTarget:
 
     Holds the token signing key, so one lookup can serve several actions that
     each mint their own short-lived token. That is the tunnel's own gateway key
-    for Pangolin tunnels, and the key derived from the service key for native
-    tunnels.
+    for Pangolin tunnels, and the key derived from ``TRACECAT__TUNNEL_SERVER_KEY``
+    for native tunnels.
     """
 
     tunnel_id: uuid.UUID

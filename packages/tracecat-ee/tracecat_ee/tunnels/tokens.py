@@ -2,8 +2,8 @@
 
 Tokens are HS256 JWTs. Pangolin tunnels sign them with the tunnel's own gateway
 key, so a gateway can only verify (and a leaked key can only forge) tokens for
-its own tunnel. Native tunnels sign them with a key derived from the service
-key, which the tunnel server derives the same way.
+its own tunnel. Native tunnels sign them with a key derived from
+``TRACECAT__TUNNEL_SERVER_KEY``, which the tunnel server derives the same way.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ _REQUIRED_CLAIMS = ("iss", "aud", "sub", "iat", "exp", "workspace_id")
 
 PROXY_TOKEN_KEY_INFO = b"tracecat-tunnel-proxy-token-v1"
 """HKDF ``info`` for the native tunnel proxy token key. Bump the version to
-rotate every token key without changing the service key."""
+rotate every token key without changing ``TRACECAT__TUNNEL_SERVER_KEY``."""
 
 GATEWAY_POLICY_TOKEN_ISSUER = "tracecat-tunnel-gateway"
 GATEWAY_POLICY_TOKEN_AUDIENCE = "tracecat-tunnel-policy"
