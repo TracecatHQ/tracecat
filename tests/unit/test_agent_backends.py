@@ -999,8 +999,7 @@ def _patched_control(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("accepted", [True, False])
-async def test_steer_control_delegates_to_the_backend(accepted: bool):
+async def test_steer_control_delegates_to_the_backend():
     ctx = context()
     assert isinstance(ctx.db, AsyncMock)
     ctx.session.curr_run_id = ctx.run_id
@@ -1013,7 +1012,7 @@ async def test_steer_control_delegates_to_the_backend(accepted: bool):
     )
     service = AgentSessionService(ctx.db, user)
     provider = _control_provider()
-    provider.steer = AsyncMock(return_value=accepted)
+    provider.steer = AsyncMock(return_value=True)
     request = AgentSteerControl(
         type="steer", id=uuid4(), text="Focus on the newest alert"
     )
@@ -1039,7 +1038,56 @@ async def test_steer_control_delegates_to_the_backend(accepted: bool):
         id=request.id,
         type="steer",
         run_id=ctx.run_id,
-        status="accepted" if accepted else "rejected",
+        status="accepted",
+    )
+
+
+@pytest.mark.anyio
+async def test_steer_control_returns_rejected_when_backend_records_rejection():
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    ctx.session.curr_run_id = ctx.run_id
+    service = AgentSessionService(ctx.db, ctx.role)
+    provider = _control_provider()
+    provider.steer = AsyncMock(return_value=False)
+    request = AgentSteerControl(type="steer", id=uuid4(), text="Focus")
+    start_message = AsyncMock()
+    with (
+        _patched_control(service, ctx, provider),
+        patch.object(
+            service,
+            "_delivered_steer",
+            AsyncMock(side_effect=[None, (ctx.run_id, "rejected")]),
+        ),
+        patch.object(service, "start_message", start_message),
+    ):
+        receipt = await service.control(ctx.session.id, request)
+    start_message.assert_not_awaited()
+    assert receipt == AgentControlReceipt(
+        id=request.id,
+        type="steer",
+        run_id=ctx.run_id,
+        status="rejected",
+    )
+
+
+@pytest.mark.anyio
+async def test_steer_control_into_running_subagent_still_works():
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    ctx.session.spawned_by_session_id = uuid4()
+    ctx.session.curr_run_id = ctx.run_id
+    service = AgentSessionService(ctx.db, ctx.role)
+    provider = _control_provider(lifecycle=TurnLifecycle.RUNNING)
+    request = AgentSteerControl(type="steer", id=uuid4(), text="Narrow search")
+    with _patched_control(service, ctx, provider):
+        receipt = await service.control(ctx.session.id, request)
+    provider.steer.assert_awaited_once()
+    assert receipt == AgentControlReceipt(
+        id=request.id,
+        type="steer",
+        run_id=ctx.run_id,
+        status="accepted",
     )
 
 
@@ -1231,13 +1279,20 @@ async def test_steer_control_falls_back_to_start_when_closing_turn_rejects():
 
 
 @pytest.mark.anyio
-async def test_steer_control_waits_for_closing_turn_to_release_before_starting():
+@pytest.mark.parametrize("refusal", ["declined", "rejected"])
+async def test_steer_control_waits_for_closing_turn_to_release_before_starting(
+    refusal: str,
+):
     ctx = context()
     assert isinstance(ctx.db, AsyncMock)
     ctx.session.curr_run_id = ctx.run_id
     service = AgentSessionService(ctx.db, ctx.role)
     provider = _control_provider(lifecycle=TurnLifecycle.RUNNING)
-    provider.steer = AsyncMock(side_effect=AgentControlRejected("settling"))
+    provider.steer = (
+        AsyncMock(return_value=False)
+        if refusal == "declined"
+        else AsyncMock(side_effect=AgentControlRejected("settling"))
+    )
     request = AgentSteerControl(type="steer", id=uuid4(), text="Follow up")
     started_run_id = uuid4()
     start_message = AsyncMock(
@@ -1263,20 +1318,27 @@ async def test_steer_control_waits_for_closing_turn_to_release_before_starting()
 
 
 @pytest.mark.anyio
-async def test_steer_control_reraises_rejection_when_same_turn_stays_active():
+@pytest.mark.parametrize("refusal", ["declined", "rejected"])
+async def test_steer_control_raises_uncertain_when_same_turn_stays_active_past_wait(
+    refusal: str,
+):
     ctx = context()
     assert isinstance(ctx.db, AsyncMock)
     ctx.session.curr_run_id = ctx.run_id
     service = AgentSessionService(ctx.db, ctx.role)
     provider = _control_provider(lifecycle=TurnLifecycle.RUNNING)
-    provider.steer = AsyncMock(side_effect=AgentControlRejected("refused"))
+    provider.steer = (
+        AsyncMock(return_value=False)
+        if refusal == "declined"
+        else AsyncMock(side_effect=AgentControlRejected("refused"))
+    )
     request = AgentSteerControl(type="steer", id=uuid4(), text="Follow up")
     start_message = AsyncMock(side_effect=SessionTurnActiveError(ctx.run_id))
     with (
         _patched_control(service, ctx, provider),
         patch("tracecat.agent.session.service._STEER_SETTLE_BACKOFF_SECONDS", 0),
         patch.object(service, "start_message", start_message),
-        pytest.raises(AgentControlRejected),
+        pytest.raises(AgentControlUncertain),
     ):
         await service.control(ctx.session.id, request)
     provider.steer.assert_awaited_once()
