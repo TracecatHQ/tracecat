@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Update meeting status
+  description: End a live meeting or recover a deleted meeting. Requires the `meeting:update:status:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/meetings/#tag/meetings/PUT/meetings/{meetingId}/status
+  namespace: tools.zoom
+  name: update_meeting_status
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    meetingId:
+      type: int
+      description: The meeting's ID.
+    action:
+      type: str
+      description: 'The action to take: `end` or `recover`.'
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/meetings/${{ FN.url_encode(inputs.meetingId) }}/status
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      payload:
+        action: ${{ inputs.action }}
+  returns: ${{ steps.request.result }}

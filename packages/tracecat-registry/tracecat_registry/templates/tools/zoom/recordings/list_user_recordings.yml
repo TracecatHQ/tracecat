@@ -1,0 +1,77 @@
+type: action
+definition:
+  title: List user recordings
+  description: List a user's cloud recordings, or recordings in the trash. Requires the `cloud_recording:read:list_user_recordings:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/meetings/#tag/cloud-recording/GET/users/{userId}/recordings
+  namespace: tools.zoom
+  name: list_user_recordings
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    userId:
+      type: str
+      description: The user's ID or email address.
+    page_size:
+      type: int | None
+      description: The number of records returned within a single API call.
+      default: null
+    next_page_token:
+      type: str | None
+      description: The next page token from a previous response, used to paginate through large result sets. Expires after 15 minutes.
+      default: null
+    mc:
+      type: str | None
+      description: The query metadata of the recording if using an on-premise meeting connector.
+      default: null
+    trash:
+      type: bool | None
+      description: Whether to list recordings from the trash.
+      default: null
+    from:
+      type: str | None
+      description: Start date (`yyyy-mm-dd`, UTC). The range can span at most one month.
+      default: null
+    to:
+      type: str | None
+      description: End date (`yyyy-mm-dd`, UTC).
+      default: null
+    trash_type:
+      type: str | None
+      description: 'Type of trashed recording to list: `meeting_recordings` or `recording_file`.'
+      default: null
+    meeting_id:
+      type: int | None
+      description: Filter by meeting ID.
+      default: null
+    zra_status:
+      type: str | None
+      description: Filter by Zoom Revenue Accelerator analysis status.
+      default: null
+    recording_source_type:
+      type: str | None
+      description: Filter by `cloud_recording_only` or `my_notes_recording_only`.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/users/${{ FN.url_encode(inputs.userId) }}/recordings
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        page_size: ${{ inputs.page_size }}
+        next_page_token: ${{ inputs.next_page_token }}
+        mc: ${{ inputs.mc }}
+        trash: ${{ inputs.trash }}
+        from: ${{ inputs.from }}
+        to: ${{ inputs.to }}
+        trash_type: ${{ inputs.trash_type }}
+        meeting_id: ${{ inputs.meeting_id }}
+        zra_status: ${{ inputs.zra_status }}
+        recording_source_type: ${{ inputs.recording_source_type }}
+  returns: ${{ steps.request.result }}

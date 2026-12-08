@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Update user status
+  description: Deactivate an active user or reactivate a deactivated user. Deactivation removes the user's licenses and prevents them from signing in. Requires the `user:update:status:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/users/#tag/users/PUT/users/{userId}/status
+  namespace: tools.zoom
+  name: update_user_status
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    userId:
+      type: str
+      description: The user's ID or email address.
+    action:
+      type: str
+      description: 'The action to take: `activate`, `deactivate`, `clock_in`, or `clock_out`.'
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/users/${{ FN.url_encode(inputs.userId) }}/status
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      payload:
+        action: ${{ inputs.action }}
+  returns: ${{ steps.request.result }}

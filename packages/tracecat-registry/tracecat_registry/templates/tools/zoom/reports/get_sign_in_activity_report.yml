@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Get sign in / sign out activity report
+  description: Retrieve sign in and sign out activity logs for users on the account. Requires a Pro or higher plan. Requires the `report:read:user_activities:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/meetings/#tag/reports/GET/report/activities
+  namespace: tools.zoom
+  name: get_sign_in_activity_report
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    from:
+      type: str | None
+      description: Start date (`yyyy-mm-dd`). The range can span at most one month within the last six months.
+      default: null
+    to:
+      type: str | None
+      description: End date (`yyyy-mm-dd`).
+      default: null
+    page_size:
+      type: int | None
+      description: The number of records returned within a single API call.
+      default: null
+    next_page_token:
+      type: str | None
+      description: The next page token from a previous response, used to paginate through large result sets. Expires after 15 minutes.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/report/activities
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        from: ${{ inputs.from }}
+        to: ${{ inputs.to }}
+        page_size: ${{ inputs.page_size }}
+        next_page_token: ${{ inputs.next_page_token }}
+  returns: ${{ steps.request.result }}

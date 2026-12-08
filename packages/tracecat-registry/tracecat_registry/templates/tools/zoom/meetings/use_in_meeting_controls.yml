@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Use in-meeting controls
+  description: Control a live meeting, for example to remove a participant with `participant.remove` or stop a recording with `recording.stop`. Requires the `meeting:update:in_meeting_controls:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/meetings/#tag/in-meeting-features/PATCH/live_meetings/{meetingId}/events
+  namespace: tools.zoom
+  name: use_in_meeting_controls
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    meetingId:
+      type: str
+      description: The live meeting's ID.
+    method:
+      type: str
+      description: The in-meeting control, for example `participant.remove`, `recording.stop`, or `waiting_room.update`. `participant.remove` must be enabled by Zoom Developer Support.
+    params:
+      # Generic: the body is a union discriminated by `method`; each method takes different fields.
+      type: dict[str, Any]
+      description: 'The in-meeting parameters for the chosen `method`, for example `{"participant_uuid": "..."}` for `participant.remove`. The fields depend on `method`, so they are passed through as an object.'
+      default: {}
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/live_meetings/${{ FN.url_encode(inputs.meetingId) }}/events
+      method: PATCH
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      payload:
+        method: ${{ inputs.method }}
+        params: ${{ inputs.params }}
+  returns: ${{ steps.request.result }}

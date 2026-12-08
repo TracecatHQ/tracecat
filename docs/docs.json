@@ -386,7 +386,8 @@
               "tools/wazuh",
               "tools/workday",
               "tools/x",
-              "tools/zendesk"
+              "tools/zendesk",
+              "tools/zoom"
             ]
           }
         ]

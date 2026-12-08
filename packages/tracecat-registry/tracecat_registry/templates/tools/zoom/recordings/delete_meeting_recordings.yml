@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Delete meeting recordings
+  description: Delete all cloud recordings of a meeting or webinar, either by moving them to the trash or permanently. Requires the `cloud_recording:delete:meeting_recording:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/meetings/#tag/cloud-recording/DELETE/meetings/{meetingId}/recordings
+  namespace: tools.zoom
+  name: delete_meeting_recordings
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    meetingId:
+      type: str
+      description: The meeting's ID or UUID. A UUID that begins with `/` or contains `//` must be URL-encoded once before it is passed here.
+    action:
+      type: str | None
+      description: '`trash` moves recordings to the trash; `delete` deletes them permanently. Zoom defaults to `trash`.'
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/meetings/${{ FN.url_encode(inputs.meetingId) }}/recordings
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        action: ${{ inputs.action }}
+  returns: ${{ steps.request.result }}

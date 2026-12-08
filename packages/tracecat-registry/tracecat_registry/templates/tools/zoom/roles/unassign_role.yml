@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Unassign role
+  description: Remove a user from a role, for example to revoke admin privileges. Requires the `role:delete:member:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/accounts/#tag/roles/DELETE/roles/{roleId}/members/{memberId}
+  namespace: tools.zoom
+  name: unassign_role
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    roleId:
+      type: str
+      description: The role ID.
+    memberId:
+      type: str
+      description: The member's user ID.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/roles/${{ FN.url_encode(inputs.roleId) }}/members/${{ FN.url_encode(inputs.memberId) }}
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+  returns: ${{ steps.request.result }}

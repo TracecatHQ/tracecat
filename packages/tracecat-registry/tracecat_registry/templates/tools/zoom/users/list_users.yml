@@ -1,0 +1,54 @@
+type: action
+definition:
+  title: List users
+  description: Retrieve a list of the account's users. Requires the `user:read:list_users:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/users/#tag/users/GET/users
+  namespace: tools.zoom
+  name: list_users
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    status:
+      type: str | None
+      description: 'The user''s status: `active`, `inactive`, or `pending`. Zoom defaults to `active`.'
+      default: null
+    page_size:
+      type: int | None
+      description: The number of records returned within a single API call.
+      default: null
+    role_id:
+      type: str | None
+      description: Filter the response by the role's unique ID.
+      default: null
+    include_fields:
+      type: str | None
+      description: 'Additional attribute to return: `custom_attributes` or `host_key`.'
+      default: null
+    next_page_token:
+      type: str | None
+      description: The next page token from a previous response, used to paginate through large result sets. Expires after 15 minutes.
+      default: null
+    license:
+      type: str | None
+      description: Filter the response by a specific license.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/users
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        status: ${{ inputs.status }}
+        page_size: ${{ inputs.page_size }}
+        role_id: ${{ inputs.role_id }}
+        include_fields: ${{ inputs.include_fields }}
+        next_page_token: ${{ inputs.next_page_token }}
+        license: ${{ inputs.license }}
+  returns: ${{ steps.request.result }}

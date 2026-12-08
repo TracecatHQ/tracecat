@@ -1,0 +1,26 @@
+type: action
+definition:
+  title: Revoke user SSO token
+  description: Revoke a user's SSO token. The SSO user is signed out of their current Zoom session. Requires the `user:delete:token:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/users/#tag/users/DELETE/users/{userId}/token
+  namespace: tools.zoom
+  name: revoke_user_sso_token
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    userId:
+      type: str
+      description: The user's ID or email address.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.zoom.us/v2/users/${{ FN.url_encode(inputs.userId) }}/token
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+  returns: ${{ steps.request.result }}
