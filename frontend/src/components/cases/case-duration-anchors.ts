@@ -20,9 +20,6 @@ import { CASE_EVENT_FILTER_OPTIONS } from "@/components/cases/case-duration-opti
 /** The kind of a duration anchor: a field change or an event occurrence. */
 export type CaseDurationAnchorKind = "change" | "event"
 
-/** Actor types a change anchor can filter on. */
-export type CaseDurationActorType = Exclude<ChangeActorType, "unknown">
-
 const changeValueSchema = z.union([
   z.string(),
   z.number(),
@@ -51,7 +48,11 @@ export const anchorFormSchema = z
     field: z.string(),
     fromValues: z.array(changeValueSchema),
     toValues: z.array(changeValueSchema),
-    actorTypes: z.array(z.enum(["user", "agent", "service_account", "system"])),
+    // Includes "unknown", which the builder doesn't offer but keeps when an
+    // anchor read from the API filters on it.
+    actorTypes: z.array(
+      z.enum(["user", "agent", "service_account", "system", "unknown"])
+    ),
     actorVia: z.array(z.enum(["direct", "workflow", "mcp"])),
     overridesOnly: z.boolean(),
     ignoreCreation: z.boolean(),
@@ -104,40 +105,227 @@ export function isOccurrenceEventType(eventType: CaseEventType): boolean {
   )
 }
 
+const FIXED_CHANGE_FIELD_NAMES = [
+  "status",
+  "priority",
+  "severity",
+  "verdict",
+  "assignee",
+  "summary",
+  "description",
+  "payload",
+  "parent",
+] as const
+
+/**
+ * A fixed case field a change anchor can name. Mirrors `FIXED_CHANGE_FIELDS`
+ * in `tracecat/cases/constants.py`.
+ */
+export type FixedChangeFieldName = (typeof FIXED_CHANGE_FIELD_NAMES)[number]
+
+const FIXED_CHANGE_FIELD_LABELS: Record<FixedChangeFieldName, string> = {
+  status: "Status",
+  priority: "Priority",
+  severity: "Severity",
+  verdict: "Verdict",
+  assignee: "Assignee",
+  summary: "Summary",
+  description: "Description",
+  payload: "Payload",
+  parent: "Parent case",
+}
+
 /** Labels of the fixed case fields a change anchor can name. */
-export const FIXED_CHANGE_FIELDS: Array<{ value: string; label: string }> = [
-  { value: "status", label: "Status" },
-  { value: "priority", label: "Priority" },
-  { value: "severity", label: "Severity" },
-  { value: "verdict", label: "Verdict" },
-  { value: "assignee", label: "Assignee" },
-  { value: "summary", label: "Summary" },
-  { value: "description", label: "Description" },
-  { value: "payload", label: "Payload" },
-  { value: "parent", label: "Parent case" },
+export const FIXED_CHANGE_FIELDS: Array<{
+  value: FixedChangeFieldName
+  label: string
+}> = FIXED_CHANGE_FIELD_NAMES.map((name) => ({
+  value: name,
+  label: FIXED_CHANGE_FIELD_LABELS[name],
+}))
+
+/**
+ * Fixed fields that case creation writes change lines for, so "Ignore values
+ * set at creation" applies to them. Custom fields (`field:<ref>`) get creation
+ * lines too. Mirrors `CREATED_LINE_FIXED_FIELDS` in
+ * `tracecat/cases/constants.py`; the API rejects `ignore_creation` on any
+ * other field.
+ */
+export const CREATION_VALUE_FIXED_FIELDS: readonly FixedChangeFieldName[] = [
+  "priority",
+  "severity",
+  "verdict",
+  "assignee",
+  "summary",
+  "description",
 ]
+
+const TASK_CHANGE_ATTRIBUTE_NAMES = [
+  "status",
+  "priority",
+  "assignee",
+  "workflow",
+  "title",
+  "description",
+  "response_action_id",
+  "default_trigger_values",
+] as const
+
+/** A task attribute a `task:*:<attribute>` field can name. */
+export type TaskChangeAttribute = (typeof TASK_CHANGE_ATTRIBUTE_NAMES)[number]
+
+const TASK_CHANGE_ATTRIBUTE_LABELS: Record<TaskChangeAttribute, string> = {
+  status: "status",
+  priority: "priority",
+  assignee: "assignee",
+  workflow: "workflow",
+  title: "title",
+  description: "description",
+  response_action_id: "response action",
+  default_trigger_values: "default trigger values",
+}
 
 /** Task attributes a `task:*:<attribute>` field can name, with labels. */
-export const TASK_CHANGE_ATTRIBUTES: Array<{ value: string; label: string }> = [
-  { value: "status", label: "status" },
-  { value: "priority", label: "priority" },
-  { value: "assignee", label: "assignee" },
-  { value: "workflow", label: "workflow" },
-  { value: "title", label: "title" },
-  { value: "description", label: "description" },
-  { value: "response_action_id", label: "response action" },
-  { value: "default_trigger_values", label: "default trigger values" },
-]
+export const TASK_CHANGE_ATTRIBUTES: Array<{
+  value: TaskChangeAttribute
+  label: string
+}> = TASK_CHANGE_ATTRIBUTE_NAMES.map((name) => ({
+  value: name,
+  label: TASK_CHANGE_ATTRIBUTE_LABELS[name],
+}))
+
+const WILDCARD_CHANGE_ITEMS = ["attachment", "row", "sub_case"] as const
+
+/** The kind of item an `<item>:*` field matches any of. */
+export type ChangeWildcardItem = (typeof WILDCARD_CHANGE_ITEMS)[number]
+
+const WILDCARD_CHANGE_LABELS: Record<ChangeWildcardItem, string> = {
+  attachment: "Any attachment",
+  row: "Any linked row",
+  sub_case: "Any sub-case",
+}
+
+/**
+ * A change anchor's field key, parsed. See {@link parseChangeField} for the
+ * key grammar.
+ */
+export type ParsedChangeField =
+  | { kind: "fixed"; name: FixedChangeFieldName }
+  | { kind: "custom"; ref: string }
+  | { kind: "tag"; id: string }
+  | { kind: "dropdown"; id: string }
+  | { kind: "task"; attribute: TaskChangeAttribute }
+  | { kind: "wildcard"; item: ChangeWildcardItem }
+  | { kind: "unknown"; raw: string }
+
+/** A parsed field key the builder can write back as a string. */
+export type KnownChangeField = Exclude<ParsedChangeField, { kind: "unknown" }>
+
+function isOneOf<T extends string>(
+  values: readonly T[],
+  value: string
+): value is T {
+  return (values as readonly string[]).includes(value)
+}
+
+/** The part of `field` after `prefix`, or null if it has no such prefix. */
+function stripPrefix(field: string, prefix: string): string | null {
+  if (!field.startsWith(prefix) || field.length === prefix.length) {
+    return null
+  }
+  return field.slice(prefix.length)
+}
+
+/**
+ * Parse a change anchor's field key. The grammar mirrors `is_change_field` in
+ * `tracecat/cases/durations/schemas.py`:
+ *
+ * - `status`, `priority`, ...: a fixed case field
+ * - `field:<ref>`: a custom field
+ * - `tag:<tag_id>`: a tag (values true when added, false when removed)
+ * - `dropdown:<definition_id>`: a dropdown (values are option IDs)
+ * - `task:*:<attribute>`: an attribute of any task
+ * - `attachment:*`, `row:*`, `sub_case:*`: any attachment, linked row or
+ *   sub-case
+ *
+ * Anything else, including an empty string, is `unknown`.
+ */
+export function parseChangeField(field: string): ParsedChangeField {
+  if (isOneOf(FIXED_CHANGE_FIELD_NAMES, field)) {
+    return { kind: "fixed", name: field }
+  }
+  const item = field.endsWith(":*") ? field.slice(0, -":*".length) : null
+  if (item !== null && isOneOf(WILDCARD_CHANGE_ITEMS, item)) {
+    return { kind: "wildcard", item }
+  }
+  const attribute = stripPrefix(field, "task:*:")
+  if (attribute !== null && isOneOf(TASK_CHANGE_ATTRIBUTE_NAMES, attribute)) {
+    return { kind: "task", attribute }
+  }
+  const ref = stripPrefix(field, "field:")
+  if (ref !== null) {
+    return { kind: "custom", ref }
+  }
+  const tagId = stripPrefix(field, "tag:")
+  if (tagId !== null) {
+    return { kind: "tag", id: tagId }
+  }
+  const dropdownId = stripPrefix(field, "dropdown:")
+  if (dropdownId !== null) {
+    return { kind: "dropdown", id: dropdownId }
+  }
+  return { kind: "unknown", raw: field }
+}
+
+/** The field key for a parsed field; the inverse of {@link parseChangeField}. */
+export function formatChangeField(field: KnownChangeField): string {
+  switch (field.kind) {
+    case "fixed":
+      return field.name
+    case "custom":
+      return `field:${field.ref}`
+    case "tag":
+      return `tag:${field.id}`
+    case "dropdown":
+      return `dropdown:${field.id}`
+    case "task":
+      return `task:*:${field.attribute}`
+    case "wildcard":
+      return `${field.item}:*`
+  }
+}
 
 /** Fields that match any attachment, linked table row or sub-case. */
-export const WILDCARD_CHANGE_FIELDS: Array<{ value: string; label: string }> = [
-  { value: "attachment:*", label: "Any attachment" },
-  { value: "row:*", label: "Any linked row" },
-  { value: "sub_case:*", label: "Any sub-case" },
-]
+export const WILDCARD_CHANGE_FIELDS: Array<{ value: string; label: string }> =
+  WILDCARD_CHANGE_ITEMS.map((item) => ({
+    value: formatChangeField({ kind: "wildcard", item }),
+    label: WILDCARD_CHANGE_LABELS[item],
+  }))
 
+/**
+ * Whether case creation writes change lines for a field, so an anchor on it
+ * can ignore the values a case was created with. Mirrors
+ * `field_has_creation_lines` in `tracecat/cases/durations/schemas.py`.
+ */
+export function fieldHasCreationValues(field: string): boolean {
+  const parsed = parseChangeField(field)
+  switch (parsed.kind) {
+    case "fixed":
+      return CREATION_VALUE_FIXED_FIELDS.includes(parsed.name)
+    case "custom":
+      return true
+    case "tag":
+    case "dropdown":
+    case "task":
+    case "wildcard":
+    case "unknown":
+      return false
+  }
+}
+
+/** Actor types the builder offers in its "Changed by" filter. */
 export const ACTOR_TYPE_OPTIONS: Array<{
-  value: CaseDurationActorType
+  value: ChangeActorType
   label: string
 }> = [
   { value: "user", label: "User" },
@@ -146,6 +334,16 @@ export const ACTOR_TYPE_OPTIONS: Array<{
   { value: "system", label: "System" },
 ]
 
+/**
+ * The actor type for changes with no known actor. The builder doesn't offer
+ * it, but keeps and shows it when a stored anchor filters on it.
+ */
+export const UNKNOWN_ACTOR_TYPE_OPTION: {
+  value: ChangeActorType
+  label: string
+} = { value: "unknown", label: "Unknown" }
+
+/** Ways a change can be made, for the "Changed by" filter. */
 export const ACTOR_VIA_OPTIONS: Array<{
   value: CaseDurationChangeVia
   label: string
@@ -207,7 +405,8 @@ export function createEmptyAnchorFormValues(
   }
 }
 
-function isChangeAnchorOutput(
+/** Whether an anchor matches a field change rather than an event type. */
+export function isChangeAnchor(
   anchor: CaseDurationAnchor_Output
 ): anchor is CaseDurationChangeAnchor_Output {
   return anchor.kind === "change"
@@ -218,16 +417,16 @@ export function anchorToFormValues(
   anchor: CaseDurationAnchor_Output
 ): CaseDurationAnchorFormValues {
   const selection = anchor.selection ?? "first"
-  if (isChangeAnchorOutput(anchor)) {
+  if (isChangeAnchor(anchor)) {
     return createEmptyAnchorFormValues({
       kind: "change",
       selection,
       field: anchor.field,
       fromValues: anchor.from_values ?? [],
       toValues: anchor.to_values ?? [],
-      actorTypes: (anchor.actor?.types ?? []).filter(
-        (type): type is CaseDurationActorType => type !== "unknown"
-      ),
+      // Keep every stored type, "unknown" included, so saving an unchanged
+      // form doesn't broaden what the anchor matches.
+      actorTypes: anchor.actor?.types ?? [],
       actorVia: anchor.actor?.via ?? [],
       overridesOnly: anchor.actor?.overrides_only ?? false,
       ignoreCreation: anchor.ignore_creation ?? false,
@@ -273,7 +472,9 @@ export function formValuesToAnchor(
       from_values: values.fromValues.length > 0 ? values.fromValues : null,
       to_values: values.toValues.length > 0 ? values.toValues : null,
       actor,
-      ignore_creation: values.ignoreCreation,
+      // The API rejects ignore_creation on fields without creation values.
+      ignore_creation:
+        values.ignoreCreation && fieldHasCreationValues(values.field),
       selection: values.selection,
     }
   }
@@ -286,8 +487,31 @@ export function formValuesToAnchor(
 }
 
 /** Whether a change field is a tag, linked row or sub-case (added/removed). */
-function isMembershipField(field: string): boolean {
-  return field.startsWith("tag:") || field === "row:*" || field === "sub_case:*"
+export function isMembershipField(field: string): boolean {
+  const parsed = parseChangeField(field)
+  switch (parsed.kind) {
+    case "tag":
+      return true
+    case "wildcard":
+      return isMembershipItem(parsed.item)
+    case "fixed":
+    case "custom":
+    case "dropdown":
+    case "task":
+    case "unknown":
+      return false
+  }
+}
+
+function isMembershipItem(item: ChangeWildcardItem): boolean {
+  switch (item) {
+    case "row":
+    case "sub_case":
+      return true
+    // Attachment lines hold the attachment's value, not true or false.
+    case "attachment":
+      return false
+  }
 }
 
 function getMemberLabel(
@@ -297,12 +521,11 @@ function getMemberLabel(
   return name || member.email
 }
 
-/** The value picker for a change anchor's field. */
-export function getChangeValuePicker(
-  field: string,
-  lookups: CaseDurationLookups = {}
+function getFixedFieldPicker(
+  name: FixedChangeFieldName,
+  lookups: CaseDurationLookups
 ): ChangeValuePicker {
-  switch (field) {
+  switch (name) {
     case "status":
       return {
         kind: "options",
@@ -340,25 +563,47 @@ export function getChangeValuePicker(
           })),
         ],
       }
+    case "summary":
+    case "description":
+    case "payload":
+    case "parent":
+      return { kind: "none" }
   }
-  if (isMembershipField(field)) {
-    return { kind: "membership" }
-  }
-  if (field.startsWith("dropdown:")) {
-    const definitionId = field.slice("dropdown:".length)
-    const definition = lookups.dropdowns?.find((d) => d.id === definitionId)
-    return {
-      kind: "options",
-      options: [
-        { value: null, label: NONE_LABEL },
-        ...(definition?.options ?? []).map((option) => ({
-          value: option.id,
-          label: option.label,
-        })),
-      ],
+}
+
+/** The value picker for a change anchor's field. */
+export function getChangeValuePicker(
+  field: string,
+  lookups: CaseDurationLookups = {}
+): ChangeValuePicker {
+  const parsed = parseChangeField(field)
+  switch (parsed.kind) {
+    case "fixed":
+      return getFixedFieldPicker(parsed.name, lookups)
+    case "tag":
+      return { kind: "membership" }
+    case "wildcard":
+      return isMembershipItem(parsed.item)
+        ? { kind: "membership" }
+        : { kind: "none" }
+    case "dropdown": {
+      const definition = lookups.dropdowns?.find((d) => d.id === parsed.id)
+      return {
+        kind: "options",
+        options: [
+          { value: null, label: NONE_LABEL },
+          ...(definition?.options ?? []).map((option) => ({
+            value: option.id,
+            label: option.label,
+          })),
+        ],
+      }
     }
+    case "custom":
+    case "task":
+    case "unknown":
+      return { kind: "none" }
   }
-  return { kind: "none" }
 }
 
 /** A readable label for a change anchor's field, such as "Tag: Phishing". */
@@ -366,39 +611,68 @@ export function getChangeFieldLabel(
   field: string,
   lookups: CaseDurationLookups = {}
 ): string {
-  const fixed = FIXED_CHANGE_FIELDS.find((option) => option.value === field)
-  if (fixed) {
-    return fixed.label
+  const parsed = parseChangeField(field)
+  switch (parsed.kind) {
+    case "fixed":
+      return FIXED_CHANGE_FIELD_LABELS[parsed.name]
+    case "wildcard":
+      return WILDCARD_CHANGE_LABELS[parsed.item]
+    case "task":
+      return `Any task's ${TASK_CHANGE_ATTRIBUTE_LABELS[parsed.attribute]}`
+    case "custom": {
+      const name = lookups.fields?.find(
+        (f) => f.id === parsed.ref
+      )?.display_name
+      return `Field: ${name ?? parsed.ref}`
+    }
+    case "tag": {
+      const name = lookups.tags?.find((tag) => tag.id === parsed.id)?.name
+      return `Tag: ${name ?? parsed.id}`
+    }
+    case "dropdown": {
+      const name = lookups.dropdowns?.find((d) => d.id === parsed.id)?.name
+      return `Dropdown: ${name ?? parsed.id}`
+    }
+    case "unknown":
+      return parsed.raw
   }
-  const wildcard = WILDCARD_CHANGE_FIELDS.find(
-    (option) => option.value === field
-  )
-  if (wildcard) {
-    return wildcard.label
+}
+
+/** Whether an attachment anchor matches attachments being added or removed. */
+export type AttachmentChange = "added" | "removed"
+
+const ATTACHMENT_CHANGE_LABELS: Record<AttachmentChange, string> = {
+  added: "Attachment added",
+  removed: "Attachment removed",
+}
+
+/**
+ * Whether an attachment anchor matches attachments being added or removed.
+ *
+ * Anchors converted from the old attachment events match the attachment's
+ * value going from nothing (`from_values: [null]`, added) or to nothing
+ * (`to_values: [null]`, removed). Returns null for any other anchor.
+ */
+export function getAttachmentChange(
+  field: string,
+  fromValues: ChangeValue[] | null | undefined,
+  toValues: ChangeValue[] | null | undefined
+): AttachmentChange | null {
+  const parsed = parseChangeField(field)
+  if (parsed.kind !== "wildcard" || parsed.item !== "attachment") {
+    return null
   }
-  if (field.startsWith("task:*:")) {
-    const attribute = field.slice("task:*:".length)
-    const label =
-      TASK_CHANGE_ATTRIBUTES.find((option) => option.value === attribute)
-        ?.label ?? attribute
-    return `Any task's ${label}`
+  const isOnlyNull = (values: ChangeValue[] | null | undefined) =>
+    values?.length === 1 && values[0] === null
+  const isAny = (values: ChangeValue[] | null | undefined) =>
+    !values || values.length === 0
+  if (isOnlyNull(fromValues) && isAny(toValues)) {
+    return "added"
   }
-  if (field.startsWith("field:")) {
-    const ref = field.slice("field:".length)
-    const name = lookups.fields?.find((f) => f.id === ref)?.display_name
-    return `Field: ${name ?? ref}`
+  if (isAny(fromValues) && isOnlyNull(toValues)) {
+    return "removed"
   }
-  if (field.startsWith("tag:")) {
-    const id = field.slice("tag:".length)
-    const name = lookups.tags?.find((tag) => tag.id === id)?.name
-    return `Tag: ${name ?? id}`
-  }
-  if (field.startsWith("dropdown:")) {
-    const id = field.slice("dropdown:".length)
-    const name = lookups.dropdowns?.find((d) => d.id === id)?.name
-    return `Dropdown: ${name ?? id}`
-  }
-  return field
+  return null
 }
 
 /** The choices a value picker offers; none for fields without a picker. */
@@ -442,6 +716,8 @@ const VIA_SUMMARY_LABELS: Record<CaseDurationChangeVia, string> = {
 /** Readable parts of a change anchor, for the definitions table. */
 export interface ChangeAnchorSummary {
   field: string
+  /** What the anchor matches, such as "Status changed" or "Attachment added". */
+  title: string
   from: string | null
   to: string | null
   actor: string | null
@@ -462,17 +738,36 @@ export function summarizeChangeAnchor(
   const actorParts = [
     ...(anchor.actor?.types ?? []).map(
       (type) =>
-        ACTOR_TYPE_OPTIONS.find((option) => option.value === type)?.label ??
-        type
+        [...ACTOR_TYPE_OPTIONS, UNKNOWN_ACTOR_TYPE_OPTION].find(
+          (option) => option.value === type
+        )?.label ?? type
     ),
     ...(anchor.actor?.via ?? []).map((via) => VIA_SUMMARY_LABELS[via]),
     ...(anchor.actor?.overrides_only ? ["overrides only"] : []),
   ]
+  const field = getChangeFieldLabel(anchor.field, lookups)
+  const actor = actorParts.length > 0 ? actorParts.join(", ") : null
+  const attachmentChange = getAttachmentChange(
+    anchor.field,
+    anchor.from_values,
+    anchor.to_values
+  )
+  if (attachmentChange) {
+    return {
+      field,
+      title: ATTACHMENT_CHANGE_LABELS[attachmentChange],
+      from: null,
+      to: null,
+      actor,
+      ignoreCreation: anchor.ignore_creation ?? false,
+    }
+  }
   return {
-    field: getChangeFieldLabel(anchor.field, lookups),
+    field,
+    title: `${field} changed`,
     from: formatValues(anchor.from_values),
     to: formatValues(anchor.to_values),
-    actor: actorParts.length > 0 ? actorParts.join(", ") : null,
+    actor,
     ignoreCreation: anchor.ignore_creation ?? false,
   }
 }
@@ -485,28 +780,6 @@ export function encodeChangeValue(value: ChangeValue): string {
 /** Decode a string made by {@link encodeChangeValue}. */
 export function decodeChangeValue(token: string): ChangeValue {
   return JSON.parse(token) as ChangeValue
-}
-
-/**
- * Turn a legacy event filter value (a list, one string or `{ $in: [...] }`)
- * into a list of strings.
- */
-export function normalizeFilterValues(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === "string")
-  }
-  if (typeof value === "string") {
-    return [value]
-  }
-  if (
-    value &&
-    typeof value === "object" &&
-    Array.isArray((value as { $in?: unknown[] }).$in)
-  ) {
-    const inArray = (value as { $in: unknown[] }).$in
-    return inArray.filter((item): item is string => typeof item === "string")
-  }
-  return []
 }
 
 /** A labelled group of fields in the change field picker. */
@@ -526,7 +799,7 @@ export function buildChangeFieldGroups(
       options: (lookups.fields ?? [])
         .filter((field) => !field.reserved)
         .map((field) => ({
-          value: `field:${field.id}`,
+          value: formatChangeField({ kind: "custom", ref: field.id }),
           label: field.display_name,
           // Custom fields can share a display name; the ref tells them apart.
           description: field.id,
@@ -535,21 +808,24 @@ export function buildChangeFieldGroups(
     {
       label: "Tags",
       options: (lookups.tags ?? []).map((tag) => ({
-        value: `tag:${tag.id}`,
+        value: formatChangeField({ kind: "tag", id: tag.id }),
         label: tag.name,
       })),
     },
     {
       label: "Dropdowns",
       options: (lookups.dropdowns ?? []).map((dropdown) => ({
-        value: `dropdown:${dropdown.id}`,
+        value: formatChangeField({ kind: "dropdown", id: dropdown.id }),
         label: dropdown.name,
       })),
     },
     {
       label: "Tasks",
       options: TASK_CHANGE_ATTRIBUTES.map((attribute) => ({
-        value: `task:*:${attribute.value}`,
+        value: formatChangeField({
+          kind: "task",
+          attribute: attribute.value,
+        }),
         label: `Any task's ${attribute.label}`,
       })),
     },

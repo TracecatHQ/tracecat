@@ -2,12 +2,11 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { FlagTriangleRight, Timer } from "lucide-react"
-import { type ReactNode, useEffect, useMemo } from "react"
+import { type ReactNode, useEffect } from "react"
 import { useForm } from "react-hook-form"
 import { CaseDurationAnchorEditor } from "@/components/cases/case-duration-anchor-editor"
 import {
   type CaseDurationFormValues,
-  type CaseDurationLookups,
   caseDurationFormSchema,
   createEmptyAnchorFormValues,
 } from "@/components/cases/case-duration-anchors"
@@ -32,12 +31,7 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
-import {
-  useCaseDropdownDefinitions,
-  useCaseFields,
-  useCaseTagCatalog,
-} from "@/lib/hooks"
+import { useCaseDurationLookups } from "@/hooks/use-case-duration-lookups"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 export type { CaseDurationFormValues }
@@ -96,27 +90,7 @@ export function CaseDurationDialog({
   }, [open, initialValues, form])
 
   const workspaceId = useWorkspaceId()
-  const { caseTags } = useCaseTagCatalog(workspaceId ?? "", {
-    enabled: Boolean(workspaceId),
-  })
-  const { caseFields } = useCaseFields(workspaceId ?? "", Boolean(workspaceId))
-  const { dropdownDefinitions } = useCaseDropdownDefinitions(
-    workspaceId ?? "",
-    Boolean(workspaceId)
-  )
-  const { members } = useWorkspaceMembers(workspaceId ?? "", {
-    enabled: open && Boolean(workspaceId),
-  })
-
-  const lookups = useMemo<CaseDurationLookups>(
-    () => ({
-      tags: caseTags,
-      fields: caseFields,
-      dropdowns: dropdownDefinitions,
-      members,
-    }),
-    [caseTags, caseFields, dropdownDefinitions, members]
-  )
+  const { lookups } = useCaseDurationLookups(workspaceId, { enabled: open })
 
   const nameValue = form.watch("name")
   const isSubmitDisabled = isSubmitting || !nameValue?.trim()

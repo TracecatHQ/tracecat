@@ -1,17 +1,20 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
+import type { LucideIcon } from "lucide-react"
 import { GitCompare, Info } from "lucide-react"
 import { useMemo, useState } from "react"
 import type {
+  CaseDurationAnchor_Output,
   CaseDurationAnchorSelection,
+  CaseDurationChangeAnchor_Output,
   CaseDurationDefinitionRead,
   CaseDurationDefinitionUpdate,
   CaseDurationEventAnchor,
 } from "@/client"
 import {
   type CaseDurationLookups,
-  normalizeFilterValues,
+  isChangeAnchor,
   summarizeChangeAnchor,
 } from "@/components/cases/case-duration-anchors"
 import {
@@ -54,18 +57,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import {
+  type CaseDurationLookupsResult,
+  useCaseDurationLookups,
+} from "@/hooks/use-case-duration-lookups"
 import { useManagedResources } from "@/hooks/use-managed-resources"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
-import {
-  type CaseDurationAnchorRead,
-  isChangeAnchor,
-} from "@/lib/case-durations"
-import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
-import {
-  useCaseDropdownDefinitions,
-  useCaseFields,
-  useCaseTagCatalog,
-} from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface CaseDurationsTableProps {
@@ -108,6 +104,155 @@ function getAnchorFilterValues(anchor: CaseDurationEventAnchor): unknown {
   return undefined
 }
 
+/**
+ * Turn a legacy event filter value (a list, one string or `{ $in: [...] }`)
+ * into a list of strings.
+ */
+function normalizeFilterValues(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string")
+  }
+  if (typeof value === "string") {
+    return [value]
+  }
+  if (
+    value &&
+    typeof value === "object" &&
+    Array.isArray((value as { $in?: unknown[] }).$in)
+  ) {
+    const inArray = (value as { $in: unknown[] }).$in
+    return inArray.filter((item): item is string => typeof item === "string")
+  }
+  return []
+}
+
+/** One anchor's icon, title, detail badges and which match it uses. */
+function AnchorSummary({
+  icon: Icon,
+  title,
+  details,
+  selection,
+}: {
+  icon: LucideIcon
+  title: string
+  details: string[]
+  selection: CaseDurationAnchorSelection
+}) {
+  return (
+    <div className="flex flex-col gap-2 text-xs text-foreground">
+      <div className="flex items-center gap-2 whitespace-nowrap">
+        <Icon className="h-4 w-4 flex-none text-muted-foreground" aria-hidden />
+        <span className="font-medium">{title}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {details.map((detail, index) => (
+          <Badge
+            key={`${detail}-${index}`}
+            variant="secondary"
+            className="px-2 py-0.5 whitespace-nowrap"
+          >
+            {detail}
+          </Badge>
+        ))}
+        <Badge
+          variant="outline"
+          className="border-dashed px-2 py-0.5 whitespace-nowrap"
+        >
+          {SELECTION_LABELS[selection]}
+        </Badge>
+      </div>
+    </div>
+  )
+}
+
+/** A change anchor: the field, its from and to values, and actor filter. */
+function ChangeAnchorCell({
+  anchor,
+  lookups,
+}: {
+  anchor: CaseDurationChangeAnchor_Output
+  lookups: CaseDurationLookups
+}) {
+  const summary = summarizeChangeAnchor(anchor, lookups)
+  const details = [
+    summary.from ? `From ${summary.from}` : null,
+    summary.to ? `To ${summary.to}` : null,
+    summary.actor ? `By ${summary.actor}` : null,
+    summary.ignoreCreation ? "Ignores creation" : null,
+  ].filter((detail): detail is string => detail !== null)
+  return (
+    <AnchorSummary
+      icon={GitCompare}
+      title={summary.title}
+      details={details}
+      selection={anchor.selection ?? "first"}
+    />
+  )
+}
+
+/** An event anchor: the event type and, for legacy types, its filters. */
+function EventAnchorCell({
+  anchor,
+  lookups,
+}: {
+  anchor: CaseDurationEventAnchor
+  lookups: CaseDurationLookupsResult
+}) {
+  const { icon, label } = getCaseEventOption(anchor.event_type)
+  const valueLabels: string[] = []
+
+  const rawFilterValue = getAnchorFilterValues(anchor)
+  if (rawFilterValue) {
+    for (const value of normalizeFilterValues(rawFilterValue)) {
+      if (isCaseEventFilterType(anchor.event_type)) {
+        const option = CASE_EVENT_FILTER_OPTIONS[
+          anchor.event_type
+        ].options.find((filterOption) => filterOption.value === value)
+        valueLabels.push(option?.label ?? value)
+      } else if (isCaseTagEventType(anchor.event_type)) {
+        valueLabels.push(lookups.tagLabelByRef.get(value) ?? value)
+      } else if (isCaseFieldEventType(anchor.event_type)) {
+        valueLabels.push(lookups.fieldDisplayNameById.get(value) ?? value)
+      } else {
+        valueLabels.push(value)
+      }
+    }
+  }
+  if (
+    isCaseDropdownEventType(anchor.event_type) &&
+    anchor.filters?.dropdown_definition_id
+  ) {
+    const definitionId = anchor.filters.dropdown_definition_id
+    valueLabels.unshift(
+      lookups.lookups.dropdowns?.find((d) => d.id === definitionId)?.name ??
+        definitionId
+    )
+  }
+
+  return (
+    <AnchorSummary
+      icon={icon}
+      title={label}
+      details={valueLabels}
+      selection={anchor.selection ?? "first"}
+    />
+  )
+}
+
+/** One side of a duration definition in the table. */
+function AnchorCell({
+  anchor,
+  lookups,
+}: {
+  anchor: CaseDurationAnchor_Output
+  lookups: CaseDurationLookupsResult
+}) {
+  if (isChangeAnchor(anchor)) {
+    return <ChangeAnchorCell anchor={anchor} lookups={lookups.lookups} />
+  }
+  return <EventAnchorCell anchor={anchor} lookups={lookups} />
+}
+
 export function CaseDurationsTable({
   durations,
   onDeleteDuration,
@@ -125,43 +270,7 @@ export function CaseDurationsTable({
   const { isManaged } = useManagedResources()
 
   const workspaceId = useWorkspaceId()
-  const { caseTags } = useCaseTagCatalog(workspaceId ?? "", {
-    enabled: Boolean(workspaceId),
-  })
-  const { caseFields } = useCaseFields(workspaceId ?? "", Boolean(workspaceId))
-  const { dropdownDefinitions } = useCaseDropdownDefinitions(
-    workspaceId ?? "",
-    Boolean(workspaceId)
-  )
-  const { members } = useWorkspaceMembers(workspaceId ?? "", {
-    enabled: Boolean(workspaceId),
-  })
-  const lookups = useMemo<CaseDurationLookups>(
-    () => ({
-      tags: caseTags,
-      fields: caseFields,
-      dropdowns: dropdownDefinitions,
-      members,
-    }),
-    [caseTags, caseFields, dropdownDefinitions, members]
-  )
-
-  const tagLabelByRef = useMemo(() => {
-    const map = new Map<string, string>()
-    if (!caseTags) {
-      return map
-    }
-
-    for (const tag of caseTags) {
-      map.set(tag.ref, tag.name)
-    }
-
-    return map
-  }, [caseTags])
-  const caseFieldDisplayNameById = useMemo(
-    () => createCaseFieldDisplayNameMap(caseFields),
-    [caseFields]
-  )
+  const lookups = useCaseDurationLookups(workspaceId)
 
   const handleUpdateDialogChange = (open: boolean) => {
     setIsUpdateDialogOpen(open)
@@ -185,110 +294,6 @@ export function CaseDurationsTable({
 
     return editingDuration.id === updatingDurationId
   }, [isUpdating, editingDuration, updatingDurationId])
-
-  const renderAnchor = (anchor: CaseDurationAnchorRead) => {
-    if (isChangeAnchor(anchor)) {
-      const summary = summarizeChangeAnchor(anchor, lookups)
-      const details = [
-        summary.from ? `From ${summary.from}` : null,
-        summary.to ? `To ${summary.to}` : null,
-        summary.actor ? `By ${summary.actor}` : null,
-        summary.ignoreCreation ? "Ignores creation" : null,
-      ].filter((detail): detail is string => detail !== null)
-      return (
-        <div className="flex flex-col gap-2 text-xs text-foreground">
-          <div className="flex items-center gap-2 whitespace-nowrap">
-            <GitCompare
-              className="h-4 w-4 flex-none text-muted-foreground"
-              aria-hidden
-            />
-            <span className="font-medium">{summary.field} changed</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {details.map((detail) => (
-              <Badge
-                key={detail}
-                variant="secondary"
-                className="px-2 py-0.5 whitespace-nowrap"
-              >
-                {detail}
-              </Badge>
-            ))}
-            <Badge
-              variant="outline"
-              className="border-dashed px-2 py-0.5 whitespace-nowrap"
-            >
-              {SELECTION_LABELS[anchor.selection ?? "first"]}
-            </Badge>
-          </div>
-        </div>
-      )
-    }
-    const { icon: Icon, label } = getCaseEventOption(anchor.event_type)
-
-    const selection = anchor.selection ?? "first"
-    const valueLabels: string[] = []
-
-    const rawFilterValue = getAnchorFilterValues(anchor)
-    if (rawFilterValue) {
-      const values = normalizeFilterValues(rawFilterValue)
-
-      for (const value of values) {
-        if (isCaseEventFilterType(anchor.event_type)) {
-          const option = CASE_EVENT_FILTER_OPTIONS[
-            anchor.event_type
-          ].options.find((filterOption) => filterOption.value === value)
-
-          valueLabels.push(option?.label ?? value)
-        } else if (isCaseTagEventType(anchor.event_type)) {
-          valueLabels.push(tagLabelByRef.get(value) ?? value)
-        } else if (isCaseFieldEventType(anchor.event_type)) {
-          valueLabels.push(caseFieldDisplayNameById.get(value) ?? value)
-        } else {
-          valueLabels.push(value)
-        }
-      }
-    }
-    if (
-      isCaseDropdownEventType(anchor.event_type) &&
-      anchor.filters?.dropdown_definition_id
-    ) {
-      const definitionId = anchor.filters.dropdown_definition_id
-      valueLabels.unshift(
-        dropdownDefinitions?.find((d) => d.id === definitionId)?.name ??
-          definitionId
-      )
-    }
-
-    return (
-      <div className="flex flex-col gap-2 text-xs text-foreground">
-        <div className="flex items-center gap-2 whitespace-nowrap">
-          <Icon
-            className="h-4 w-4 flex-none text-muted-foreground"
-            aria-hidden
-          />
-          <span className="font-medium">{label}</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {valueLabels.map((displayValue, index) => (
-            <Badge
-              key={`${anchor.event_type}-${displayValue}-${index}`}
-              variant="secondary"
-              className="px-2 py-0.5 whitespace-nowrap"
-            >
-              {displayValue}
-            </Badge>
-          ))}
-          <Badge
-            variant="outline"
-            className="border-dashed px-2 py-0.5 whitespace-nowrap"
-          >
-            {SELECTION_LABELS[selection]}
-          </Badge>
-        </div>
-      </div>
-    )
-  }
 
   return (
     <>
@@ -346,7 +351,12 @@ export function CaseDurationsTable({
             {
               id: "start_anchor",
               header: () => <span className="text-xs font-semibold">From</span>,
-              cell: ({ row }) => renderAnchor(row.original.start_anchor),
+              cell: ({ row }) => (
+                <AnchorCell
+                  anchor={row.original.start_anchor}
+                  lookups={lookups}
+                />
+              ),
               enableSorting: false,
               enableHiding: false,
               meta: {
@@ -357,7 +367,12 @@ export function CaseDurationsTable({
             {
               id: "end_anchor",
               header: () => <span className="text-xs font-semibold">To</span>,
-              cell: ({ row }) => renderAnchor(row.original.end_anchor),
+              cell: ({ row }) => (
+                <AnchorCell
+                  anchor={row.original.end_anchor}
+                  lookups={lookups}
+                />
+              ),
               enableSorting: false,
               enableHiding: false,
               meta: {

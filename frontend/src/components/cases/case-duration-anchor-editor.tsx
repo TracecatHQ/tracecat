@@ -14,11 +14,15 @@ import {
   type ChangeValueOption,
   decodeChangeValue,
   encodeChangeValue,
+  fieldHasCreationValues,
   formatChangeValue,
+  getAttachmentChange,
   getChangeFieldLabel,
   getChangeValuePicker,
   isOccurrenceEventType,
+  MEMBERSHIP_OPTIONS,
   OCCURRENCE_EVENT_TYPES,
+  UNKNOWN_ACTOR_TYPE_OPTION,
 } from "@/components/cases/case-duration-anchors"
 import {
   CASE_DURATION_SELECTION_OPTIONS,
@@ -220,6 +224,9 @@ function ChangeAnchorFields({
               onValueChange={(value) => {
                 form.setValue(`${side}.fromValues`, [])
                 form.setValue(`${side}.toValues`, [])
+                if (!fieldHasCreationValues(value)) {
+                  form.setValue(`${side}.ignoreCreation`, false)
+                }
                 field.onChange(value)
               }}
             >
@@ -307,10 +314,14 @@ function ChangeAnchorFields({
                   <SelectItem value={ANY_MEMBERSHIP}>
                     Added or removed
                   </SelectItem>
-                  <SelectItem value={encodeChangeValue(true)}>Added</SelectItem>
-                  <SelectItem value={encodeChangeValue(false)}>
-                    Removed
-                  </SelectItem>
+                  {MEMBERSHIP_OPTIONS.map((option) => (
+                    <SelectItem
+                      key={encodeChangeValue(option.value)}
+                      value={encodeChangeValue(option.value)}
+                    >
+                      {option.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
               <FormMessage />
@@ -334,7 +345,12 @@ function ChangeAnchorFields({
                   <CaseFilterMultiSelect
                     placeholder="Any actor"
                     value={field.value}
-                    options={ACTOR_TYPE_OPTIONS}
+                    options={
+                      // Show "unknown" only when a stored anchor has it.
+                      field.value.includes(UNKNOWN_ACTOR_TYPE_OPTION.value)
+                        ? [...ACTOR_TYPE_OPTIONS, UNKNOWN_ACTOR_TYPE_OPTION]
+                        : ACTOR_TYPE_OPTIONS
+                    }
                     onChange={field.onChange}
                   />
                 </FormControl>
@@ -364,11 +380,13 @@ function ChangeAnchorFields({
           label="Only a person overriding an agent's or workflow's value"
         />
       </div>
-      <CheckboxField
-        side={side}
-        name="ignoreCreation"
-        label="Ignore values set at creation"
-      />
+      {fieldHasCreationValues(fieldKey) && (
+        <CheckboxField
+          side={side}
+          name="ignoreCreation"
+          label="Ignore values set at creation"
+        />
+      )}
     </>
   )
 }
@@ -452,6 +470,14 @@ function NoPickerNote({
           .join(", ")
       : "any value"
 
+  const attachmentChange = getAttachmentChange(fieldKey, fromValues, toValues)
+  if (attachmentChange) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Matches attachments being {attachmentChange}.
+      </p>
+    )
+  }
   if (fromValues.length === 0 && toValues.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">

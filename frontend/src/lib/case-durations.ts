@@ -1,5 +1,4 @@
 import {
-  type CaseDurationChangeAnchor_Output,
   type CaseDurationDefinitionCreate,
   type CaseDurationDefinitionRead,
   type CaseDurationDefinitionUpdate,
@@ -69,13 +68,4 @@ export async function listCaseDurations(
   caseId: string
 ): Promise<CaseDurationRead[]> {
   return await caseDurationsListCaseDurations({ workspaceId, caseId })
-}
-
-export type CaseDurationAnchorRead = CaseDurationDefinitionRead["start_anchor"]
-
-/** Whether an anchor matches a field change rather than an event type. */
-export function isChangeAnchor(
-  anchor: CaseDurationAnchorRead
-): anchor is CaseDurationChangeAnchor_Output {
-  return anchor.kind === "change"
 }

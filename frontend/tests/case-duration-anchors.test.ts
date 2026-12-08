@@ -7,9 +7,15 @@ import {
   createEmptyAnchorFormValues,
   decodeChangeValue,
   encodeChangeValue,
+  fieldHasCreationValues,
+  formatChangeField,
   formValuesToAnchor,
+  getAttachmentChange,
   getChangeFieldLabel,
   getChangeValuePicker,
+  isMembershipField,
+  type KnownChangeField,
+  parseChangeField,
   summarizeChangeAnchor,
 } from "@/components/cases/case-duration-anchors"
 
@@ -84,6 +90,29 @@ describe("formValuesToAnchor", () => {
     })
   })
 
+  it("never sends ignore_creation for fields without creation values", () => {
+    for (const field of ["status", "payload", `tag:${TAG_ID}`, "row:*"]) {
+      expect(
+        formValuesToAnchor(
+          createEmptyAnchorFormValues({
+            kind: "change",
+            field,
+            ignoreCreation: true,
+          })
+        )
+      ).toMatchObject({ ignore_creation: false })
+    }
+    expect(
+      formValuesToAnchor(
+        createEmptyAnchorFormValues({
+          kind: "change",
+          field: "field:sender_domain",
+          ignoreCreation: true,
+        })
+      )
+    ).toMatchObject({ ignore_creation: true })
+  })
+
   it("keeps boolean tag values", () => {
     const anchor = formValuesToAnchor(
       createEmptyAnchorFormValues({
@@ -118,9 +147,9 @@ describe("anchorToFormValues", () => {
   it("round-trips a change anchor", () => {
     const anchor: CaseDurationAnchor_Output = {
       kind: "change",
-      field: `dropdown:${DROPDOWN_ID}`,
+      field: "priority",
       from_values: null,
-      to_values: ["option-red", null],
+      to_values: ["high", null],
       actor: { types: ["agent", "unknown"], via: ["workflow"] },
       ignore_creation: true,
       selection: "last",
@@ -128,11 +157,11 @@ describe("anchorToFormValues", () => {
     const values = anchorToFormValues(anchor)
     expect(values).toMatchObject({
       kind: "change",
-      field: `dropdown:${DROPDOWN_ID}`,
+      field: "priority",
       fromValues: [],
-      toValues: ["option-red", null],
-      // "unknown" is not a type the builder offers.
-      actorTypes: ["agent"],
+      toValues: ["high", null],
+      // "unknown" is kept so saving doesn't broaden what the anchor matches.
+      actorTypes: ["agent", "unknown"],
       actorVia: ["workflow"],
       overridesOnly: false,
       ignoreCreation: true,
@@ -140,12 +169,48 @@ describe("anchorToFormValues", () => {
     })
     expect(formValuesToAnchor(values)).toEqual({
       kind: "change",
-      field: `dropdown:${DROPDOWN_ID}`,
+      field: "priority",
       from_values: null,
-      to_values: ["option-red", null],
-      actor: { types: ["agent"], via: ["workflow"], overrides_only: false },
+      to_values: ["high", null],
+      actor: {
+        types: ["agent", "unknown"],
+        via: ["workflow"],
+        overrides_only: false,
+      },
       ignore_creation: true,
       selection: "last",
+    })
+  })
+
+  it("round-trips an actor filter on unknown actors only", () => {
+    const anchor: CaseDurationAnchor_Output = {
+      kind: "change",
+      field: "status",
+      actor: { types: ["unknown"], via: [], overrides_only: false },
+    }
+    const values = anchorToFormValues(anchor)
+    expect(values.actorTypes).toEqual(["unknown"])
+    expect(formValuesToAnchor(values)).toMatchObject({
+      actor: { types: ["unknown"], via: [], overrides_only: false },
+    })
+  })
+
+  it("keeps an attachment anchor's null values", () => {
+    const anchor: CaseDurationAnchor_Output = {
+      kind: "change",
+      field: "attachment:*",
+      from_values: [null],
+      to_values: null,
+      selection: "first",
+    }
+    expect(formValuesToAnchor(anchorToFormValues(anchor))).toEqual({
+      kind: "change",
+      field: "attachment:*",
+      from_values: [null],
+      to_values: null,
+      actor: null,
+      ignore_creation: false,
+      selection: "first",
     })
   })
 
@@ -181,6 +246,122 @@ describe("anchorToFormValues", () => {
       filters: { tag_refs: ["phishing"] },
       selection: "first",
     })
+  })
+})
+
+describe("parseChangeField", () => {
+  it("parses every kind of field key", () => {
+    expect(parseChangeField("status")).toEqual({
+      kind: "fixed",
+      name: "status",
+    })
+    expect(parseChangeField("field:sender_domain")).toEqual({
+      kind: "custom",
+      ref: "sender_domain",
+    })
+    expect(parseChangeField(`tag:${TAG_ID}`)).toEqual({
+      kind: "tag",
+      id: TAG_ID,
+    })
+    expect(parseChangeField(`dropdown:${DROPDOWN_ID}`)).toEqual({
+      kind: "dropdown",
+      id: DROPDOWN_ID,
+    })
+    expect(parseChangeField("task:*:response_action_id")).toEqual({
+      kind: "task",
+      attribute: "response_action_id",
+    })
+    expect(parseChangeField("attachment:*")).toEqual({
+      kind: "wildcard",
+      item: "attachment",
+    })
+    expect(parseChangeField("sub_case:*")).toEqual({
+      kind: "wildcard",
+      item: "sub_case",
+    })
+  })
+
+  it("treats malformed keys as unknown", () => {
+    for (const raw of [
+      "",
+      "tag:",
+      "field:",
+      "task:*:bogus",
+      "task:abc:status",
+      "attachment",
+      "note:*",
+      "Status",
+    ]) {
+      expect(parseChangeField(raw)).toEqual({ kind: "unknown", raw })
+    }
+  })
+
+  it("formats parsed keys back to the same string", () => {
+    const fields: KnownChangeField[] = [
+      { kind: "fixed", name: "parent" },
+      { kind: "custom", ref: "sender_domain" },
+      { kind: "tag", id: TAG_ID },
+      { kind: "dropdown", id: DROPDOWN_ID },
+      { kind: "task", attribute: "title" },
+      { kind: "wildcard", item: "row" },
+    ]
+    for (const field of fields) {
+      expect(parseChangeField(formatChangeField(field))).toEqual(field)
+    }
+  })
+})
+
+describe("fieldHasCreationValues", () => {
+  it("is true for fields case creation writes values for", () => {
+    for (const field of [
+      "priority",
+      "severity",
+      "verdict",
+      "assignee",
+      "summary",
+      "description",
+      "field:sender_domain",
+    ]) {
+      expect(fieldHasCreationValues(field)).toBe(true)
+    }
+  })
+
+  it("is false for every other field", () => {
+    for (const field of [
+      "status",
+      "payload",
+      "parent",
+      `tag:${TAG_ID}`,
+      `dropdown:${DROPDOWN_ID}`,
+      "task:*:status",
+      "attachment:*",
+      "row:*",
+      "sub_case:*",
+      "",
+    ]) {
+      expect(fieldHasCreationValues(field)).toBe(false)
+    }
+  })
+})
+
+describe("isMembershipField", () => {
+  it("is true for tags, rows and sub-cases only", () => {
+    expect(isMembershipField(`tag:${TAG_ID}`)).toBe(true)
+    expect(isMembershipField("row:*")).toBe(true)
+    expect(isMembershipField("sub_case:*")).toBe(true)
+    expect(isMembershipField("attachment:*")).toBe(false)
+    expect(isMembershipField("status")).toBe(false)
+    expect(isMembershipField("tag:")).toBe(false)
+  })
+})
+
+describe("getAttachmentChange", () => {
+  it("reads added and removed attachment anchors", () => {
+    expect(getAttachmentChange("attachment:*", [null], null)).toBe("added")
+    expect(getAttachmentChange("attachment:*", [], [null])).toBe("removed")
+    expect(getAttachmentChange("attachment:*", null, null)).toBeNull()
+    expect(getAttachmentChange("attachment:*", [null], [null])).toBeNull()
+    expect(getAttachmentChange("row:*", [null], null)).toBeNull()
   })
 })
 
@@ -301,6 +482,7 @@ describe("summarizeChangeAnchor", () => {
       )
     ).toEqual({
       field: "Assignee",
+      title: "Assignee changed",
       from: "No one",
       to: "Ada Analyst",
       actor: "User, directly, overrides only",
@@ -315,6 +497,41 @@ describe("summarizeChangeAnchor", () => {
         lookups
       )
     ).toMatchObject({ field: "Tag: Phishing", from: null, to: "Added" })
+  })
+
+  it("labels unknown actors", () => {
+    expect(
+      summarizeChangeAnchor({
+        kind: "change",
+        field: "status",
+        actor: { types: ["unknown"] },
+      })
+    ).toMatchObject({ actor: "Unknown" })
+  })
+
+  it("names attachment anchors converted from events", () => {
+    expect(
+      summarizeChangeAnchor({
+        kind: "change",
+        field: "attachment:*",
+        from_values: [null],
+      })
+    ).toMatchObject({
+      title: "Attachment added",
+      from: null,
+      to: null,
+    })
+    expect(
+      summarizeChangeAnchor({
+        kind: "change",
+        field: "attachment:*",
+        to_values: [null],
+      })
+    ).toMatchObject({
+      title: "Attachment removed",
+      from: null,
+      to: null,
+    })
   })
 })
 

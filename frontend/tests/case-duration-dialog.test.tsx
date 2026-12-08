@@ -4,7 +4,11 @@
 
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { createEmptyAnchorFormValues } from "@/components/cases/case-duration-anchors"
+import {
+  anchorToFormValues,
+  createEmptyAnchorFormValues,
+  formValuesToAnchor,
+} from "@/components/cases/case-duration-anchors"
 import {
   CaseDurationDialog,
   type CaseDurationFormValues,
@@ -124,4 +128,85 @@ it("shows from and to pickers for fields with known values", () => {
   expect(within(to).getByText("From")).toBeInTheDocument()
   // The To picker shows the selected status.
   expect(within(to).getByText("Closed")).toBeInTheDocument()
+})
+
+it("offers ignoring creation values only for fields that have them", async () => {
+  const user = userEvent.setup()
+  const onSubmit = renderDialog({
+    ...initialValues,
+    start: createEmptyAnchorFormValues({
+      kind: "change",
+      field: "priority",
+      ignoreCreation: true,
+    }),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+  const to = screen.getByRole("region", { name: "To" })
+
+  expect(
+    within(from).getByRole("checkbox", {
+      name: "Ignore values set at creation",
+    })
+  ).toBeChecked()
+  // Status has no values set at creation.
+  expect(
+    within(to).queryByRole("checkbox", {
+      name: "Ignore values set at creation",
+    })
+  ).not.toBeInTheDocument()
+
+  await user.click(within(from).getAllByRole("combobox")[0])
+  await user.click(screen.getByRole("option", { name: "Status" }))
+
+  expect(
+    within(from).queryByRole("checkbox", {
+      name: "Ignore values set at creation",
+    })
+  ).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(values.start).toMatchObject({ field: "status", ignoreCreation: false })
+})
+
+it("keeps an unknown actor type through an unchanged save", async () => {
+  const user = userEvent.setup()
+  const onSubmit = renderDialog({
+    ...initialValues,
+    start: anchorToFormValues({
+      kind: "change",
+      field: "status",
+      to_values: ["closed"],
+      actor: { types: ["unknown"], via: [], overrides_only: false },
+    }),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  expect(within(from).getByText("Unknown")).toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(formValuesToAnchor(values.start)).toMatchObject({
+    actor: { types: ["unknown"], via: [], overrides_only: false },
+  })
+})
+
+it("describes attachment anchors converted from events", () => {
+  renderDialog({
+    ...initialValues,
+    start: anchorToFormValues({
+      kind: "change",
+      field: "attachment:*",
+      from_values: [null],
+    }),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  expect(
+    within(from).getByText("Matches attachments being added.")
+  ).toBeInTheDocument()
 })
