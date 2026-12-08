@@ -53,6 +53,7 @@ from tracecat.admin.build_info.router import router as admin_build_router
 from tracecat.admin.maintenance.router import router as admin_maintenance_router
 from tracecat.admin.registry.router import router as admin_registry_router
 from tracecat.admin.slack_app.router import router as admin_slack_app_router
+from tracecat.admission.leases import shutdown_lease_store
 from tracecat.agent.access.router import router as agent_model_access_router
 from tracecat.agent.approvals.policy import ApproverNotAllowedError
 from tracecat.agent.approvals.schemas import (
@@ -395,6 +396,7 @@ async def lifespan(app: FastAPI):
 
     await supervisor.drain()
     await close_storage_client_cache()
+    await shutdown_lease_store()
     shutdown_platform_tracing()
 
 

@@ -33,6 +33,7 @@ def worker_module(
     for name in TELEMETRY_LIFECYCLE:
         monkeypatch.setattr(module, name, getattr(telemetry, name))
     monkeypatch.setattr(module, "close_storage_client_cache", AsyncMock())
+    monkeypatch.setattr(module, "shutdown_lease_store", AsyncMock())
     if module is worker:
         monkeypatch.setattr(
             module, "initialize_executor_sentry_from_environment", Mock()
@@ -93,6 +94,8 @@ async def test_readiness_ends_before_worker_drain(
         await worker_module.main(shutdown_event=shutdown)
     assert drained
     assert not ready.exists()
+    module_shutdown_lease_store = worker_module.shutdown_lease_store
+    module_shutdown_lease_store.assert_awaited_once()
     # Metrics start after tracing and flush before it.
     assert [c[0] for c in telemetry.mock_calls] == TELEMETRY_LIFECYCLE
 
@@ -126,7 +129,54 @@ async def test_cleanup_failure_still_flushes_telemetry(
     monkeypatch.setattr(worker_module, "Worker", Mock(return_value=FakeWorker()))
     with pytest.raises(RuntimeError, match="cleanup failed"):
         await worker_module.main(shutdown_event=shutdown)
+    worker_module.shutdown_lease_store.assert_awaited_once()
     assert [c[0] for c in telemetry.mock_calls] == TELEMETRY_LIFECYCLE
+
+
+@pytest.mark.anyio
+async def test_agent_executor_shuts_down_lease_store_after_runtime_services(
+    telemetry: Mock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LIFO exit stops runtime services (MCP server) before closing the lease store."""
+    del telemetry
+    ready = tmp_path / "ready"
+    ready.touch()
+    monkeypatch.setattr("tracecat.executor.startup.WORKER_READY_FILE", ready)
+    monkeypatch.setattr("tracecat.executor.startup.validate_execution_backend", Mock())
+    for name in TELEMETRY_LIFECYCLE:
+        monkeypatch.setattr(executor_worker, name, Mock())
+    monkeypatch.setattr(executor_worker, "sandbox_cgroup", Mock())
+    monkeypatch.setattr(
+        executor_worker, "initialize_worker_sentry_from_environment", Mock()
+    )
+    monkeypatch.setattr(executor_worker, "_start_runtime_services", AsyncMock())
+    monkeypatch.setattr(executor_worker, "close_storage_client_cache", AsyncMock())
+
+    order: list[str] = []
+
+    async def stop_services() -> None:
+        order.append("stop_runtime_services")
+
+    async def stop_lease_store() -> None:
+        order.append("shutdown_lease_store")
+
+    monkeypatch.setattr(executor_worker, "_stop_runtime_services", stop_services)
+    monkeypatch.setattr(executor_worker, "shutdown_lease_store", stop_lease_store)
+
+    class FakeWorker:
+        async def __aenter__(self) -> None: ...
+
+        async def __aexit__(self, *args: object) -> None: ...
+
+    shutdown = asyncio.Event()
+    shutdown.set()
+    monkeypatch.setattr(executor_worker, "Worker", Mock(return_value=FakeWorker()))
+
+    await executor_worker.main(shutdown_event=shutdown)
+
+    assert order == ["stop_runtime_services", "shutdown_lease_store"]
 
 
 @pytest.mark.anyio
