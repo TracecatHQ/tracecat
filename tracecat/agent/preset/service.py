@@ -175,6 +175,8 @@ def resolve_legacy_enable_thinking(
     """Apply a legacy ``enable_thinking: true``, which turns only an off preset on."""
     if not params.enable_thinking:
         return params
+    # getattr: the names come from the validated update's field set, and
+    # model_dump would turn nested models back into dicts.
     values = {
         field: getattr(params, field)
         for field in params.model_fields_set - {"enable_thinking"}

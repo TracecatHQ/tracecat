@@ -87,6 +87,22 @@ def with_reasoning_level(
     return forwarded
 
 
+def fit_thinking_budget_to_max_tokens(data: dict[str, Any]) -> None:
+    """Lower a thinking budget below ``max_tokens``, or turn thinking off when none fits."""
+    max_tokens = data.get("max_tokens")
+    match data.get("thinking"):
+        case {"type": "enabled", "budget_tokens": int(budget)} as thinking if (
+            isinstance(max_tokens, int) and budget >= max_tokens
+        ):
+            data["thinking"] = (
+                {"type": "disabled"}
+                if max_tokens - 1 < _MIN_THINKING_BUDGET_TOKENS
+                else {**thinking, "budget_tokens": max_tokens - 1}
+            )
+        case _:
+            pass
+
+
 def keep_only_output_config_effort(data: dict[str, Any]) -> None:
     """Trim ``output_config`` to its effort, the one key non-Anthropic routes read."""
     match data.get("output_config"):
