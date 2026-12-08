@@ -268,7 +268,7 @@ Agent certificates last 90 days. The agent renews its certificate before it expi
 
 ### Run the tunnel server
 
-Run one tunnel server per Tracecat installation. It keeps no state; it authenticates to the API with `TRACECAT__SERVICE_KEY`.
+Run one tunnel server per Tracecat installation. It keeps no state. It authenticates to the API with `TRACECAT__TUNNEL_SERVER_KEY`, a secret only the tunnel server and Tracecat share, and never holds `TRACECAT__SERVICE_KEY`. Executors sign each action's proxy token with a key derived from the same secret.
 
 | Port | Use | Exposure |
 | :--- | :-- | :------- |
@@ -280,6 +280,7 @@ On Docker Compose, set these in `.env` and restart:
 ```bash
 COMPOSE_PROFILES=tunnels
 TRACECAT__TUNNEL_GATEWAY_BACKEND=server
+TRACECAT__TUNNEL_SERVER_KEY=<output of openssl rand -hex 32>
 TRACECAT__TUNNEL_PUBLIC_HOST=tunnels.example.com
 TRACECAT__TUNNEL_PUBLIC_PORT=443
 TRACECAT__TUNNEL_SERVER_IMAGE=<tunnel-server-image>

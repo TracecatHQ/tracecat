@@ -133,6 +133,7 @@ These settings pick where tunnel traffic goes: the [tunnel gateways](/self-hosti
 | `TRACECAT__TUNNEL_AGENT_IMAGE` | | Site agent image shown in the Docker install command. Without it, Tracecat shows only the Linux command. |
 | `TRACECAT__TUNNEL_SERVER_IMAGE` | | Tunnel server image for the `tunnel-server` Docker Compose service. |
 | `TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS` | `86400` | Seconds a native tunnel's enrollment code stays valid. |
+| `TRACECAT__TUNNEL_SERVER_KEY` | | Secret shared with the tunnel server, at least 32 characters. Required with the `server` backend: the `api` service checks the tunnel server's requests with it, and the services that run actions sign proxy tokens with a key derived from it. `env.sh` generates one. |
 
 ### Agents
 
