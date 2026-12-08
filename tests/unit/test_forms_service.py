@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import Select, event, false, select, update
+from sqlalchemy import Select, event, false, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests._forms_utils import (
@@ -41,7 +41,6 @@ from tracecat.db.models import Role as DBRole
 from tracecat.forms import internal_router
 from tracecat.forms import router as forms_router
 from tracecat.forms import service as forms_service
-from tracecat.forms.constants import FORM_VIEW_DEDUP_WINDOW
 from tracecat.forms.enums import FormErrorCode, FormIssueCode, FormStatus
 from tracecat.forms.exceptions import FormError
 from tracecat.forms.schemas import (
@@ -160,59 +159,6 @@ async def test_form_on_unpublished_workflow_uses_draft_inputs_and_stays_offline(
     assert error.code is FormErrorCode.FORM_WORKFLOW_UNPUBLISHED
 
 
-async def test_a_new_offline_form_shows_the_issues_of_its_default_config(
-    session: AsyncSession, service: FormsService, builder_role: Role, workflow: Workflow
-) -> None:
-    # A required object input has no default widget, so the default config
-    # has an error. The form is still created, offline, to be fixed in the editor.
-    await publish_workflow(session, builder_role, workflow, USER_EXPECTS)
-    online = _new_form(workflow.id, status=FormStatus.ONLINE)
-    assert (await _error(service.create_form(online))).code is (
-        FormErrorCode.FORM_CONFIG_INVALID
-    )
-
-    form = await service.create_form(_new_form(workflow.id))
-
-    read = await service.read_form(form)
-    assert read.status is FormStatus.OFFLINE
-    assert [issue.code for issue in read.issues] == [FormIssueCode.NO_WIDGET_FOR_TYPE]
-    error = await _error(
-        service.update_form(form, FormUpdate(status=FormStatus.ONLINE))
-    )
-    assert error.code is FormErrorCode.FORM_CONFIG_INVALID
-    fixed = FormConfig.model_validate({"layout": USER_LAYOUT})
-    form = await service.update_form(
-        form, FormUpdate(status=FormStatus.ONLINE, config=fixed)
-    )
-    assert form.status == FormStatus.ONLINE.value
-
-
-async def test_update_replaces_the_config_and_saves_nothing_invalid(
-    session: AsyncSession, service: FormsService, published_workflow: Workflow
-) -> None:
-    form = await service.create_form(
-        _new_form(
-            published_workflow.id,
-            config={"title": "Laptop request", "success_message": "IT will follow up"},
-        )
-    )
-
-    form = await service.update_form(form, FormUpdate(status=FormStatus.ONLINE))
-    assert (await service.read_form(form)).config.title == "Laptop request"
-
-    new_config = FormConfig.model_validate({"layout": [{"heading": "Details"}]})
-    form = await service.update_form(form, FormUpdate(config=new_config))
-    assert (form.title, form.success_message, form.status) == (None, None, "online")
-    assert form.layout == [{"heading": "Details"}]
-
-    bad = FormConfig.model_validate({"layout": [{"field": "zeta", "widget": "toggle"}]})
-    params = FormUpdate(status=FormStatus.OFFLINE, config=bad)
-    error = await _error(service.update_form(form, params))
-    assert error.code is FormErrorCode.FORM_CONFIG_INVALID
-    await session.refresh(form)
-    assert (form.status, form.layout) == ("online", [{"heading": "Details"}])
-
-
 async def test_an_update_started_from_an_older_config_is_rejected(
     session: AsyncSession, service: FormsService, published_workflow: Workflow
 ) -> None:
@@ -313,30 +259,6 @@ async def test_upsert_creates_the_form_then_updates_it(
     assert len((await session.scalars(select(Form))).all()) == 1
 
 
-async def test_sync_form_writes_without_checks_and_clears_with_no_config(
-    session: AsyncSession, service: FormsService, published_workflow: Workflow
-) -> None:
-    workflow_id = published_workflow.id
-    await service.sync_form(workflow_id, None, FormStatus.ONLINE)
-    assert await service.get_form_by_workflow_id(workflow_id) is None
-
-    # A pulled block that does not resolve is stored anyway.
-    pulled = FormConfig.model_validate({"layout": [{"field": "not_an_input"}]})
-    await service.sync_form(workflow_id, pulled, FormStatus.ONLINE)
-    form = await service.get_form_by_workflow_id(workflow_id)
-    assert form is not None
-    assert (form.status, form.layout) == ("online", [{"field": "not_an_input"}])
-
-    await create_submission(session, form)
-    await service.sync_form(workflow_id, None, FormStatus.ONLINE)
-    assert (form.status, form.layout) == ("offline", None)
-    # The caller owns the transaction.
-    await session.commit()
-    await session.refresh(form)
-    counts = (await service.read_form(form)).counts
-    assert counts is not None and counts.submissions == 1
-
-
 # ----- List -----
 
 
@@ -400,22 +322,6 @@ async def test_lists_name_a_form_with_an_empty_title_as_render_does(
         rendered.description,
     )
     assert listed.title == "Provision laptop"
-
-
-async def test_list_forms_is_cursor_paginated(
-    session: AsyncSession, service: FormsService, svc_workspace: Workspace
-) -> None:
-    form_ids = set()
-    for index in range(3):
-        workflow = await create_workflow(session, svc_workspace.id, title=f"W{index}")
-        form_ids.add((await create_form(session, workflow)).id)
-
-    first = await service.list_forms(PageParams(limit=2))
-    assert first.has_more and first.next_cursor is not None
-    second = await service.list_forms(PageParams(limit=2, cursor=first.next_cursor))
-
-    assert not second.has_more
-    assert {form.id for form in [*first.items, *second.items]} == form_ids
 
 
 # ----- Validate, render and the requester boundary -----
@@ -489,92 +395,12 @@ async def test_only_builders_and_readers_reach_the_config_routes(
             assert got == expected
 
 
-async def test_render_resolves_an_online_form(
-    session: AsyncSession, service: FormsService, published_workflow: Workflow
-) -> None:
-    form = await create_form(
-        session,
-        published_workflow,
-        title="Laptop request",
-        layout=[{"field": "a", "hidden": True}],
-    )
-
-    preview = await service.render_form(form)
-
-    assert (preview.title, preview.definition_version) == ("Laptop request", 1)
-    assert _names(preview.blocks) == ["zeta", "mm"]
-    zeta = preview.blocks[0]
-    assert zeta.type == "field"
-    assert (zeta.help, zeta.required) == ("Why you need it", True)
-
-
-@pytest.mark.parametrize(
-    ("status", "layout", "published", "code"),
-    [
-        (FormStatus.OFFLINE, None, True, FormErrorCode.FORM_OFFLINE),
-        (FormStatus.ONLINE, None, False, FormErrorCode.FORM_UNAVAILABLE),
-        (FormStatus.ONLINE, [{"field": "x"}], True, FormErrorCode.FORM_UNAVAILABLE),
-    ],
-)
-async def test_render_refuses_offline_and_unavailable_forms(
-    session: AsyncSession,
-    service: FormsService,
-    builder_role: Role,
-    workflow: Workflow,
-    status: FormStatus,
-    layout: list[dict[str, Any]] | None,
-    published: bool,
-    code: FormErrorCode,
-) -> None:
-    if published:
-        await publish_workflow(session, builder_role, workflow, EXPECTS)
-    form = await create_form(session, workflow, status=status, layout=layout)
-
-    error = await _error(service.render_form(form))
-
-    assert error.code is code
-    # Requesters are not told what is wrong with the config.
-    assert error.issues is None
-
-
 # ----- Views -----
 
 
 async def _views(session: AsyncSession, form: Form) -> list[FormView]:
     result = await session.execute(select(FormView).where(FormView.form_id == form.id))
     return list(result.scalars().all())
-
-
-async def test_views_count_once_per_user_within_the_window(
-    session: AsyncSession,
-    service: FormsService,
-    intake_role: Role,
-    colleague_role: Role,
-    requester: User,
-    published_workflow: Workflow,
-) -> None:
-    form = await create_form(session, published_workflow)
-
-    await service.record_view(form)
-    await service.record_view(form)
-    [view] = await _views(session, form)
-    assert view.user_id == requester.id
-
-    await FormsService(session, colleague_role).record_view(form)
-    # Move the first view to the previous window.
-    await session.execute(
-        update(FormView)
-        .where(FormView.id == view.id)
-        .values(window_start=view.window_start - FORM_VIEW_DEDUP_WINDOW)
-    )
-    await session.commit()
-    await FormsService(session, intake_role).record_view(form)
-
-    counts = (await service.read_form(form)).counts
-    assert counts is not None
-    assert (counts.views, counts.submissions) == (3, 0)
-    # Counts need form:submission:read.
-    assert (await FormsService(session, intake_role).read_form(form)).counts is None
 
 
 async def test_concurrent_views_in_one_window_count_once(

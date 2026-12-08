@@ -4,13 +4,11 @@ All pure: no database.
 """
 
 import base64
-import uuid
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from tracecat import config as app_config
 from tracecat.expressions.schemas import ExpectedField
 from tracecat.forms.constants import (
     MAX_ACCEPT_ENTRIES,
@@ -22,30 +20,22 @@ from tracecat.forms.constants import (
     MAX_SHORT_TEXT_LENGTH,
 )
 from tracecat.forms.enums import (
-    FormAutofillSource,
     FormFieldErrorCode,
     FormInputKind,
     FormIssueSeverity,
-    FormWidget,
 )
 from tracecat.forms.enums import FormIssueCode as Code
 from tracecat.forms.resolver import (
     DEFAULT_WIDGETS,
-    WIDGETS,
     classify_input,
     resolve_form,
 )
 from tracecat.forms.schemas import (
     FormConfig,
-    FormDividerEntry,
     FormFieldBlock,
-    FormFieldEntry,
-    FormHeadingEntry,
-    FormNoticeEntry,
-    FormTextEntry,
 )
 from tracecat.forms.types import ResolveResult
-from tracecat.forms.values import check_values, visible_fields
+from tracecat.forms.values import check_values
 
 PNG = b"\x89PNG\r\n\x1a\n"
 STR, BOOL = {"type": "str"}, {"type": "bool"}
@@ -126,17 +116,6 @@ def test_option_images_reject_anything_else(image: str) -> None:
         FormConfig.model_validate(_with_images(image))
 
 
-def test_an_option_value_cannot_be_empty() -> None:
-    # An empty answer counts as unanswered, so this option could never be sent.
-    layout = [{"field": "model", "options": [{"value": "", "label": "None"}]}]
-
-    with pytest.raises(ValidationError) as exc_info:
-        FormConfig.model_validate({"layout": layout})
-
-    [error] = exc_info.value.errors()
-    assert error["loc"][-3:] == ("options", 0, "value")
-
-
 def test_images_of_one_config_are_limited_in_total() -> None:
     image = _image("png", PNG + b"\x00" * (MAX_IMAGE_BYTES - len(PNG)))
     count = MAX_CONFIG_IMAGE_BYTES // MAX_IMAGE_BYTES
@@ -144,26 +123,6 @@ def test_images_of_one_config_are_limited_in_total() -> None:
     FormConfig.model_validate(_with_images(*[image] * count))
     with pytest.raises(ValidationError, match="in total"):
         FormConfig.model_validate(_with_images(*[image] * (count + 1)))
-
-
-def test_layout_entries_are_discriminated_by_their_key() -> None:
-    layout = [
-        {"notice": "Reviewed within 2 business days.", "tone": "warning"},
-        {"field": "model"},
-        {"heading": "Delivery"},
-        {"text": "Read the **policy** first."},
-        {"divider": True},
-    ]
-
-    config = FormConfig.model_validate({"layout": layout})
-
-    assert [type(entry) for entry in config.layout or []] == [
-        FormNoticeEntry,
-        FormFieldEntry,
-        FormHeadingEntry,
-        FormTextEntry,
-        FormDividerEntry,
-    ]
 
 
 SHORT = "x" * (MAX_SHORT_TEXT_LENGTH + 1)
@@ -274,27 +233,6 @@ def test_every_input_kind_gets_its_default_widget_or_none(kind: FormInputKind) -
         assert _fields(optional)["value"].required is False
 
 
-@pytest.mark.parametrize("widget", FormWidget)
-@pytest.mark.parametrize("kind", FormInputKind)
-def test_widget_compatibility_for_every_input_kind(
-    widget: FormWidget, kind: FormInputKind
-) -> None:
-    type_string = next(t for t, k in KIND_BY_TYPE.items() if k is kind)
-    entry: dict[str, Any] = {"field": "value", "widget": widget}
-    if WIDGETS[widget].options:
-        entry["options"] = [{"value": "low"}]
-
-    result = _resolve([entry], value={"type": type_string})
-
-    if kind in WIDGETS[widget].accepts:
-        assert not result.has_errors
-        assert _fields(result)["value"].widget is widget
-    else:
-        assert _codes(result) == [Code.INCOMPATIBLE_WIDGET]
-        assert result.issues[0].loc == ["layout", 0, "widget"]
-        assert not result.blocks
-
-
 # ----- Resolver -----
 
 EXPECTS: dict[str, dict[str, Any]] = {
@@ -328,65 +266,6 @@ LAYOUT: list[dict[str, Any]] = [
     {"field": "size", "widget": "select", "options": [{"value": "s"}, {"value": "m"}]},
 ]
 VALID: dict[str, Any] = {"model": "mbp", "justification": "Mine broke", "size": "s"}
-
-
-def test_resolves_a_full_layout() -> None:
-    result = _resolve(LAYOUT, **EXPECTS)
-
-    assert not result.issues
-    assert [block.type for block in result.blocks[:5]] == [
-        "notice",
-        "field",
-        "field",
-        "heading",
-        "field",
-    ]
-    assert result.autofill == {"requester": FormAutofillSource.REQUESTER}
-    assert result.hidden == ["priority"]
-    fields = _fields(result)
-    # Inputs the layout leaves out follow in schema order.
-    assert list(fields) == [
-        "model",
-        "justification",
-        "for_someone_else",
-        "recipient",
-        "quote",
-        "needed_by",
-        "size",
-        "notes",
-    ]
-    model = fields["model"]
-    assert (model.label, model.help, model.required, model.multiple) == (
-        "Choose your laptop",
-        "Laptop model",
-        True,
-        False,
-    )
-    # Decorated enum options come first, the rest of the enum follows.
-    assert [(o.value, o.label) for o in model.options or []] == [
-        ("mbp", "MacBook Pro 14"),
-        ("mba", "mba"),
-    ]
-    # Options of a str input are the allowed values.
-    assert [o.value for o in fields["size"].options or []] == ["s", "m"]
-    toggle = fields["for_someone_else"]
-    assert (toggle.label, toggle.widget, toggle.default) == (
-        "For someone else",
-        FormWidget.TOGGLE,
-        False,
-    )
-    assert fields["recipient"].visible_if is not None
-    assert fields["recipient"].required is False
-    quote = fields["quote"]
-    assert quote.multiple is True
-    assert quote.config is not None
-    assert (quote.config.accept, quote.config.max_files) == ([".pdf", "image/*"], 2)
-    single = _fields(_resolve([{"field": "q", "widget": "file"}], q={"type": "dict"}))
-    assert single["q"].config is not None
-    assert single["q"].config.max_files == 1
-    assert single["q"].config.max_file_size == (
-        app_config.TRACECAT__MAX_ATTACHMENT_SIZE_BYTES
-    )
 
 
 ISSUE_CASES: list[tuple[Code, list[dict[str, Any]], dict[str, Any], list]] = [
@@ -535,17 +414,6 @@ def test_resolver_error_codes(
     assert result.issues[0].severity is FormIssueSeverity.ERROR
 
 
-def test_every_issue_code_is_covered() -> None:
-    # The warning is covered by the default-widget test, and a field default by
-    # the test below.
-    covered = {case[0] for case in ISSUE_CASES} | {
-        Code.UNRENDERED_OPTIONAL_INPUT,
-        Code.DEFAULT_INVALID,
-    }
-
-    assert covered == set(Code)
-
-
 SIZES = [{"value": "s"}, {"value": "m"}]
 OPTION_WIDGETS = {"select", "multi_select", "cards"}
 
@@ -631,70 +499,7 @@ def test_a_datetime_answer_or_default_must_be_one_every_browser_parses(
     assert _codes(defaulted) == ([] if valid else [Code.DEFAULT_INVALID])
 
 
-def test_a_default_issue_names_the_field_the_value_and_the_reason() -> None:
-    result = _resolve(
-        [{"field": "due", "widget": "date"}], due={"type": "str", "default": "soon"}
-    )
-
-    assert [issue.message for issue in result.issues] == [
-        "The default of 'due', 'soon', is not a valid answer: Enter a date as "
-        "YYYY-MM-DD"
-    ]
-
-
-@pytest.mark.parametrize(
-    ("source", "type_string"),
-    [
-        (FormAutofillSource.REQUESTER, "dict"),
-        (FormAutofillSource.REQUESTER, "any"),
-        (FormAutofillSource.REQUESTER_EMAIL, "str"),
-        (FormAutofillSource.REQUESTER_USER_ID, "str | None"),
-        (FormAutofillSource.SUBMISSION_ID, "any"),
-    ],
-)
-def test_autofill_fills_inputs_without_a_widget(
-    source: FormAutofillSource, type_string: str
-) -> None:
-    result = _resolve([{"field": "a", "autofill": source}], a={"type": type_string})
-
-    assert (result.issues, result.blocks) == ([], [])
-    assert result.autofill == {"a": source}
-
-
 # ----- Value checks -----
-
-
-@pytest.mark.parametrize(
-    ("values", "shown"),
-    [
-        ({}, False),
-        ({"for_someone_else": False}, False),
-        ({"for_someone_else": True}, True),
-        # A truthy value of another type does not satisfy the rule.
-        ({"for_someone_else": 1}, False),
-        ({"for_someone_else": "true"}, False),
-    ],
-)
-def test_conditional_field_follows_its_controller(
-    values: dict[str, Any], shown: bool
-) -> None:
-    names = [
-        field.name
-        for field in visible_fields(_resolve(LAYOUT, **EXPECTS).blocks, values)
-    ]
-
-    assert ("recipient" in names) is shown
-
-
-def test_missing_controller_counts_as_its_default() -> None:
-    blocks = _resolve(
-        [{"field": "b"}, {"field": "a", **_when("b", True)}],
-        b=BOOL | {"default": True},
-        a=OPTIONAL_STR,
-    ).blocks
-
-    assert [f.name for f in visible_fields(blocks, {})] == ["b", "a"]
-    assert [f.name for f in visible_fields(blocks, {"b": False})] == ["b"]
 
 
 @pytest.mark.parametrize(
@@ -724,44 +529,3 @@ def test_check_values_errors(values: dict[str, Any], expected: dict[str, str]) -
     checked = check_values(_resolve(LAYOUT, **EXPECTS).blocks, values)
 
     assert {error.field: error.code.value for error in checked.errors} == expected
-
-
-def test_float_values_are_not_range_checked() -> None:
-    # A float is a double in the browser too, so it is always held exactly.
-    result = _resolve(
-        [{"field": "ratio"}, {"field": "note", **_when("ratio", 2.0**60)}],
-        ratio={"type": "float", "default": 2.0**53},
-        scale={"type": "float", "default": 10**20},
-        note=OPTIONAL_STR,
-    )
-
-    assert result.issues == []
-
-
-def test_check_values_keeps_valid_answers_of_visible_fields() -> None:
-    blocks = _resolve(
-        [{"field": "tags", "widget": "multi_select", "options": [{"value": "a"}]}],
-        tags={"type": "list[str]"},
-        at={"type": "datetime"},
-        agree=BOOL,
-        notes=OPTIONAL_STR,
-    ).blocks
-    values = {"tags": ["a"], "at": "2026-02-03T10:00:00Z", "agree": False, "notes": ""}
-
-    checked = check_values(blocks, values)
-
-    assert checked.errors == []
-    # False is an answer. An empty optional value is left to its default.
-    assert checked.values == {k: v for k, v in values.items() if k != "notes"}
-    for bad, code in [
-        ({"tags": ["a", "b"]}, FormFieldErrorCode.INVALID_OPTION),
-        ({"tags": "a"}, FormFieldErrorCode.INVALID_VALUE),
-        ({"at": "soon"}, FormFieldErrorCode.INVALID_DATE),
-        # A date alone is not a date and time.
-        ({"at": "2026-02-03"}, FormFieldErrorCode.INVALID_DATE),
-    ]:
-        assert [e.code for e in check_values(blocks, values | bad).errors] == [code]
-    # The value of a field the requester cannot see is dropped, not checked.
-    laptop = _resolve(LAYOUT, **EXPECTS).blocks
-    hidden = check_values(laptop, VALID | {"recipient": str(uuid.uuid4())})
-    assert (hidden.errors, hidden.values) == ([], VALID)

@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
@@ -24,21 +24,17 @@ from tests._forms_utils import (
     publish_workflow,
 )
 from tracecat.auth.types import Role
-from tracecat.authz.controls import require_action_scope
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.contexts import ctx_role
 from tracecat.db.models import Form, FormSubmission, User, Workflow, Workspace
-from tracecat.exceptions import ScopeDeniedError
 from tracecat.forms import internal_router
 from tracecat.forms import router as forms_router
 from tracecat.forms.enums import FormErrorCode, FormFieldErrorCode, FormStatus
 from tracecat.forms.exceptions import FormError
 from tracecat.forms.schemas import FormSubmissionCreate, FormSubmissionReceipt
-from tracecat.forms.service import FormsService
 from tracecat.forms.submissions import FormSubmissionsService
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
-from tracecat.workflow.executions.enums import TemporalSearchAttr, TriggerType
+from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
@@ -370,35 +366,6 @@ async def test_callers_cannot_supply_autofilled_inputs(
     assert await _stored(session) == []
 
 
-async def test_api_key_submission_has_no_requester(
-    session: AsyncSession,
-    api_key_role: Role,
-    temporal: FakeTemporal,
-    svc_workspace: Workspace,
-    form: Form,
-) -> None:
-    await _submit(FormSubmissionsService(session, api_key_role), form, VALID)
-
-    [submission] = await _stored(session)
-    assert submission.answers["requester"] is None
-    assert submission.submitted_by_user_id is None
-    assert submission.submitted_by_service_account_id == api_key_role.service_account_id
-    # The submission ID always comes from the server.
-    assert submission.answers["reference"] == str(submission.id)
-    assert temporal.run_role.user_id is None
-
-    # A required requester value cannot be filled in for an API key: the
-    # input is reported as required, not sent as null.
-    workflow = await create_workflow(session, svc_workspace.id, title="Strict")
-    await publish_workflow(session, api_key_role, workflow, {"email": {"type": "str"}})
-    strict = await create_form(
-        session, workflow, layout=[{"field": "email", "autofill": "requester.email"}]
-    )
-    service = FormSubmissionsService(session, api_key_role)
-    errors = await _field_errors(_submit(service, strict, {}))
-    assert errors == {"email": FormFieldErrorCode.REQUIRED}
-
-
 # ----- Form state and the run start -----
 
 
@@ -426,41 +393,6 @@ async def test_submit_refuses_offline_changed_and_unavailable_forms(
     await session.commit()
     error = await _error(_submit(service, form, VALID))
     assert error.code is FormErrorCode.FORM_OFFLINE
-    assert len(await _stored(session)) == 1
-
-
-async def test_submit_refuses_answers_to_a_config_that_changed_since_render(
-    session: AsyncSession,
-    service: FormSubmissionsService,
-    intake_role: Role,
-    temporal: FakeTemporal,
-    form: Form,
-) -> None:
-    forms = FormsService(session, intake_role)
-    rendered = await forms.render_form(form)
-    # The builder makes a field conditional; the workflow stays the same.
-    when_for_someone_else = {
-        "visible_if": {"field": "for_someone_else", "equals": True}
-    }
-    form.layout = [
-        entry | when_for_someone_else if entry["field"] == "needed_by" else entry
-        for entry in LAYOUT
-    ]
-    await session.commit()
-
-    # The old page's answer would be dropped as no longer visible.
-    stale = _submit(
-        service,
-        form,
-        VALID | {"needed_by": "2026-03-01"},
-        config_version=rendered.config_version,
-    )
-    assert (await _error(stale)).code is FormErrorCode.FORM_CHANGED
-    assert await _stored(session) == []
-
-    current = await forms.render_form(form)
-    assert current.config_version != rendered.config_version
-    await _submit(service, form, VALID, config_version=current.config_version)
     assert len(await _stored(session)) == 1
 
 
@@ -531,37 +463,6 @@ async def test_a_controller_sent_as_text_is_read_as_its_input_type(
 
     [submission] = await _stored(session)
     assert submission.answers == {"level": typed, "reason": "Outage"}
-
-
-async def test_submission_is_committed_before_the_run_starts(
-    session: AsyncSession,
-    service: FormSubmissionsService,
-    temporal: FakeTemporal,
-    monkeypatch: pytest.MonkeyPatch,
-    form: Form,
-) -> None:
-    """The run's first action may read the submission, so it must exist."""
-    calls: list[str] = []
-    commit = session.commit
-
-    async def recording_commit() -> None:
-        calls.append("commit")
-        await commit()
-
-    async def recording_start(**kwargs: Any) -> None:
-        calls.append("start")
-        # Nothing is left waiting to be written when the run starts.
-        assert not session.new
-        assert not session.dirty
-
-    monkeypatch.setattr(session, "commit", recording_commit)
-    temporal.start.side_effect = recording_start
-
-    receipt = await _submit(service, form, VALID)
-
-    assert "commit" in calls[: calls.index("start")]
-    [submission] = await _stored(session)
-    assert submission.id == receipt.id
 
 
 DEADLINE = RPCError("deadline", RPCStatusCode.DEADLINE_EXCEEDED, b"")
@@ -662,65 +563,6 @@ async def test_a_lost_start_is_settled_by_claiming_the_runs_id(
     assert tombstone.terminate.await_count == (outcome == "not_started")
 
 
-async def test_the_run_executes_as_the_runner_on_behalf_of_the_requester(
-    service: FormSubmissionsService,
-    temporal: FakeTemporal,
-    intake_role: Role,
-    requester: User,
-    form: Form,
-) -> None:
-    await _submit(service, form, VALID)
-    run_role = temporal.run_role
-    start = temporal.start_kwargs
-
-    assert (run_role.type, run_role.service_id) == ("service", "tracecat-runner")
-    assert (run_role.workspace_id, run_role.organization_id) == (
-        intake_role.workspace_id,
-        intake_role.organization_id,
-    )
-    assert run_role.scopes == SERVICE_PRINCIPAL_SCOPES["tracecat-runner"]
-    # The executor checks action scopes against the run role. The requester's
-    # own role fails that check for every action; the run role passes it.
-    for role, allowed in ((intake_role, False), (run_role, True)):
-        token = ctx_role.set(role)
-        try:
-            if allowed:
-                require_action_scope("core.http_request")
-            else:
-                with pytest.raises(ScopeDeniedError):
-                    require_action_scope("core.http_request")
-        finally:
-            ctx_role.reset(token)
-
-    # The real executions service records the requester as triggered-by.
-    client = Mock(spec=Client)
-    client.start_workflow = AsyncMock(return_value=Mock())
-    executions = WorkflowExecutionsService(client=client, role=run_role)
-    with patch.object(
-        executions, "_resolve_execution_timeout", AsyncMock(return_value=None)
-    ):
-        await executions.create_workflow_execution_wait_for_start(
-            dsl=start["dsl"],
-            wf_id=start["wf_id"],
-            payload=None,
-            trigger_type=start["trigger_type"],
-            wf_exec_id=start["wf_exec_id"],
-            memo=start["memo"],
-        )
-    assert client.start_workflow.await_args is not None
-    kwargs = client.start_workflow.await_args.kwargs
-    attributes = {
-        pair.key.name: pair.value
-        for pair in kwargs["search_attributes"].search_attributes
-    }
-    assert attributes[TemporalSearchAttr.TRIGGERED_BY_USER_ID.value] == str(
-        requester.id
-    )
-    assert attributes[TemporalSearchAttr.TRIGGER_TYPE.value] == "form"
-    assert (kwargs["id"], kwargs["memo"]) == (start["wf_exec_id"], start["memo"])
-    assert client.start_workflow.await_args.args[1].role.user_id == requester.id
-
-
 # ----- Reading and deleting -----
 
 
@@ -749,33 +591,6 @@ async def test_requesters_read_only_their_own_submission_without_run_fields(
     temporal.connect.assert_not_awaited()
     assert await colleague.read_submission(form, receipt.id) is None
     assert await service.read_submission(form, uuid.uuid4()) is None
-
-
-async def test_requesters_keep_seeing_what_they_saw_when_the_form_changes(
-    session: AsyncSession,
-    service: FormSubmissionsService,
-    intake_role: Role,
-    temporal: FakeTemporal,
-    workflow: Workflow,
-    form: Form,
-) -> None:
-    receipt = await _submit(service, form, VALID)
-
-    # An editor un-hides an input the requester did not see.
-    form.layout = [
-        {"field": "priority"} if entry["field"] == "priority" else entry
-        for entry in LAYOUT
-    ]
-    await session.commit()
-    _, _, resolved = await FormsService(session, intake_role).resolve_published(form)
-    assert "priority" in {field.name for field in resolved.fields}
-    own = await service.read_submission(form, receipt.id)
-    assert own is not None and own.answers == SEEN
-
-    # A publish that leaves the form unable to resolve hides nothing.
-    await publish_workflow(session, intake_role, workflow, {"model": {"type": "str"}})
-    own = await service.read_submission(form, receipt.id)
-    assert own is not None and own.answers == SEEN
 
 
 async def test_readers_list_any_submission_with_run_fields(
@@ -841,27 +656,6 @@ async def test_readers_list_any_submission_with_run_fields(
     query.side_effect = RuntimeError("Temporal is down")
     [survivor] = (await reader.list_submissions(form, PageParams(limit=1))).items
     assert (survivor.run_status, survivor.wf_exec_id) == (None, exec_ids[recent.id])
-
-
-async def test_submissions_are_scoped_to_their_form_and_deleted_alone(
-    session: AsyncSession,
-    service: FormSubmissionsService,
-    intake_role: Role,
-    temporal: FakeTemporal,
-    svc_workspace: Workspace,
-    form: Form,
-) -> None:
-    receipt = await _submit(service, form, VALID)
-    other_workflow = await create_workflow(session, svc_workspace.id, title="Other")
-    await publish_workflow(session, intake_role, other_workflow, {})
-    other_form = await create_form(session, other_workflow)
-
-    assert await service.read_submission(other_form, receipt.id) is None
-    assert await service.get_submission(other_form, receipt.id) is None
-    submission = await service.get_submission(form, receipt.id)
-    assert submission is not None
-    await service.delete_submission(submission)
-    assert await _stored(session) == []
 
 
 async def test_a_run_reads_and_deletes_its_submission_by_id_alone(

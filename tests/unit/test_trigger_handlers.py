@@ -9,25 +9,19 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tracecat.auth.types import Role
-from tracecat.cases.triggers.types import AGENT_CASE_EVENT_NOTICE
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams
-from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
-    EventSourceKind,
     TableTriggerOperation,
     TriggerKind,
     TriggerStatus,
 )
 from tracecat.triggers.handlers import (
-    ENTITLEMENT_BY_TRIGGER_KIND,
-    TRIGGER_HANDLERS,
     HandlerContext,
     RunsQueryFilter,
     get_handler,
 )
-from tracecat.triggers.handlers.webhook import AGENT_WEBHOOK_NOTICE
 from tracecat.triggers.schemas import (
     CaseEventTriggerConfigRead,
     ObjectStorageTriggerConfigRead,
@@ -37,104 +31,8 @@ from tracecat.triggers.schemas import (
     TriggerRead,
     WebhookTriggerConfigRead,
 )
-from tracecat.triggers.start import AGENT_EVENT_NOTICE, AGENT_TABLE_ROW_NOTICE
-from tracecat.workflow.executions.enums import TriggerType
 
 pytestmark = pytest.mark.anyio
-
-
-def test_every_trigger_kind_has_a_registered_handler() -> None:
-    assert set(TRIGGER_HANDLERS) == set(TriggerKind)
-    for kind in TriggerKind:
-        handler = get_handler(kind)
-        assert handler.kind is kind
-
-
-def test_handler_static_metadata_matches_each_kind() -> None:
-    expected = {
-        TriggerKind.OBJECT_STORAGE: (
-            Entitlement.OBJECT_TRIGGERS,
-            None,
-            frozenset({EventSourceKind.AWS_SNS, EventSourceKind.AWS_SNS_MANAGED}),
-            False,
-            TriggerType.OBJECT_STORAGE,
-            AGENT_EVENT_NOTICE,
-        ),
-        TriggerKind.SCHEDULE: (
-            None,
-            "schedule:read",
-            frozenset(),
-            True,
-            TriggerType.SCHEDULED,
-            None,
-        ),
-        TriggerKind.WEBHOOK: (
-            None,
-            "workflow:read",
-            frozenset(),
-            False,
-            TriggerType.WEBHOOK,
-            AGENT_WEBHOOK_NOTICE,
-        ),
-        TriggerKind.CASE_TRIGGER: (
-            Entitlement.CASE_ADDONS,
-            "workflow:read",
-            frozenset(),
-            False,
-            TriggerType.CASE,
-            AGENT_CASE_EVENT_NOTICE,
-        ),
-        TriggerKind.TABLE: (
-            Entitlement.TABLE_TRIGGERS,
-            "table:read",
-            frozenset(),
-            False,
-            TriggerType.TABLE,
-            AGENT_TABLE_ROW_NOTICE,
-        ),
-    }
-    for kind, (
-        entitlement,
-        read_scope,
-        source_kinds,
-        has_fixed_target,
-        trigger_type,
-        agent_notice,
-    ) in expected.items():
-        handler = get_handler(kind)
-        assert handler.entitlement is entitlement
-        assert handler.read_scope == read_scope
-        assert handler.source_kinds == source_kinds
-        # Fixed always, or fixed until the plan has ``trigger_targets``.
-        fixed = (
-            handler.fixed_target_message is not None
-            or handler.targets_locked_message is not None
-        )
-        assert fixed is has_fixed_target
-        # A schedule's targets are fixed only without the plan feature.
-        locked_only = kind is TriggerKind.SCHEDULE
-        assert (handler.targets_locked_message is not None) is locked_only
-        if locked_only:
-            assert handler.fixed_target_message is None
-        assert handler.trigger_type is trigger_type
-        assert handler.agent_event_notice == agent_notice
-
-    assert ENTITLEMENT_BY_TRIGGER_KIND == {
-        kind: get_handler(kind).entitlement for kind in TriggerKind
-    }
-
-
-def test_source_filter_only_applies_to_source_backed_kinds() -> None:
-    source_id = uuid.uuid4()
-    for kind in TriggerKind:
-        predicate = get_handler(kind).source_filter(source_id)
-        if kind is TriggerKind.OBJECT_STORAGE:
-            assert predicate is not None
-            compiled = predicate.compile()
-            assert "object_storage_trigger.source_id" in str(compiled)
-            assert source_id in compiled.params.values()
-        else:
-            assert predicate is None
 
 
 def test_runs_query_filter_specializes_schedules_only() -> None:

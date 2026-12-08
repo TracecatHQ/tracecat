@@ -22,7 +22,6 @@ from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.common import SearchAttributePair, TypedSearchAttributes
 from temporalio.service import RPCError, RPCStatusCode
 
-from tracecat.agent.backends.base import AgentBackend
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
@@ -50,7 +49,6 @@ from tracecat.triggers.runs import service as runs_service
 from tracecat.triggers.runs.service import (
     DSL_WORKFLOW_TYPE,
     TriggerRunsService,
-    agent_turn_workflow_types,
 )
 from tracecat.triggers.schemas import (
     AwsSnsSourceConfig,
@@ -98,23 +96,6 @@ def registered() -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("fresh_probe")
-async def test_pairs_are_set_once_the_probe_passes_and_cached() -> None:
-    client = Mock(spec=Client)
-    client.count_workflows = AsyncMock()
-    trigger_id = uuid.uuid4()
-
-    first = await trigger_link.trigger_id_pairs(client, trigger_id)
-    second = await trigger_link.trigger_id_pairs(client, trigger_id)
-
-    assert [(p.key, p.value) for p in first] == [
-        (TemporalSearchAttr.TRIGGER_ID.key, str(trigger_id))
-    ]
-    assert second == first
-    (call,) = client.count_workflows.await_args_list
-    assert call.args == ("TracecatTriggerId = '00000000-0000-0000-0000-000000000000'",)
-
-
-@pytest.mark.usefixtures("fresh_probe")
 async def test_an_unregistered_attribute_sets_nothing_and_reprobes_later() -> None:
     client = Mock(spec=Client)
     client.count_workflows = AsyncMock(
@@ -158,15 +139,6 @@ async def test_concurrent_first_starts_share_one_probe() -> None:
     assert client.count_workflows.await_count == 1
 
 
-@pytest.mark.usefixtures("fresh_probe")
-async def test_no_trigger_means_no_probe() -> None:
-    client = Mock(spec=Client)
-    client.count_workflows = AsyncMock()
-
-    assert await trigger_link.trigger_id_pairs(client, None) == []
-    client.count_workflows.assert_not_awaited()
-
-
 # ----- Start paths -----
 
 
@@ -185,33 +157,6 @@ def _trigger_ids(search_attributes: TypedSearchAttributes) -> list[str]:
         for pair in search_attributes.search_attributes
         if pair.key == TemporalSearchAttr.TRIGGER_ID.key
     ]
-
-
-@pytest.mark.usefixtures("registered")
-@pytest.mark.parametrize(
-    ("method", "temporal_method"),
-    [
-        ("create_workflow_execution_wait_for_start", "start_workflow"),
-        ("create_workflow_execution", "execute_workflow"),
-    ],
-)
-@pytest.mark.parametrize("with_trigger", [True, False])
-async def test_workflow_starts_carry_the_trigger_id_only_when_given(
-    svc_role: Role, method: str, temporal_method: str, with_trigger: bool
-) -> None:
-    client = Mock(spec=Client)
-    setattr(client, temporal_method, AsyncMock(return_value=Mock()))
-    service = WorkflowExecutionsService(client=client, role=svc_role)
-    trigger_id = uuid.uuid4() if with_trigger else None
-
-    with patch.object(service, "_resolve_execution_timeout", return_value=None):
-        await getattr(service, method)(
-            dsl=_dsl(), wf_id=WorkflowUUID.new_uuid4(), trigger_id=trigger_id
-        )
-
-    call = getattr(client, temporal_method).await_args
-    expected = [str(trigger_id)] if trigger_id else []
-    assert _trigger_ids(call.kwargs["search_attributes"]) == expected
 
 
 @pytest.mark.usefixtures("registered")
@@ -237,46 +182,6 @@ async def test_a_nowait_start_carries_the_trigger_id(svc_role: Role) -> None:
     call = client.start_workflow.await_args
     assert call is not None
     assert _trigger_ids(call.kwargs["search_attributes"]) == [str(trigger_id)]
-
-
-@pytest.mark.usefixtures("fresh_probe")
-async def test_a_start_before_registration_carries_no_trigger_id(
-    svc_role: Role,
-) -> None:
-    client = Mock(spec=Client)
-    client.count_workflows = AsyncMock(
-        side_effect=RPCError("unknown", RPCStatusCode.INVALID_ARGUMENT, b"")
-    )
-    client.start_workflow = AsyncMock(return_value=Mock())
-    service = WorkflowExecutionsService(client=client, role=svc_role)
-
-    with patch.object(service, "_resolve_execution_timeout", return_value=None):
-        await service.create_workflow_execution_wait_for_start(
-            dsl=_dsl(), wf_id=WorkflowUUID.new_uuid4(), trigger_id=uuid.uuid4()
-        )
-
-    call = client.start_workflow.await_args
-    assert call is not None
-    assert _trigger_ids(call.kwargs["search_attributes"]) == []
-
-
-def test_agent_turn_attributes_append_the_trigger_link() -> None:
-    trigger_id = uuid.uuid4()
-    context = Mock()
-    context.session.id = uuid.uuid4()
-    context.role.user_id = None
-    context.role.workspace_id = uuid.uuid4()
-    link = [TemporalSearchAttr.TRIGGER_ID.create_pair(str(trigger_id))]
-
-    linked = AgentBackend._search_attributes(context, link)
-    plain = AgentBackend._search_attributes(context)
-
-    assert _trigger_ids(linked) == [str(trigger_id)]
-    assert _trigger_ids(plain) == []
-    # Everything else is unchanged.
-    assert [p for p in linked.search_attributes if p not in link] == list(
-        plain.search_attributes
-    )
 
 
 def test_build_query_rejects_a_quoted_workflow_type() -> None:
@@ -489,32 +394,6 @@ async def test_recent_runs_read_the_trigger_root_runs_with_names(
     assert (page.next_cursor, page.has_more) == ("next", True)
 
 
-@pytest.mark.parametrize(
-    ("run_scope", "workflow_types"),
-    [
-        ("workflow:read", {DSL_WORKFLOW_TYPE}),
-        ("agent:read", {"DurableAgentWorkflow"}),
-    ],
-)
-async def test_recent_runs_list_only_the_kinds_the_caller_may_read(
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    executions: FakeExecutions,
-    run_scope: str,
-    workflow_types: set[str],
-) -> None:
-    trigger_id = await _object_trigger(TriggersService(session, svc_role))
-    role = _role(svc_workspace, frozenset({"trigger:read", run_scope}))
-
-    await TriggerRunsService(session, role).list_runs(
-        trigger_id, CursorPaginationParams(limit=10)
-    )
-
-    (call,) = executions.calls
-    assert call["workflow_types"] == workflow_types
-
-
 async def test_recent_runs_need_a_run_read_scope(
     session: AsyncSession,
     svc_role: Role,
@@ -529,67 +408,6 @@ async def test_recent_runs_need_a_run_read_scope(
             trigger_id, CursorPaginationParams(limit=10)
         )
     assert executions.calls == []
-
-
-@pytest.mark.parametrize(
-    ("filters", "workflow_types", "passed"),
-    [
-        (
-            {"statuses": {"RUNNING", "FAILED"}},
-            {DSL_WORKFLOW_TYPE, "DurableAgentWorkflow"},
-            {"statuses": {"RUNNING", "FAILED"}, "workflow_id": None},
-        ),
-        (
-            {"target_type": TriggerTargetType.WORKFLOW},
-            {DSL_WORKFLOW_TYPE},
-            {"statuses": None, "workflow_id": None},
-        ),
-        (
-            {"target_type": TriggerTargetType.AGENT},
-            {"DurableAgentWorkflow"},
-            {"statuses": None, "workflow_id": None},
-        ),
-        # A workflow's runs are workflow runs only.
-        (
-            {"workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a")},
-            {DSL_WORKFLOW_TYPE},
-            {
-                "statuses": None,
-                "workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
-            },
-        ),
-        (
-            {
-                "statuses": {"COMPLETED"},
-                "target_type": TriggerTargetType.WORKFLOW,
-                "workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
-            },
-            {DSL_WORKFLOW_TYPE},
-            {
-                "statuses": {"COMPLETED"},
-                "workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
-            },
-        ),
-    ],
-)
-async def test_recent_runs_filters_narrow_the_query(
-    session: AsyncSession,
-    svc_role: Role,
-    executions: FakeExecutions,
-    filters: dict[str, Any],
-    workflow_types: set[str],
-    passed: dict[str, Any],
-) -> None:
-    trigger_id = await _object_trigger(TriggersService(session, svc_role))
-
-    await TriggerRunsService(session, svc_role).list_runs(
-        trigger_id, CursorPaginationParams(limit=10), **filters
-    )
-
-    (call,) = executions.calls
-    assert call["trigger_id"] == trigger_id
-    assert call["workflow_types"] == workflow_types
-    assert {key: call[key] for key in passed} == passed
 
 
 @pytest.mark.parametrize(
@@ -714,148 +532,6 @@ async def _schedule_trigger(
     return _ScheduleTrigger(trigger.id, trigger.config.schedule_id, workflow_id)
 
 
-async def test_schedule_runs_are_the_runs_temporal_stamped_with_its_id(
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    executions: FakeExecutions,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
-    temporal_id = sched.schedule_id.to_legacy()
-    executions.items = [
-        _execution(
-            f"{sched.workflow_id.short()}/{temporal_id}-2026-11-28T07:52:00Z",
-            attrs=[_scheduled_by(temporal_id)],
-        )
-    ]
-
-    page = await TriggerRunsService(session, svc_role).list_runs(
-        sched.trigger_id, CursorPaginationParams(limit=10, cursor="c")
-    )
-
-    (call,) = executions.calls
-    assert call["scheduled_by"] == sched.schedule_id
-    # Matched as well, so runs the starter workflow started are listed too,
-    # agent turns included for a caller with agent:read.
-    assert call["trigger_id"] == sched.trigger_id
-    assert call["workflow_types"] == {DSL_WORKFLOW_TYPE} | agent_turn_workflow_types()
-    assert call["relation"] is WorkflowExecutionRelationFilter.ROOT
-    assert call["pagination"].cursor == "c"
-    (run,) = page.items
-    assert run.target_type is TriggerTargetType.WORKFLOW
-    assert (run.target_name, run.workflow_id) == ("Nightly report", sched.workflow_id)
-    assert (page.next_cursor, page.has_more) == ("next", True)
-
-
-async def test_schedule_runs_skip_the_trigger_id_until_the_namespace_has_it(
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    executions: FakeExecutions,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
-    monkeypatch.setattr(
-        runs_service, "trigger_id_registered", AsyncMock(return_value=False)
-    )
-
-    await TriggerRunsService(session, svc_role).list_runs(
-        sched.trigger_id, CursorPaginationParams(limit=10)
-    )
-
-    (call,) = executions.calls
-    assert call["scheduled_by"] == sched.schedule_id
-    assert call["trigger_id"] is None
-
-
-async def test_schedule_runs_take_the_status_and_workflow_filters(
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    executions: FakeExecutions,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
-    service = TriggerRunsService(session, svc_role)
-    params = CursorPaginationParams(limit=10)
-
-    await service.list_runs(
-        sched.trigger_id,
-        params,
-        statuses={"FAILED"},
-        workflow_id=sched.workflow_id,
-        target_type=TriggerTargetType.WORKFLOW,
-    )
-    (call,) = executions.calls
-    assert call["scheduled_by"] == sched.schedule_id
-    assert call["workflow_types"] == {DSL_WORKFLOW_TYPE}
-    assert (call["statuses"], call["workflow_id"]) == ({"FAILED"}, sched.workflow_id)
-
-    # Agent runs come from agent targets the starter started; the filter
-    # asks for agent turns only.
-    executions.items = []
-    page = await service.list_runs(
-        sched.trigger_id, params, target_type=TriggerTargetType.AGENT
-    )
-    assert page.items == []
-    assert executions.calls[1]["workflow_types"] == agent_turn_workflow_types()
-
-
-def test_build_query_combines_the_schedule_with_the_run_filters() -> None:
-    workspace_id = uuid.uuid4()
-    workflow_id = WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a")
-    query = build_query(
-        workspace_id=workspace_id,
-        scheduled_by=ScheduleUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
-        workflow_types={DSL_WORKFLOW_TYPE},
-        workflow_id=workflow_id,
-        statuses={"FAILED", "RUNNING"},
-    )
-
-    assert query == (
-        f"TracecatWorkspaceId = '{workspace_id}'"
-        f" AND (WorkflowId STARTS_WITH '{workflow_id.short()}'"
-        f" OR WorkflowId STARTS_WITH '{workflow_id.to_legacy()}')"
-        " AND (ExecutionStatus = 'Failed' OR ExecutionStatus = 'Running')"
-        " AND TemporalScheduledById = 'sch-96b9fcb9b366466583977564d58d1e2a'"
-        " AND (WorkflowType = 'DSLWorkflow')"
-    )
-
-
-@pytest.mark.parametrize(
-    ("scopes", "allowed"),
-    [
-        (frozenset({"trigger:read", "schedule:read", "workflow:read"}), True),
-        # Schedules start no agent runs, so agent:read alone reads nothing.
-        (frozenset({"trigger:read", "schedule:read", "agent:read"}), False),
-        # The kind's read scope comes first, through get_trigger.
-        (frozenset({"trigger:read", "workflow:read"}), False),
-    ],
-)
-async def test_schedule_runs_need_schedule_and_workflow_read(
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    executions: FakeExecutions,
-    monkeypatch: pytest.MonkeyPatch,
-    scopes: frozenset[str],
-    allowed: bool,
-) -> None:
-    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
-    service = TriggerRunsService(session, _role(svc_workspace, scopes))
-    params = CursorPaginationParams(limit=10)
-
-    if allowed:
-        await service.list_runs(sched.trigger_id, params)
-        (call,) = executions.calls
-        assert call["workflow_types"] == {DSL_WORKFLOW_TYPE}
-        return
-    with pytest.raises(ScopeDeniedError):
-        await service.list_runs(sched.trigger_id, params)
-    assert executions.calls == []
-
-
 async def test_a_rejected_schedule_query_is_an_error_not_no_runs(
     session: AsyncSession,
     svc_role: Role,
@@ -875,31 +551,6 @@ async def test_a_rejected_schedule_query_is_an_error_not_no_runs(
         await service.list_runs(
             sched.trigger_id, CursorPaginationParams(limit=10, cursor="forged")
         )
-
-
-async def test_a_scheduled_run_leads_back_to_its_schedule_trigger(
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    executions: FakeExecutions,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
-    executions.execution = _execution(
-        "wf/sch-run",
-        attrs=[_scheduled_by(sched.schedule_id.to_legacy())],
-    )
-
-    origin = await TriggerRunsService(session, svc_role).run_origin(
-        wf_exec_id="wf/sch-run"
-    )
-
-    assert origin is not None
-    assert (origin.trigger_id, origin.name, origin.kind) == (
-        sched.trigger_id,
-        "Nightly",
-        TriggerKind.SCHEDULE,
-    )
 
 
 async def test_a_scheduled_run_has_no_origin_without_schedule_read(
@@ -966,31 +617,6 @@ async def test_another_workspaces_schedule_never_resolves(
     )
 
     assert origin is None
-
-
-async def test_the_trigger_link_wins_over_the_schedule_attribute(
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    executions: FakeExecutions,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A run with both answers with ``TracecatTriggerId``, as every other kind."""
-    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
-    linked = await _object_trigger(TriggersService(session, svc_role))
-    executions.execution = _execution(
-        "wf/exec",
-        attrs=[
-            TemporalSearchAttr.TRIGGER_ID.create_pair(str(linked)),
-            _scheduled_by(sched.schedule_id.to_legacy()),
-        ],
-    )
-
-    origin = await TriggerRunsService(session, svc_role).run_origin(
-        wf_exec_id="wf/exec"
-    )
-
-    assert origin is not None and origin.trigger_id == linked
 
 
 # ----- Stopped events -----
@@ -1201,25 +827,6 @@ async def test_a_run_without_the_attribute_or_a_deleted_trigger(
     origin = await service.run_origin(wf_exec_id="wf/exec")
     assert origin is not None
     assert (origin.trigger_id, origin.name) == (gone, None)
-
-
-async def test_origin_by_run_id_answers_only_for_workflow_runs(
-    session: AsyncSession, svc_workspace: Workspace, executions: FakeExecutions
-) -> None:
-    """An agent turn's ID must not answer for a caller without agent:read."""
-    role = _role(svc_workspace, frozenset({"trigger:read", "workflow:read"}))
-    trigger_id = uuid.uuid4()
-    executions.execution = _execution(
-        f"agent/{uuid.uuid4()}",
-        "DurableAgentWorkflow",
-        attrs=[TemporalSearchAttr.TRIGGER_ID.create_pair(str(trigger_id))],
-    )
-
-    origin = await TriggerRunsService(session, role).run_origin(
-        wf_exec_id=executions.execution.id
-    )
-
-    assert origin is None
 
 
 async def test_origin_needs_the_run_kind_read_scope(

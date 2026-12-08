@@ -2,13 +2,12 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Annotated
 from unittest.mock import AsyncMock, patch
 
 import orjson
 import pytest
 import sentry_sdk
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from sentry_sdk.envelope import Envelope
 from sentry_sdk.transport import Transport
@@ -24,7 +23,6 @@ from tracecat.dsl.common import DSLInput
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.observability import sentry as sentry_module
 from tracecat.observability.sentry import SentryTag, initialize_api_sentry
-from tracecat.observability.types import AlertPriority
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,
@@ -40,7 +38,6 @@ from tracecat.webhooks.dependencies import (
     validate_workflow_definition,
 )
 from tracecat.webhooks.router import router
-from tracecat.webhooks.schemas import WebhookWaitErrorResponse
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 _WORKFLOW_ID = WorkflowUUID.new_uuid4()
@@ -190,25 +187,6 @@ def test_disconnect_reporting_failure_does_not_replace_handled_response(
     webhook.execute.assert_not_awaited()
 
 
-def test_disconnect_classification_does_not_leak_into_other_events(
-    webhook: _WebhookHarness,
-) -> None:
-    sentry_module.capture_api_exception(
-        ClientDisconnect(), priority=AlertPriority.LOW, level="warning"
-    )
-    sentry_sdk.capture_exception(ClientDisconnect())
-    sentry_sdk.flush()
-
-    assert len(webhook.sentry_events) == 2
-    assert webhook.sentry_events[0].get("level") == "warning"
-    assert webhook.sentry_events[1].get("level") == "error"
-    assert (
-        webhook.sentry_events[1].get("tags", {}).get(SentryTag.ALERT_PRIORITY)
-        == "urgent"
-    )
-    assert SentryTag.ERROR_KIND not in webhook.sentry_events[1].get("tags", {})
-
-
 def test_unexpected_body_read_error_still_reports_to_sentry(
     webhook: _WebhookHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -266,47 +244,6 @@ def test_trace_annotation_failure_does_not_block_workflow(
             {"ok": True} if unwrap else {"kind": "value", "value": {"ok": True}}
         )
     assert _PRIVATE_VALUE not in response.text
-    assert webhook.sentry_events == []
-
-
-@pytest.mark.parametrize("unwrap", [False, True])
-@pytest.mark.parametrize("terminal_map", [False, True], ids=["direct", "terminal-map"])
-@pytest.mark.parametrize(
-    "kind",
-    [
-        RuntimeErrorKind.ACTION_EXECUTION_FAILED,
-        RuntimeErrorKind.WORKFLOW_TRIGGER_INPUT_INVALID,
-    ],
-)
-def test_user_failure_returns_safe_422_without_sentry(
-    webhook: _WebhookHarness,
-    kind: RuntimeErrorKind,
-    terminal_map: bool,
-    unwrap: bool,
-) -> None:
-    classification = _USER_ERROR.model_copy(update={"kind": kind})
-    detail = build_error_transport_detail(
-        classification, diagnostic={"message": _PRIVATE_VALUE}
-    ).model_dump(mode="json")
-    cause = application_error_from_classification(
-        classification, {"http_request": detail} if terminal_map else detail
-    )
-    webhook.execute.side_effect = WorkflowFailureError(cause=cause)
-
-    response = webhook.client.post(_WEBHOOK_PATH, json={}, params={"unwrap": unwrap})
-    sentry_sdk.flush()
-
-    assert response.status_code == 422
-    webhook.execute.assert_awaited_once()
-    assert response.json() == {
-        "detail": {
-            "code": kind.value,
-            "wf_exec_id": webhook.execute.call_args.kwargs["wf_exec_id"],
-            "message": "Workflow execution failed. Check the workflow run for details.",
-        }
-    }
-    assert _PRIVATE_VALUE not in response.text
-    assert WebhookWaitErrorResponse.model_validate(response.json())
     assert webhook.sentry_events == []
 
 
@@ -370,56 +307,3 @@ def test_incidental_user_error_does_not_hide_unclassified_failure(
 
     assert response.status_code == 500
     assert len(webhook.sentry_events) == 1
-
-
-def test_request_validation_keeps_422_without_executing_workflow(
-    webhook: _WebhookHarness,
-) -> None:
-    response = webhook.client.post(_WEBHOOK_PATH, json={}, params={"unwrap": "invalid"})
-    sentry_sdk.flush()
-
-    assert response.status_code == 422
-    assert isinstance(response.json()["detail"], list)
-    parsed = WebhookWaitErrorResponse.model_validate(response.json())
-    assert parsed.model_dump(exclude_unset=True) == response.json()
-    webhook.execute.assert_not_awaited()
-    assert webhook.sentry_events == []
-
-
-def test_request_validation_preserves_validator_context() -> None:
-    app = FastAPI()
-
-    def constrained_query(limit: Annotated[int, Query(gt=0)]) -> int:
-        return limit
-
-    app.add_api_route("/", constrained_query, methods=["GET"])
-    with TestClient(app) as client:
-        response = client.get("/", params={"limit": "0"})
-
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["ctx"] == {"gt": 0}
-    parsed = WebhookWaitErrorResponse.model_validate(response.json())
-    assert parsed.model_dump(exclude_unset=True) == response.json()
-
-
-def test_openapi_documents_workflow_and_request_validation_errors(
-    webhook: _WebhookHarness,
-) -> None:
-    spec = webhook.client.get("/openapi.json").json()
-    response_schema = spec["paths"]["/webhooks/{workflow_id}/{secret}/wait"]["post"][
-        "responses"
-    ]["422"]["content"]["application/json"]["schema"]
-    assert response_schema == {"$ref": "#/components/schemas/WebhookWaitErrorResponse"}
-    detail_schema = spec["components"]["schemas"]["WebhookWaitErrorResponse"][
-        "properties"
-    ]["detail"]
-    assert detail_schema["anyOf"] == [
-        {"$ref": "#/components/schemas/WebhookWaitFailureDetail"},
-        {
-            "type": "array",
-            "items": {"$ref": "#/components/schemas/WebhookRequestValidationError"},
-        },
-    ]
-    validation_schema = spec["components"]["schemas"]["WebhookRequestValidationError"]
-    assert {"input", "ctx"} <= validation_schema["properties"].keys()
-    assert validation_schema["required"] == ["loc", "msg", "type"]

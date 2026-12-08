@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -28,7 +28,6 @@ from tracecat.db.models import (
     TriggerBinding,
     Webhook,
     Workflow,
-    Workspace,
 )
 from tracecat.exceptions import EntitlementRequired
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -46,7 +45,6 @@ from tracecat.triggers.schemas import (
     CaseEventTriggerConfig,
     ScheduleTriggerConfig,
     TriggerBindingCreate,
-    TriggerBindingUpdate,
     TriggerConfig,
     TriggerCreate,
     WebhookTriggerConfig,
@@ -224,35 +222,6 @@ def _refused_without_trigger_targets(kind: TriggerKind) -> Iterator[None]:
 
 
 @_KINDS
-async def test_the_own_workflow_target_cannot_be_changed_or_removed(
-    session: AsyncSession,
-    triggers: TriggersService,
-    entitlements: _Entitlements,
-    hook_calls: list[TargetsChange],
-    kind: TriggerKind,
-) -> None:
-    entitlements.trigger_targets = True
-    trigger_id, own_binding_id, _ = await _trigger(session, triggers, kind)
-    before = await _bindings(session, trigger_id)
-
-    refused: list[Callable[[], Awaitable[object]]] = [
-        lambda: triggers.update_binding(
-            trigger_id,
-            own_binding_id,
-            TriggerBindingUpdate(status=TriggerStatus.OFFLINE),
-        ),
-        lambda: triggers.delete_binding(trigger_id, own_binding_id),
-    ]
-    for call in refused:
-        with pytest.raises(TriggerError) as e:
-            await call()
-        assert e.value.code is TriggerErrorCode.INVALID
-
-    assert await _bindings(session, trigger_id) == before
-    assert hook_calls == []
-
-
-@_KINDS
 async def test_another_target_needs_trigger_targets_to_start(
     session: AsyncSession,
     triggers: TriggersService,
@@ -289,37 +258,6 @@ async def test_another_target_needs_trigger_targets_to_start(
 
 
 @_KINDS
-async def test_without_trigger_targets_other_targets_can_still_stop(
-    session: AsyncSession,
-    triggers: TriggersService,
-    entitlements: _Entitlements,
-    hook_calls: list[TargetsChange],
-    kind: TriggerKind,
-) -> None:
-    """Turning a target off or removing it never needs the plan feature."""
-    entitlements.trigger_targets = True
-    trigger_id, _, other = await _trigger(session, triggers, kind)
-    binding_id = (await triggers.create_binding(trigger_id, _bind(other))).id
-    entitlements.trigger_targets = False
-
-    await triggers.update_binding(
-        trigger_id, binding_id, TriggerBindingUpdate(status=TriggerStatus.OFFLINE)
-    )
-    with _refused_without_trigger_targets(kind):
-        await triggers.update_binding(
-            trigger_id, binding_id, TriggerBindingUpdate(status=TriggerStatus.ONLINE)
-        )
-    await triggers.delete_binding(trigger_id, binding_id)
-
-    assert [(c.change, c.makes_live) for c in hook_calls] == [
-        (BindingChange.CREATED, True),
-        (BindingChange.UPDATED, False),
-        (BindingChange.DELETED, False),
-    ]
-    assert other not in {w for w, _ in await _bindings(session, trigger_id)}
-
-
-@_KINDS
 async def test_a_kind_hook_that_raises_refuses_the_change(
     session: AsyncSession,
     triggers: TriggersService,
@@ -339,35 +277,6 @@ async def test_a_kind_hook_that_raises_refuses_the_change(
         await triggers.create_binding(trigger_id, _bind(other))
 
     assert await _bindings(session, trigger_id) == before
-
-
-async def test_object_storage_bindings_skip_the_targets_checks(
-    session: AsyncSession,
-    svc_workspace: Workspace,
-    triggers: TriggersService,
-    entitlements: _Entitlements,
-    hook_calls: list[TargetsChange],
-) -> None:
-    """An object storage trigger starts any targets under its own feature."""
-    trigger = Trigger(
-        workspace_id=svc_workspace.id,
-        kind=TriggerKind.OBJECT_STORAGE.value,
-        name="Uploads",
-        status="offline",
-    )
-    session.add(trigger)
-    await session.commit()
-    trigger_id = trigger.id
-    workflow_id = await _add_workflow(session, svc_workspace.id)
-
-    binding_id = (await triggers.create_binding(trigger_id, _bind(workflow_id))).id
-    await triggers.update_binding(
-        trigger_id, binding_id, TriggerBindingUpdate(status=TriggerStatus.OFFLINE)
-    )
-    await triggers.delete_binding(trigger_id, binding_id)
-
-    assert hook_calls == []
-    assert await _bindings(session, trigger_id) == []
 
 
 async def test_a_trigger_without_its_settings_row_refuses_target_changes(

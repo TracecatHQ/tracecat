@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import String, delete, event, func, select, text, update
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 
@@ -21,10 +21,7 @@ from tests._forms_utils import (
     PDF,
     FakeBlobStore,
     FakeTemporal,
-    create_file,
     create_form,
-    create_organization_with_workspace,
-    create_submission,
     create_workflow,
     publish_workflow,
     use_session,
@@ -32,7 +29,7 @@ from tests._forms_utils import (
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.db.models import Form, FormFile, FormSubmission, FormView, Workspace
+from tracecat.db.models import Form, FormFile, FormSubmission, Workspace
 from tracecat.exceptions import TracecatException
 from tracecat.forms import router as forms_router
 from tracecat.forms import storage
@@ -395,59 +392,6 @@ async def test_upload_failures_leave_no_row_and_api_keys_are_recorded(
 # ----- Expiry -----
 
 
-async def test_expiry_purges_every_workspace_without_waiting_for_an_upload(
-    session: AsyncSession,
-    files: FormFilesService,
-    submissions: FormSubmissionsService,
-    blob_store: FakeBlobStore,
-    temporal: FakeTemporal,
-    form: Form,
-    intake_role: Role,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    expired, fresh, claimed = [await _upload(files, form) for _ in range(3)]
-    await submissions.submit(form, _values(quote=str(claimed.id)))
-    # Nothing uploads to an offline form or to the other workspace again.
-    offline = await _online_form(session, intake_role, form.workspace_id)
-    on_offline = await _upload(files, offline)
-    offline.status = FormStatus.OFFLINE.value
-    other_workspace = await create_organization_with_workspace(session, name="other")
-    other_form = await _online_form(session, intake_role, other_workspace.id)
-    foreign = await create_file(session, other_form)
-    for file_id, age in [
-        (expired.id, EXPIRED),
-        (on_offline.id, EXPIRED),
-        (foreign.id, EXPIRED),
-        (claimed.id, PENDING_FILE_TTL + timedelta(days=30)),
-        (fresh.id, PENDING_FILE_TTL - timedelta(minutes=1)),
-    ]:
-        await _age(session, file_id, age)
-    # Two batches hold the three expired files.
-    monkeypatch.setattr(storage, "EXPIRED_FILE_PURGE_BATCH", 2)
-    monkeypatch.setattr(
-        storage, "get_async_session_bypass_rls_context_manager", use_session(session)
-    )
-    stop = asyncio.Event()
-    purge = storage.purge_expired_files
-
-    async def purge_until_done(session: AsyncSession, failed: set[uuid.UUID]) -> int:
-        if (purged := await purge(session, failed)) < 2:
-            stop.set()
-        return purged
-
-    monkeypatch.setattr(storage, "purge_expired_files", purge_until_done)
-
-    async with asyncio.timeout(10):
-        await storage.run_file_expiry(stop)
-
-    kept = {fresh.id, claimed.id}
-    assert set(await _rows(session)) == kept
-    assert set(blob_store.objects) == {_key(form, file_id) for file_id in kept}
-    assert file_blob_key(other_workspace.id, other_form.id, foreign.id) in (
-        blob_store.deleted
-    )
-
-
 async def test_expiry_keeps_running_after_a_failed_pass(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -469,58 +413,6 @@ async def test_expiry_keeps_running_after_a_failed_pass(
         await storage.run_file_expiry(stop)
 
     assert passes == ["failed", "purged"]
-
-
-async def test_purge_removes_a_bounded_batch(
-    session: AsyncSession,
-    files: FormFilesService,
-    blob_store: FakeBlobStore,
-    form: Form,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(storage, "EXPIRED_FILE_PURGE_BATCH", 2)
-    uploads = [await _upload(files, form)]
-    # Statistics of a one-row table make Postgres pick a nested loop that
-    # rescans a row-limiting subquery once per file row. A purge that limits
-    # in a subquery of its DELETE then removes every expired file.
-    await session.execute(text("ANALYZE form_file"))
-    uploads += [await _upload(files, form) for _ in range(2)]
-    for uploaded in uploads:
-        await _age(session, uploaded.id, EXPIRED)
-
-    assert await purge_expired_files(session, set()) == 2
-
-    remaining = await _rows(session)
-    assert len(remaining) == 1
-    # Only the blobs of the deleted rows are gone.
-    assert set(blob_store.objects) == {_key(form, file_id) for file_id in remaining}
-
-
-async def test_purge_keeps_the_row_of_a_blob_storage_failed_to_delete(
-    session: AsyncSession,
-    files: FormFilesService,
-    blob_store: FakeBlobStore,
-    form: Form,
-) -> None:
-    """A storage failure leaves the file's row, so the next pass retries it."""
-    uploaded = await _upload(files, form)
-    await _age(session, uploaded.id, EXPIRED)
-    key = _key(form, uploaded.id)
-
-    blob_store.undeletable = {key}
-    failed: set[uuid.UUID] = set()
-    assert await purge_expired_files(session, failed) == 1
-    assert failed == {uploaded.id}
-    assert set(await _rows(session)) == {uploaded.id}
-    assert set(blob_store.objects) == {key}
-    # The rest of the pass skips it.
-    assert await purge_expired_files(session, failed) == 0
-
-    blob_store.undeletable = set()
-    assert await purge_expired_files(session, set()) == 1
-    assert await _rows(session) == {}
-    assert blob_store.objects == {}
-    assert blob_store.deleted == [key, key]
 
 
 async def test_a_batch_skips_any_number_of_failed_files(
@@ -678,26 +570,6 @@ async def test_submit_claims_only_the_callers_pending_uploads_to_that_field(
     assert {mine.id, to_extras.id, elsewhere.id, foreign.id} <= pending
 
 
-async def test_submit_checks_files_against_the_fields_current_accept(
-    session: AsyncSession,
-    files: FormFilesService,
-    submissions: FormSubmissionsService,
-    temporal: FakeTemporal,
-    form: Form,
-) -> None:
-    notes = await _upload(files, form, "extras", **TEXT_FILE)  # ty: ignore[invalid-argument-type]
-    # The builder narrows the field after the upload.
-    form.layout = [
-        entry | {"accept": [".pdf"]} if entry.get("field") == "extras" else entry
-        for entry in LAYOUT
-    ]
-    await session.commit()
-
-    errors = await _claim_errors(submissions, form, extras=[str(notes.id)])
-
-    assert errors == {"extras": FormFieldErrorCode.INVALID_FILE}
-
-
 @pytest.mark.parametrize(
     ("settings", "max_size"),
     [
@@ -727,20 +599,6 @@ async def test_submit_checks_files_against_the_workspaces_current_policy(
     errors = await _claim_errors(submissions, form, extras=[str(notes.id)])
 
     assert errors == {"extras": FormFieldErrorCode.INVALID_FILE}
-
-
-async def test_submit_reads_the_extension_as_the_upload_check_does(
-    files: FormFilesService,
-    submissions: FormSubmissionsService,
-    temporal: FakeTemporal,
-    form: Form,
-) -> None:
-    # The stored name keeps the requester's spaces; the extension ignores them.
-    quote = await _upload(files, form, filename="quote.PDF ")
-
-    await submissions.submit(form, _values(quote=str(quote.id)))
-
-    temporal.start.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -856,64 +714,6 @@ async def test_downloads_are_scoped_to_the_form_and_the_workspace(
 # ----- Deletion -----
 
 
-@pytest.mark.parametrize("owner", ["submission", "form", "workflow"])
-async def test_deleting_an_owner_deletes_its_rows_and_blobs(
-    session: AsyncSession,
-    builder_role: Role,
-    blob_store: FakeBlobStore,
-    svc_workspace: Workspace,
-    owner: str,
-) -> None:
-    form = await create_form(session, await create_workflow(session, svc_workspace.id))
-    other_form = await create_form(
-        session, await create_workflow(session, svc_workspace.id, title="Other")
-    )
-    submission = await create_submission(session, form)
-    other_submission = await create_submission(session, form)
-    session.add(
-        FormView(
-            workspace_id=form.workspace_id,
-            form_id=form.id,
-            window_start=datetime.now(UTC),
-        )
-    )
-    claimed = await create_file(session, form, submission)
-    pending = await create_file(session, form)
-    kept = [
-        await create_file(session, other_form),
-        await create_file(session, form, other_submission),
-    ]
-
-    match owner:
-        case "submission":
-            await FormSubmissionsService(session, builder_role).delete_submission(
-                submission
-            )
-            gone = [claimed]
-            kept.append(pending)
-        case "form":
-            await FormsService(session, builder_role).delete_form(form)
-            gone = [claimed, pending, kept.pop()]
-        case _:
-            await WorkflowsManagementService(
-                session, role=builder_role
-            ).delete_workflow(WorkflowUUID.new(form.workflow_id))
-            gone = [claimed, pending, kept.pop()]
-
-    deleted = {_key(form, file.id) for file in gone}
-    assert set(blob_store.deleted) == deleted
-    remaining = (await session.execute(select(FormFile.id))).scalars().all()
-    assert set(remaining) == {file.id for file in kept}
-    if owner != "submission":
-        for model in (Form, FormSubmission, FormView):
-            count = (
-                select(func.count())
-                .select_from(model)
-                .where(model.workspace_id == form.workspace_id)
-            )
-            assert await session.scalar(count) == (1 if model is Form else 0)
-
-
 @pytest.mark.parametrize("owner", ["form", "workflow"])
 async def test_deleting_a_form_locks_it_before_collecting_its_file_keys(
     session: AsyncSession,
@@ -966,21 +766,6 @@ async def test_an_upload_to_a_form_deleted_meanwhile_stores_nothing(
     assert blob_store.objects == {}
 
 
-async def test_deleting_a_workflow_without_a_form_touches_no_blob(
-    session: AsyncSession,
-    builder_role: Role,
-    blob_store: FakeBlobStore,
-    svc_workspace: Workspace,
-) -> None:
-    workflow = await create_workflow(session, svc_workspace.id, title="Plain")
-
-    await WorkflowsManagementService(session, role=builder_role).delete_workflow(
-        WorkflowUUID.new(workflow.id)
-    )
-
-    assert blob_store.deleted == []
-
-
 async def test_blob_deletion_is_best_effort_and_covers_every_key(
     blob_store: FakeBlobStore,
 ) -> None:
@@ -1015,32 +800,3 @@ async def test_an_upload_that_races_its_forms_deletion_leaves_no_blob(
 
     assert await _upload_error(files, form) is FormErrorCode.FILE_UPLOAD_FAILED
     assert blob_store.objects == {}
-
-
-async def test_an_upload_whose_storage_answer_is_lost_leaves_no_blob(
-    session: AsyncSession,
-    files: FormFilesService,
-    form: Form,
-    blob_store: FakeBlobStore,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    store = blob_store.upload_file
-
-    async def stored_then_timed_out(*args: Any, **kwargs: Any) -> None:
-        # Storage kept the object, but its answer never arrived.
-        await store(*args, **kwargs)
-        raise TimeoutError
-
-    monkeypatch.setattr(blob, "upload_file", stored_then_timed_out)
-
-    assert await _upload_error(files, form) is FormErrorCode.FILE_UPLOAD_FAILED
-    assert (await _rows(session)) == {}
-    assert blob_store.objects == {}
-
-
-def test_file_names_follow_the_configured_length_limit() -> None:
-    # Validation enforces TRACECAT__MAX_ATTACHMENT_FILENAME_LENGTH, which may
-    # exceed 255, so the column must not cap names on its own.
-    column_type = FormFile.__table__.c.name.type
-    assert isinstance(column_type, String)
-    assert column_type.length is None

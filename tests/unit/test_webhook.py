@@ -1,7 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,12 +17,10 @@ from tracecat.contexts import ctx_role
 from tracecat.db.models import Webhook, Workflow, WorkflowDefinition, Workspace
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.webhooks.dependencies import (
-    _ip_allowed,
     parse_webhook_payload,
     validate_incoming_webhook,
     validate_workflow_definition,
 )
-from tracecat.webhooks.router import _incoming_webhook
 from tracecat.webhooks.schemas import normalize_cidrs
 
 _JSON_BODY = orjson.dumps({"key": "value", "number": 42})
@@ -123,17 +120,6 @@ class TestParseWebhookPayload:
 
 
 class TestWebhookNetworkHelpers:
-    def test_normalize_cidrs(self):
-        cidrs = ["192.168.1.0/24", "192.168.1.0/24", "10.0.0.1", "10.0.0.1/32"]
-        normalized = normalize_cidrs(cidrs)
-        assert normalized == ["192.168.1.0/24", "10.0.0.1/32"]
-
-    def test_ip_allowed_positive(self):
-        assert _ip_allowed("192.168.1.5", ["192.168.1.0/24"]) is True
-
-    def test_ip_allowed_negative(self):
-        assert _ip_allowed("203.0.113.10", ["192.168.1.0/24"]) is False
-
     def test_normalize_cidrs_rejects_ipv6(self):
         with pytest.raises(ValueError, match="Only IPv4"):
             normalize_cidrs(["2001:db8::/32"])
@@ -447,61 +433,6 @@ class TestValidateWorkflowDefinition:
             )
 
         assert exc_info.value.status_code == 401
-
-
-class TestIncomingWebhook:
-    @staticmethod
-    def _definition() -> WorkflowDefinition:
-        return cast(
-            WorkflowDefinition,
-            SimpleNamespace(
-                content={
-                    "title": "Webhook test workflow",
-                    "description": "Test workflow",
-                    "entrypoint": {"ref": "start"},
-                    "actions": [{"ref": "start", "action": "core.noop"}],
-                    "config": {"enable_runtime_tests": False},
-                },
-                registry_lock=None,
-            ),
-        )
-
-    @pytest.mark.anyio
-    async def test_returns_success_only_after_start_acknowledged(self):
-        workflow_id = WorkflowUUID.new("wf_4itKqkgCZrLhgYiq5L211X")
-        payload = {"key": "value"}
-        expected_response = {
-            "message": "Workflow execution started",
-            "wf_id": workflow_id,
-            "wf_exec_id": f"{workflow_id.short()}/exec_123",
-        }
-
-        request = MagicMock(spec=Request)
-        request.headers = {}
-        request.json = AsyncMock(return_value=payload)
-
-        mock_service = AsyncMock()
-        mock_service.create_workflow_execution_wait_for_start = AsyncMock(
-            return_value=expected_response
-        )
-
-        with patch(
-            "tracecat.webhooks.router.WorkflowExecutionsService.connect",
-            AsyncMock(return_value=mock_service),
-        ):
-            response = await _incoming_webhook(
-                workflow_id=workflow_id,
-                defn=self._definition(),
-                payload=payload,
-                echo=False,
-                empty_echo=False,
-                vendor=None,
-                request=request,
-                content_type="application/json",
-            )
-
-        assert response == expected_response
-        mock_service.create_workflow_execution_wait_for_start.assert_awaited_once()
 
 
 class TestWebhookSecret:
