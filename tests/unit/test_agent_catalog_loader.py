@@ -100,7 +100,9 @@ def test_bundled_platform_rows_carry_a_profile_with_ordered_levels() -> None:
         ordered = [level for level in ReasoningLevel if level in levels]
         assert list(levels) == ordered, entry.model_name
         reasons = levels != (ReasoningLevel.OFF,)
-        assert entry.metadata.get("supports_reasoning") == reasons, entry.model_name
+        assert entry.metadata.get("supports_reasoning", False) == reasons, (
+            entry.model_name
+        )
 
 
 def test_parse_retired_models_keeps_valid_entries_only() -> None:
