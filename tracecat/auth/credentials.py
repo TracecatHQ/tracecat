@@ -394,10 +394,7 @@ async def _authenticate_api_key(
         if service_account.disabled_at is not None:
             raise UNAUTHORIZED_EXCEPTION
         if not await is_org_entitled(
-            session,
-            service_account.organization_id,
-            Entitlement.SERVICE_ACCOUNTS,
-            use_cache=True,
+            session, service_account.organization_id, Entitlement.SERVICE_ACCOUNTS
         ):
             raise UNAUTHORIZED_EXCEPTION
 

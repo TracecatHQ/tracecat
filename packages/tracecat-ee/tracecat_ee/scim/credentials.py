@@ -76,10 +76,7 @@ async def authenticate_scim_connection(
         if not verify_api_key(token, connection.salt, connection.hashed):
             raise UNAUTHORIZED_EXCEPTION
         if not await is_org_entitled(
-            session,
-            connection.organization_id,
-            Entitlement.RBAC_ADDONS,
-            use_cache=True,
+            session, connection.organization_id, Entitlement.RBAC_ADDONS
         ):
             raise UNAUTHORIZED_EXCEPTION
 

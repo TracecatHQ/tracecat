@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections import OrderedDict
 from typing import Final
@@ -27,6 +28,7 @@ from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 ENTITLEMENT_CACHE_MAXSIZE: Final = 4096
 ENTITLEMENT_CACHE_TTL_SECONDS: Final = 30.0
 
+_entitlement_cache_lock = threading.Lock()
 _entitlement_cache: OrderedDict[OrganizationID, tuple[float, frozenset[str]]] = (
     OrderedDict()
 )
@@ -43,25 +45,27 @@ def invalidate_org_entitlement_cache(org_id: OrganizationID | None = None) -> No
     default-tier change can affect multiple organizations.
     """
     global _entitlement_cache_generation
-    _entitlement_cache_generation += 1
-    if org_id is None:
-        _entitlement_cache.clear()
-        _in_flight_entitlement_loads.clear()
-        return
-    _entitlement_cache.pop(org_id, None)
-    _in_flight_entitlement_loads.pop(org_id, None)
+    with _entitlement_cache_lock:
+        _entitlement_cache_generation += 1
+        if org_id is None:
+            _entitlement_cache.clear()
+            _in_flight_entitlement_loads.clear()
+            return
+        _entitlement_cache.pop(org_id, None)
+        _in_flight_entitlement_loads.pop(org_id, None)
 
 
 def _get_cached_org_entitlements(org_id: OrganizationID) -> frozenset[str] | None:
-    entry = _entitlement_cache.get(org_id)
-    if entry is None:
-        return None
-    expires_at, enabled = entry
-    if time.monotonic() >= expires_at:
-        _entitlement_cache.pop(org_id, None)
-        return None
-    _entitlement_cache.move_to_end(org_id)
-    return enabled
+    with _entitlement_cache_lock:
+        entry = _entitlement_cache.get(org_id)
+        if entry is None:
+            return None
+        expires_at, enabled = entry
+        if time.monotonic() >= expires_at:
+            _entitlement_cache.pop(org_id, None)
+            return None
+        _entitlement_cache.move_to_end(org_id)
+        return enabled
 
 
 def _store_cached_org_entitlements(
@@ -70,15 +74,16 @@ def _store_cached_org_entitlements(
     *,
     generation: int,
 ) -> None:
-    if _entitlement_cache_generation != generation:
-        return
-    _entitlement_cache[org_id] = (
-        time.monotonic() + ENTITLEMENT_CACHE_TTL_SECONDS,
-        enabled,
-    )
-    _entitlement_cache.move_to_end(org_id)
-    while len(_entitlement_cache) > ENTITLEMENT_CACHE_MAXSIZE:
-        _entitlement_cache.popitem(last=False)
+    with _entitlement_cache_lock:
+        if _entitlement_cache_generation != generation:
+            return
+        _entitlement_cache[org_id] = (
+            time.monotonic() + ENTITLEMENT_CACHE_TTL_SECONDS,
+            enabled,
+        )
+        _entitlement_cache.move_to_end(org_id)
+        while len(_entitlement_cache) > ENTITLEMENT_CACHE_MAXSIZE:
+            _entitlement_cache.popitem(last=False)
 
 
 async def get_org_tier_and_resolved_tier(
@@ -152,30 +157,37 @@ async def _get_org_entitlements(
     # attempt a nested auth-pool checkout, while non-auth sessions can never
     # populate the process-wide cache from an RLS-restricted view.
     if is_auth_pool_session(session):
-        generation = _entitlement_cache_generation
+        with _entitlement_cache_lock:
+            generation = _entitlement_cache_generation
         enabled = await _resolve_org_entitlements(session, org_id)
         _store_cached_org_entitlements(org_id, enabled, generation=generation)
         return enabled
 
     loop = asyncio.get_running_loop()
-    in_flight = _in_flight_entitlement_loads.get(org_id)
-    if (
-        in_flight is not None
-        and in_flight[0] == _entitlement_cache_generation
-        and in_flight[1].get_loop() is loop
-    ):
-        return await asyncio.shield(in_flight[1])
+    with _entitlement_cache_lock:
+        in_flight = _in_flight_entitlement_loads.get(org_id)
+        if (
+            in_flight is not None
+            and in_flight[0] == _entitlement_cache_generation
+            and in_flight[1].get_loop() is loop
+        ):
+            existing_task = in_flight[1]
+        else:
+            existing_task = None
+            generation = _entitlement_cache_generation
+            task = loop.create_task(
+                _load_org_entitlements_via_auth_pool(org_id, generation=generation)
+            )
+            entry = (generation, task)
+            _in_flight_entitlement_loads[org_id] = entry
 
-    generation = _entitlement_cache_generation
-    task = loop.create_task(
-        _load_org_entitlements_via_auth_pool(org_id, generation=generation)
-    )
-    entry = (generation, task)
-    _in_flight_entitlement_loads[org_id] = entry
+    if existing_task is not None:
+        return await asyncio.shield(existing_task)
 
     def _cleanup(done: asyncio.Task[frozenset[str]]) -> None:
-        if _in_flight_entitlement_loads.get(org_id) is entry:
-            _in_flight_entitlement_loads.pop(org_id, None)
+        with _entitlement_cache_lock:
+            if _in_flight_entitlement_loads.get(org_id) is entry:
+                _in_flight_entitlement_loads.pop(org_id, None)
         if not done.cancelled():
             done.exception()
 
@@ -192,14 +204,14 @@ async def is_org_entitled(
 ) -> bool:
     """Check if an organization has a specific entitlement.
 
-    Reads live database state by default so conditional branches in mutations,
-    restrictions that fail open on denial, and durable background consumers
-    never act on a stale cross-worker denial. Callers of the default live path
-    must supply a session that is either RLS-bypassed or scoped to ``org_id``
-    so ``organization_tier`` is visible. Pass ``use_cache=True`` only on
-    fail-closed HTTP request gates (such as router ``check_entitlement`` and
-    API key or SCIM credential checks) where a cached denial rejects the HTTP
-    request without mutating state or failing durable background work.
+    Reads live database state by default so credential authentication paths,
+    conditional branches in mutations, restrictions that fail open on denial,
+    and durable background consumers never act on a stale cross-worker entry.
+    Callers of the default live path must supply a session that is either
+    RLS-bypassed or scoped to ``org_id`` so ``organization_tier`` is visible.
+    Pass ``use_cache=True`` only on fail-closed interactive HTTP router gates
+    (such as router ``check_entitlement``) where a bounded 30 s per-worker lag
+    is acceptable.
     """
     if not config.TRACECAT__EE_MULTI_TENANT:
         # Single-tenant mode: use static OSS/self-host defaults instead of DB tiers.
