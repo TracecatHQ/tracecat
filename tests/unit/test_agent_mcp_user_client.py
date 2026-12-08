@@ -7,7 +7,7 @@ import httpx
 import pytest
 from aiohttp import web
 from fastmcp import settings as fastmcp_settings
-from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from mcp import McpError
 from mcp.types import (
     METHOD_NOT_FOUND,
@@ -30,6 +30,7 @@ from tracecat.agent.common.exceptions import (
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
 from tracecat.agent.mcp import user_client
 from tracecat.agent.mcp.http_limits import (
+    BoundedResponseTransport,
     MCPResponseTooLargeError,
 )
 from tracecat.agent.mcp.user_client import UserMCPClient, _create_transport
@@ -424,6 +425,26 @@ def test_create_transport_preserves_configured_authorization_credential() -> Non
     assert headers["authorization"] == "Bearer wiz-oauth-token"
 
 
+def test_sse_transport_also_strips_forwarded_auth() -> None:
+    """The leak is transport-independent; fastmcp merges in the shared base."""
+    transport = _create_transport(
+        url="https://mcp.example.com/sse",
+        transport_type="sse",
+        headers=dict(WIZ_CLIENT_CREDENTIALS),
+        timeout=None,
+    )
+    assert isinstance(transport, SSETransport)
+    factory = transport.httpx_client_factory
+    assert factory is not None
+
+    merged = {"authorization": "Bearer tracecat-session-jwt"} | transport.headers
+    client = factory(headers=merged, timeout=None, auth=None)
+
+    assert "authorization" not in client.headers
+    assert client.headers["wiz-client-id"] == "svc-account-id"
+    assert isinstance(client._transport, BoundedResponseTransport)
+
+
 def test_flatten_emits_placeholder_for_blob_resource_without_leaking_base64() -> None:
     """Binary payloads must be described, never inlined as base64."""
     blob = base64.b64encode(b"\x89PNG\r\n\x1a\n" * 512).decode()
@@ -548,6 +569,83 @@ async def test_call_tool_converts_response_too_large_to_tool_error(
 
     with pytest.raises(ToolError, match="16 MiB"):
         await client.call_tool("github", "big_tool", {})
+
+
+@pytest.mark.anyio
+async def test_call_tool_propagates_cancellation_carrying_cap_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CancelledError with the cap error in __context__ must not become ToolError."""
+    import asyncio
+
+    from tracecat.agent.mcp.http_limits import MCPResponseTooLargeError
+
+    class _StubClient:
+        def __init__(self, transport: Any) -> None:
+            del transport
+
+        async def __aenter__(self) -> "_StubClient":
+            return self
+
+        async def __aexit__(self, *exc_info: object) -> None:
+            return None
+
+        async def call_tool(self, tool_name: str, args: dict[str, Any]) -> Any:
+            del tool_name, args
+            # Teardown cancellation carrying the cap error as its __context__;
+            # implicit chaining is the point, so keep the bare re-raise.
+            try:
+                raise MCPResponseTooLargeError(16 * 1024 * 1024, observed=17_000_000)
+            except MCPResponseTooLargeError:
+                raise asyncio.CancelledError()  # noqa: B904
+
+    monkeypatch.setattr("tracecat.agent.mcp.user_client.Client", _StubClient)
+    client = UserMCPClient([_mcp_server("github")])
+
+    with pytest.raises(asyncio.CancelledError):
+        await client.call_tool("github", "big_tool", {})
+
+
+def _named_tool(server_name: str) -> dict[str, MCPToolDefinition]:
+    name = f"mcp__{server_name}__search"
+    return {
+        name: MCPToolDefinition(
+            name=name, description="Search", parameters_json_schema={"type": "object"}
+        )
+    }
+
+
+@pytest.mark.anyio
+async def test_discovery_caps_servers_in_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Response caps are per response, so only a few servers run at once."""
+    names = [f"s{i}" for i in range(6)]
+    in_flight = 0
+    peak = 0
+    batch_full = asyncio.Event()
+
+    async def discover(
+        self: UserMCPClient, name: str, config: MCPHttpServerConfig
+    ) -> dict[str, MCPToolDefinition]:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        if in_flight == 2:
+            batch_full.set()
+        await batch_full.wait()
+        await asyncio.sleep(0)
+        in_flight -= 1
+        return _named_tool(name)
+
+    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", discover)
+    monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 2)
+    result = await asyncio.wait_for(
+        UserMCPClient([_mcp_server(n) for n in names]).discover_tools_detailed(),
+        timeout=1,
+    )
+    assert peak == 2
+    assert list(result.definitions) == [f"mcp__{n}__search" for n in names]
 
 
 def test_parse_user_mcp_tool_name_rejects_non_mcp_prefix() -> None:

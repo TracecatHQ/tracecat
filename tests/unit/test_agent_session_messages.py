@@ -9,12 +9,16 @@ import orjson
 import pytest
 from claude_agent_sdk.types import AssistantMessage, ThinkingBlock, UserMessage
 
+from tracecat.agent.channels.enums import ChannelBotProvider
+from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
 from tracecat.agent.runtime.claude_code.session_lines import (
     APPROVAL_CONTINUATION_PROMPT,
     MODEL_CONTEXT_PROMPT_PREFIX,
 )
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.history import prepare_session_history
 from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.chat.enums import MessageKind
 from tracecat.db.models import AgentSession
@@ -649,3 +653,50 @@ async def test_list_messages_keeps_thinking_after_internal_context_rows() -> Non
     assert len(messages) == 1
     assert isinstance(messages[0].message, AssistantMessage)
     assert isinstance(messages[0].message.content[0], ThinkingBlock)
+
+
+CHANNEL_MESSAGE = ChannelMessage(
+    provider=ChannelBotProvider.SLACK,
+    text="triage this",
+    sender=ChannelMessageSender(provider_user_id="U1"),
+)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("entity_type", "origin", "decoded"),
+    [
+        # A channel message steered into a web-started session still decodes.
+        (AgentSessionEntity.CASE, UserMessageOrigin.CHANNEL, True),
+        (AgentSessionEntity.EXTERNAL_CHANNEL, UserMessageOrigin.CHANNEL, True),
+        # Text typed in Tracecat that reads as a channel message never does.
+        (AgentSessionEntity.CASE, UserMessageOrigin.TRACECAT, False),
+        (AgentSessionEntity.EXTERNAL_CHANNEL, UserMessageOrigin.TRACECAT, False),
+        (AgentSessionEntity.EXTERNAL_CHANNEL, None, False),
+    ],
+)
+async def test_list_messages_decodes_only_rows_channel_ingress_wrote(
+    entity_type: AgentSessionEntity, origin: UserMessageOrigin | None, decoded: bool
+) -> None:
+    service, agent_session = _build_service()
+    agent_session.entity_type = entity_type.value
+    entry = SimpleNamespace(
+        id=uuid.uuid4(),
+        kind=MessageKind.CHAT_MESSAGE.value,
+        author_id=None,
+        origin=origin,
+        content={
+            "type": "user",
+            "message": {"role": "user", "content": CHANNEL_MESSAGE.render()},
+        },
+    )
+    service.get_session = AsyncMock(return_value=agent_session)
+    service.session.execute = AsyncMock(
+        side_effect=[_mock_scalar_result([]), _mock_scalar_result([entry])]
+    )
+
+    messages = await service.list_messages(agent_session.id)
+
+    assert len(messages) == 1
+    assert isinstance(messages[0].message, UserMessage)
+    assert messages[0].channel_message == (CHANNEL_MESSAGE if decoded else None)

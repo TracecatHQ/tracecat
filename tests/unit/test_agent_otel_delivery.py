@@ -356,6 +356,47 @@ async def test_endless_response_body_is_read_only_up_to_the_cap() -> None:
     assert stream.closed
 
 
+@pytest.mark.anyio
+async def test_collector_redirects_are_not_followed() -> None:
+    """A redirect ends the delivery instead of re-posting the batch elsewhere."""
+    captured: list[httpx.Request] = []
+
+    async def collector(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            307, headers={"location": "https://elsewhere.example.com/v1/traces"}
+        )
+
+    async with _pool(collector) as pool:
+        assert _export(pool, uuid.uuid4())
+    assert [str(request.url) for request in captured] == [COLLECTOR]
+
+
+@pytest.mark.anyio
+async def test_collector_cookies_never_reach_a_later_delivery() -> None:
+    """A collector's Set-Cookie is refused, so no delivery, for any org, carries a cookie."""
+    captured: list[httpx.Request] = []
+
+    async def collector(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200, headers={"set-cookie": "collector-session=synthetic-org-a; Path=/"}
+        )
+
+    org_a, org_b = uuid.uuid4(), uuid.uuid4()
+    async with _pool(collector) as pool:
+        for organization_id in (org_a, org_b, org_a):
+            assert _export(pool, organization_id)
+            await pool.drain()
+        assert len(pool.client.cookies.jar) == 0
+    assert [request.headers["authorization"] for request in captured] == [
+        f"Bearer {org_a}",
+        f"Bearer {org_b}",
+        f"Bearer {org_a}",
+    ]
+    assert [request.headers.get("cookie") for request in captured] == [None] * 3
+
+
 def _stalls(organization_id: uuid.UUID) -> tuple[Collector, asyncio.Event]:
     """A collector that never answers this org, and an event set once another
     org's export is delivered."""

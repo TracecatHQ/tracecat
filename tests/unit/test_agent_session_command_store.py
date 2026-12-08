@@ -12,7 +12,9 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import asyncpg
 import pytest
+from pydantic import JsonValue
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -28,11 +30,14 @@ from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.control.payloads import (
     AbortPayload,
     CommandPayload,
+    DecidePayload,
     SteerPayload,
     SubmitPayload,
 )
 from tracecat.agent.control.store import (
     PgSessionCommandStore,
+    command_channel,
+    payload_hash,
 )
 from tracecat.agent.control.types import (
     RootSessionNotFoundError,
@@ -94,6 +99,10 @@ async def root(
             await session.commit()
 
 
+def _approve(override_args: dict[str, JsonValue]) -> DecidePayload:
+    return DecidePayload(action="approve", override_args=override_args)
+
+
 def _command(
     root: AgentSession,
     request_id: str,
@@ -115,6 +124,30 @@ def _command(
         turn_id=None if state == CommandState.QUEUED else uuid.uuid4(),
         generation=generation,
     )
+
+
+async def test_seq_is_scoped_per_root(
+    store: PgSessionCommandStore,
+    root: AgentSession,
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Each root counts its own seq from 1."""
+    other = AgentSession(
+        id=uuid.uuid4(),
+        workspace_id=root.workspace_id,
+        title="Other",
+        entity_type=AgentSessionEntity.WORKSPACE_CHAT.value,
+        entity_id=root.workspace_id,
+    )
+    async with factory() as session:
+        session.add(other)
+        await session.commit()
+
+    first = await store.admit(_command(root, "same-request"))
+    second = await store.admit(_command(other, "same-request"))
+
+    assert (first.row.seq, second.row.seq) == (1, 1)
+    assert first.row.id != second.row.id
 
 
 async def test_concurrent_first_admits_of_one_request_create_one_row(
@@ -251,6 +284,30 @@ async def test_rows_lists_one_generation_in_every_state_in_seq_order(
     assert rows[0].receipt == {"done": True}
 
 
+async def test_retain_deletes_expired_terminal_rows_but_keeps_the_newest(
+    store: PgSessionCommandStore, root: AgentSession
+) -> None:
+    """Retention never deletes the newest row, so seq keeps counting up."""
+    for request_id in ("old-1", "old-2", "old-3", "active"):
+        await store.admit(_command(root, request_id))
+    for request_id in ("old-1", "old-2"):
+        await store.mark(root.id, request_id, CommandState.SETTLED)
+    await store.mark(root.id, "old-3", CommandState.REJECTED)
+    await store.mark(root.id, "active", CommandState.SETTLED)
+
+    # Nothing is old enough yet.
+    assert await store.retain(root.id) == 0
+
+    later = datetime.now(UTC) + timedelta(hours=25)
+    assert await store.retain(root.id, now=later) == 3
+
+    survivor = await store.mark(root.id, "active", CommandState.SETTLED)
+    assert survivor is not None and survivor.seq == 4
+    assert await store.mark(root.id, "old-1", CommandState.SETTLED) is None
+    readmitted = await store.admit(_command(root, "next"))
+    assert readmitted.row.seq == 5
+
+
 async def test_retain_keeps_active_rows(
     store: PgSessionCommandStore, root: AgentSession
 ) -> None:
@@ -264,3 +321,106 @@ async def test_retain_keeps_active_rows(
         "queued",
         "newest",
     ]
+
+
+async def test_retain_keeps_a_generation_that_still_has_an_active_command(
+    store: PgSessionCommandStore, root: AgentSession
+) -> None:
+    """A turn can outlive retention; its settled rows stay until it finishes."""
+    running, finished = uuid.uuid4(), uuid.uuid4()
+    await store.admit(_command(root, "running-submit", generation=running))
+    await store.admit(_command(root, "finished-submit", generation=finished))
+    await store.admit(_command(root, "running-steer", generation=running))
+    await store.admit(_command(root, "newest"))
+    for request_id in ("running-submit", "finished-submit", "newest"):
+        await store.mark(root.id, request_id, CommandState.SETTLED)
+
+    later = datetime.now(UTC) + timedelta(hours=25)
+
+    assert await store.retain(root.id, now=later) == 1
+    assert await store.get(root.id, "finished-submit") is None
+    assert [
+        row.request_id for row in await store.rows(root.id, generation=running)
+    ] == [
+        "running-submit",
+        "running-steer",
+    ]
+
+    await store.mark(root.id, "running-steer", CommandState.SETTLED)
+    assert await store.retain(root.id, now=later) == 2
+    assert await store.rows(root.id, generation=running) == []
+
+
+async def test_admit_stores_the_payload_it_hashed(
+    factory: async_sessionmaker[AsyncSession], root: AgentSession
+) -> None:
+    """A caller mutating a nested value mid-admit cannot split payload from hash."""
+    payload = _approve({"path": "original"})
+    assert payload.override_args is not None
+    override_args = payload.override_args
+
+    def mutating_factory() -> AsyncSession:
+        # Admission hashes before it opens a session, and inserts after. A
+        # frozen model still holds a mutable dict.
+        override_args["path"] = "mutated"
+        return factory()
+
+    store = PgSessionCommandStore(mutating_factory)
+    admission = await store.admit(_command(root, "req", payload))
+
+    original = _approve({"path": "original"})
+    assert admission.row.payload == original
+    assert admission.row.payload_hash == payload_hash(original)
+
+
+class _SlowCommitSession(AsyncSession):
+    """Holds each commit back so a test can look before it lands."""
+
+    commit_started: asyncio.Event
+    release_commit: asyncio.Event
+
+    async def commit(self) -> None:
+        self.commit_started.set()
+        await self.release_commit.wait()
+        await super().commit()
+
+
+async def test_notify_is_delivered_only_after_admission_commits(
+    engine: AsyncEngine, root: AgentSession
+) -> None:
+    """A listener wakes once per new row, and never before the row is visible."""
+    notifications: list[tuple[str, str]] = []
+    notified = asyncio.Event()
+    commit_started = asyncio.Event()
+    release_commit = asyncio.Event()
+    _SlowCommitSession.commit_started = commit_started
+    _SlowCommitSession.release_commit = release_commit
+    store = PgSessionCommandStore(
+        async_sessionmaker(engine, class_=_SlowCommitSession, expire_on_commit=False)
+    )
+    channel = command_channel(root.id)
+    listener = await asyncpg.connect(TEST_DB_CONFIG.test_url.replace("+asyncpg", ""))
+
+    def on_notify(_conn: object, _pid: int, name: str, payload: str) -> None:
+        notifications.append((name, payload))
+        notified.set()
+
+    try:
+        await listener.add_listener(channel, on_notify)
+
+        admitting = asyncio.create_task(store.admit(_command(root, "req")))
+        await commit_started.wait()
+        await asyncio.sleep(0.05)
+        assert notifications == []
+
+        release_commit.set()
+        admission = await admitting
+        await asyncio.wait_for(notified.wait(), timeout=5)
+        assert notifications == [(channel, str(admission.row.seq))]
+
+        # A retry admits nothing new and sends no wake-up.
+        assert (await store.admit(_command(root, "req"))).existing
+        await asyncio.sleep(0.02)
+        assert len(notifications) == 1
+    finally:
+        await listener.close()
