@@ -559,3 +559,10 @@ describe("SecretIcon integration fallbacks", () => {
     )
   })
 })
+
+describe("Okta secret icon", () => {
+  it("renders the Okta mark for the okta secret", () => {
+    const Icon = secretIcons.okta
+    expect(svgTitle(<Icon />)).toBe("Okta")
+  })
+})

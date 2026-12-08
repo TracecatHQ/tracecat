@@ -1229,6 +1229,11 @@ export const secretIcons: Record<
       <GmailIcon {...rest} />
     </div>
   ),
+  okta: ({ className, ...rest }) => (
+    <div className={className}>
+      <OktaIcon {...rest} />
+    </div>
+  ),
   slack: ({ className, iconClassName, flairsize: _ignored, ...rest }) => (
     <div className={cn("!rounded-sm", className)}>
       <SlackIcon {...rest} className={cn("size-full", iconClassName)} />
