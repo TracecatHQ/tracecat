@@ -1637,6 +1637,65 @@ async def test_steer_control_concurrent_retry_caught_under_session_lock(
     assert fake.agent_runs() == [f"agent/{first.run_id}"]
 
 
+async def test_steer_control_concurrent_retry_never_steers_later_turn_after_fallback(
+    connection: AsyncConnection,
+) -> None:
+    """Two concurrent requests share steer ID S while idle. Request 2 pauses
+    after its initial `_delivered_steer` read while Request 1 starts fallback
+    turn A, A finishes, and another message starts turn B. Because Request 2
+    observes `curr_run_id = B` before `_message_run`, it sees A is already
+    started and returns `started(A)` without steering B."""
+    fake = FakeTemporal()
+    steer = AsyncMock(return_value=True)
+    async with (
+        AsyncSession(connection, expire_on_commit=False) as db1,
+        AsyncSession(connection, expire_on_commit=False) as db2,
+    ):
+        context = await make_context(db1)
+        session_id = context.session.id
+        req = AgentSteerControl(type="steer", id=uuid4(), text="Run once")
+        fallback_run_id = message_run_id(session_id, str(req.id), 0)
+        with temporal(fake), steering(steer):
+            async with (
+                control_service(db1, context) as svc1,
+                control_service(db2, context) as svc2,
+            ):
+                orig_reload = svc2._reload_current_run
+                interleaved = False
+                later_run_id: UUID | None = None
+
+                async def fallback_runs_and_later_turn_starts(
+                    agent_session: AgentSession,
+                ) -> None:
+                    nonlocal interleaved, later_run_id
+                    if not interleaved:
+                        interleaved = True
+                        first_receipt = await svc1.control(session_id, req)
+                        assert first_receipt == AgentControlReceipt(
+                            id=req.id,
+                            type="steer",
+                            run_id=fallback_run_id,
+                            status="started",
+                        )
+                        fake.complete(fallback_run_id)
+                        await release(db1, session_id)
+                        later = await svc1.start_message(**message(session_id, "later"))
+                        later_run_id = later.run_id
+                    await orig_reload(agent_session)
+
+                with patch.object(
+                    svc2, "_reload_current_run", fallback_runs_and_later_turn_starts
+                ):
+                    second_receipt = await svc2.control(session_id, req)
+
+    assert later_run_id is not None
+    assert second_receipt == AgentControlReceipt(
+        id=req.id, type="steer", run_id=fallback_run_id, status="started"
+    )
+    steer.assert_not_awaited()
+    assert fake.agent_runs() == [f"agent/{fallback_run_id}", f"agent/{later_run_id}"]
+
+
 async def test_steer_control_still_steers_running_turn_parked_on_approvals(
     connection: AsyncConnection,
 ) -> None:

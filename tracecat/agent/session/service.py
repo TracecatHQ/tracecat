@@ -3973,12 +3973,18 @@ class AgentSessionService(BaseWorkspaceService):
                 agent_session.backend_id,
                 entity_type=entity_type,
             )
-            # End the read transaction before any Temporal call.
-            await self.session.commit()
+            # Refresh curr_run_id and close the DB transaction BEFORE querying
+            # Temporal for our fallback run. Observing `observed_run_id` first
+            # establishes a happens-before barrier: any fallback run that
+            # finished before `observed_run_id` started is already visible in
+            # `_message_run`, so this request can never steer a later turn
+            # after its fallback already executed.
+            await self._reload_current_run(agent_session)
+            observed_run_id = agent_session.curr_run_id
 
-            # Looked up before any refusal or steer: a retry of a steer that
-            # already started its own turn returns that run and never steers
-            # into it or a later turn.
+            # Looked up after `observed_run_id` and before entitlement refusal:
+            # a retry of a steer that already started its own turn returns that
+            # run and never steers into it or any later turn.
             message_run = await self._message_run(backend, session_id, request_id)
             if isinstance(message_run, RunStarted):
                 return AgentControlReceipt(
@@ -3991,21 +3997,18 @@ class AgentSessionService(BaseWorkspaceService):
                 raise session_backend_not_entitled(
                     missing_entitlement, entity_type=entity_type
                 )
-            # Re-read curr_run_id in case the previous turn released the
-            # session, and commit before awaiting Temporal.
-            await self._reload_current_run(agent_session)
 
             steered_run_id: uuid.UUID | None = None
             steer_declined = False
-            # Never steer into this message's own reserved run; re-issue it
-            # through start_message instead.
-            if agent_session.curr_run_id != message_run:
-                lifecycle, run_id = await self.get_turn_lifecycle(agent_session)
-                if lifecycle is TurnLifecycle.RUNNING and run_id is not None:
-                    steered_run_id = run_id
+            # Only ever steer the run observed before `_message_run`, never a
+            # later turn and never this message's own reserved run.
+            if observed_run_id is not None and observed_run_id != message_run:
+                lifecycle = await backend.get_turn_lifecycle(observed_run_id)
+                if lifecycle is TurnLifecycle.RUNNING:
+                    steered_run_id = observed_run_id
                     try:
                         accepted = await backend.steer(
-                            run_id,
+                            observed_run_id,
                             request.id,
                             request.text,
                             author_id=author_id,
@@ -4017,7 +4020,7 @@ class AgentSessionService(BaseWorkspaceService):
                         return AgentControlReceipt(
                             id=request.id,
                             type=request.type,
-                            run_id=run_id,
+                            run_id=observed_run_id,
                             status="accepted",
                         )
                     steer_declined = accepted is False
