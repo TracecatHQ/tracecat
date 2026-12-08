@@ -564,3 +564,37 @@ async def test_set_rls_context_reapplies_after_savepoint_rollback(db: Any) -> No
             str(ws_b),
             str(user_id),
         )
+
+        # Direction 5: raw set_config as the FIRST statement after commit/rollback
+        # triggers autobegin -> after_begin (which sets the applied marker) before
+        # running the raw write. The do_orm_execute finally hook must clear the
+        # marker AFTER execution so subsequent set_rls_context restores bypass=off.
+        for end_txn in (session.commit, session.rollback):
+            for stmt, params in (
+                (
+                    text(
+                        f"SELECT set_config('app.rls_bypass', '{RLS_BYPASS_ON}', true)"
+                    ),
+                    None,
+                ),
+                (
+                    text("SELECT set_config(:name, :value, true)"),
+                    {"name": "app.rls_bypass", "value": RLS_BYPASS_ON},
+                ),
+            ):
+                await end_txn()
+                await session.execute(stmt, params)
+                assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+                await set_rls_context(
+                    session,
+                    org_id=org_b,
+                    workspace_id=ws_b,
+                    user_id=user_id,
+                    bypass=False,
+                )
+                assert await _read_pg_rls_settings(session) == (
+                    RLS_BYPASS_OFF,
+                    str(org_b),
+                    str(ws_b),
+                    str(user_id),
+                )
