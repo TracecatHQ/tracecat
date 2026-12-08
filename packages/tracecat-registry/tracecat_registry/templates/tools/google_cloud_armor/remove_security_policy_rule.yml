@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Remove security policy rule
+  description: >-
+    Deletes a rule at the specified priority.
+  display_group: Google Cloud Armor
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/removeRule
+  namespace: tools.google_cloud_armor
+  name: remove_security_policy_rule
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    securityPolicy:
+      type: str
+      description: Name of the security policy to update.
+    priority:
+      type: int | None
+      description: >-
+        The priority of the rule to remove from the security policy.
+      default: null
+  steps:
+    - ref: remove_security_policy_rule
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: securityPolicies
+        method_name: removeRule
+        params:
+          project: ${{ inputs.project }}
+          securityPolicy: ${{ inputs.securityPolicy }}
+          priority: ${{ inputs.priority }}
+  returns: ${{ steps.remove_security_policy_rule.result }}

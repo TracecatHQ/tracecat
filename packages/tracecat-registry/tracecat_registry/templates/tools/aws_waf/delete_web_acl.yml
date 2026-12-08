@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: Delete web ACL
+  description: >-
+    Deletes the specified WebACL. You can only use this if ManagedByFirewallManager is false
+    in the web ACL. Before deleting any web ACL, first disassociate it from all resources.
+    Get the LockToken with get_web_acl.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/delete_web_acl.html
+  namespace: tools.aws_waf
+  name: delete_web_acl
+  expects:
+    Name:
+      type: str
+      description: >-
+        The name of the web ACL. You cannot change the name of a web ACL after you
+        create it.
+    Scope:
+      type: str
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+    Id:
+      type: str
+      description: >-
+        The unique identifier for the web ACL. This ID is returned in the responses to
+        create and list commands. You provide it to operations like update and delete.
+    LockToken:
+      type: str
+      description: >-
+        A token used for optimistic locking. WAF returns a token to your get and list
+        requests, to mark the state of the entity at the time of the request. To make
+        changes to the entity associated with the token, you provide the token to
+        operations like update and delete. If a change has been made since you last
+        retrieved it, the update fails with a WAFOptimisticLockException.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: delete_web_acl
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: delete_web_acl
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Name: ${{ inputs.Name }}
+          Scope: ${{ inputs.Scope }}
+          Id: ${{ inputs.Id }}
+          LockToken: ${{ inputs.LockToken }}
+  returns: ${{ steps.delete_web_acl.result }}

@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Create list
+  description: >-
+    Creates a new list of the specified kind. Add items with create_list_items.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rules/subresources/lists/methods/create/
+  namespace: tools.cloudflare_waf
+  name: create_list
+  expects:
+    account_id:
+      type: str
+      description: >-
+        The Account ID for this resource.
+    kind:
+      type: str
+      description: >-
+        The type of the list. Each type supports specific list items (IP addresses,
+        ASNs, hostnames or redirects). Valid values: `ip`, `redirect`, `hostname`,
+        `asn`.
+    name:
+      type: str
+      description: >-
+        An informative name for the list. Use this name in filter and rule expressions.
+    description:
+      type: str | None
+      description: >-
+        An informative summary of the list.
+      default: null
+  steps:
+    - ref: build_params
+      action: core.script.run_python
+      args:
+        inputs:
+          params:
+            account_id: ${{ inputs.account_id }}
+            kind: ${{ inputs.kind }}
+            name: ${{ inputs.name }}
+            description: ${{ inputs.description }}
+        script: |
+          def main(params):
+              # The Cloudflare SDK sends None as a JSON null, and these body fields are not nullable.
+              return {key: value for key, value in params.items() if value is not None}
+    - ref: create_list
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rules.lists
+        method_name: create
+        params: ${{ steps.build_params.result }}
+  returns: ${{ steps.create_list.result }}

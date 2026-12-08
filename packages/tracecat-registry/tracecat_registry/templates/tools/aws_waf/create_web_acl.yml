@@ -1,0 +1,154 @@
+type: action
+definition:
+  title: Create web ACL
+  description: >-
+    Creates a WebACL per the specifications provided. A web ACL defines a collection of
+    rules to use to inspect and control web requests. In the web ACL, you assign a default
+    action to take (allow, block) for any request that does not match any of the rules. Use
+    associate_web_acl to protect a regional resource with it.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/create_web_acl.html
+  namespace: tools.aws_waf
+  name: create_web_acl
+  expects:
+    Name:
+      type: str
+      description: >-
+        The name of the web ACL. You cannot change the name of a web ACL after you
+        create it.
+    Scope:
+      type: str
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+    DefaultAction:
+      type: dict[str, Any]
+      description: >-
+        The action to perform if none of the Rules contained in the WebACL match.
+        Fields: `Block`, `Allow`.
+    Description:
+      type: str | None
+      description: >-
+        A description of the web ACL that helps with identification.
+      default: null
+    Rules:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The Rule statements used to identify the web requests that you want to manage.
+        Each rule includes one top-level statement that WAF uses to identify matching
+        web requests, and parameters that govern how WAF handles them. Each
+        `ByteMatchStatement.SearchString` must be base64-encoded, as returned by
+        get_web_acl and get_rule_group.
+      default: null
+    VisibilityConfig:
+      type: dict[str, Any]
+      description: >-
+        Defines and enables Amazon CloudWatch metrics and web request sample collection.
+        Fields: `SampledRequestsEnabled`, `CloudWatchMetricsEnabled`, `MetricName`.
+    DataProtectionConfig:
+      type: dict[str, Any] | None
+      description: >-
+        Specifies data protection to apply to the web request data for the web ACL. This
+        is a web ACL level data protection option.
+      default: null
+    Tags:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An array of key:value pairs to associate with the resource. Fields: `Key`,
+        `Value`.
+      default: null
+    CustomResponseBodies:
+      type: dict[str, Any] | None
+      description: >-
+        A map of custom response keys and content bodies. When you create a rule with a
+        block action, you can send a custom response to the web request. You define
+        these for the web ACL, and then use them in the rules and default actions that
+        you define in the web ACL.
+      default: null
+    CaptchaConfig:
+      type: dict[str, Any] | None
+      description: >-
+        Specifies how WAF should handle CAPTCHA evaluations for rules that don't have
+        their own CaptchaConfig settings. If you don't specify this, WAF uses its
+        default settings for CaptchaConfig.
+      default: null
+    ChallengeConfig:
+      type: dict[str, Any] | None
+      description: >-
+        Specifies how WAF should handle challenge evaluations for rules that don't have
+        their own ChallengeConfig settings. If you don't specify this, WAF uses its
+        default settings for ChallengeConfig.
+      default: null
+    TokenDomains:
+      type: list[str] | None
+      description: >-
+        Specifies the domains that WAF should accept in a web request token. This
+        enables the use of tokens across multiple protected websites. Public suffixes
+        aren't allowed.
+      default: null
+    AssociationConfig:
+      type: dict[str, Any] | None
+      description: >-
+        Specifies custom configurations for the associations between the web ACL and
+        protected resources. Use this to customize the maximum size of the request body
+        that your protected resources forward to WAF for inspection.
+      default: null
+    OnSourceDDoSProtectionConfig:
+      type: dict[str, Any] | None
+      description: >-
+        Specifies the type of DDoS protection to apply to web request data for a web
+        ACL. For most scenarios, it is recommended to use the default protection level,
+        `ACTIVE_UNDER_DDOS`.
+      default: null
+    ApplicationConfig:
+      type: dict[str, Any] | None
+      description: >-
+        Configures the ability for the WAF console to store and retrieve application
+        attributes during the web ACL creation process. Application attributes help WAF
+        give recommendations for protection packs.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: create_web_acl
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: create_web_acl
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        base64_blobs: true
+        params:
+          Name: ${{ inputs.Name }}
+          Scope: ${{ inputs.Scope }}
+          DefaultAction: ${{ inputs.DefaultAction }}
+          Description: ${{ inputs.Description }}
+          Rules: ${{ inputs.Rules }}
+          VisibilityConfig: ${{ inputs.VisibilityConfig }}
+          DataProtectionConfig: ${{ inputs.DataProtectionConfig }}
+          Tags: ${{ inputs.Tags }}
+          CustomResponseBodies: ${{ inputs.CustomResponseBodies }}
+          CaptchaConfig: ${{ inputs.CaptchaConfig }}
+          ChallengeConfig: ${{ inputs.ChallengeConfig }}
+          TokenDomains: ${{ inputs.TokenDomains }}
+          AssociationConfig: ${{ inputs.AssociationConfig }}
+          OnSourceDDoSProtectionConfig: ${{ inputs.OnSourceDDoSProtectionConfig }}
+          ApplicationConfig: ${{ inputs.ApplicationConfig }}
+  returns: ${{ steps.create_web_acl.result }}

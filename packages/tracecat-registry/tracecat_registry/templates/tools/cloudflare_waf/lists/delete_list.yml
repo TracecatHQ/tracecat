@@ -1,0 +1,28 @@
+type: action
+definition:
+  title: Delete list
+  description: >-
+    Deletes a specific list and all its items.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rules/subresources/lists/methods/delete/
+  namespace: tools.cloudflare_waf
+  name: delete_list
+  expects:
+    list_id:
+      type: str
+      description: >-
+        The unique ID of the list.
+    account_id:
+      type: str
+      description: >-
+        The Account ID for this resource.
+  steps:
+    - ref: delete_list
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rules.lists
+        method_name: delete
+        params:
+          list_id: ${{ inputs.list_id }}
+          account_id: ${{ inputs.account_id }}
+  returns: ${{ steps.delete_list.result }}

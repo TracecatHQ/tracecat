@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Delete firewall configuration
+  description: >-
+    Deletes the firewall configuration with the given configVersion. Calls DELETE /v1/security/firewall/config/{configVersion} directly.
+  display_group: Vercel Security
+  doc_url: https://vercel.com/docs/rest-api/security/returns-activated-waf-config-1
+  namespace: tools.vercel_security
+  name: delete_firewall_configuration
+  secrets:
+    - name: vercel
+      keys: ["VERCEL_API_TOKEN"]
+  expects:
+    configVersion:
+      type: str
+      description: The deployed configVersion for the firewall configuration.
+    teamId:
+      type: str | None
+      description: The Team identifier to perform the request on behalf of.
+      default: null
+    slug:
+      type: str | None
+      description: The Team slug to perform the request on behalf of.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.vercel.com/v1/security/firewall/config/${{ FN.url_encode(inputs.configVersion) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.vercel.VERCEL_API_TOKEN }}
+        params:
+          teamId: ${{ inputs.teamId }}
+          slug: ${{ inputs.slug }}
+  returns: ${{ steps.request.result }}
