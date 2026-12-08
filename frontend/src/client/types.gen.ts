@@ -4260,6 +4260,10 @@ export type CaseSearchRequest = {
   include_rows?: boolean
   field_ids?: Array<string> | null
   include_durations?: boolean
+  /**
+   * With include_durations, compute only these duration definitions. Omit to compute every definition; unknown IDs are ignored.
+   */
+  duration_definition_ids?: Array<string> | null
   include_payload?: boolean
   payload_fields?: Array<string> | null
   payload_paths?: Array<Array<string>> | null

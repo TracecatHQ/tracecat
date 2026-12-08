@@ -41,6 +41,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
 )
 from tracecat.cases.filters import resolve_tag_ids
+from tracecat.cases.search_schemas import CaseSearchRequest
 from tracecat.cases.schemas import (
     CaseCommentCreate,
     CaseCreate,
@@ -1898,6 +1899,19 @@ class TestCasesService:
         compute.assert_awaited_once()
         assert compute.await_args is not None
         assert [c.id for c in compute.await_args.args[0]] == [case.id]
+        assert compute.await_args.kwargs == {"definition_ids": None}
+
+        # The cases page asks only for the durations it shows as columns.
+        shown = uuid.uuid4()
+        compute.reset_mock()
+        with patch.object(CaseDurationService, "list_durations_for_cases", compute):
+            await cases_service.query_cases(
+                CaseSearchRequest(
+                    limit=10, include_durations=True, duration_definition_ids=[shown]
+                )
+            )
+        assert compute.await_args is not None
+        assert compute.await_args.kwargs == {"definition_ids": [shown]}
 
     async def test_search_cases_gates_payload(
         self, cases_service: CasesService

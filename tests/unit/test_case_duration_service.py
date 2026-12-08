@@ -1629,3 +1629,37 @@ async def test_duration_reads_use_two_probe_statements_for_any_definition_count(
             counts.append(await statements_for_read())
 
     assert counts[0] == counts[1]
+
+
+@pytest.mark.anyio
+async def test_list_durations_for_cases_computes_only_requested_definitions(
+    session: AsyncSession, svc_role
+) -> None:
+    cases_service = CasesService(session=session, role=svc_role)
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    duration_service = CaseDurationService(session=session, role=svc_role)
+    shown = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Shown",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
+        )
+    )
+    await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Hidden",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_REOPENED),
+        )
+    )
+    case = await cases_service.create_case(make_case_create())
+
+    by_case = await duration_service.list_durations_for_cases(
+        [case], definition_ids=[shown.id, uuid.uuid4()]
+    )
+    assert [d.definition_id for d in by_case[case.id]] == [shown.id]
+
+    assert await duration_service.list_durations_for_cases(
+        [case], definition_ids=[]
+    ) == {case.id: []}
+    assert len((await duration_service.list_durations_for_cases([case]))[case.id]) == 2

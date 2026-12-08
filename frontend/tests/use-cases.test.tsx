@@ -93,7 +93,7 @@ function RequestedColumnsProbe() {
   const { cases } = useCases({
     autoRefresh: false,
     fieldIds: ["priority_reason"],
-    includeDurations: true,
+    durationDefinitionIds: ["time-to-close", "time-to-triage", "time-to-close"],
   })
 
   return <span data-testid="rows">{cases.length}</span>
@@ -364,6 +364,8 @@ describe("useCases", () => {
         requestBody: expect.objectContaining({
           field_ids: ["priority_reason"],
           include_durations: true,
+          // Deduplicated and sorted, so the cache key is stable.
+          duration_definition_ids: ["time-to-close", "time-to-triage"],
         }),
       })
     )

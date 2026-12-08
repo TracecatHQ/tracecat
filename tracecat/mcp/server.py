@@ -8109,6 +8109,7 @@ async def search_cases(
     include_rows: bool = False,
     field_ids: list[str] | None = None,
     include_durations: bool = False,
+    duration_definition_ids: list[uuid.UUID] | None = None,
     include_payload: bool = False,
     include_count: bool = True,
     cap_broad_matches: bool = False,
@@ -8173,6 +8174,9 @@ async def search_cases(
         include_rows: Include linked table rows.
         field_ids: Include these custom field values.
         include_durations: Include durations when entitled.
+        duration_definition_ids: With include_durations, compute only these
+            duration definitions (a returned duration's definition_id).
+            Omit to compute every definition.
         include_payload: Include payload.
         include_count: Include exact total_estimate.
         cap_broad_matches: For a full_text search in relevance order (no
@@ -8238,6 +8242,7 @@ async def search_cases(
                 "include_rows": include_rows,
                 "field_ids": field_ids,
                 "include_durations": include_durations,
+                "duration_definition_ids": duration_definition_ids,
                 "include_payload": include_payload,
                 "include_count": include_count,
                 "cap_broad_matches": cap_broad_matches,

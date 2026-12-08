@@ -64,7 +64,8 @@ export interface UseCasesOptions {
   enabled?: boolean
   autoRefresh?: boolean
   fieldIds?: string[]
-  includeDurations?: boolean
+  /** Duration definitions to compute for each case; none skips durations. */
+  durationDefinitionIds?: string[]
   /**
    * An open saved view. The list starts from its filters instead of the ones
    * saved in this browser, sends its other conditions with every request,
@@ -517,7 +518,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     enabled = true,
     autoRefresh = true,
     fieldIds = [],
-    includeDurations = false,
+    durationDefinitionIds = [],
     view,
   } = options
   const initialFilters = view?.filters
@@ -527,6 +528,10 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
   const normalizedFieldIds = useMemo(
     () => [...new Set(fieldIds)].sort(),
     [fieldIds]
+  )
+  const normalizedDurationDefinitionIds = useMemo(
+    () => [...new Set(durationDefinitionIds)].sort(),
+    [durationDefinitionIds]
   )
   const initialFilterStateRef = useRef<CasesFilterStateSnapshot | null>(null)
   if (initialFilterStateRef.current === null) {
@@ -946,14 +951,14 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         orderBy: serverSortParams.orderBy,
         sort: serverSortParams.sort,
         fieldIds: normalizedFieldIds,
-        includeDurations,
+        durationDefinitionIds: normalizedDurationDefinitionIds,
       }),
     [
       filtersKey,
       serverSortParams.orderBy,
       serverSortParams.sort,
       normalizedFieldIds,
-      includeDurations,
+      normalizedDurationDefinitionIds,
     ]
   )
 
@@ -1004,7 +1009,12 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
             cursor: (pageParam as string | null) ?? undefined,
             field_ids:
               normalizedFieldIds.length > 0 ? normalizedFieldIds : undefined,
-            include_durations: includeDurations || undefined,
+            include_durations:
+              normalizedDurationDefinitionIds.length > 0 || undefined,
+            duration_definition_ids:
+              normalizedDurationDefinitionIds.length > 0
+                ? normalizedDurationDefinitionIds
+                : undefined,
             include_count: false,
           } satisfies CaseSearchRequest,
         })

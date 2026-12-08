@@ -14883,6 +14883,24 @@ export const $CaseSearchRequest = {
       title: "Include Durations",
       default: false,
     },
+    duration_definition_ids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          type: "array",
+          maxItems: 100,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Definition Ids",
+      description:
+        "With include_durations, compute only these duration definitions. Omit to compute every definition; unknown IDs are ignored.",
+    },
     include_payload: {
       type: "boolean",
       title: "Include Payload",

@@ -629,18 +629,25 @@ class CaseDurationService(BaseWorkspaceService):
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def list_durations_for_cases(
-        self, cases: Sequence[Case]
+        self,
+        cases: Sequence[Case],
+        *,
+        definition_ids: Sequence[uuid.UUID] | None = None,
     ) -> dict[uuid.UUID, list[CaseDurationRead]]:
         """List durations for many cases, computed from their events.
 
         Args:
             cases: Cases in the active workspace.
+            definition_ids: Compute only these definitions; None computes
+                every definition. IDs that match no definition are ignored.
 
         Returns:
             Each case's durations, as ``list_durations`` returns them.
         """
 
-        computations_by_case = await self.compute_durations(cases)
+        computations_by_case = await self.compute_durations(
+            cases, definition_ids=definition_ids
+        )
         return {
             case_id: [
                 _computed_read_model(case_id, computation)
@@ -670,7 +677,10 @@ class CaseDurationService(BaseWorkspaceService):
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def compute_durations(
-        self, cases: Sequence[Case]
+        self,
+        cases: Sequence[Case],
+        *,
+        definition_ids: Sequence[uuid.UUID] | None = None,
     ) -> dict[uuid.UUID, list[CaseDurationComputation]]:
         """Compute durations for multiple cases efficiently.
 
@@ -679,6 +689,8 @@ class CaseDurationService(BaseWorkspaceService):
 
         Args:
             cases: Sequence of Case objects (must belong to workspace).
+            definition_ids: Compute only these definitions; None computes
+                every definition. IDs that match no definition are ignored.
 
         Returns:
             Dict mapping case_id to list of computed durations.
@@ -687,6 +699,9 @@ class CaseDurationService(BaseWorkspaceService):
             return {}
 
         definitions = await self.definitions.list_definitions()
+        if definition_ids is not None:
+            wanted = set(definition_ids)
+            definitions = [d for d in definitions if d.id in wanted]
         if not definitions:
             return {case.id: [] for case in cases}
 

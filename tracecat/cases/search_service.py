@@ -733,7 +733,9 @@ class CaseSearchService(BaseWorkspaceService):
         if include_case_addons and request.include_durations and cases:
             durations_by_case = await CaseDurationService(
                 session=self.session, role=self.role
-            ).list_durations_for_cases(cases)
+            ).list_durations_for_cases(
+                cases, definition_ids=request.duration_definition_ids
+            )
 
         # Convert to CaseReadMinimal objects with tags and dropdown values
         case_items = []
