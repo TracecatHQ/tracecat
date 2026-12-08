@@ -205,6 +205,7 @@ async def start_revert_run(
         raise
     revert.revert_wf_exec_id = response["wf_exec_id"]
     await service.session.commit()
+    await service.record_agent_run(target, response["wf_exec_id"])
     if target.agent_session_id is not None:
         response["agent_session_id"] = target.agent_session_id
     return response

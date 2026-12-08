@@ -220,6 +220,7 @@ async def create_response_action_run(
             )
         if task is not None:
             await record_case_task_run(session, task, response["wf_exec_id"], run_text)
+        await service.record_agent_run(target, response["wf_exec_id"])
         if target.agent_session_id is not None:
             response["agent_session_id"] = target.agent_session_id
         return response

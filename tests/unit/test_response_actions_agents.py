@@ -308,6 +308,25 @@ async def test_a_run_that_fails_to_start_leaves_no_agent_session(
     assert await session_of(started.agent_session_id) is not None
 
 
+async def test_a_started_run_links_to_its_session_before_the_agent_starts(
+    service: ResponseActionsService,
+) -> None:
+    delete = await _delete_database(service)
+    target = await service.build_run_target(delete)
+    wf_exec_id = generate_exec_id(target.wf_id)
+    assert await service.agent_run_sessions([wf_exec_id]) == {}
+
+    await service.record_agent_run(target, wf_exec_id)
+
+    runs = await service.agent_run_sessions([wf_exec_id])
+    assert runs[wf_exec_id].session_id == target.agent_session_id
+    # Workflow and action targets have no session to record the run on
+    plain = await service.create_response_action(
+        ResponseActionCreate(action_name="core.http_request", ref="plain_run")
+    )
+    await service.record_agent_run(await service.build_run_target(plain), wf_exec_id)
+
+
 async def test_a_background_start_that_fails_leaves_no_agent_session(
     service: ResponseActionsService, session: AsyncSession
 ) -> None:

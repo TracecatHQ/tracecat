@@ -1124,6 +1124,7 @@ async def _run_response_action(
             )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    await response_actions.record_agent_run(target, response["wf_exec_id"])
     await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     return CaseTaskRunResponse(
         task_id=task.id,

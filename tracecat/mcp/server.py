@@ -9905,6 +9905,7 @@ async def run_case_task(
                             correlation_id=build_case_task_correlation_id(task_id),
                         )
                     )
+                await response_actions.record_agent_run(target, response["wf_exec_id"])
                 await record_case_task_run(
                     svc.session, task, response["wf_exec_id"], run_text
                 )

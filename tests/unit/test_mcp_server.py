@@ -5206,6 +5206,9 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
             built["guarded"] = target.agent_session_id
             yield
 
+        async def record_agent_run(self, target, wf_exec_id):
+            built["recorded"] = wf_exec_id
+
     started: dict[str, Any] = {}
     execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
 
@@ -5253,6 +5256,7 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     # The agent's session is listed under the case and returned to the caller
     assert built["case_id"] == case_id
     assert built["guarded"] == agent_session_id
+    assert built["recorded"] == execution_id
     assert payload["agent_session_id"] == str(agent_session_id)
     assert started["payload"] == {
         "value": "override",

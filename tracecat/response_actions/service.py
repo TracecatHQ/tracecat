@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -1040,8 +1040,7 @@ class ResponseActionsService(BaseWorkspaceService):
     ) -> dict[str, AgentRunSession]:
         """The session each of these runs ran its agent in.
 
-        A run is missing until its agent starts, which is when the session
-        records the run.
+        A run is missing only until its start is recorded on its session.
         """
         response_action_ids: set[uuid.UUID] = set()
         for wf_exec_id in wf_exec_ids:
@@ -1234,6 +1233,26 @@ class ResponseActionsService(BaseWorkspaceService):
                 await service._delete_agent_session(agent_session_id)
 
         return delete_agent_session
+
+    async def record_agent_run(
+        self, target: ResponseActionRunTarget, wf_exec_id: str
+    ) -> None:
+        """Record the run on its agent session as soon as the run is started.
+
+        The agent records it too, but only once it starts, and the run's row
+        links to its session before that.
+        """
+        if target.agent_session_id is None:
+            return
+        await self.session.execute(
+            update(AgentSession)
+            .where(
+                AgentSession.workspace_id == self.workspace_id,
+                AgentSession.id == target.agent_session_id,
+            )
+            .values(source_wf_exec_id=wf_exec_id)
+        )
+        await self.session.commit()
 
     async def _delete_agent_session(self, agent_session_id: uuid.UUID) -> None:
         sessions = AgentSessionService(self.session, self.role)

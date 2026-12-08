@@ -10,9 +10,10 @@ its outcome, after every start for it has been accepted.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 from pydantic import ValidationError
@@ -1072,6 +1073,7 @@ class CaseTriggerOutboxDispatcher:
         registry_lock: RegistryLock | None = None
         trigger_defaults: dict[str, Any] = {}
         start_guard: AbstractAsyncContextManager[None] = nullcontext()
+        record_agent_run: Callable[[], Awaitable[None]] | None = None
         if trigger.response_action_id is not None:
             # A registry action or an agent: runs as a one-step workflow
             response_actions = ResponseActionsService(session, role=role)
@@ -1088,6 +1090,9 @@ class CaseTriggerOutboxDispatcher:
             dsl, registry_lock = target.dsl, target.registry_lock
             # A start that fails must not leave the agent's session behind
             start_guard = response_actions.starting(target)
+            record_agent_run = partial(
+                response_actions.record_agent_run, target, trigger.wf_exec_id
+            )
         else:
             defn = await WorkflowDefinitionsService(
                 session, role=role
@@ -1138,4 +1143,6 @@ class CaseTriggerOutboxDispatcher:
                 error=redact_sensitive_text(str(e)),
             )
             return False
+        if record_agent_run is not None:
+            await record_agent_run()
         return True

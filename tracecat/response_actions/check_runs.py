@@ -107,6 +107,7 @@ async def start_check_run(
             on_start_failed=service.background_start_cleanup(target),
         )
     await service.record_check(response["wf_exec_id"])
+    await service.record_agent_run(target, response["wf_exec_id"])
     if target.agent_session_id is not None:
         response["agent_session_id"] = target.agent_session_id
     return response
