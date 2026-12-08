@@ -1,14 +1,14 @@
 ---
 title: "Case durations"
-description: "Measure elapsed time between case events, such as time to triage or time to resolution, and read the results from workflows."
+description: "Measure elapsed time between case field changes and events, such as time to triage or time to resolution, and read the results from workflows."
 sidebarTitle: "Durations"
 icon: "lock"
 ---
 
 <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise Edition</Badge>
 
-Durations measure the time between two case events, such as `Time to triage` from case creation until the status changes to `In progress`.
-Tracecat calculates every duration on every case and shows it in the case header.
+Durations measure the time between two moments on a case, such as `Time to triage` from case creation until the status changes to `In progress`.
+Tracecat calculates every duration on every case when you read it, and shows it in the case header.
 
 ![Durations on a case](/img/cases/case-fields-panel.png)
 
@@ -17,44 +17,61 @@ Tracecat calculates every duration on every case and shows it in the case header
 1. Go to `Cases` and open the durations view from the header toolbar.
 2. Select `Add duration`.
 3. Enter a name and an optional description.
-4. Configure the `From event` that starts the clock and the `To event` that stops it.
+4. Configure the `From` moment that starts the clock and the `To` moment that stops it.
 
-![Create a duration](/img/cases/case-duration.png)
-
-The durations view lists each duration with its start and end events.
+The durations view lists each duration with its start and end.
 
 ![Durations list](/img/cases/durations-list.png)
 
-## Configure events
+## Configure each side
 
-Each event has an event type, optional filters, and an occurrence.
+Each side is either a field change or an event, plus an occurrence.
 
-| Event type | Filter |
+### Field change
+
+A field change matches a change to one case field, such as the status going from `New` to `In progress`.
+
+| Setting | What it does |
 | --- | --- |
-| `Case created`, `Case updated`, `Case closed`, `Case reopened`, `Case viewed` | None |
-| `Priority changed`, `Severity changed`, `Status changed` | New value, such as status `In progress` |
-| `Assignee changed` | None |
-| `Tag added`, `Tag removed` | Tag |
-| `Custom field changed` | Custom field |
-| `Dropdown value changed` | Dropdown and option, such as `Escalation tier` → `Tier 2` |
-| `Comment added`, `Comment deleted`, `Comment reply added`, `Comment reply deleted` | None |
+| `Field` | The field to watch: status, priority, severity, verdict, assignee, summary, description, payload, parent, a custom field, a tag, a dropdown, any task's status or other attribute, or any attachment, linked row or sub-case |
+| `From` | Match only changes from these values. Leave empty for any value. `None` or `No one` matches a field that had no value |
+| `To` | Match only changes to these values. For tags, choose `Added` or `Removed` |
+| `Changed by` | Match only changes by these actors (person, agent, service account or system), made in these ways (directly, through a workflow, or through an MCP client), or only human overrides of an agent's or workflow's value |
+| `Ignore values set at creation` | Skip the values a case was created with, so a case created with high priority doesn't match `To` `High` until its priority changes |
 
-Occurrence picks which matching event anchors the duration:
+Changes recorded before actors were tracked have no actor, so they never match a `Changed by` filter.
 
-- `First seen` uses the earliest matching event. Use it for first-response metrics such as time to triage.
-- `Last seen` uses the most recent matching event. Use it when an event can repeat, such as time from the last reopen to close.
+### Event
 
-A duration starts once its `From event` happens and finishes once its `To event` happens.
-Until then, the case header shows the time elapsed so far.
+An event matches something that happens without changing a field: `Case created`, `Case viewed`, `Comment added`, `Comment deleted`, `Comment reply added` or `Comment reply deleted`.
+
+### Occurrence
+
+Occurrence picks which match anchors the duration:
+
+- `First seen` uses the earliest match. Use it for first-response metrics such as time to triage.
+- `Last seen` uses the most recent match. Use it when a change can repeat, such as time from the last reopen to close.
+
+The `To` side only counts matches at or after the `From` match.
+Until the `To` side matches, the case header shows the time elapsed so far.
+Changing a duration applies right away to every case, including its history.
 
 ## Example durations
 
 | Duration | From | To |
 | --- | --- | --- |
-| Time to triage | `Case created`, first seen | `Status changed` to `In progress`, first seen |
-| Time to assign | `Case created`, first seen | `Assignee changed`, first seen |
-| Time to escalate | `Case created`, first seen | `Dropdown value changed` to `Tier 2`, first seen |
-| Time to resolve | `Case created`, first seen | `Case closed`, last seen |
+| Time to triage | `Case created` event, first seen | Status changes to `In progress`, first seen |
+| Time to first human action | `Case created` event, first seen | Status changes, changed by a person directly, first seen |
+| Time on hold | Status changes to `On hold`, last seen | Status changes from `On hold`, last seen |
+| Time to escalate | `Case created` event, first seen | `Escalation tier` changes to `Tier 2`, first seen |
+| Time to resolve | `Case created` event, first seen | Status changes to `Closed`, last seen |
+
+## Durations from before field changes
+
+Durations defined on event types such as `Status changed` or `Tag added` now use the equivalent field change.
+After an upgrade, the background worker records the field changes of older cases once, then moves existing durations onto field changes, so they keep their values.
+Until it finishes, durations on field changes can show as not started for cases from before the upgrade.
+Durations synced from Git with version 1 specs move the same way. The next export writes them as version 2.
 
 ## Read durations from workflows
 
@@ -70,5 +87,5 @@ Use `core.cases.get_case_metrics` to read durations for one or more cases as tim
 
 ## Related pages
 
-- See [Dropdowns](/automations/cases/dropdowns) to create the classifications you measure with `Dropdown value changed`.
+- See [Dropdowns](/automations/cases/dropdowns) to create the classifications you measure with dropdown changes.
 - See [Cases](/automations/core-actions/case-actions/cases) for the `get_case_metrics` output format.
