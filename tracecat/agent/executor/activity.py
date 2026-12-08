@@ -752,7 +752,7 @@ class SandboxedAgentExecutor:
 
         Raises:
             ModelContextWindowTooSmallError: An agent's model window is below
-                the Claude runtime's minimum.
+                the agent minimum.
         """
         if (org_id := self.input.role.organization_id) is None:
             return payload
