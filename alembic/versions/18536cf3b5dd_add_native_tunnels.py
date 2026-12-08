@@ -1,7 +1,7 @@
 """add native tunnels
 
 Revision ID: 18536cf3b5dd
-Revises: 81414d53d4b6
+Revises: 3fc29035be5d
 Create Date: 2026-12-07 12:00:00.000000
 
 Additive. Adds a native tunnel's enrollment code hash and certificate serials
@@ -30,7 +30,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "18536cf3b5dd"
-down_revision: str | None = "81414d53d4b6"
+down_revision: str | None = "3fc29035be5d"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
