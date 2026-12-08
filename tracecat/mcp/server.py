@@ -542,6 +542,10 @@ _PRESET_ENABLE_THINKING_DESCRIPTION = (
     "Deprecated: use reasoning_effort. true sets high, false sets off; "
     "reasoning_effort wins when both are given."
 )
+_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION = (
+    "Deprecated: use reasoning_effort. true keeps a level above off and turns "
+    "off into high; false sets off. reasoning_effort wins when both are given."
+)
 _PRESET_USE_IN_CHAT_DESCRIPTION = (
     "Make this preset selectable in workspace chat. Only set this when the user "
     "explicitly asks to enable or disable the preset in chat; otherwise omit it."
@@ -13851,7 +13855,7 @@ async def update_agent_preset(
     ] = None,
     enable_thinking: Annotated[
         bool | None,
-        Field(description=_PRESET_ENABLE_THINKING_DESCRIPTION),
+        Field(description=_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION),
     ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
