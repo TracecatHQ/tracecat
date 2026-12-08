@@ -77,6 +77,41 @@ describe("useCaseDurations", () => {
     )
   })
 
+  it("does not carry one case's durations over to another case", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let resolveOther: (value: CaseDurationRead[]) => void = () => {}
+    jest
+      .mocked(listCaseDurations)
+      .mockResolvedValueOnce([duration("2026-12-08T11:00:00Z")])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOther = resolve
+          })
+      )
+
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) =>
+        useCaseDurations({
+          caseId: id,
+          workspaceId,
+          caseVersion: 1,
+          enabled: true,
+        }),
+      { initialProps: { id: caseId }, wrapper: wrapper(queryClient) }
+    )
+    await waitFor(() => expect(result.current.caseDurations).toHaveLength(1))
+
+    rerender({ id: "other-case" })
+    await waitFor(() => expect(listCaseDurations).toHaveBeenCalledTimes(2))
+    expect(result.current.caseDurations).toBeUndefined()
+
+    resolveOther([])
+    await waitFor(() => expect(result.current.caseDurations).toEqual([]))
+  })
+
   it("does not read before the case has loaded", () => {
     const queryClient = new QueryClient()
     renderHook(

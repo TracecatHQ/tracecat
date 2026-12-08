@@ -410,7 +410,6 @@ import {
 import type { WorkflowExecutionReadCompact } from "@/lib/event-history"
 import { getPendingStdioMcpVerificationIds } from "@/lib/integrations"
 import {
-  keepPreviousData,
   type Query,
   type QueryClient,
   useMutation,
@@ -4350,8 +4349,15 @@ export function useCaseDurations({
     queryKey: [...caseDurationsQueryKey(caseId, workspaceId), caseVersion],
     queryFn: async () => await listCaseDurations(workspaceId, caseId),
     enabled: Boolean(caseId && workspaceId) && caseVersion > 0 && enabled,
-    // Keep showing the last durations while the next version loads.
-    placeholderData: keepPreviousData,
+    // Keep showing the last durations while the next version of the same
+    // case loads; another case starts empty rather than showing these.
+    placeholderData: (previousData, previousQuery) => {
+      const [, previousCaseId, previousWorkspaceId] =
+        previousQuery?.queryKey ?? []
+      return previousCaseId === caseId && previousWorkspaceId === workspaceId
+        ? previousData
+        : undefined
+    },
     // A focus refetch also refetches the case, which starts a new version.
     refetchOnWindowFocus: false,
   })
