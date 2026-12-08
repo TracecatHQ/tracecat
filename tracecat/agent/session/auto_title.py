@@ -2,8 +2,9 @@
 
 Resolution (`resolve_auto_title_plan`) runs inside the caller's already-open DB
 session, so callers can close and release the connection before executing the
-outbound LLM call (`generate_session_title_with_target`), then open a short DB
-session only when `persist_auto_title` needs to commit a new title.
+outbound LLM call (`generate_session_title_with_target`), then open short DB
+sessions only to record passthrough usage and for `persist_auto_title` to commit
+a new title.
 """
 
 from __future__ import annotations
