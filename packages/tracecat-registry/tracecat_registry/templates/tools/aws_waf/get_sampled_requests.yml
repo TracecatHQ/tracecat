@@ -1,0 +1,75 @@
+type: action
+definition:
+  title: Get sampled requests
+  description: >-
+    Gets detailed information about a specified number of requests, a sample, that WAF
+    randomly selects from among the first 5,000 requests that your Amazon Web Services
+    resource received during a time range that you choose. You can specify any time range in
+    the previous three hours.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_sampled_requests.html
+  namespace: tools.aws_waf
+  name: get_sampled_requests
+  expects:
+    WebAclArn:
+      type: str
+      description: >-
+        The Amazon resource name (ARN) of the WebACL for which you want a sample of
+        requests.
+    RuleMetricName:
+      type: str
+      description: >-
+        The metric name assigned to the Rule or RuleGroup dimension for which you want a
+        sample of requests.
+    Scope:
+      type: str
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+    TimeWindow:
+      type: dict[str, Any]
+      description: >-
+        The start date and time and the end date and time of the range for which you
+        want GetSampledRequests to return a sample of requests, in UTC. Fields:
+        `StartTime`, `EndTime`. You can specify any time range in the previous three
+        hours.
+    MaxItems:
+      type: int
+      description: >-
+        The number of requests that you want WAF to return from among the first 5,000
+        requests that your Amazon Web Services resource received during the time range.
+        Maximum 500.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_sampled_requests
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: get_sampled_requests
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          WebAclArn: ${{ inputs.WebAclArn }}
+          RuleMetricName: ${{ inputs.RuleMetricName }}
+          Scope: ${{ inputs.Scope }}
+          TimeWindow: ${{ inputs.TimeWindow }}
+          MaxItems: ${{ inputs.MaxItems }}
+  returns: ${{ steps.get_sampled_requests.result }}
