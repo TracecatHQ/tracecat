@@ -16451,6 +16451,11 @@ export type TriggerBindingCreate = {
   status?: TriggerStatus
 }
 
+/**
+ * Whether a binding's target can start when an event arrives.
+ */
+export type TriggerBindingHealth = "ok" | "cannot_start"
+
 export type TriggerBindingRead = {
   id: string
   trigger_id: string
@@ -16465,6 +16470,14 @@ export type TriggerBindingRead = {
   target_name: string
   instruction: string | null
   status: TriggerStatus
+  /**
+   * Whether the target can start when an event arrives (`ok` or `cannot_start`).
+   */
+  health?: TriggerBindingHealth
+  /**
+   * Plain-language explanation when `health` is `cannot_start`; null when `ok`.
+   */
+  health_reason?: string | null
   created_at: string
   updated_at: string
 }

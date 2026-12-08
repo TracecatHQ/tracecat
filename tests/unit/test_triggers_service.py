@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,9 +21,11 @@ from tracecat.db.models import (
     Trigger,
     TriggerBinding,
     Workflow,
+    WorkflowDefinition,
     Workspace,
 )
 from tracecat.db.soft_delete import with_deleted
+from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams, PaginationError
@@ -31,6 +34,7 @@ from tracecat.triggers.enums import (
     EventSourceKind,
     ProvisioningStatus,
     SubscriptionStatus,
+    TriggerBindingHealth,
     TriggerErrorCode,
     TriggerKind,
     TriggerStatus,
@@ -1257,3 +1261,277 @@ async def test_gated_writes_take_the_workspace_config_lock(
 
     assert len(keys) == 5
     assert len(set(keys)) == 1
+
+
+# ----- Binding health -----
+
+
+def _valid_dsl_content() -> dict[str, object]:
+    return DSLInput.model_validate(
+        {
+            "title": "Published",
+            "description": "",
+            "entrypoint": {"ref": "start"},
+            "actions": [
+                {
+                    "ref": "start",
+                    "action": "core.transform.reshape",
+                    "args": {"value": "ok"},
+                }
+            ],
+        }
+    ).model_dump(exclude_unset=True)
+
+
+async def test_binding_health_reports_each_cause(
+    service: TriggersService,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+) -> None:
+    """Every cause of a dropped target surfaces as cannot_start with a plain reason."""
+    trigger_id = await _trigger(service)
+
+    published = Workflow(
+        workspace_id=svc_workspace.id, title="Published", description="", version=1
+    )
+    unpublished = Workflow(
+        workspace_id=svc_workspace.id, title="Draft", description="", version=None
+    )
+    missing_def = Workflow(
+        workspace_id=svc_workspace.id, title="Missing def", description="", version=1
+    )
+    invalid_def = Workflow(
+        workspace_id=svc_workspace.id, title="Invalid def", description="", version=1
+    )
+    live_preset = AgentPreset(
+        workspace_id=svc_workspace.id,
+        name="Live preset",
+        slug=f"live-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    deleted_preset = AgentPreset(
+        workspace_id=svc_workspace.id,
+        name="Deleted preset",
+        slug=f"deleted-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    session.add_all(
+        [
+            published,
+            unpublished,
+            missing_def,
+            invalid_def,
+            live_preset,
+            deleted_preset,
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        [
+            WorkflowDefinition(
+                workspace_id=svc_workspace.id,
+                workflow_id=published.id,
+                version=1,
+                content=_valid_dsl_content(),
+            ),
+            WorkflowDefinition(
+                workspace_id=svc_workspace.id,
+                workflow_id=invalid_def.id,
+                version=1,
+                content={"broken": True},
+            ),
+        ]
+    )
+    await session.commit()
+
+    for wf in (published, unpublished, missing_def, invalid_def):
+        await service.create_binding(
+            trigger_id,
+            TriggerBindingCreate(
+                target=WorkflowBindingTarget(
+                    type=TriggerTargetType.WORKFLOW,
+                    workflow_id=WorkflowUUID.new(wf.id),
+                )
+            ),
+        )
+    for preset_row in (live_preset, deleted_preset):
+        await service.create_binding(
+            trigger_id,
+            TriggerBindingCreate(
+                target=AgentBindingTarget(
+                    type=TriggerTargetType.AGENT,
+                    agent_preset_id=preset_row.id,
+                    instruction="Triage the event.",
+                )
+            ),
+        )
+
+    # Soft-delete one preset after binding it.
+    await session.execute(
+        sql_update(AgentPreset)
+        .where(AgentPreset.id == deleted_preset.id)
+        .values(deleted_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    trigger = await service.get_trigger(trigger_id)
+    by_name = {b.target_name: b for b in trigger.bindings}
+
+    assert by_name["Published"].health is TriggerBindingHealth.OK
+    assert by_name["Published"].health_reason is None
+
+    assert by_name["Live preset"].health is TriggerBindingHealth.OK
+    assert by_name["Live preset"].health_reason is None
+
+    assert by_name["Draft"].health is TriggerBindingHealth.CANNOT_START
+    assert by_name["Draft"].health_reason is not None
+    assert "not been published" in by_name["Draft"].health_reason
+
+    assert by_name["Missing def"].health is TriggerBindingHealth.CANNOT_START
+    assert by_name["Missing def"].health_reason is not None
+    assert "no published definition" in by_name["Missing def"].health_reason
+
+    assert by_name["Invalid def"].health is TriggerBindingHealth.CANNOT_START
+    assert by_name["Invalid def"].health_reason is not None
+    assert "invalid" in by_name["Invalid def"].health_reason
+
+    assert by_name["Deleted preset"].health is TriggerBindingHealth.CANNOT_START
+    assert by_name["Deleted preset"].health_reason == "The agent preset was deleted."
+
+    # Deleted workflow case: the classifier reports cannot_start when a workflow
+    # row is missing (e.g. if a binding ever outlives its workflow).
+    deleted_health, deleted_reason = triggers_service._binding_health(
+        TriggerTargetType.WORKFLOW,
+        workflow_exists=False,
+        workflow_version=None,
+        publish_state=None,
+        preset_exists=False,
+        preset_deleted_at=None,
+    )
+    assert deleted_health is TriggerBindingHealth.CANNOT_START
+    assert deleted_reason == "The workflow was deleted."
+
+
+async def test_create_and_update_binding_warn_on_unpublished_workflow(
+    service: TriggersService,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+) -> None:
+    """Binding an unpublished workflow succeeds and returns a cannot_start warning."""
+    trigger_id = await _trigger(service)
+    draft = Workflow(
+        workspace_id=svc_workspace.id, title="Draft", description="", version=None
+    )
+    session.add(draft)
+    await session.commit()
+
+    binding = await service.create_binding(
+        trigger_id,
+        TriggerBindingCreate(
+            target=WorkflowBindingTarget(
+                type=TriggerTargetType.WORKFLOW,
+                workflow_id=WorkflowUUID.new(draft.id),
+            ),
+            status=TriggerStatus.OFFLINE,
+        ),
+    )
+    created = await service.read_binding(binding)
+    assert created.health is TriggerBindingHealth.CANNOT_START
+    assert created.health_reason is not None
+    assert "not been published" in created.health_reason
+
+    updated_row = await service.update_binding(
+        trigger_id, binding.id, TriggerBindingUpdate(status=TriggerStatus.ONLINE)
+    )
+    updated = await service.read_binding(updated_row)
+    assert updated.health is TriggerBindingHealth.CANNOT_START
+    assert updated.health_reason is not None
+
+    # Publishing the workflow clears the warning on the very next read.
+    draft.version = 1
+    session.add(
+        WorkflowDefinition(
+            workspace_id=svc_workspace.id,
+            workflow_id=draft.id,
+            version=1,
+            content=_valid_dsl_content(),
+        )
+    )
+    await session.commit()
+
+    healed = await service.read_binding(updated_row)
+    assert healed.health is TriggerBindingHealth.OK
+    assert healed.health_reason is None
+
+
+async def test_list_triggers_computes_binding_health_in_one_batched_query(
+    service: TriggersService,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+) -> None:
+    """Listing multiple triggers with many bindings never issues per-row health queries."""
+    workflows: list[Workflow] = []
+    for index in range(4):
+        published = index % 2 == 0
+        wf = Workflow(
+            workspace_id=svc_workspace.id,
+            title=f"Workflow {index}",
+            description="",
+            version=1 if published else None,
+        )
+        session.add(wf)
+        workflows.append(wf)
+    await session.flush()
+    for index, wf in enumerate(workflows):
+        if index % 2 == 0:
+            session.add(
+                WorkflowDefinition(
+                    workspace_id=svc_workspace.id,
+                    workflow_id=wf.id,
+                    version=1,
+                    content=_valid_dsl_content(),
+                )
+            )
+    await session.commit()
+
+    for index in range(4):
+        trigger_id = await _trigger(service, prefix=f"p{index}/")
+        for wf in workflows:
+            await service.create_binding(
+                trigger_id,
+                TriggerBindingCreate(
+                    target=WorkflowBindingTarget(
+                        type=TriggerTargetType.WORKFLOW,
+                        workflow_id=WorkflowUUID.new(wf.id),
+                    )
+                ),
+            )
+
+    statements: list[str] = []
+
+    def _record_sql(_conn, _cursor, statement: str, *_args) -> None:
+        statements.append(statement)
+
+    sync_engine = session.get_bind()
+    event.listen(sync_engine, "before_cursor_execute", _record_sql)
+    try:
+        page = await service.list_triggers(PageParams(limit=50))
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _record_sql)
+
+    assert len(page.items) == 4
+    assert sum(len(item.bindings) for item in page.items) == 16
+    binding_queries = [s for s in statements if "FROM trigger_binding" in s]
+    definition_queries = [s for s in statements if "FROM workflow_definition" in s]
+    assert len(binding_queries) == 1
+    assert len(definition_queries) == 1
+    for item in page.items:
+        health_by_name = {b.target_name: b.health for b in item.bindings}
+        assert health_by_name == {
+            "Workflow 0": TriggerBindingHealth.OK,
+            "Workflow 1": TriggerBindingHealth.CANNOT_START,
+            "Workflow 2": TriggerBindingHealth.OK,
+            "Workflow 3": TriggerBindingHealth.CANNOT_START,
+        }

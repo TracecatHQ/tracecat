@@ -7,6 +7,7 @@ import {
   CircleDotIcon,
   ClipboardListIcon,
   MousePointerClickIcon,
+  TriangleAlertIcon,
   WorkflowIcon,
   ZapIcon,
 } from "lucide-react"
@@ -761,6 +762,16 @@ function TargetSummary({ bindings }: { bindings: TriggerBindingRead[] }) {
   }
   const shown = bindings.slice(0, MAX_TARGETS_SHOWN)
   const hidden = bindings.length - shown.length
+  const unhealthy = bindings.filter(
+    (binding) => binding.health === "cannot_start"
+  )
+  const warningTooltip = unhealthy
+    .map((binding) =>
+      binding.health_reason
+        ? `${binding.target_name}: ${binding.health_reason}`
+        : `${binding.target_name}: can't start`
+    )
+    .join("\n")
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
       {shown.map((binding) => (
@@ -768,6 +779,15 @@ function TargetSummary({ bindings }: { bindings: TriggerBindingRead[] }) {
       ))}
       {hidden > 0 ? (
         <span className="shrink-0 text-muted-foreground">+{hidden}</span>
+      ) : null}
+      {unhealthy.length > 0 ? (
+        <span
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 px-1.5 py-0.5 text-amber-600 dark:text-amber-500"
+          title={warningTooltip}
+        >
+          <TriangleAlertIcon className="size-3 shrink-0" aria-hidden="true" />
+          <span>{unhealthy.length} can&apos;t start</span>
+        </span>
       ) : null}
     </span>
   )
@@ -778,14 +798,22 @@ export function TargetChip({ binding }: { binding: TriggerBindingRead }) {
   const Icon =
     binding.target_type === "agent" ? MousePointerClickIcon : WorkflowIcon
   const offline = binding.status !== "online"
+  const cannotStart = binding.health === "cannot_start"
+  const titleParts = [binding.target_name]
+  if (offline) {
+    titleParts.push("(offline)")
+  }
+  if (cannotStart) {
+    titleParts.push(`— ${binding.health_reason ?? "can't start"}`)
+  }
   return (
     <span
-      className={
-        offline
-          ? "inline-flex min-w-0 items-center gap-1 rounded border px-1.5 py-0.5 text-muted-foreground"
-          : "inline-flex min-w-0 items-center gap-1 rounded border px-1.5 py-0.5"
-      }
-      title={offline ? `${binding.target_name} (offline)` : binding.target_name}
+      className={cn(
+        "inline-flex min-w-0 items-center gap-1 rounded border px-1.5 py-0.5",
+        offline && "text-muted-foreground",
+        cannotStart && "border-amber-500/40"
+      )}
+      title={titleParts.join(" ")}
     >
       <Icon className="size-3 shrink-0" />
       <span className="truncate">{binding.target_name}</span>
