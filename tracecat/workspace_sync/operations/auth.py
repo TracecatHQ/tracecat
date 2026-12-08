@@ -26,7 +26,7 @@ async def refresh_sync_role(session: AsyncSession, role: Role) -> Role:
         raise TracecatAuthorizationError("Workspace access is required")
     if role.type == "service_account":
         if not await is_org_entitled(
-            session, role.organization_id, Entitlement.SERVICE_ACCOUNTS
+            session, role.organization_id, Entitlement.SERVICE_ACCOUNTS, use_cache=False
         ):
             raise TracecatAuthorizationError("Service account access was revoked")
         account = await session.scalar(

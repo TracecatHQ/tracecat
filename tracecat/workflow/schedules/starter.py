@@ -255,7 +255,9 @@ async def _load_fire(
     )
     if organization_id is None:
         return None
-    if not await is_org_entitled(session, organization_id, Entitlement.TRIGGER_TARGETS):
+    if not await is_org_entitled(
+        session, organization_id, Entitlement.TRIGGER_TARGETS, use_cache=False
+    ):
         # Decision 2a: the schedule's own workflow keeps running, the other
         # targets stop until the plan has the feature again.
         targets = [

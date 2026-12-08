@@ -89,7 +89,9 @@ async def load_source(
             status,
             provisioning_status,
         ) = row
-        if not await is_org_entitled(session, organization_id, TRIGGERS_ENTITLEMENT):
+        if not await is_org_entitled(
+            session, organization_id, TRIGGERS_ENTITLEMENT, use_cache=False
+        ):
             raise IngestError(
                 IngestErrorCode.NOT_ENTITLED,
                 "Object storage triggers are not enabled for this organization",

@@ -57,7 +57,7 @@ def entitled(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _has(_: TriggersService, __: Entitlement) -> bool:
         return True
 
-    async def _org_has(*_: Any) -> bool:
+    async def _org_has(*_: Any, **__: Any) -> bool:
         return True
 
     monkeypatch.setattr(TriggersService, "has_entitlement", _has)

@@ -192,9 +192,12 @@ async def is_org_entitled(
 ) -> bool:
     """Check if an organization has a specific entitlement.
 
-    Pass ``use_cache=False`` on durable background consumers and tier-mutation
-    transition checks where a stale cross-worker cached denial would
-    permanently discard queued work or skip a backfill.
+    Pass ``use_cache=False`` on security restrictions that fail open on denial,
+    durable background consumers, and tier-mutation transition checks where a
+    stale cross-worker cached denial would disable a restriction or permanently
+    discard queued work. Callers passing ``use_cache=False`` must supply a
+    session that is either RLS-bypassed or scoped to ``org_id`` so
+    ``organization_tier`` is visible to the query.
     """
     if not config.TRACECAT__EE_MULTI_TENANT:
         # Single-tenant mode: use static OSS/self-host defaults instead of DB tiers.

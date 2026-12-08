@@ -447,7 +447,10 @@ async def _channels_entitled(role: Role) -> bool:
         return False
     async with get_async_session_context_manager() as session:
         return await is_org_entitled(
-            session, role.organization_id, Entitlement.AGENT_CHANNELS_PREVIEW
+            session,
+            role.organization_id,
+            Entitlement.AGENT_CHANNELS_PREVIEW,
+            use_cache=False,
         )
 
 

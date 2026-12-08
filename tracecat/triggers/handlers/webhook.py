@@ -476,7 +476,7 @@ async def _entitled_rows(session: AsyncSession, rows: Sequence[Any]) -> list[Any
     entitled: dict[uuid.UUID, bool] = {}
     for organization_id in {row[-2] for row in rows}:
         entitled[organization_id] = await is_org_entitled(
-            session, organization_id, Entitlement.TRIGGER_TARGETS
+            session, organization_id, Entitlement.TRIGGER_TARGETS, use_cache=False
         )
     return [
         row[:-2]

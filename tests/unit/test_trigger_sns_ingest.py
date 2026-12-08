@@ -235,7 +235,7 @@ def ingest_env(
     async def _session_cm() -> AsyncIterator[AsyncSession]:
         yield session
 
-    async def _entitled(*_: object) -> bool:
+    async def _entitled(*_: object, **__: object) -> bool:
         return True
 
     async def _within_cap(_: uuid.UUID) -> int | None:
@@ -761,7 +761,7 @@ async def test_internal_error_text_is_not_echoed(
     aws: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def _fail(*_: object) -> bool:
+    async def _fail(*_: object, **__: object) -> bool:
         raise DefaultTierNotConfiguredError
 
     monkeypatch.setattr(ingest_service, "is_org_entitled", _fail)
@@ -1362,7 +1362,7 @@ async def test_entitlement_off_is_refused(
     aws: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def _not_entitled(*_: object) -> bool:
+    async def _not_entitled(*_: object, **__: object) -> bool:
         return False
 
     monkeypatch.setattr(ingest_service, "is_org_entitled", _not_entitled)

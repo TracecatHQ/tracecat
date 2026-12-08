@@ -95,8 +95,10 @@ async def _ensure_allowed_by_presets(
         approved_by=approved_by,
     )
     # Approver policy is enterprise: without it, stored grants stay but are inert.
+    # Read live entitlement state so a stale cached denial on another worker
+    # can never disable active approver restrictions (fail-open).
     if not listed or not await is_org_entitled(
-        session, organization_id, Entitlement.RBAC_ADDONS
+        session, organization_id, Entitlement.RBAC_ADDONS, use_cache=False
     ):
         return
     if approved_by is None:
