@@ -119,6 +119,10 @@ with workflow.unsafe.imports_passed_through():
         mint_llm_token,
         mint_mcp_token,
     )
+    from tracecat.agent.tool_search import (
+        count_stdio_mcp_tools,
+        select_always_load_actions,
+    )
     from tracecat.agent.types import (
         AgentConfig,
         ToolApproved,
@@ -798,10 +802,26 @@ class DurableAgentWorkflow:
         self,
         *,
         build_result: BuildToolDefsResult,
+        scope_config: AgentConfig | None = None,
         internal_tool_context: InternalToolContext | None = None,
         ttl_seconds: int | None = None,
     ) -> str:
         info = workflow.info()
+        always_load_actions: list[str] = []
+        if scope_config is not None:
+            stdio_count = count_stdio_mcp_tools(scope_config.mcp_servers)
+            mcp_tool_count = (
+                None
+                if stdio_count is None
+                else len(build_result.tool_definitions) + stdio_count
+            )
+            always_load_actions = select_always_load_actions(
+                model_provider=scope_config.model_provider,
+                model_name=scope_config.model_name,
+                mcp_tool_count=mcp_tool_count,
+                explicit_actions=scope_config.actions,
+                available_tools=build_result.tool_definitions.keys(),
+            )
         return mint_mcp_token(
             workspace_id=self.workspace_id,
             organization_id=self.organization_id,
@@ -817,6 +837,7 @@ class DurableAgentWorkflow:
             registry_lock=build_result.registry_lock,
             tool_tunnels=build_result.tool_tunnels,
             resource_grants=build_result.resource_grants,
+            always_load_actions=always_load_actions,
             ttl_seconds=ttl_seconds,
         )
 
@@ -830,6 +851,7 @@ class DurableAgentWorkflow:
         root = compiled_run.root.model_copy(
             update={
                 "mcp_auth_token": self._mint_scope_mcp_token(
+                    scope_config=compiled_run.root.spec.config,
                     build_result=compiled_run.root.build_result,
                     internal_tool_context=internal_tool_context,
                     ttl_seconds=ttl_seconds,
@@ -842,6 +864,7 @@ class DurableAgentWorkflow:
                     "scope": subagent.scope.model_copy(
                         update={
                             "mcp_auth_token": self._mint_scope_mcp_token(
+                                scope_config=subagent.scope.spec.config,
                                 build_result=subagent.scope.build_result,
                                 ttl_seconds=ttl_seconds,
                             )
@@ -896,6 +919,7 @@ class DurableAgentWorkflow:
                 spec=root_spec,
                 build_result=legacy_build_result,
                 mcp_auth_token=self._mint_scope_mcp_token(
+                    scope_config=root_spec.config,
                     build_result=legacy_build_result,
                     internal_tool_context=internal_tool_context,
                     ttl_seconds=token_ttl_seconds,
@@ -958,6 +982,7 @@ class DurableAgentWorkflow:
             spec=root_spec,
             build_result=root_build_result,
             mcp_auth_token=self._mint_scope_mcp_token(
+                scope_config=root_spec.config,
                 build_result=root_build_result,
                 internal_tool_context=internal_tool_context,
                 ttl_seconds=token_ttl_seconds,
@@ -993,6 +1018,7 @@ class DurableAgentWorkflow:
                         spec=scope_spec,
                         build_result=child_build_result,
                         mcp_auth_token=self._mint_scope_mcp_token(
+                            scope_config=scope_spec.config,
                             build_result=child_build_result,
                             ttl_seconds=token_ttl_seconds,
                         ),

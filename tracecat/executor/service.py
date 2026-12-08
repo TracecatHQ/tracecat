@@ -502,12 +502,16 @@ async def _execute_template_action(
     """
     role = ctx.role
 
-    # Parse template definition from resolved context
-    template_def_dict = resolved_context.action_impl.template_definition
+    # Parse template definition from resolved context (cached on ActionImplementation)
+    action_impl = resolved_context.action_impl
+    template_def_dict = action_impl.template_definition
     if not template_def_dict:
         raise ValueError("Template action missing template_definition")
 
-    template_def = TemplateActionDefinition.model_validate(template_def_dict)
+    template_def = action_impl.get_cached_template_definition()
+    if template_def is None:
+        template_def = TemplateActionDefinition.model_validate(template_def_dict)
+        action_impl.cache_template_action(template_def)
 
     # Validate input args against the template's expects schema
     # This applies defaults and validates types (including enums)
@@ -515,9 +519,14 @@ async def _execute_template_action(
     validation_error: RegistryValidationError | None = None
     if template_def.expects:
         try:
-            args_model = create_expectation_model(
-                template_def.expects, model_name=f"{template_def.action}Args"
-            )
+            args_model = action_impl.get_cached_template_args_model()
+            if args_model is None:
+                args_model = create_expectation_model(
+                    template_def.expects,
+                    model_name=f"{template_def.action}Args",
+                    include_ui_metadata=False,
+                )
+                action_impl.cache_template_action(template_def, args_model=args_model)
             validated = args_model.model_validate(resolved_context.evaluated_args)
             validated_input_args = validated.model_dump(mode="json")
         except Exception as e:
