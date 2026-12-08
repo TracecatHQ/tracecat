@@ -15,6 +15,7 @@ import type {
   ManagedTunnelCreated,
   NativeTunnelEnrollment,
   TunnelGatewayKeyRead,
+  TunnelProvider,
   TunnelRead,
   TunnelReference,
   TunnelTarget,
@@ -76,7 +77,15 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 const CREATE_TUNNEL_FORM_ID = "create-tunnel-form"
 const NO_BACKEND_MESSAGE =
   "This deployment has no tunnel gateway backend, so tunnels can't be created or used. Enable the tunnel server in Docker Compose or the Helm chart."
+const NO_PUBLIC_HOST_MESSAGE =
+  "The tunnel server is enabled, but TRACECAT__TUNNEL_PUBLIC_HOST is not set, so site agents have no address to dial. Set it on the api service."
+
 const TUNNEL_NAME_PATTERN = /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$/
+
+/** Why tunnels can't be created here, for the deployment's provider. */
+function unavailableMessage(provider: TunnelProvider | null | undefined) {
+  return provider === "native" ? NO_PUBLIC_HOST_MESSAGE : NO_BACKEND_MESSAGE
+}
 
 /**
  * Parses one target per line, written as `host:port[,port...]`.
@@ -156,7 +165,7 @@ export function CreateTunnelButton() {
         open={createOpen}
         onOpenChange={setCreateOpen}
         pending={createPending}
-        native={provider === "native"}
+        provider={provider ?? null}
         onCreate={async (values) => {
           try {
             if (provider === "native") {
@@ -229,9 +238,10 @@ export function WorkspaceTunnels() {
     issueEnrollCode,
     issueEnrollCodePending,
   } = useTunnels(workspaceId, { enabled: tunnelsEnabled })
-  const { available: tunnelsAvailable } = useTunnelAvailability(workspaceId, {
-    enabled: tunnelsEnabled,
-  })
+  const { available: tunnelsAvailable, provider } = useTunnelAvailability(
+    workspaceId,
+    { enabled: tunnelsEnabled }
+  )
   const [enrollment, setEnrollment] = useState<NativeTunnelEnrollment | null>(
     null
   )
@@ -313,7 +323,7 @@ export function WorkspaceTunnels() {
               <NetworkIcon className="size-5 text-muted-foreground/60" />
             </EmptyMedia>
             <EmptyTitle>Tunnels are not set up</EmptyTitle>
-            <EmptyDescription>{NO_BACKEND_MESSAGE}</EmptyDescription>
+            <EmptyDescription>{unavailableMessage(provider)}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </div>
@@ -443,7 +453,7 @@ export function WorkspaceTunnels() {
         <div className="p-4">
           <AlertNotification
             level="warning"
-            message={`Tunnels are not set up. ${NO_BACKEND_MESSAGE}`}
+            message={`Tunnels are not set up. ${unavailableMessage(provider)}`}
           />
         </div>
         {body}
@@ -772,13 +782,13 @@ function CreateTunnelDialog({
   open,
   onOpenChange,
   pending,
-  native,
+  provider,
   onCreate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   pending: boolean
-  native: boolean
+  provider: TunnelProvider | null
   onCreate: (values: {
     name: string
     description: string | null
@@ -809,7 +819,7 @@ function CreateTunnelDialog({
         <DialogHeader>
           <DialogTitle>Create tunnel</DialogTitle>
           <DialogDescription>
-            {native
+            {provider === "native"
               ? "You install a site agent in your network next. It connects to Tracecat over outbound TLS."
               : "Tracecat provisions the Pangolin site, client, and resources for each target."}
           </DialogDescription>
