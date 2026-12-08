@@ -1,7 +1,7 @@
 """add change line supersedes
 
 Revision ID: b6aa55b5d6d0
-Revises: ac95f89a8d1d
+Revises: c4e9a1d7f352
 Create Date: 2026-12-07 09:00:00.000000
 
 Expand only. Adds ``supersedes_change_id`` and ``is_override`` to
@@ -30,7 +30,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "b6aa55b5d6d0"
-down_revision: str | None = "ac95f89a8d1d"
+down_revision: str | None = "c4e9a1d7f352"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
