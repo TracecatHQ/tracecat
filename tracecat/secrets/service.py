@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Protocol, TypeGuard, overload
+from typing import Protocol, TypeGuard
 
 from cryptography.fernet import InvalidToken
 from pydantic import SecretStr, ValidationError
@@ -159,18 +159,8 @@ class SecretsService(BaseOrgService):
             }
         )
 
-    @overload
-    def _secret_update_audit_details(
-        self, secret: Secret, params: SecretUpdate
-    ) -> AuditEventDetails: ...
-
-    @overload
-    def _secret_update_audit_details(
-        self, secret: OrganizationSecret, params: SecretUpdate
-    ) -> AuditEventDetails: ...
-
-    def _secret_update_audit_details(
-        self, secret: BaseSecret, params: SecretUpdate
+    def _secret_update_audit_details[S: BaseSecret](
+        self, secret: S, params: SecretUpdate
     ) -> AuditEventDetails:
         key_names = (
             [kv.key for kv in params.keys]
@@ -185,15 +175,9 @@ class SecretsService(BaseOrgService):
             }
         )
 
-    @overload
-    def _secret_delete_audit_details(self, secret: Secret) -> AuditEventDetails: ...
-
-    @overload
-    def _secret_delete_audit_details(
-        self, secret: OrganizationSecret
-    ) -> AuditEventDetails: ...
-
-    def _secret_delete_audit_details(self, secret: BaseSecret) -> AuditEventDetails:
+    def _secret_delete_audit_details[S: BaseSecret](
+        self, secret: S
+    ) -> AuditEventDetails:
         return AuditEventDetails(
             data={
                 "secret_name": secret.name,
