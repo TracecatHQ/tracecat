@@ -1,7 +1,7 @@
 """Catalog facts of the models agents select, and the context-window minimum they must meet."""
 
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -109,20 +109,23 @@ async def query_selected_model_facts(
             visible_to_organization(org_id),
         )
     )
-    metadata_by_id: dict[UUID, dict[str, Any] | None] = {}
-    platform_metadata_by_model: dict[ModelKey, dict[str, Any] | None] = {}
-    for row_id, organization_id, provider, name, metadata in rows.tuples():
-        metadata_by_id[row_id] = metadata
+    facts_by_id: dict[UUID, CatalogModelFacts] = {}
+    platform_facts_by_model: dict[ModelKey, CatalogModelFacts] = {}
+    for row_id, organization_id, provider, name, metadata in rows.tuples().all():
+        facts = CatalogModelFacts.from_metadata(metadata)
+        facts_by_id[row_id] = facts
         if organization_id is None:
-            platform_metadata_by_model[ModelKey(provider, name)] = metadata
+            platform_facts_by_model[ModelKey(provider, name)] = facts
+    # A selection without a visible row states no facts.
     return [
-        CatalogModelFacts.from_metadata(
-            metadata_by_id.get(key.catalog_id)
+        (
+            facts_by_id.get(key.catalog_id)
             if key.catalog_id is not None
-            else platform_metadata_by_model.get(
+            else platform_facts_by_model.get(
                 ModelKey(key.model_provider, key.model_name)
             )
         )
+        or CatalogModelFacts()
         for key in keys
     ]
 
