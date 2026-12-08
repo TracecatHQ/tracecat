@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 
 from tracecat.agent.catalog.enums import PricingSource
-from tracecat.agent.catalog.pricing import lookup_list_rates, resolve_list_rates
+from tracecat.agent.catalog.pricing import resolve_list_rates
 from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogRead
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
@@ -332,6 +332,7 @@ class AgentCatalogPricingService(BaseService):
                     select(
                         AgentCatalog.organization_id,
                         AgentCatalog.model_provider,
+                        AgentCatalog.model_name,
                         AgentCatalog.model_metadata,
                         AgentCatalogPricing,
                     )
@@ -355,11 +356,12 @@ class AgentCatalogPricingService(BaseService):
         }
         list_pricing = pricing_by_source.get(PricingSource.LIST)
         customer_pricing = pricing_by_source.get(PricingSource.CUSTOMER)
-        catalog_org_id, model_provider, metadata, _ = rows[0]
+        catalog_org_id, model_provider, model_name, metadata, _ = rows[0]
         return CatalogCallPricing(
             catalog_id=catalog_id,
             catalog_organization_id=catalog_org_id,
             model_provider=model_provider,
+            model_name=model_name,
             model_metadata=metadata or {},
             list_rates=_token_rates(list_pricing) if list_pricing else None,
             customer_rates=_customer_rates(customer_pricing)
@@ -416,12 +418,18 @@ class AgentCatalogPricingService(BaseService):
     ) -> CatalogCallPricing | None:
         """Return a visible catalog row's rates for one priced call.
 
-        An org row without stored list rates looks them up and writes them back.
+        A row without stored list rates resolves them as ``get_list_rates`` does;
+        an org row then writes them back.
         """
         pricing = await self.get_call_pricing(org_id=org_id, catalog_id=catalog_id)
         if pricing is None or pricing.list_rates is not None:
             return pricing
-        list_rates = lookup_list_rates(pricing.model_provider, pricing.model_metadata)
+        list_rates = resolve_list_rates(
+            organization_id=pricing.catalog_organization_id,
+            model_provider=pricing.model_provider,
+            model_name=pricing.model_name,
+            metadata=pricing.model_metadata,
+        )
         if list_rates is None:
             return pricing
         await self.write_back_list_rates(pricing, list_rates)

@@ -353,13 +353,13 @@ async def test_list_rate_write_back_skips_row_retargeted_mid_call(
         "inference_profile_id": f"us.{_BEDROCK_MODEL_ID}",
     }
 
-    def retarget_then_lookup(*_: object) -> Any:
+    def retarget_then_lookup(**_: object) -> Any:
         # The retarget keeps model_id and flushes before the write-back runs.
         catalog.model_metadata = retargeted
         return parse_token_rates(_LIST, model_name=_BEDROCK_MODEL_ID)
 
     monkeypatch.setattr(
-        pricing_service_module, "lookup_list_rates", retarget_then_lookup
+        pricing_service_module, "resolve_list_rates", retarget_then_lookup
     )
     await record_llm_usage(
         _attribution(svc_workspace, mock_agent_session.id),

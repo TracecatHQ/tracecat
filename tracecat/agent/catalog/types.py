@@ -291,6 +291,7 @@ class CatalogCallPricing:
     catalog_id: UUID
     catalog_organization_id: UUID | None
     model_provider: str
+    model_name: str
     model_metadata: dict[str, Any]
     list_rates: AgentCatalogTokenRates | None
     customer_rates: AgentCatalogCustomerRates | None
