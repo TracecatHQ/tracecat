@@ -39,7 +39,8 @@ def with_reasoning_level(
             minimal and sends each model the level as its own parameter. Other
             upstreams read only Anthropic's efforts, which start at low.
     """
-    forwarded = {key: value for key, value in data.items() if key != "reasoning_effort"}
+    forwarded = dict(data)
+    forwarded.pop("reasoning_effort", None)
     sent_thinking = data.get("thinking")
     thinking = dict(sent_thinking) if isinstance(sent_thinking, dict) else {}
     if level != ReasoningLevel.OFF and thinking.get("type") not in {
@@ -49,13 +50,10 @@ def with_reasoning_level(
         # Side requests such as a forced web search turn thinking off; it stays off.
         return forwarded
     sent_output_config = data.get("output_config")
-    output_config = {
-        key: value
-        for key, value in (
-            sent_output_config.items() if isinstance(sent_output_config, dict) else ()
-        )
-        if key != "effort"
-    }
+    output_config = (
+        dict(sent_output_config) if isinstance(sent_output_config, dict) else {}
+    )
+    output_config.pop("effort", None)
     max_tokens = data.get("max_tokens")
     budget_ceiling = max_tokens - 1 if isinstance(max_tokens, int) else None
     if level == ReasoningLevel.OFF or (
@@ -87,3 +85,12 @@ def with_reasoning_level(
     else:
         forwarded.pop("output_config", None)
     return forwarded
+
+
+def keep_only_output_config_effort(data: dict[str, Any]) -> None:
+    """Trim ``output_config`` to its effort, the one key non-Anthropic routes read."""
+    match data.get("output_config"):
+        case {"effort": effort}:
+            data["output_config"] = {"effort": effort}
+        case _:
+            data.pop("output_config", None)

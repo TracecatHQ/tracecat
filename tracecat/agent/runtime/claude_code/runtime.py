@@ -1854,18 +1854,12 @@ class ClaudeAgentRuntime:
         )
         # Subagents inherit the root's thinking; the host proxy restates each
         # agent's level, so the root's own requests still run at Off.
+        levels = [
+            payload.config.reasoning_effort,
+            *(subagent.config.reasoning_effort for subagent in payload.subagents),
+        ]
         thinking_level = next(
-            (
-                level
-                for level in (
-                    payload.config.reasoning_effort,
-                    *(
-                        subagent.config.reasoning_effort
-                        for subagent in payload.subagents
-                    ),
-                )
-                if level != ReasoningLevel.OFF
-            ),
+            (level for level in levels if level != ReasoningLevel.OFF),
             ReasoningLevel.OFF,
         )
         reasoning = claude_code_reasoning_options(

@@ -8,6 +8,8 @@ provider's own parameter. Providers it translates wrongly get theirs here.
 
 from __future__ import annotations
 
+import functools
+
 import litellm
 
 from tracecat.agent.catalog.enums import ReasoningLevel
@@ -93,11 +95,17 @@ def _allow_reasoning_effort(data: dict) -> None:
         data["allowed_openai_params"] = [*allowed_params, "reasoning_effort"]
 
 
+@functools.cache
+def _mistral_supports_reasoning(model_name: str) -> bool:
+    # LiteLLM's model map is fixed per version, and this lookup is uncached.
+    return litellm.supports_reasoning(model_name, "mistral")
+
+
 def _send_mistral_reasoning_effort(
     data: dict, model_name: str, level: ReasoningLevel
 ) -> None:
     """Send Mistral reasoning models the resolved effort; Magistral gets no effort at off."""
-    if not litellm.supports_reasoning(model_name, "mistral"):
+    if not _mistral_supports_reasoning(model_name):
         return
     if level == ReasoningLevel.OFF and "magistral" in model_name:
         # LiteLLM 1.101.3 prompts Magistral to reason on any effort, none included.

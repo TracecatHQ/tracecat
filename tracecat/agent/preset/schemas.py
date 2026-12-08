@@ -289,12 +289,7 @@ class AgentPresetUpdate(BaseModel):
             and "reasoning_effort" not in data
             and normalized.get("reasoning_effort") == ENABLE_THINKING_ON_LEVEL
         ):
-            normalized = {
-                key: value
-                for key, value in normalized.items()
-                if key != "reasoning_effort"
-            }
-            normalized["enable_thinking"] = True
+            return {**data, "enable_thinking": True}
         return normalized
 
     @model_validator(mode="after")
