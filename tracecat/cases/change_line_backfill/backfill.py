@@ -32,6 +32,7 @@ from tracecat.cases.event_schemas import (
     DescriptionChangedEvent,
     PayloadChangedEvent,
 )
+from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import CaseEvent, CaseEventChange
 from tracecat.logger import logger
 
@@ -39,6 +40,10 @@ BATCH_SIZE = 5000
 """Events read, and their lines written, per transaction."""
 _BATCH_PAUSE_SECONDS = 0.2
 """Pause between batches, so the backfill leaves room for live traffic."""
+_BATCH_LOCK_KEY = derive_lock_key_from_parts("case-event-change-backfill")
+"""Held for each batch's transaction. A retried attempt can start while a
+timed-out one is still running; the lock makes their batches take turns, so
+each one's "has no lines" check sees the other's committed lines."""
 
 _EXCLUDED_TYPES = frozenset(
     {
@@ -242,9 +247,14 @@ class CaseEventChangeBackfill:
 
         report = resume_from or CaseEventChangeBackfillReport()
         skipped: Counter[CaseEventChangeBackfillSkipReason] = Counter(report.skipped)
-        while events := await self._next_batch(
-            after_surrogate_id=report.last_surrogate_id, batch_size=batch_size
-        ):
+        while True:
+            await pg_advisory_xact_lock(self.session, _BATCH_LOCK_KEY)
+            events = await self._next_batch(
+                after_surrogate_id=report.last_surrogate_id, batch_size=batch_size
+            )
+            if not events:
+                await self.session.commit()
+                break
             batch = _batch_lines(events)
             self.session.add_all(batch.lines)
             await self.session.commit()

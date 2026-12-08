@@ -463,3 +463,35 @@ async def test_backfill_commits_batch_by_batch_and_resumes(
         skipped={CaseEventChangeBackfillSkipReason.NO_CHANGES: 2},
     )
     assert report_from_heartbeat([]) is None
+
+
+async def test_backfill_takes_the_batch_lock_for_every_batch(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retried attempt can overlap a timed-out one; each batch's transaction
+    takes the same advisory lock, so their "has no lines" reads take turns."""
+    case_id = uuid.uuid4()
+    session.add_all(
+        _from(
+            svc_role,
+            case_id,
+            UpdatedEvent(field="summary", old=f"v{i}", new=f"v{i + 1}"),
+            minute=i,
+        )
+        for i in range(3)
+    )
+    await session.commit()
+    locked: list[int] = []
+    real_lock = backfill_module.pg_advisory_xact_lock
+
+    async def record_lock(lock_session: AsyncSession, key: int) -> None:
+        locked.append(key)
+        await real_lock(lock_session, key)
+
+    monkeypatch.setattr(backfill_module, "pg_advisory_xact_lock", record_lock)
+
+    report = await CaseEventChangeBackfill(session).run(batch_size=2)
+
+    # Two batches with events, then the empty read that ends the run.
+    assert report.batches_processed == 2
+    assert locked == [backfill_module._BATCH_LOCK_KEY] * 3
