@@ -32,7 +32,6 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import defer
 from tracecat_ee.workspace_chat.policy import is_workspace_chat_entitled
-from tracecat_registry._internal.exceptions import SecretNotFoundError
 
 import tracecat.artifacts.projection as artifact_projection
 from tracecat.agent.adapter.vercel import is_text_ui_part
@@ -86,7 +85,6 @@ from tracecat.agent.control.schemas import (
     AgentSteerControl,
     AgentWithdrawControl,
 )
-from tracecat.agent.llm import LLMCompletionError
 from tracecat.agent.mcp.metadata import sanitize_message_tool_inputs
 from tracecat.agent.peers.roster import AgentPeerRosterService
 from tracecat.agent.peers.types import (
@@ -112,6 +110,15 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     session_line_uuid,
 )
 from tracecat.agent.service import AgentManagementService
+from tracecat.agent.session.auto_title import (
+    AUTO_TITLE_EXPECTED_ERRORS,
+    AutoTitlePlan,
+    build_auto_title_service_role,
+    persist_auto_title,
+    resolve_auto_title_plan,
+    resolve_final_auto_title,
+    validate_auto_title_eligibility,
+)
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.history import (
     SessionHistoryContent,
@@ -143,8 +150,8 @@ from tracecat.agent.session.schemas import (
 )
 from tracecat.agent.session.title_generator import (
     TITLE_PROMPT_MAX_CHARS,
-    fallback_session_title,
     generate_session_title,
+    generate_session_title_with_target,
     is_broken_session_title,
 )
 from tracecat.agent.session.types import (
@@ -175,7 +182,6 @@ from tracecat.artifacts.schemas import Artifact, ArtifactAdapter, ArtifactType
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
-from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.authz.service import query_effective_scopes
 from tracecat.cases.prompts import CaseCopilotPrompts
 from tracecat.chat.constants import CHANNEL_MESSAGE_DATA_PART_TYPE
@@ -229,7 +235,6 @@ from tracecat.workspaces.prompts import WorkspaceCopilotPrompts, form_page_conte
 if TYPE_CHECKING:
     from tracecat.agent.executor.schemas import ToolExecutionResult
 
-AUTO_TITLE_SERVICE_ID = "tracecat-api"
 # Past the submit timeout plus a queued turn, a marker-only continuation is lost.
 _UNANSWERED_CONTINUATION_SECONDS = 30
 AGENT_SESSION_EXECUTION_SCOPES: frozenset[str] = frozenset(
@@ -274,6 +279,69 @@ def message_run_id(session_id: uuid.UUID, request_id: str, attempt: int) -> uuid
     return run_id if attempt == 0 else uuid.uuid5(run_id, f"attempt:{attempt}")
 
 
+async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
+    """Run the outbound auto-title LLM call with no DB session held, then persist.
+
+    Opens a short-lived DB session only if a new title is produced and needs to
+    be persisted via compare-and-set update.
+
+    Returns:
+        The persisted new title when the compare-and-set update succeeded, or
+        ``None`` when generation failed, was skipped, or lost a concurrent rename.
+    """
+    try:
+        generated_title = await generate_session_title_with_target(
+            user_prompt=plan.prompt,
+            target=plan.target,
+            role=plan.service_role,
+        )
+    except AUTO_TITLE_EXPECTED_ERRORS as e:
+        logger.warning(
+            "session_auto_title_failure",
+            session_id=str(plan.session_id),
+            entity_type=plan.entity_type,
+            prompt_length=len(plan.prompt),
+            old_title_length=len(plan.expected_title),
+            error=str(e),
+            error_type=type(e).__name__,
+        )
+        return None
+
+    resolved = resolve_final_auto_title(
+        session_id=plan.session_id,
+        entity_type=plan.entity_type,
+        prompt=plan.prompt,
+        expected_title=plan.expected_title,
+        generated_title=generated_title,
+    )
+    if resolved is None:
+        return None
+
+    new_title, used_fallback = resolved
+    try:
+        async with AgentSessionService.with_session(role=plan.role) as service:
+            return await service.persist_auto_title(
+                session_id=plan.session_id,
+                entity_type=plan.entity_type,
+                prompt_length=len(plan.prompt),
+                expected_title=plan.expected_title,
+                new_title=new_title,
+                used_fallback=used_fallback,
+            )
+    except (SQLAlchemyError, TimeoutError) as e:
+        logger.warning(
+            "session_auto_title_failure",
+            session_id=str(plan.session_id),
+            entity_type=plan.entity_type,
+            prompt_length=len(plan.prompt),
+            old_title_length=len(plan.expected_title),
+            new_title_length=len(new_title),
+            error=str(e),
+            error_type=type(e).__name__,
+        )
+        return None
+
+
 async def _auto_title_session(
     *,
     session_id: uuid.UUID,
@@ -281,11 +349,13 @@ async def _auto_title_session(
     expected_title: str,
     role: Role,
 ) -> None:
-    """Best-effort auto-title using a fresh database session.
+    """Best-effort auto-title using short-lived database sessions.
 
-    Expected generation errors are handled inside
-    ``auto_title_session_on_first_prompt``; anything else propagates to the
-    task's done callback so programming/database faults surface in logs.
+    Resolves model/credentials and releases the initial database session before
+    awaiting the outbound LLM request, then opens a short session only to
+    persist the generated title. Expected generation errors are handled
+    internally; anything else propagates to the task's done callback so
+    programming/database faults surface in logs.
     """
     async with AgentSessionService.with_session(role=role) as service:
         agent_session = await service.get_session(session_id)
@@ -297,11 +367,14 @@ async def _auto_title_session(
                 reason="session_not_found",
             )
             return
-        await service.auto_title_session_on_first_prompt(
+        plan = await service.prepare_auto_title(
             agent_session,
             user_prompt,
             expected_title=expected_title,
         )
+
+    if plan is not None:
+        await complete_auto_title(plan)
 
 
 def _finalize_auto_title_task(
@@ -1877,6 +1950,50 @@ class AgentSessionService(BaseWorkspaceService):
         user = result.scalar_one_or_none()
         return user.id if user else None
 
+    async def prepare_auto_title(
+        self,
+        agent_session: AgentSession,
+        user_prompt: str,
+        *,
+        expected_title: str,
+    ) -> AutoTitlePlan | None:
+        """Check auto-title eligibility and resolve the LLM target using ``self.session``.
+
+        Callers should exit their ``with_session`` block to release the database
+        connection before passing the returned plan to ``complete_auto_title``.
+        """
+        return await resolve_auto_title_plan(
+            session=self.session,
+            role=self.role,
+            agent_session=agent_session,
+            user_prompt=user_prompt,
+            expected_title=expected_title,
+        )
+
+    async def persist_auto_title(
+        self,
+        *,
+        session_id: uuid.UUID,
+        entity_type: str,
+        prompt_length: int,
+        expected_title: str,
+        new_title: str,
+        used_fallback: bool,
+        agent_session: AgentSession | None = None,
+    ) -> str | None:
+        """Persist ``new_title`` with a compare-and-set guard on ``expected_title``."""
+        return await persist_auto_title(
+            session=self.session,
+            workspace_id=self.workspace_id,
+            session_id=session_id,
+            entity_type=entity_type,
+            prompt_length=prompt_length,
+            expected_title=expected_title,
+            new_title=new_title,
+            used_fallback=used_fallback,
+            agent_session=agent_session,
+        )
+
     async def auto_title_session_on_first_prompt(
         self,
         agent_session: AgentSession,
@@ -1885,162 +2002,61 @@ class AgentSessionService(BaseWorkspaceService):
         expected_title: str,
     ) -> None:
         """Best-effort auto-title on the first prompt, as people read it."""
+        prompt = validate_auto_title_eligibility(
+            agent_session,
+            user_prompt,
+            expected_title=expected_title,
+        )
+        if prompt is None:
+            return
+
         entity_type = agent_session.entity_type
-        prompt = user_prompt.strip()
-        old_title = expected_title
-
-        if agent_session.title != expected_title:
-            logger.info(
-                "session_auto_title_skip",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(agent_session.title),
-                reason="title_changed_since_scheduling",
-            )
-            return
-
-        if not prompt:
-            logger.info(
-                "session_auto_title_skip",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=0,
-                old_title_length=len(old_title),
-                new_title_length=0,
-                reason="empty_prompt",
-            )
-            return
-
         logger.info(
             "session_auto_title_attempt",
             session_id=str(agent_session.id),
             entity_type=entity_type,
             prompt_length=len(prompt),
-            old_title_length=len(old_title),
+            old_title_length=len(expected_title),
         )
 
         try:
-            service_role = self.role.model_copy(
-                update={
-                    "type": "service",
-                    "service_id": AUTO_TITLE_SERVICE_ID,
-                    "scopes": SERVICE_PRINCIPAL_SCOPES.get(
-                        AUTO_TITLE_SERVICE_ID,
-                        frozenset(),
-                    ),
-                }
-            )
-            new_title = await generate_session_title(
+            service_role = build_auto_title_service_role(self.role)
+            generated_title = await generate_session_title(
                 user_prompt=prompt,
                 session=self.session,
                 role=service_role,
             )
-        except (
-            LLMCompletionError,
-            SecretNotFoundError,
-            TracecatNotFoundError,
-            TracecatValidationError,
-            ValueError,
-        ) as e:
+        except AUTO_TITLE_EXPECTED_ERRORS as e:
             logger.warning(
                 "session_auto_title_failure",
                 session_id=str(agent_session.id),
                 entity_type=entity_type,
                 prompt_length=len(prompt),
-                old_title_length=len(old_title),
+                old_title_length=len(expected_title),
                 error=str(e),
                 error_type=type(e).__name__,
             )
             return
 
-        used_fallback = False
-        if not new_title:
-            new_title = fallback_session_title(prompt)
-            if not new_title:
-                logger.info(
-                    "session_auto_title_skip",
-                    session_id=str(agent_session.id),
-                    entity_type=entity_type,
-                    prompt_length=len(prompt),
-                    old_title_length=len(old_title),
-                    new_title_length=0,
-                    reason="generation_failed_or_empty",
-                )
-                return
-            used_fallback = True
-            logger.info(
-                "session_auto_title_fallback",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                reason="generation_empty",
-            )
-
-        if new_title == old_title:
-            logger.info(
-                "session_auto_title_skip",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                reason="title_unchanged",
-            )
+        resolved = resolve_final_auto_title(
+            session_id=agent_session.id,
+            entity_type=entity_type,
+            prompt=prompt,
+            expected_title=expected_title,
+            generated_title=generated_title,
+        )
+        if resolved is None:
             return
 
-        try:
-            result = await self.session.execute(
-                update(AgentSession)
-                .where(
-                    AgentSession.id == agent_session.id,
-                    AgentSession.workspace_id == self.workspace_id,
-                    AgentSession.title == old_title,
-                )
-                .values(title=new_title)
-                .returning(AgentSession.id)
-            )
-            await self.session.commit()
-        except SQLAlchemyError as e:
-            await self.session.rollback()
-            logger.warning(
-                "session_auto_title_failure",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                error=str(e),
-                error_type=type(e).__name__,
-            )
-            return
-
-        updated_session_id = result.scalar_one_or_none()
-        if updated_session_id is not None:
-            agent_session.title = new_title
-            logger.info(
-                "session_auto_title_success",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                used_fallback=used_fallback,
-            )
-            return
-
-        await self.session.refresh(agent_session)
-        logger.info(
-            "session_auto_title_skip",
-            session_id=str(agent_session.id),
+        new_title, used_fallback = resolved
+        await self.persist_auto_title(
+            session_id=agent_session.id,
             entity_type=entity_type,
             prompt_length=len(prompt),
-            old_title_length=len(old_title),
-            new_title_length=len(agent_session.title),
-            reason="compare_and_set_guard_failed",
+            expected_title=expected_title,
+            new_title=new_title,
+            used_fallback=used_fallback,
+            agent_session=agent_session,
         )
 
     def _is_workspace_admin(self) -> bool:
@@ -2192,29 +2208,14 @@ class AgentSessionService(BaseWorkspaceService):
         if not prompt:
             return "skipped"
 
-        service_role = self.role.model_copy(
-            update={
-                "type": "service",
-                "service_id": AUTO_TITLE_SERVICE_ID,
-                "scopes": SERVICE_PRINCIPAL_SCOPES.get(
-                    AUTO_TITLE_SERVICE_ID,
-                    frozenset(),
-                ),
-            }
-        )
+        service_role = build_auto_title_service_role(self.role)
         try:
             new_title = await generate_session_title(
                 user_prompt=prompt,
                 session=self.session,
                 role=service_role,
             )
-        except (
-            LLMCompletionError,
-            SecretNotFoundError,
-            TracecatNotFoundError,
-            TracecatValidationError,
-            ValueError,
-        ) as e:
+        except AUTO_TITLE_EXPECTED_ERRORS as e:
             logger.warning(
                 "session_retitle_failure",
                 session_id=str(session_id),
