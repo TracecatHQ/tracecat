@@ -1,21 +1,29 @@
 "use client"
 
-import { BotIcon, CheckIcon, ChevronDownIcon, TagIcon } from "lucide-react"
-import { useState } from "react"
+import { Command as CommandPrimitive } from "cmdk"
+import {
+  BotIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  SearchIcon,
+  TagIcon,
+} from "lucide-react"
+import { useRef, useState } from "react"
 import type { GitCommitInfo } from "@/client"
 import { Badge } from "@/components/ui/badge"
 import {
   Command,
   CommandEmpty,
-  CommandInput,
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { getRelativeTime } from "@/lib/event-history"
 import { cn } from "@/lib/utils"
@@ -26,14 +34,12 @@ interface GitSyncCommitPickerProps {
   isLoading: boolean
   hasError: boolean
   disabled?: boolean
-  /** Opens the popover upward when the field sits in the footer. */
-  side?: "top" | "bottom"
   className?: string
   onSelectCommit: (sha: string) => void
 }
 
 /**
- * Select-style commit field for the pull source. The popover searches commits
+ * Select-style commit field for the pull source. Its dialog searches commits
  * by message, author, or SHA and shows who made each one.
  */
 export function GitSyncCommitPicker({
@@ -42,11 +48,12 @@ export function GitSyncCommitPicker({
   isLoading,
   hasError,
   disabled = false,
-  side = "bottom",
   className,
   onSelectCommit,
 }: GitSyncCommitPickerProps) {
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
   if (isLoading) {
     return <Skeleton className={cn("h-8 w-full rounded-md", className)} />
@@ -92,52 +99,67 @@ export function GitSyncCommitPicker({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          role="combobox"
-          aria-label={ariaLabel}
-          aria-expanded={open}
-          disabled={disabled}
-          className={cn(
-            "flex h-8 w-full min-w-0 items-center gap-2 rounded-md border bg-background px-2.5 text-left text-xs text-foreground hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-            className
-          )}
-        >
-          {selected ? (
-            <>
-              <span className="shrink-0 font-mono text-xs font-medium">
-                {selected.sha.substring(0, 7)}
-              </span>
-              <span className="min-w-0 truncate">
-                {getCommitTitle(selected)}
-              </span>
-              {selected.date && (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  · {getRelativeTime(new Date(selected.date))}
-                </span>
-              )}
-              {selectedIndex === 0 && <LatestTag />}
-            </>
-          ) : (
-            fallback
-          )}
-          <ChevronDownIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        side={side}
-        avoidCollisions={side === "top" ? false : undefined}
+    <Dialog open={open} onOpenChange={setOpen}>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-label={ariaLabel}
+        disabled={disabled}
+        onClick={() => setOpen(true)}
         className={cn(
-          "w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] p-0",
-          "max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+          "flex h-8 w-full min-w-0 items-center gap-2 rounded-md border bg-background px-2.5 text-left text-xs text-foreground hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+          className
         )}
       >
-        <Command>
-          <CommandInput placeholder="Search by message, author, or SHA" />
-          <CommandList className="max-h-72">
+        {selected ? (
+          <>
+            <span className="shrink-0 font-mono text-xs font-medium">
+              {selected.sha.substring(0, 7)}
+            </span>
+            <span className="min-w-0 truncate">{getCommitTitle(selected)}</span>
+            {selected.date && (
+              <span className="shrink-0 text-xs text-muted-foreground">
+                · {getRelativeTime(new Date(selected.date))}
+              </span>
+            )}
+            {selectedIndex === 0 && <LatestTag />}
+          </>
+        ) : (
+          fallback
+        )}
+        <ChevronDownIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
+      </button>
+      <DialogContent
+        size="lg"
+        className="flex max-w-2xl flex-col gap-0 overflow-hidden p-0 shadow-none"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          searchRef.current?.focus()
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          triggerRef.current?.focus()
+        }}
+      >
+        <DialogTitle className="sr-only">Pick a commit</DialogTitle>
+        <DialogDescription className="sr-only">
+          Choose the commit to pull from.
+        </DialogDescription>
+        <Command
+          label="Search commits"
+          className="h-auto min-h-0 flex-1 rounded-none bg-background"
+        >
+          <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4 pr-12">
+            <SearchIcon className="size-4 text-muted-foreground" />
+            <CommandPrimitive.Input
+              ref={searchRef}
+              placeholder="Search by message, author, or SHA"
+              aria-label="Search commits"
+              className="h-9 min-w-0 flex-1 border-0 bg-transparent text-sm shadow-none outline-none focus-visible:ring-0"
+            />
+          </div>
+          <CommandList className="min-h-0 max-h-none flex-1 overflow-y-auto">
             <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
               No matching commits
             </CommandEmpty>
@@ -155,7 +177,7 @@ export function GitSyncCommitPicker({
                   onSelectCommit(commit.sha)
                   setOpen(false)
                 }}
-                className="items-start gap-2.5 px-2.5 py-2"
+                className="items-start gap-2.5 px-4 py-2.5"
               >
                 <AuthorAvatar author={commit.author} />
                 <CommitRow commit={commit} isLatest={index === 0} />
@@ -169,8 +191,14 @@ export function GitSyncCommitPicker({
             ))}
           </CommandList>
         </Command>
-      </PopoverContent>
-    </Popover>
+        <div className="flex h-12 shrink-0 items-center gap-2 border-t px-4 text-xs text-muted-foreground">
+          <span>{list.length} recent commits</span>
+          <div className="ml-auto flex items-center gap-2 text-muted-foreground">
+            <Kbd>↑↓</Kbd> Move <Kbd>↵</Kbd> Select
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }
 

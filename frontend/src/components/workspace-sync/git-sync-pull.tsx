@@ -489,7 +489,6 @@ export function GitSyncPullTab({
             isLoading={commitsIsLoading}
             hasError={Boolean(commitsError)}
             disabled={pullWorkflowsIsPending}
-            side="top"
             className="min-w-0 flex-1 border-0 bg-transparent"
             onSelectCommit={setSelectedCommitSha}
           />

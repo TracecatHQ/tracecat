@@ -683,7 +683,7 @@ describe("GitSyncView connected", () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "Pull" }))
     expect(
-      screen.getByRole("combobox", {
+      screen.getByRole("button", {
         name: "Commit 1c52757: Update detections",
       })
     ).toBeInTheDocument()
@@ -735,10 +735,10 @@ describe("GitSyncView connected", () => {
       <GitSyncView workspace={workspace} canPush canPull canManageConnection />
     )
     await user.click(screen.getByRole("tab", { name: "Pull" }))
-    await user.click(screen.getByRole("combobox", { name: /^Commit/ }))
+    await user.click(screen.getByRole("button", { name: /^Commit/ }))
     await user.click(screen.getByRole("option", { name: /Older change/ }))
     expect(
-      screen.getByRole("combobox", { name: "Commit 2222222: Older change" })
+      screen.getByRole("button", { name: "Commit 2222222: Older change" })
     ).toBeInTheDocument()
 
     // The repository default moves from main to trunk while the page is open.
@@ -769,7 +769,7 @@ describe("GitSyncView connected", () => {
     )
 
     expect(
-      await screen.findByRole("combobox", {
+      await screen.findByRole("button", {
         name: "Commit 3333333: Trunk head",
       })
     ).toBeInTheDocument()
@@ -1028,21 +1028,29 @@ describe("GitSyncView connected", () => {
       screen.getByText("This workspace's workflow schedules stay as they are.")
     ).toBeInTheDocument()
     await user.keyboard("{Escape}")
-    const commitField = within(bar).getByRole("combobox", { name: /^Commit/ })
+    const commitField = within(bar).getByRole("button", { name: /^Commit/ })
     expect(commitField).toHaveTextContent(
       "1c52757Update detections· about 2 hours agolatest"
     )
     await user.click(commitField)
+    const commitDialog = await screen.findByRole("dialog", {
+      name: "Pick a commit",
+    })
     await user.type(
-      screen.getByPlaceholderText("Search by message, author, or SHA"),
+      within(commitDialog).getByRole("combobox", { name: "Search commits" }),
       "Example"
     )
     expect(
-      screen.getByRole("option", { name: /Update detections/ })
+      within(commitDialog).getByRole("option", { name: /Update detections/ })
     ).toHaveTextContent(
       "EAUpdate detectionslatest1c52757·Example Author·about 2 hours ago"
     )
     await user.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Pick a commit" })
+      ).not.toBeInTheDocument()
+    )
     expect(bar).toHaveClass("sticky", "bottom-0")
     const applyButton = within(bar).getByRole("button", {
       name: "Pull into Workspace 1",
