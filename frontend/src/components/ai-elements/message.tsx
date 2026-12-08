@@ -86,16 +86,16 @@ export const MessageAvatar = ({
   <div className="relative shrink-0">
     <Avatar
       role="img"
-      className={cn("size-8 ring-1 ring-border", className)}
+      className={cn("size-6 ring-1 ring-border", className)}
       {...props}
     >
       {src ? <AvatarImage alt="" className="mt-0 mb-0" src={src} /> : null}
-      <AvatarFallback className="text-xs font-medium">
+      <AvatarFallback className="text-[10px] font-medium">
         {icon ?? initials(name)}
       </AvatarFallback>
     </Avatar>
     {badge ? (
-      <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-[5px] bg-background">
+      <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-[4px] bg-background">
         {badge}
       </span>
     ) : null}

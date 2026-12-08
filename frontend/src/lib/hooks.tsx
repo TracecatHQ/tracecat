@@ -210,6 +210,7 @@ import {
   rbacUpdateRole,
   rbacUpdateUserAssignment,
   registryActionsGetRegistryAction,
+  registryActionsGetRegistryActionReadiness,
   registryActionsListRegistryActions,
   registryRepositoriesDeleteRegistryRepository,
   registryRepositoriesListRegistryRepositories,
@@ -396,7 +397,10 @@ import {
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
 import {
+  caseDurationsKeyVersion,
   caseDurationsQueryKey,
+  caseDurationsVersionQueryKey,
+  invalidateAfterCaseUpdate,
   invalidateCaseActivityQueries,
 } from "@/lib/cases/invalidation"
 import type { ModelInfo } from "@/lib/chat"
@@ -410,7 +414,6 @@ import {
 import type { WorkflowExecutionReadCompact } from "@/lib/event-history"
 import { getPendingStdioMcpVerificationIds } from "@/lib/integrations"
 import {
-  keepPreviousData,
   type Query,
   type QueryClient,
   useMutation,
@@ -2089,6 +2092,32 @@ export function useUserManager() {
   return {
     updateCurrentUser,
     updateCurrentUserPending,
+  }
+}
+
+/**
+ * Registry actions missing a required workspace secret, secret key, or
+ * connected OAuth integration. `undefined` until loaded or when the lookup
+ * fails, so callers can tell an unknown readiness from a fully set up one.
+ */
+export function useUnconfiguredRegistryActions(
+  workspaceId: string,
+  options?: { enabled?: boolean }
+) {
+  const { data, isLoading, error } = useQuery<ReadonlySet<string>>({
+    queryKey: ["registry_action_readiness", workspaceId],
+    queryFn: async () => {
+      const readiness = await registryActionsGetRegistryActionReadiness({
+        workspaceId,
+      })
+      return new Set(readiness.unconfigured_actions)
+    },
+    enabled: Boolean(workspaceId) && (options?.enabled ?? true),
+  })
+  return {
+    unconfiguredActions: data,
+    unconfiguredActionsIsLoading: isLoading,
+    unconfiguredActionsError: error,
   }
 }
 
@@ -4156,21 +4185,7 @@ export function useUpdateCase({
       await casesUpdateCase({ caseId, workspaceId, requestBody: params }),
 
     onSuccess: (_, params) => {
-      queryClient.invalidateQueries({
-        queryKey: ["cases", workspaceId],
-      })
-      // Use partial matching to invalidate all paginated queries regardless of filters
-      queryClient.invalidateQueries({
-        queryKey: ["cases", "paginated"],
-        exact: false,
-      })
-      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
-      if (params.status === "closed" || params.status === "resolved") {
-        // Closing a parent can also close its sub-cases on the server.
-        queryClient.invalidateQueries({
-          queryKey: ["cases", "search-infinite", workspaceId],
-        })
-      }
+      void invalidateAfterCaseUpdate(queryClient, caseId, workspaceId, params)
       if (params.summary !== undefined || params.description !== undefined) {
         queryClient.invalidateQueries({
           queryKey: ["case-versions", workspaceId, caseId],
@@ -4323,13 +4338,36 @@ export function useBatchDeleteCases({ workspaceId }: { workspaceId: string }) {
   }
 }
 
+/** The durations last read for a case, from any version of it in the cache. */
+function latestCaseDurations(
+  queryClient: QueryClient,
+  caseId: string,
+  workspaceId: string
+): CaseDurationRead[] | undefined {
+  let latest: { version: number; data: CaseDurationRead[] } | undefined
+  for (const [key, data] of queryClient.getQueriesData<CaseDurationRead[]>({
+    queryKey: caseDurationsQueryKey(caseId, workspaceId),
+  })) {
+    const version = caseDurationsKeyVersion(key)
+    if (
+      data !== undefined &&
+      version !== undefined &&
+      (latest === undefined || version > latest.version)
+    ) {
+      latest = { version, data }
+    }
+  }
+  return latest?.data
+}
+
 /**
  * A case's computed durations, read after a given fetch of the case.
  *
- * `caseVersion` is the case query's `dataUpdatedAt`. It is part of the query
- * key, so every completed case fetch starts a new durations read, after that
- * fetch. A read already in flight for an older version can't stand in for it,
- * as it could if the key stayed the same and the query were only re-enabled.
+ * `caseVersion` is the case query's `dataUpdatedAt` and part of the query
+ * key, so every completed case fetch starts its own read. A read still in
+ * flight for an older version lands under that version, never this one.
+ * Each version starts from the case's latest durations, so they stay on
+ * screen while it loads, and a failed read keeps them without an error toast.
  */
 export function useCaseDurations({
   caseId,
@@ -4342,16 +4380,20 @@ export function useCaseDurations({
   caseVersion: number
   enabled: boolean
 }) {
+  const queryClient = useQueryClient()
   const {
     data: caseDurations,
     isLoading: caseDurationsIsLoading,
     error: caseDurationsError,
   } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: [...caseDurationsQueryKey(caseId, workspaceId), caseVersion],
+    queryKey: caseDurationsVersionQueryKey(caseId, workspaceId, caseVersion),
     queryFn: async () => await listCaseDurations(workspaceId, caseId),
     enabled: Boolean(caseId && workspaceId) && caseVersion > 0 && enabled,
-    // Keep showing the last durations while the next version loads.
-    placeholderData: keepPreviousData,
+    initialData: () => latestCaseDurations(queryClient, caseId, workspaceId),
+    // Seeded durations are from an older version: read this one anyway.
+    initialDataUpdatedAt: 0,
+    // Older versions are only needed to seed the next one.
+    gcTime: 60_000,
     // A focus refetch also refetches the case, which starts a new version.
     refetchOnWindowFocus: false,
   })

@@ -1,3 +1,4 @@
+import type { CaseUpdate } from "@/client"
 import type { QueryClient } from "@/lib/query"
 
 /**
@@ -9,6 +10,23 @@ import type { QueryClient } from "@/lib/query"
  */
 export function caseDurationsQueryKey(caseId: string, workspaceId: string) {
   return ["case-durations", caseId, workspaceId] as const
+}
+
+/** Query key for a case's durations read after one version of the case. */
+export function caseDurationsVersionQueryKey(
+  caseId: string,
+  workspaceId: string,
+  caseVersion: number
+) {
+  return [...caseDurationsQueryKey(caseId, workspaceId), caseVersion] as const
+}
+
+/** The case version in a `caseDurationsVersionQueryKey`, if it is one. */
+export function caseDurationsKeyVersion(
+  queryKey: readonly unknown[]
+): number | undefined {
+  const version = queryKey[caseDurationsQueryKey("", "").length]
+  return typeof version === "number" ? version : undefined
 }
 
 /** Invalidate field metadata and case data after a field definition changes. */
@@ -33,24 +51,52 @@ export async function invalidateCaseFieldQueries(
  * Individual hooks should still invalidate their domain-specific keys
  * (e.g., "case-tasks", "case-tags") in addition to calling this.
  */
-export function invalidateCaseActivityQueries(
+export async function invalidateCaseActivityQueries(
   queryClient: QueryClient,
   caseId: string,
   workspaceId: string
-) {
-  queryClient.invalidateQueries({ queryKey: ["case", caseId] })
-  queryClient.invalidateQueries({
+): Promise<void> {
+  // Reading a case records a case_viewed event, so read events after it.
+  await queryClient.invalidateQueries({ queryKey: ["case", caseId] })
+  await queryClient.invalidateQueries({
     queryKey: ["case-events", caseId, workspaceId],
   })
 }
 
-/** Refetch every view that shows parent/sub-case relationships. */
-export async function invalidateCaseHierarchy(
+/**
+ * Refetch the case list and every open case with its events, after a change
+ * to many cases at once or to parent/sub-case links. An open case's durations
+ * follow its refetch.
+ */
+export async function invalidateCaseListAndDetails(
   queryClient: QueryClient
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ["cases"] }),
-    queryClient.invalidateQueries({ queryKey: ["case"] }),
-    queryClient.invalidateQueries({ queryKey: ["case-events"] }),
+    // Reading a case records a case_viewed event, so read events after it.
+    queryClient
+      .invalidateQueries({ queryKey: ["case"] })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["case-events"] })),
+  ])
+}
+
+/**
+ * Refetch what a change to one case touched: the case list, and the case with
+ * its events and durations. Closing or resolving a case can also close its
+ * sub-cases on the server, so then every open case is refetched instead.
+ */
+export async function invalidateAfterCaseUpdate(
+  queryClient: QueryClient,
+  caseId: string,
+  workspaceId: string,
+  update: Pick<CaseUpdate, "status">
+): Promise<void> {
+  if (update.status === "closed" || update.status === "resolved") {
+    await invalidateCaseListAndDetails(queryClient)
+    return
+  }
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["cases"] }),
+    invalidateCaseActivityQueries(queryClient, caseId, workspaceId),
   ])
 }
