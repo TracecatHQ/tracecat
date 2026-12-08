@@ -27,6 +27,7 @@ from tracecat.agent.preset.schemas import (
     build_agent_preset_tool_summary,
     build_subagent_eligibility,
 )
+from tracecat.agent.preset.service import resolve_legacy_enable_thinking
 from tracecat.agent.preset.types import EffectivePresetTools
 from tracecat.agent.subagents import (
     AgentSubagentsConfig,
@@ -460,7 +461,6 @@ def test_agent_preset_update_reads_legacy_enable_thinking(
     update = AgentPresetUpdate.model_validate(data)
 
     assert update.model_dump(exclude_unset=True) == {"reasoning_effort": expected}
-    assert update.thinking_level_for(ReasoningLevel.OFF) is None
 
 
 @pytest.mark.parametrize("enable_thinking", [True, 1, "true"])
@@ -469,9 +469,16 @@ def test_agent_preset_update_legacy_thinking_on_only_turns_off_presets_on(
 ) -> None:
     update = AgentPresetUpdate.model_validate({"enable_thinking": enable_thinking})
 
-    assert update.model_dump(exclude_unset=True) == {}
-    assert update.thinking_level_for(ReasoningLevel.OFF) == ReasoningLevel.HIGH
-    assert update.thinking_level_for(ReasoningLevel.LOW) is None
+    assert update.model_dump(exclude_unset=True) == {"enable_thinking": True}
+    assert resolve_legacy_enable_thinking(update, ReasoningLevel.OFF).model_dump(
+        exclude_unset=True
+    ) == {"reasoning_effort": ReasoningLevel.HIGH}
+    assert (
+        resolve_legacy_enable_thinking(update, ReasoningLevel.LOW).model_dump(
+            exclude_unset=True
+        )
+        == {}
+    )
 
 
 def test_agent_preset_update_treats_null_enable_thinking_as_unset() -> None:
@@ -486,21 +493,17 @@ def test_agent_preset_update_rejects_invalid_enable_thinking() -> None:
 
 
 @pytest.mark.parametrize(
-    ("enable_thinking", "level_when_off", "dumped"),
+    ("enable_thinking", "dumped"),
     [
-        (True, ReasoningLevel.HIGH, {}),
-        (False, None, {"reasoning_effort": ReasoningLevel.OFF}),
+        (True, {"enable_thinking": True}),
+        (False, {"reasoning_effort": ReasoningLevel.OFF}),
     ],
 )
 def test_internal_update_request_forwards_legacy_enable_thinking(
-    enable_thinking: bool,
-    level_when_off: ReasoningLevel | None,
-    dumped: dict[str, object],
+    enable_thinking: bool, dumped: dict[str, object]
 ) -> None:
     # Registry callers reach AgentPresetUpdate through the internal router.
     request = PresetUpdateRequest(enable_thinking=enable_thinking)
     update = AgentPresetUpdate(**request.model_dump(exclude_unset=True))
 
     assert update.model_dump(exclude_unset=True) == dumped
-    assert update.thinking_level_for(ReasoningLevel.OFF) == level_when_off
-    assert update.thinking_level_for(ReasoningLevel.LOW) is None
