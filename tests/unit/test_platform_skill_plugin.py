@@ -107,6 +107,11 @@ async def test_workspace_skill_with_same_name_is_staged_independently(
             get_versions_file_materializations=AsyncMock(return_value={})
         )
 
+    monkeypatch.setattr(
+        activity_module,
+        "TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(tmp_path / "skill-cache"),
+    )
     monkeypatch.setattr(activity_module.SkillService, "with_session", with_session)
     materialize = AsyncMock(return_value=cached)
     executor = SimpleNamespace(

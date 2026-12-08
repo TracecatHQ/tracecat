@@ -1597,6 +1597,60 @@ class TestBuildToolDefinitionsActivity:
 
         build_scope.assert_not_awaited()
 
+    @pytest.mark.anyio
+    async def test_build_agent_tool_definitions_cancels_siblings_on_scope_failure(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """A failing scope cancels sibling scope compilations and propagates the error."""
+        activities = AgentActivities()
+        sibling_started = asyncio.Event()
+        sibling_cancelled = asyncio.Event()
+
+        async def fake_build_scope(
+            scope: BuildAgentScopeToolDefsArgs,
+            *,
+            role: Role,
+            plugin_grant: SessionPluginGrant,
+        ) -> BuildToolDefsResult:
+            del role, plugin_grant
+            if scope.scope == "root":
+                await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+                raise ApplicationError("scope compile failed", non_retryable=True)
+            sibling_started.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                sibling_cancelled.set()
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(
+            agent_activities,
+            "_plugin_grant_or_empty",
+            AsyncMock(return_value=SessionPluginGrant()),
+        )
+        monkeypatch.setattr(
+            activities, "_build_scope_tool_definitions", fake_build_scope
+        )
+
+        with pytest.raises(ApplicationError, match="scope compile failed"):
+            await activities.build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="root", tool_filters=ToolFilters()
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="slow-child", tool_filters=ToolFilters()
+                        ),
+                    ],
+                )
+            )
+
+        assert sibling_cancelled.is_set()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:
@@ -3800,7 +3854,6 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         mock_executor = SandboxedAgentExecutor(input=executor_input)
         manifest_sha256 = "manifest-sha"
-        skill_version_id = uuid.uuid4()
         version_files = [
             (
                 "skill-a/SKILL.md",
@@ -3830,8 +3883,6 @@ class TestSandboxedAgentExecutorSkillCaching:
                 ),
             ),
         ]
-        mock_service = AsyncMock()
-        mock_service.get_version_file_materialization.return_value = version_files
 
         started_two_downloads = asyncio.Event()
         release_downloads = asyncio.Event()
@@ -3873,9 +3924,8 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         task = asyncio.create_task(
             mock_executor._ensure_cached_skill_dir(
-                service=mock_service,
                 manifest_sha256=manifest_sha256,
-                skill_version_id=skill_version_id,
+                version_files=version_files,
             )
         )
         await asyncio.wait_for(started_two_downloads.wait(), timeout=1)
@@ -3899,9 +3949,7 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         mock_executor = SandboxedAgentExecutor(input=executor_input)
         manifest_sha256 = "manifest-sha"
-        skill_version_id = uuid.uuid4()
-        mock_service = AsyncMock()
-        mock_service.get_version_file_materialization.return_value = [
+        version_files = [
             (
                 "skill-a/SKILL.md",
                 MagicMock(
@@ -3941,9 +3989,8 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         cache_dir = await asyncio.wait_for(
             mock_executor._ensure_cached_skill_dir(
-                service=mock_service,
                 manifest_sha256=manifest_sha256,
-                skill_version_id=skill_version_id,
+                version_files=version_files,
             ),
             timeout=1,
         )
@@ -4413,11 +4460,18 @@ async def test_stage_resolved_skills_batches_db_lookups_and_stages_concurrently(
         in_flight_downloads -= 1
         return 12
 
-    copy_barrier = threading.Barrier(len(skills), timeout=2.0)
+    copy_barrier = threading.Barrier(2, timeout=2.0)
+    copy_lock = threading.Lock()
+    entered_copy = 0
     real_copytree = shutil.copytree
 
     def concurrent_copytree(src: Path, dst: Path, **kwargs: Any) -> Any:
-        copy_barrier.wait()
+        nonlocal entered_copy
+        with copy_lock:
+            entered_copy += 1
+            should_sync = entered_copy <= 2
+        if should_sync:
+            copy_barrier.wait()
         return real_copytree(src, dst, **kwargs)
 
     monkeypatch.setattr(
@@ -4513,3 +4567,107 @@ async def test_stage_resolved_skills_warm_cache_skips_db_session(
         assert (skills_dir / skill.skill_name / "SKILL.md").read_text() == (
             f"# {skill.skill_name}"
         )
+
+
+@pytest.mark.anyio
+async def test_stage_resolved_skills_cleans_temp_dirs_when_sibling_download_fails(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Cancelling a sibling skill download cleans up its .tmp-* cache directory."""
+    cache_root = tmp_path / "cache"
+    skills_dir = tmp_path / "staged"
+    skills_dir.mkdir()
+
+    failing_skill = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-fail",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="f" * 64,
+    )
+    sibling_skill = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-sibling",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="e" * 64,
+    )
+
+    @asynccontextmanager
+    async def fake_skill_service(*, role: Role) -> AsyncIterator[Any]:
+        del role
+
+        class _Svc:
+            async def get_versions_file_materializations(
+                self, version_ids: list[uuid.UUID]
+            ) -> dict[uuid.UUID, list[tuple[str, Any]]]:
+                return {
+                    vid: [
+                        (
+                            "SKILL.md",
+                            SimpleNamespace(
+                                key=f"k-{vid}",
+                                bucket="skills",
+                                sha256="deadbeef",
+                                size_bytes=32,
+                            ),
+                        )
+                    ]
+                    for vid in version_ids
+                }
+
+        yield _Svc()
+
+    sibling_started = asyncio.Event()
+    sibling_cancelled = asyncio.Event()
+
+    async def fake_download(
+        *,
+        key: str,
+        bucket: str,
+        output_path: Path,
+        expected_sha256: str | None = None,
+        max_bytes: int | None = None,
+    ) -> int:
+        del bucket, expected_sha256, max_bytes
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if key == f"k-{failing_skill.skill_version_id}":
+            await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+            raise RuntimeError("blob download failed")
+        output_path.write_text("partial")
+        sibling_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            sibling_cancelled.set()
+        return 7
+
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(cache_root),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.SkillService.with_session",
+        fake_skill_service,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.blob.download_file_to_path",
+        fake_download,
+    )
+
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(
+            update={
+                "config": replace(
+                    executor_input.config,
+                    resolved_skills=[failing_skill, sibling_skill],
+                )
+            }
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="blob download failed"):
+        await executor._stage_resolved_skills(skills_dir)
+
+    assert sibling_cancelled.is_set()
+    assert list(cache_root.glob(".tmp-*")) == []

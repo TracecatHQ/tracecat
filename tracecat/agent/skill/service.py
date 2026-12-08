@@ -3414,11 +3414,8 @@ class SkillService(SkillBindingService):
     ) -> list[tuple[str, SkillBlob]]:
         """Return sorted published skill files for executor staging."""
 
-        return [
-            (version_file.path, blob_row)
-            for version_file, blob_row in await self._list_version_rows(
-                skill_version_id
-            )
+        return (await self.get_versions_file_materializations([skill_version_id]))[
+            skill_version_id
         ]
 
     async def get_versions_file_materializations(
@@ -3430,7 +3427,11 @@ class SkillService(SkillBindingService):
         if not unique_ids:
             return {}
         stmt = (
-            select(SkillVersionFile, SkillBlob)
+            select(
+                SkillVersionFile.skill_version_id,
+                SkillVersionFile.path,
+                SkillBlob,
+            )
             .join(SkillBlob, SkillVersionFile.blob_id == SkillBlob.id)
             .where(
                 SkillVersionFile.workspace_id == self.workspace_id,
@@ -3445,6 +3446,6 @@ class SkillService(SkillBindingService):
         grouped: dict[uuid.UUID, list[tuple[str, SkillBlob]]] = {
             version_id: [] for version_id in unique_ids
         }
-        for version_file, blob_row in result.tuples().all():
-            grouped[version_file.skill_version_id].append((version_file.path, blob_row))
+        for skill_version_id, path, blob_row in result.tuples().all():
+            grouped[skill_version_id].append((path, blob_row))
         return grouped

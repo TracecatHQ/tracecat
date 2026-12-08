@@ -1,5 +1,7 @@
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
@@ -36,6 +38,10 @@ from tracecat.agent.tokens import (
 from tracecat.auth.secrets import get_service_key
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
+)
+from tracecat.integrations.mcp_validation import (
+    MCPConfigurationError,
+    MCPSecretResolutionError,
 )
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.registry.lock.types import RegistryLock
@@ -2219,7 +2225,11 @@ async def test_build_token_scoped_tools_runs_sources_concurrently_and_preserves_
             all_started.set()
         await asyncio.wait_for(all_started.wait(), timeout=1.0)
 
-    async def fake_fetch_lock(action_names, lock, organization_id):
+    async def fake_fetch_lock(
+        action_names: list[str],
+        lock: RegistryLock,
+        organization_id: uuid.UUID,
+    ) -> dict[str, MCPToolDefinition]:
         del lock, organization_id
         await mark_started("registry")
         return {
@@ -2231,7 +2241,9 @@ async def test_build_token_scoped_tools_runs_sources_concurrently_and_preserves_
             for name in action_names
         }
 
-    async def fake_list_resource_tools(claims):
+    async def fake_list_resource_tools(
+        claims: MCPTokenClaims,
+    ) -> list[MCPToolDefinition]:
         del claims
         await mark_started("resource")
         return [
@@ -2242,7 +2254,9 @@ async def test_build_token_scoped_tools_runs_sources_concurrently_and_preserves_
             )
         ]
 
-    async def fake_discover_user_mcp(claims):
+    async def fake_discover_user_mcp(
+        claims: MCPTokenClaims,
+    ) -> trusted_server._AllowedUserMCPToolDiscovery:
         del claims
         await mark_started("user_mcp")
         return trusted_server._AllowedUserMCPToolDiscovery(
@@ -2314,13 +2328,6 @@ async def test_discover_allowed_user_mcp_tools_batches_db_resolves_tunnels_and_h
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Integration-backed servers load in one DB session, tunnels resolve in parallel, and failures stay isolated."""
-    from contextlib import asynccontextmanager
-
-    from tracecat.integrations.mcp_validation import (
-        MCPConfigurationError,
-        MCPSecretResolutionError,
-    )
-
     ws_id = uuid.uuid4()
     org_id = uuid.uuid4()
     ok_id = uuid.uuid4()
@@ -2476,3 +2483,194 @@ async def test_discover_allowed_user_mcp_tools_batches_db_resolves_tunnels_and_h
         "SecretFail": "ToolError(cause=MCPSecretResolutionError)",
         "TunnelFail": "ToolError",
     }
+
+
+@pytest.mark.anyio
+async def test_build_token_scoped_tools_cancels_siblings_on_source_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing catalog lookup cancels sibling lookups and propagates the error."""
+    user_mcp_started = asyncio.Event()
+    user_mcp_cancelled = asyncio.Event()
+
+    async def failing_fetch_lock(
+        action_names: list[str],
+        lock: RegistryLock,
+        organization_id: uuid.UUID,
+    ) -> dict[str, MCPToolDefinition]:
+        del action_names, lock, organization_id
+        await asyncio.wait_for(user_mcp_started.wait(), timeout=1.0)
+        raise ToolError("registry lock unavailable")
+
+    async def slow_discover_user_mcp(
+        claims: MCPTokenClaims,
+    ) -> trusted_server._AllowedUserMCPToolDiscovery:
+        del claims
+        user_mcp_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            user_mcp_cancelled.set()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(
+        trusted_server, "fetch_tool_definitions_for_lock", failing_fetch_lock
+    )
+    monkeypatch.setattr(
+        trusted_server, "list_resource_tools", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        trusted_server, "_discover_allowed_user_mcp_tools", slow_discover_user_mcp
+    )
+
+    claims = _build_claims(
+        allowed_actions=["core.http_request"],
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "v1"},
+            actions={"core.http_request": "tracecat_registry"},
+        ),
+    )
+
+    with pytest.raises(ToolError, match="registry lock unavailable"):
+        await trusted_server._build_token_scoped_tools(claims)
+
+    assert user_mcp_cancelled.is_set()
+
+
+@pytest.mark.anyio
+async def test_discover_allowed_user_mcp_tools_handles_db_error_and_mixed_stdio_http(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DB load failures preserve legacy servers, and mixed stdio+HTTP batches work together."""
+    ws_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    stdio_id = uuid.uuid4()
+    http_id = uuid.uuid4()
+
+    @asynccontextmanager
+    async def failing_preset_session(*, role: Any) -> AsyncIterator[Any]:
+        del role
+        raise RuntimeError("db unavailable")
+        yield  # pragma: no cover
+
+    class _FakeUserMCPClient:
+        parse_user_mcp_tool_name = staticmethod(UserMCPClient.parse_user_mcp_tool_name)
+
+        def __init__(self, configs: list[MCPHttpServerConfig]) -> None:
+            self.configs = configs
+
+        async def discover_tools_detailed(self) -> UserMCPDiscoveryResult:
+            return UserMCPDiscoveryResult(
+                definitions={
+                    f"mcp__{cfg['name']}__ping": MCPToolDefinition(
+                        name=f"mcp__{cfg['name']}__ping",
+                        description=f"Ping {cfg['name']}",
+                        parameters_json_schema={"type": "object"},
+                    )
+                    for cfg in self.configs
+                },
+                failed_servers={},
+            )
+
+    monkeypatch.setattr(AgentPresetService, "with_session", failing_preset_session)
+    monkeypatch.setattr(trusted_server, "UserMCPClient", _FakeUserMCPClient)
+
+    fallback_claims = MCPTokenClaims(
+        workspace_id=ws_id,
+        organization_id=org_id,
+        session_id=uuid.uuid4(),
+        parent_agent_workflow_id="agent/test",
+        parent_agent_run_id="run-test",
+        allowed_actions=["mcp__Legacy__ping", "mcp__DbBacked__ping"],
+        user_mcp_servers=[
+            UserMCPServerClaim(name="Legacy", url="https://legacy.example.test/mcp"),
+            UserMCPServerClaim(name="DbBacked", id=http_id),
+        ],
+    )
+    defs, failed = await trusted_server._discover_allowed_user_mcp_tools(
+        fallback_claims
+    )
+    assert list(defs.keys()) == ["mcp__Legacy__ping"]
+    assert failed == {"DbBacked": "ToolError"}
+
+    # Mixed stdio + HTTP batch in a single DB session.
+    @asynccontextmanager
+    async def mixed_preset_session(*, role: Any) -> AsyncIterator[Any]:
+        del role
+
+        class _Svc:
+            async def load_mcp_integrations(self, ids: Any) -> dict[uuid.UUID, Any]:
+                return {sid: SimpleNamespace(id=sid, workspace_id=ws_id) for sid in ids}
+
+            def mcp_integration_refs(
+                self, id_strs: list[str], integrations: dict[uuid.UUID, Any]
+            ) -> list[dict[str, Any]]:
+                del integrations
+                refs: list[dict[str, Any]] = []
+                for sid in id_strs:
+                    if sid == str(stdio_id):
+                        refs.append(
+                            {
+                                "type": "stdio",
+                                "id": sid,
+                                "name": "files",
+                                "command": "npx",
+                                "args": ["-y", "files-mcp"],
+                            }
+                        )
+                    else:
+                        refs.append(
+                            {
+                                "type": "http",
+                                "id": sid,
+                                "name": "remote",
+                                "url": "https://remote.example.test/mcp",
+                                "transport": "http",
+                            }
+                        )
+                return refs
+
+            async def resolve_stdio_mcp_integration(
+                self, integration: Any, *, resolve_env: bool
+            ) -> StdioMCPIntegrationSnapshot:
+                del integration
+                assert resolve_env is False
+                return StdioMCPIntegrationSnapshot(
+                    config={"type": "stdio", "name": "files", "command": "npx"},
+                    tools={
+                        "read": MCPToolSummary(
+                            name="read",
+                            description="Read file",
+                            enabled=True,
+                            status="available",
+                        )
+                    },
+                    env=None,
+                )
+
+            async def resolve_loaded_mcp_integration_secrets(
+                self, integration: Any
+            ) -> dict[str, str]:
+                del integration
+                return {}
+
+        yield _Svc()
+
+    monkeypatch.setattr(AgentPresetService, "with_session", mixed_preset_session)
+    mixed_claims = MCPTokenClaims(
+        workspace_id=ws_id,
+        organization_id=org_id,
+        session_id=uuid.uuid4(),
+        parent_agent_workflow_id="agent/test",
+        parent_agent_run_id="run-test",
+        allowed_actions=["mcp__Files__read", "mcp__Remote__ping"],
+        user_mcp_servers=[
+            UserMCPServerClaim(name="Files", id=stdio_id),
+            UserMCPServerClaim(name="Remote", id=http_id),
+        ],
+    )
+    mixed_defs, mixed_failed = await trusted_server._discover_allowed_user_mcp_tools(
+        mixed_claims
+    )
+    assert mixed_failed == {}
+    assert set(mixed_defs.keys()) == {"mcp__Files__read", "mcp__Remote__ping"}
