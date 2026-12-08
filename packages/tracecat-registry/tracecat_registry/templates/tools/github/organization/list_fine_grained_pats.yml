@@ -97,15 +97,16 @@ definition:
           Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
           Accept: application/vnd.github+json
           X-GitHub-Api-Version: '2022-11-28'
+        # GitHub reads array query parameters only with a [] suffix.
         params:
           per_page: ${{ inputs.per_page }}
           page: ${{ inputs.page }}
           sort: ${{ inputs.sort }}
           direction: ${{ inputs.direction }}
-          owner: ${{ inputs.owner }}
+          owner[]: ${{ inputs.owner }}
           repository: ${{ inputs.repository }}
           permission: ${{ inputs.permission }}
           last_used_before: ${{ inputs.last_used_before }}
           last_used_after: ${{ inputs.last_used_after }}
-          token_id: ${{ inputs.token_id }}
+          token_id[]: ${{ inputs.token_id }}
   returns: ${{ steps.request.result }}

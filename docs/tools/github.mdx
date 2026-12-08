@@ -4608,17 +4608,9 @@ Default: `null`.
 
 Action ID: `tools.github.revoke_credentials`
 
-Submit a list of credentials to be revoked. This endpoint is intended to revoke credentials the caller does not own and may have found exposed on GitHub.com or elsewhere. It can also be used for credentials associated with an old user account that you no longer have access to.
+Submit a list of credentials to be revoked. This endpoint is intended to revoke credentials the caller does not own and may have found exposed on GitHub.com or elsewhere. It can also be used for credentials associated with an old user account that you no longer have access to. The request is sent unauthenticated, as GitHub requires, and is limited to 60 requests per hour.
 
 Reference: [https://docs.github.com/en/rest/credentials/revoke#revoke-a-list-of-credentials](https://docs.github.com/en/rest/credentials/revoke#revoke-a-list-of-credentials)
-
-### Secrets
-
-Optional secrets:
-
-- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
-- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
-- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
 
 ### Input fields
 
