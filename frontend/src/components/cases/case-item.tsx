@@ -82,7 +82,10 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { User } from "@/lib/auth"
 import { formatCaseFieldDisplayLabel } from "@/lib/case-field-display"
-import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
+import {
+  invalidateCaseActivityQueries,
+  invalidateCaseListAndDetails,
+} from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { useQueryClient } from "@/lib/query"
 import { durationToHumanReadable, formatISODurationCompact } from "@/lib/time"
@@ -425,7 +428,13 @@ export function CaseItem({
         title: "Status updated",
         description: `Case status changed to ${STATUSES[status].label}`,
       })
-      await refreshCaseQueries()
+      if (status === "closed" || status === "resolved") {
+        // Closing a parent can also close its sub-cases on the server, so
+        // refetch any open sub-case (and its durations) too.
+        await invalidateCaseListAndDetails(queryClient)
+      } else {
+        await refreshCaseQueries()
+      }
     } catch (error) {
       console.error("Failed to update status:", error)
       toast({

@@ -398,6 +398,7 @@ import {
 import {
   caseDurationsQueryKey,
   invalidateCaseActivityQueries,
+  invalidateCaseListAndDetails,
 } from "@/lib/cases/invalidation"
 import type { ModelInfo } from "@/lib/chat"
 import {
@@ -4165,10 +4166,9 @@ export function useUpdateCase({
       })
       invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
       if (params.status === "closed" || params.status === "resolved") {
-        // Closing a parent can also close its sub-cases on the server.
-        queryClient.invalidateQueries({
-          queryKey: ["cases", "search-infinite", workspaceId],
-        })
+        // Closing a parent can also close its sub-cases on the server, so
+        // refetch any open sub-case (and its durations) too.
+        void invalidateCaseListAndDetails(queryClient)
       }
       if (params.summary !== undefined || params.description !== undefined) {
         queryClient.invalidateQueries({
