@@ -1,19 +1,22 @@
 """Internal API for the tunnel server.
 
-The tunnel server authenticates with the service key and the
-``tracecat-tunnel-server`` service ID. It holds no tenant context: an
+The tunnel server authenticates with ``TRACECAT__TUNNEL_SERVER_KEY`` in the
+``x-tracecat-tunnel-server-key`` header. It has no service key and no service
+identity, and these routes accept nothing else. It holds no tenant context: an
 enrollment code or a tunnel ID decides which tunnel a request is about, so
 these routes read across workspaces with a session that bypasses RLS.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import hmac
 
-from tracecat.auth.dependencies import ServiceRole
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+
 from tracecat.db.dependencies import AsyncDBSessionBypass
 from tracecat.logger import logger
 from tracecat_ee.tunnels import native
+from tracecat_ee.tunnels.gateways import tunnel_server_key
 from tracecat_ee.tunnels.pki import CSRError
 from tracecat_ee.tunnels.server_schemas import (
     TunnelAgentCertRead,
@@ -27,11 +30,22 @@ from tracecat_ee.tunnels.server_schemas import (
     TunnelServerStatusReport,
 )
 
-TUNNEL_SERVER_SERVICE_ID = "tracecat-tunnel-server"
+TUNNEL_SERVER_KEY_HEADER = "x-tracecat-tunnel-server-key"
 
 
-async def _require_tunnel_server(role: ServiceRole) -> None:
-    if role.service_id != TUNNEL_SERVER_SERVICE_ID:
+async def _require_tunnel_server(
+    key: str | None = Header(default=None, alias=TUNNEL_SERVER_KEY_HEADER),
+) -> None:
+    """Accept only requests carrying this installation's tunnel server key.
+
+    Refuses every request while the API has no valid key configured.
+    """
+    expected = tunnel_server_key()
+    if (
+        expected is None
+        or key is None
+        or not hmac.compare_digest(key.encode("utf-8"), expected.encode("utf-8"))
+    ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
 

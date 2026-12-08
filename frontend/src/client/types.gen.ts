@@ -12841,7 +12841,6 @@ export type Role = {
     | "tracecat-schedule-runner"
     | "tracecat-service"
     | "tracecat-triggers"
-    | "tracecat-tunnel-server"
     | "tracecat-ui"
   is_platform_superuser?: boolean
   scopes?: Array<string> | null
@@ -12864,7 +12863,6 @@ export type service_id =
   | "tracecat-schedule-runner"
   | "tracecat-service"
   | "tracecat-triggers"
-  | "tracecat-tunnel-server"
   | "tracecat-ui"
 
 /**

@@ -523,12 +523,10 @@ WORKSPACE_OPERATIONAL_SCOPES: frozenset[str] = frozenset(
 
 # Grant baseline operational scopes to all known internal service IDs.
 # Fine-grained admission is still enforced by service-role authentication.
-# The tunnel server holds no tenant context and calls only its own internal
-# routes, which check its service ID, so it gets no scopes.
 SERVICE_PRINCIPAL_SCOPES: dict[InternalServiceID, frozenset[str]] = {
     cast(InternalServiceID, service_id): WORKSPACE_OPERATIONAL_SCOPES
     for service_id in get_args(InternalServiceID)
-} | {"tracecat-tunnel-server": frozenset()}
+}
 
 
 # =============================================================================

@@ -40492,7 +40492,6 @@ export const $Role = {
         "tracecat-schedule-runner",
         "tracecat-service",
         "tracecat-triggers",
-        "tracecat-tunnel-server",
         "tracecat-ui",
       ],
       title: "Service Id",

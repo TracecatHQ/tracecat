@@ -62,6 +62,11 @@ NO_GATEWAY_BACKEND = (
 NATIVE_REQUIRES_PUBLIC_HOST = (
     "Native tunnels require TRACECAT__TUNNEL_PUBLIC_HOST, the host site agents dial"
 )
+TUNNEL_SERVER_KEY_MIN_LENGTH = 32
+NATIVE_REQUIRES_SERVER_KEY = (
+    "Native tunnels require TRACECAT__TUNNEL_SERVER_KEY, a secret of at least "
+    f"{TUNNEL_SERVER_KEY_MIN_LENGTH} characters shared with the tunnel server"
+)
 
 
 def deployment_provider() -> TunnelProvider | None:
@@ -102,6 +107,12 @@ def require_public_host() -> str:
     return host
 
 
+def tunnel_server_key() -> str | None:
+    """``TRACECAT__TUNNEL_SERVER_KEY``, or ``None`` if unset or too short."""
+    key = config.TRACECAT__TUNNEL_SERVER_KEY
+    return key if len(key) >= TUNNEL_SERVER_KEY_MIN_LENGTH else None
+
+
 def require_provider(provider: TunnelProvider) -> None:
     """Raise unless this deployment can manage tunnels of ``provider``.
 
@@ -125,9 +136,11 @@ def validate_gateway_config() -> None:
     Each fails on an unknown ``TRACECAT__TUNNEL_GATEWAY_BACKEND`` and, with the
     ``server`` backend, on a host template containing ``{tunnel_id}``: one
     tunnel server serves every native tunnel. With the ``server`` backend, each
-    also rejects an invalid ``TRACECAT__TUNNEL_PUBLIC_HOST`` when set; in
-    practice only the API checks it, because Compose and Helm pass the public
-    host only to the API.
+    also requires ``TRACECAT__TUNNEL_SERVER_KEY``: the API checks the tunnel
+    server's requests with it, and the others sign proxy tokens with a key
+    derived from it. Each also rejects an invalid
+    ``TRACECAT__TUNNEL_PUBLIC_HOST`` when set; in practice only the API checks
+    it, because Compose and Helm pass the public host only to the API.
     """
     if gateway_backend() is not TunnelGatewayBackend.SERVER:
         return
@@ -136,6 +149,8 @@ def validate_gateway_config() -> None:
             "TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE must be the tunnel server's "
             "host, without {tunnel_id}, when TRACECAT__TUNNEL_GATEWAY_BACKEND=server"
         )
+    if tunnel_server_key() is None:
+        raise ValueError(NATIVE_REQUIRES_SERVER_KEY)
     try:
         public_host()
     except ValidationError as exc:

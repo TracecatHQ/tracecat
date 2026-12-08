@@ -99,7 +99,6 @@ InternalServiceID = Literal[
     "tracecat-schedule-runner",
     "tracecat-service",
     "tracecat-triggers",
-    "tracecat-tunnel-server",
     "tracecat-ui",
 ]
 

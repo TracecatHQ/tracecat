@@ -310,7 +310,6 @@ TRACECAT__SERVICE_ROLES_WHITELIST = [
     "tracecat-case-triggers",
     "tracecat-case-duration-sync",
     "tracecat-triggers",
-    "tracecat-tunnel-server",
     "tracecat-ui",
 ]
 TRACECAT__DEFAULT_USER_ID = uuid.UUID(int=0)
@@ -2014,6 +2013,12 @@ TRACECAT__TUNNEL_GATEWAY_PORT = int(
 """Port tunnel gateways listen on."""
 
 # === Tunnel server (native tunnels) === #
+TRACECAT__TUNNEL_SERVER_KEY = os.environ.get("TRACECAT__TUNNEL_SERVER_KEY") or ""
+"""Secret shared with the tunnel server, at least 32 characters. The tunnel
+server sends it to the internal tunnel server API, and native tunnel proxy
+tokens are signed with a key derived from it. Required with
+``TRACECAT__TUNNEL_GATEWAY_BACKEND=server``."""
+
 TRACECAT__TUNNEL_PUBLIC_HOST = (
     os.environ.get("TRACECAT__TUNNEL_PUBLIC_HOST") or ""
 ).strip()

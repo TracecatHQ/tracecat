@@ -69,18 +69,18 @@ def generate_gateway_key() -> str:
     return secrets.token_urlsafe(32)
 
 
-def derive_proxy_token_key(service_key: str) -> bytes:
-    """Derive the native tunnel proxy token key from the service key.
+def derive_proxy_token_key(tunnel_server_key: str) -> bytes:
+    """Derive the native tunnel proxy token key from the tunnel server key.
 
-    HKDF-SHA256 (RFC 5869) over the service key's UTF-8 bytes, with no salt,
-    ``PROXY_TOKEN_KEY_INFO`` as info, and a 32-byte output.
+    HKDF-SHA256 (RFC 5869) over ``TRACECAT__TUNNEL_SERVER_KEY``'s UTF-8 bytes,
+    with no salt, ``PROXY_TOKEN_KEY_INFO`` as info, and a 32-byte output.
     """
     return HKDF(
         algorithm=hashes.SHA256(),
         length=32,
         salt=None,
         info=PROXY_TOKEN_KEY_INFO,
-    ).derive(service_key.encode("utf-8"))
+    ).derive(tunnel_server_key.encode("utf-8"))
 
 
 def tunnel_token_claims(

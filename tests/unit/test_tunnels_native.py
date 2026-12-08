@@ -39,6 +39,9 @@ from tracecat_ee.tunnels.schemas import (
     TunnelCreate,
     TunnelUpdate,
 )
+from tracecat_ee.tunnels.server_router import (
+    TUNNEL_SERVER_KEY_HEADER,
+)
 from tracecat_ee.tunnels.server_router import router as tunnel_server_router
 from tracecat_ee.tunnels.server_schemas import (
     TunnelEnrollRequest,
@@ -48,6 +51,7 @@ from tracecat_ee.tunnels.server_schemas import (
 )
 from tracecat_ee.tunnels.service import TunnelsService
 from tracecat_ee.tunnels.tokens import (
+    TunnelTokenError,
     derive_proxy_token_key,
     verify_tunnel_token,
 )
@@ -69,6 +73,7 @@ pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 PUBLIC_HOST = "tunnels.example.com"
 AGENT_IMAGE = "registry.example.com/tunnel-agent:1.0.0"
 INSTALL_SH_SHA256 = "ab" * 32
+TUNNEL_SERVER_KEY = "synthetic-tunnel-server-key-" + "k" * 16
 TARGETS = [{"host": "splunk.internal", "ports": [8089]}]
 NATIVE_BODY = {"name": "onprem", "allowed_targets": TARGETS}
 PANGOLIN_BODY = {
@@ -88,6 +93,7 @@ def tunnel_server(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_AGENT_IMAGE", AGENT_IMAGE)
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE", "127.0.0.1")
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_PORT", 8080)
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_SERVER_KEY", TUNNEL_SERVER_KEY)
     monkeypatch.setattr(service_module, "sync_gateway", AsyncMock())
     monkeypatch.setattr(service_module, "delete_gateway", AsyncMock())
 
@@ -167,6 +173,17 @@ def test_server_backend_rejects_per_tunnel_host_template(
         config, "TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE", "tunnel-{tunnel_id}.svc"
     )
     with pytest.raises(ValueError, match="without \\{tunnel_id\\}"):
+        validate_gateway_config()
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_BACKEND", "kubernetes")
+    validate_gateway_config()
+
+
+@pytest.mark.parametrize("key", ["", "k" * 31])
+def test_server_backend_requires_tunnel_server_key(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_SERVER_KEY", key)
+    with pytest.raises(ValueError, match="TRACECAT__TUNNEL_SERVER_KEY"):
         validate_gateway_config()
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_BACKEND", "kubernetes")
     validate_gateway_config()
@@ -643,12 +660,30 @@ async def test_native_route_uses_tunnel_server_and_derived_key(
     assert token is not None
     claims = verify_tunnel_token(
         token,
-        gateway_key=derive_proxy_token_key(config.TRACECAT__SERVICE_KEY or ""),
+        gateway_key=derive_proxy_token_key(TUNNEL_SERVER_KEY),
         tunnel_id=created.tunnel.id,
         workspace_id=service.workspace_id,
     )
     assert claims.subject == "wf-exec-1"
     assert "wf_exec_id" not in jwt.decode(token, options={"verify_signature": False})
+    # Signed with the tunnel server key's derivation, not the service key's.
+    with pytest.raises(TunnelTokenError):
+        verify_tunnel_token(
+            token,
+            gateway_key=derive_proxy_token_key(config.TRACECAT__SERVICE_KEY or "x"),
+            tunnel_id=created.tunnel.id,
+            workspace_id=service.workspace_id,
+        )
+
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_SERVER_KEY", "")
+    with pytest.raises(TunnelRouteError, match="TRACECAT__TUNNEL_SERVER_KEY"):
+        await resolve_tunnel_route(
+            workspace_id=service.workspace_id,
+            organization_id=service.organization_id,
+            subject="wf-exec-1",
+            name="onprem",
+        )
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_SERVER_KEY", TUNNEL_SERVER_KEY)
 
     # Each provider needs its own backend.
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_BACKEND", "kubernetes")
@@ -784,10 +819,7 @@ async def server_client(
 
     app.dependency_overrides[get_async_session] = _session
     app.dependency_overrides[get_async_session_bypass_rls] = _session
-    headers = {
-        "x-tracecat-service-key": config.TRACECAT__SERVICE_KEY or "",
-        "x-tracecat-role-service-id": "tracecat-tunnel-server",
-    }
+    headers = {TUNNEL_SERVER_KEY_HEADER: TUNNEL_SERVER_KEY}
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport, base_url="http://test", headers=headers
@@ -795,17 +827,37 @@ async def server_client(
         yield c
 
 
-async def test_internal_api_requires_tunnel_server_identity(
-    server_client: httpx.AsyncClient,
+async def _get_ca_without_tunnel_key(
+    client: httpx.AsyncClient, headers: dict[str, str] | None = None
+) -> httpx.Response:
+    request = client.build_request("GET", "/internal/tunnel-server/ca", headers=headers)
+    del request.headers[TUNNEL_SERVER_KEY_HEADER]
+    return await client.send(request)
+
+
+async def test_internal_api_requires_tunnel_server_key(
+    server_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert (await server_client.get("/internal/tunnel-server/ca")).status_code == 200
-    # Another allowed service, holding the same service key.
-    other = {"x-tracecat-role-service-id": "tracecat-api"}
-    response = await server_client.get("/internal/tunnel-server/ca", headers=other)
+    url = "/internal/tunnel-server/ca"
+    assert (await server_client.get(url)).status_code == 200
+
+    wrong = {TUNNEL_SERVER_KEY_HEADER: TUNNEL_SERVER_KEY + "x"}
+    assert (await server_client.get(url, headers=wrong)).status_code == 403
+    assert (await _get_ca_without_tunnel_key(server_client)).status_code == 403
+
+    # The service key and service role no longer open these routes.
+    service_role = {
+        "x-tracecat-service-key": config.TRACECAT__SERVICE_KEY or "",
+        "x-tracecat-role-service-id": "tracecat-api",
+    }
+    response = await _get_ca_without_tunnel_key(server_client, service_role)
     assert response.status_code == 403
-    wrong_key = {"x-tracecat-service-key": "not-the-key"}
-    response = await server_client.get("/internal/tunnel-server/ca", headers=wrong_key)
-    assert response.status_code == 401
+
+    # An API with no valid key configured refuses every request.
+    for configured in ("", TUNNEL_SERVER_KEY[:31]):
+        monkeypatch.setattr(config, "TRACECAT__TUNNEL_SERVER_KEY", configured)
+        same = {TUNNEL_SERVER_KEY_HEADER: configured}
+        assert (await server_client.get(url, headers=same)).status_code == 403
 
 
 async def test_internal_api_error_bodies_and_status(

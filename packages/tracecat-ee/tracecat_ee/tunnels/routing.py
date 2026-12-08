@@ -12,7 +12,7 @@ from urllib.parse import quote
 from sqlalchemy import select
 
 from tracecat import config
-from tracecat.auth.secrets import get_db_encryption_key, get_service_key
+from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import WorkspaceTunnel
 from tracecat.dsl.enums import PlatformAction
@@ -23,10 +23,12 @@ from tracecat.secrets.encryption import decrypt_value
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels.gateways import (
+    NATIVE_REQUIRES_SERVER_KEY,
     NO_GATEWAY_BACKEND,
     deployment_provider,
     gateway_host,
     provider_requirement,
+    tunnel_server_key,
 )
 from tracecat_ee.tunnels.schemas import TunnelProvider, tunnel_provider
 from tracecat_ee.tunnels.tokens import (
@@ -175,7 +177,9 @@ async def resolve_tunnel_target(
             raise TunnelRouteError(provider_requirement(provider))
         match provider:
             case TunnelProvider.NATIVE:
-                gateway_key = derive_proxy_token_key(get_service_key())
+                if (server_key := tunnel_server_key()) is None:
+                    raise TunnelRouteError(NATIVE_REQUIRES_SERVER_KEY)
+                gateway_key = derive_proxy_token_key(server_key)
             case TunnelProvider.PANGOLIN:
                 if tunnel.encrypted_gateway_key is None:
                     raise TunnelRouteError(f"Tunnel {name!r} has no gateway key")
