@@ -343,7 +343,7 @@ once the chain reaches the maximum length (10).
 ## Case search
 
 - `search_cases(..., search_mode="full_text", cap_broad_matches=True, include_count=False)` ranks only the 10,000 newest matches when a keyword matches more cases than that, in relevance order. Broad keywords then return in milliseconds instead of seconds at large case counts, but older matches are left out. Pass `order_by` (for example `created_at`) to page through every match, and pass the flag again with each cursor. `include_count`'s `total_estimate` stays exact, so it still reads every match.
-- `search_cases(..., include_durations=True, duration_definition_ids=[...])` computes only those duration definitions for each case; omit `duration_definition_ids` to compute every definition. Durations are computed from case events on each call, so asking for fewer definitions is cheaper. A duration's `definition_id` (also its `id`) identifies its definition.
+- `search_cases(..., include_durations=True, duration_definition_ids=[...])` computes only those duration definitions for each case; omit `duration_definition_ids` to compute every definition. Durations need the case add-ons entitlement: without it, `include_durations=True` returns no durations. Durations are computed from case events on each call, so asking for fewer definitions is cheaper. A duration's `definition_id` (also its `id`) identifies its definition.
 
 ## Case verdict
 

@@ -201,16 +201,24 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         super().__init__(session, role)
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
-    async def list_definitions(self) -> list[CaseDurationDefinitionRead]:
-        """Return all duration definitions configured for the workspace."""
+    async def list_definitions(
+        self, *, definition_ids: Sequence[uuid.UUID] | None = None
+    ) -> list[CaseDurationDefinitionRead]:
+        """Return the workspace's duration definitions, oldest first.
 
-        stmt = (
-            select(CaseDurationDefinitionDB)
-            .where(CaseDurationDefinitionDB.workspace_id == self.workspace_id)
-            .order_by(
-                CaseDurationDefinitionDB.created_at.asc(),
-                CaseDurationDefinitionDB.id.asc(),
-            )
+        Args:
+            definition_ids: Return only these definitions; None returns all.
+                IDs that match no definition are ignored.
+        """
+
+        stmt = select(CaseDurationDefinitionDB).where(
+            CaseDurationDefinitionDB.workspace_id == self.workspace_id
+        )
+        if definition_ids is not None:
+            stmt = stmt.where(CaseDurationDefinitionDB.id.in_(definition_ids))
+        stmt = stmt.order_by(
+            CaseDurationDefinitionDB.created_at.asc(),
+            CaseDurationDefinitionDB.id.asc(),
         )
         result = await self.session.execute(stmt)
         return [self._to_read_model(row) for row in result.scalars().all()]
@@ -674,10 +682,9 @@ class CaseDurationService(BaseWorkspaceService):
         if not cases:
             return {}
 
-        definitions = await self.definitions.list_definitions()
-        if definition_ids is not None:
-            wanted = set(definition_ids)
-            definitions = [d for d in definitions if d.id in wanted]
+        definitions = await self.definitions.list_definitions(
+            definition_ids=definition_ids
+        )
         if not definitions:
             return {case.id: [] for case in cases}
 
