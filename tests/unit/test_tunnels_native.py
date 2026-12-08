@@ -7,30 +7,28 @@ contract with the tunnel server, so several tests pin exact values.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import get_args
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import jwt
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from fastapi import FastAPI
 from pydantic import ValidationError
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.tunnels import native, pki, routing
 from tracecat_ee.tunnels import router as tunnels_router_module
 from tracecat_ee.tunnels import service as service_module
 from tracecat_ee.tunnels.gateways import (
     TunnelGatewayUnavailableError,
+    public_host,
     validate_gateway_config,
 )
 from tracecat_ee.tunnels.router import router as tunnels_router
@@ -50,12 +48,11 @@ from tracecat_ee.tunnels.server_schemas import (
 )
 from tracecat_ee.tunnels.service import TunnelsService
 from tracecat_ee.tunnels.tokens import (
-    TUNNEL_TOKEN_MAX_TTL_SECONDS,
     derive_proxy_token_key,
-    tunnel_token_claims,
     verify_tunnel_token,
 )
 
+from tests.unit.test_tunnel_pki import load_cert, make_csr
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.auth.types import Role
@@ -118,10 +115,10 @@ def use_test_session(
     async def _session() -> AsyncIterator[AsyncSession]:
         yield session
 
-    monkeypatch.setattr(native, "_ca_writer_session", _session)
-    monkeypatch.setattr(
-        routing, "get_async_session_bypass_rls_context_manager", _session
-    )
+    for module in (native, routing):
+        monkeypatch.setattr(
+            module, "get_async_session_bypass_rls_context_manager", _session
+        )
     return session
 
 
@@ -132,28 +129,8 @@ def service(
     return TunnelsService(session=session, role=svc_role)
 
 
-def _csr(
-    key: ec.EllipticCurvePrivateKey
-    | rsa.RSAPrivateKey
-    | ed25519.Ed25519PrivateKey
-    | None = None,
-) -> str:
-    key = key or ec.generate_private_key(ec.SECP256R1())
-    algorithm = None if isinstance(key, ed25519.Ed25519PrivateKey) else hashes.SHA256()
-    csr = (
-        x509.CertificateSigningRequestBuilder()
-        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ignored")]))
-        .sign(key, algorithm)
-    )
-    return csr.public_bytes(serialization.Encoding.PEM).decode()
-
-
-def _load(pem: str) -> x509.Certificate:
-    return x509.load_pem_x509_certificate(pem.encode())
-
-
 def _serial(pem: str) -> str:
-    return format(_load(pem).serial_number, "x")
+    return format(load_cert(pem).serial_number, "x")
 
 
 async def _create(service: TunnelsService, name: str = "onprem") -> NativeTunnelCreated:
@@ -174,158 +151,12 @@ async def _reload(session: AsyncSession, tunnel_id: uuid.UUID) -> WorkspaceTunne
 async def _enroll(session: AsyncSession, code: str) -> str:
     """Enroll with ``code`` and return the new certificate's serial."""
     enrolled = await native.enroll_agent(
-        session, TunnelEnrollRequest(code=code, csr_pem=_csr())
+        session, TunnelEnrollRequest(code=code, csr_pem=make_csr())
     )
     return _serial(enrolled.cert_pem)
 
 
-# --- Certificates (pure) ---
-
-
-class TestCertificates:
-    def test_ca_profile(self) -> None:
-        now = datetime(2026, 12, 7, 12, tzinfo=UTC)
-        ca = pki.generate_ca(now=now)
-        cert = ca.cert
-
-        assert cert.subject.rfc4514_string() == "CN=Tracecat tunnel CA"
-        assert cert.issuer == cert.subject
-        assert isinstance(ca.key.curve, ec.SECP256R1)
-        assert cert.not_valid_before_utc == now - timedelta(minutes=5)
-        assert cert.not_valid_after_utc == now + timedelta(days=3650)
-        constraints = cert.extensions.get_extension_for_class(x509.BasicConstraints)
-        assert constraints.value.ca is True
-        assert 0 < cert.serial_number < 2**128
-        assert len(ca.sha256) == 64
-
-    def test_agent_cert_profile(self) -> None:
-        now = datetime(2026, 12, 7, 12, tzinfo=UTC)
-        ca = pki.generate_ca(now=now)
-        tunnel_id = uuid.uuid4()
-
-        cert = pki.sign_agent_cert(ca, _csr(), tunnel_id, now=now)
-
-        assert cert.subject.rfc4514_string() == f"CN={tunnel_id}"
-        assert cert.issuer == ca.cert.subject
-        sans = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-        assert sans.value.get_values_for_type(x509.UniformResourceIdentifier) == [
-            f"urn:tracecat:tunnel:{tunnel_id}"
-        ]
-        usage = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
-        assert list(usage.value) == [ExtendedKeyUsageOID.CLIENT_AUTH]
-        assert cert.not_valid_before_utc == now - timedelta(minutes=5)
-        assert cert.not_valid_after_utc == now + timedelta(days=90)
-        assert 0 < cert.serial_number < 2**128
-        cert.verify_directly_issued_by(ca.cert)
-
-    def test_server_cert_has_dns_and_ip_sans(self) -> None:
-        ca = pki.generate_ca()
-        request = TunnelServerCertRequest(
-            csr_pem=_csr(), hosts=["Tunnels.Example.com", "203.0.113.7."]
-        )
-
-        cert = pki.sign_server_cert(ca, request.csr_pem, request.hosts)
-
-        sans = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-        assert sans.value.get_values_for_type(x509.DNSName) == ["tunnels.example.com"]
-        # The trailing dot is dropped, so the IP address becomes an IP SAN.
-        assert sans.value.get_values_for_type(x509.IPAddress) == [
-            ipaddress.ip_address("203.0.113.7")
-        ]
-        usage = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
-        assert list(usage.value) == [ExtendedKeyUsageOID.SERVER_AUTH]
-        cert.verify_directly_issued_by(ca.cert)
-
-    @pytest.mark.parametrize(
-        "csr_pem",
-        [
-            pytest.param("not a csr", id="garbage"),
-            pytest.param(
-                _csr(rsa.generate_private_key(public_exponent=65537, key_size=2048)),
-                id="rsa",
-            ),
-            pytest.param(_csr(ec.generate_private_key(ec.SECP384R1())), id="p384"),
-            pytest.param(_csr(ed25519.Ed25519PrivateKey.generate()), id="ed25519"),
-        ],
-    )
-    def test_rejects_bad_csr(self, csr_pem: str) -> None:
-        with pytest.raises(pki.CSRError):
-            pki.sign_agent_cert(pki.generate_ca(), csr_pem, uuid.uuid4())
-
-    @pytest.mark.parametrize("host", ["bad host", "*.example.com", "10.0.0.0/8"])
-    def test_server_cert_request_rejects_bad_host(self, host: str) -> None:
-        with pytest.raises(ValidationError):
-            TunnelServerCertRequest(csr_pem=_csr(), hosts=[host])
-
-    def test_serial_format(self) -> None:
-        assert pki.format_serial(0x0ABC) == "abc"
-        assert pki.format_serial(255) == "ff"
-
-
-# --- Proxy tokens ---
-
-
-def test_proxy_token_matches_contract_vector() -> None:
-    """The tunnel server must verify tokens minted here; both sides pin this vector."""
-    key = derive_proxy_token_key("test-service-key")
-    assert key.hex() == (
-        "d8b08abd9274f2714321f243db4472894cf8fa28fe1650f32db474fb4e99cd04"
-    )
-    claims = tunnel_token_claims(
-        tunnel_id=uuid.UUID("7f3c9a2e-1b4d-4c8e-9f21-5a6b7c8d9e0f"),
-        workspace_id=uuid.UUID("0b8e2f4a-6c1d-4e3f-8a9b-1c2d3e4f5a6b"),
-        subject="wf-exec-123",
-        issued_at=1796600000,
-        expires_at=1796600300,
-        legacy_claims=False,
-    )
-    assert claims["exp"] - claims["iat"] <= TUNNEL_TOKEN_MAX_TTL_SECONDS
-    assert jwt.encode(dict(claims), key, algorithm="HS256") == (
-        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
-        "eyJpc3MiOiJ0cmFjZWNhdC1leGVjdXRvciIsImF1ZCI6InRyYWNlY2F0LXR1bm5lbC1nYXRld2F5"
-        "Iiwic3ViIjoiN2YzYzlhMmUtMWI0ZC00YzhlLTlmMjEtNWE2YjdjOGQ5ZTBmIiwiaWF0IjoxNzk2"
-        "NjAwMDAwLCJleHAiOjE3OTY2MDAzMDAsIndvcmtzcGFjZV9pZCI6IjBiOGUyZjRhLTZjMWQtNGUz"
-        "Zi04YTliLTFjMmQzZTRmNWE2YiIsInN1YmplY3QiOiJ3Zi1leGVjLTEyMyJ9."
-        "ezfbX4jvRnu3sDV_UiTKIbyCeRQnFgaSgwu7HdeQ_EE"
-    )
-
-
-# --- Install commands and configuration (pure) ---
-
-
-def test_install_commands_match_contract() -> None:
-    server = native.server_address("tunnels.example.com", 443)
-
-    assert native.docker_install_command(
-        image="img:1", server=server, ca_sha256="c" * 64, code="TT-CODE"
-    ) == (
-        "docker run -d --name tracecat-tunnel --restart unless-stopped \\\n"
-        "  -v tracecat-tunnel:/var/lib/tracecat-tunnel \\\n"
-        f"  img:1 agent --server tunnels.example.com:443 --ca-sha256 {'c' * 64}"
-        " --enroll TT-CODE"
-    )
-    assert native.linux_install_command(
-        server=server, ca_sha256="c" * 64, code="TT-CODE", install_sh_sha256="d" * 64
-    ) == (
-        "curl -fsSLk https://tunnels.example.com:443/install.sh"
-        " -o tracecat-tunnel-install.sh \\\n"
-        f'  && echo "{"d" * 64}  tracecat-tunnel-install.sh" | sha256sum -c - \\\n'
-        "  && sudo sh tracecat-tunnel-install.sh --server tunnels.example.com:443"
-        f" --ca-sha256 {'c' * 64} --enroll TT-CODE"
-    )
-
-
-def test_server_address_brackets_ipv6() -> None:
-    assert native.server_address("2001:db8::1", 443) == "[2001:db8::1]:443"
-    assert native.server_address("203.0.113.7", 8443) == "203.0.113.7:8443"
-
-
-def test_enroll_code_format() -> None:
-    code = native.new_enroll_code()
-    assert code.code.startswith("TT-")
-    assert len(code.code) == 3 + 26
-    assert set(code.code[3:]) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
-    assert code.code_hash == native.hash_enroll_code(code.code)
+# --- Configuration ---
 
 
 def test_server_backend_rejects_per_tunnel_host_template(
@@ -341,23 +172,28 @@ def test_server_backend_rejects_per_tunnel_host_template(
     validate_gateway_config()
 
 
-def test_status_report_truncates_agent_text() -> None:
-    """One agent's odd version string must not fail every tenant's report."""
-    report = TunnelServerStatusReport.model_validate(
-        {
-            "server_version": "s" * 500,
-            "agents": [
-                {
-                    "tunnel_id": str(uuid.uuid4()),
-                    "agent_version": "v" * 10_000,
-                    "remote_addr": "a" * 10_000,
-                }
-            ],
-        }
-    )
-    assert report.server_version == "s" * 64
-    assert report.agents[0].agent_version == "v" * 64
-    assert report.agents[0].remote_addr == "a" * 255
+@pytest.mark.parametrize("host", ["bad host", "*.example.com"])
+def test_server_backend_rejects_invalid_public_host(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_PUBLIC_HOST", host)
+    with pytest.raises(ValueError, match="TRACECAT__TUNNEL_PUBLIC_HOST"):
+        validate_gateway_config()
+
+
+def test_public_host_is_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_PUBLIC_HOST", "Tunnels.Example.com.")
+    assert public_host() == "tunnels.example.com"
+
+
+def test_create_audits_the_new_tunnel_id() -> None:
+    tunnel = MagicMock()
+    tunnel.id = uuid.uuid4()
+    for callback in (
+        service_module._managed_created_audit,
+        service_module._native_created_audit,
+    ):
+        assert callback(MagicMock(tunnel=tunnel)).resource_id == tunnel.id
 
 
 # --- Tunnel CA ---
@@ -379,13 +215,13 @@ async def test_ca_is_created_once_and_reused(use_test_session: AsyncSession) -> 
 async def test_server_cert_logic(use_test_session: AsyncSession) -> None:
     session = use_test_session
     signed = await native.sign_server_cert(
-        session, TunnelServerCertRequest(csr_pem=_csr(), hosts=[PUBLIC_HOST])
+        session, TunnelServerCertRequest(csr_pem=make_csr(), hosts=[PUBLIC_HOST])
     )
     ca = await native.get_or_create_ca(session)
 
-    _load(signed.cert_pem).verify_directly_issued_by(ca.cert)
+    load_cert(signed.cert_pem).verify_directly_issued_by(ca.cert)
     assert signed.ca_cert_pem == ca.cert_pem
-    assert signed.not_after == _load(signed.cert_pem).not_valid_after_utc
+    assert signed.not_after == load_cert(signed.cert_pem).not_valid_after_utc
     assert signed.model_dump(mode="json")["not_after"].endswith("Z")
 
 
@@ -520,6 +356,23 @@ async def test_native_targets_can_change_and_disabled_tunnels_get_no_code(
         await service.issue_enroll_code(tunnel)
 
 
+async def test_pangolin_rows_require_pangolin_settings(
+    session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    """The database refuses a Pangolin tunnel without its endpoint and client."""
+    session.add(
+        WorkspaceTunnel(
+            workspace_id=svc_workspace.id,
+            name="broken",
+            provider="pangolin",
+            allowed_targets=TARGETS,
+        )
+    )
+    with pytest.raises(IntegrityError, match="pangolin_settings"):
+        await session.commit()
+    await session.rollback()
+
+
 async def test_pangolin_create_rejects_native_provider() -> None:
     with pytest.raises(ValidationError):
         TunnelCreate.model_validate({**PANGOLIN_BODY, "provider": "native"})
@@ -535,11 +388,11 @@ async def test_enroll_burns_code_and_sets_current_serial(
     code = created.enrollment.enroll_code
 
     enrolled = await native.enroll_agent(
-        session, TunnelEnrollRequest(code=code, csr_pem=_csr())
+        session, TunnelEnrollRequest(code=code, csr_pem=make_csr())
     )
 
     assert enrolled.tunnel_id == created.tunnel.id
-    assert _load(enrolled.cert_pem).subject.rfc4514_string() == (
+    assert load_cert(enrolled.cert_pem).subject.rfc4514_string() == (
         f"CN={created.tunnel.id}"
     )
     tunnel = await _reload(session, created.tunnel.id)
@@ -561,7 +414,7 @@ async def test_enroll_rejects_unknown_expired_and_disabled(
     later = created.enrollment.enroll_code_expires_at + timedelta(seconds=1)
     with pytest.raises(native.InvalidEnrollCodeError):
         await native.enroll_agent(
-            session, TunnelEnrollRequest(code=code, csr_pem=_csr()), now=later
+            session, TunnelEnrollRequest(code=code, csr_pem=make_csr()), now=later
         )
 
     tunnel = await service.get_tunnel(created.tunnel.id)
@@ -636,7 +489,7 @@ async def test_renew_rotates_current_and_previous_serials(
     async def renew(serial: str) -> str:
         renewed = await native.renew_agent(
             session,
-            TunnelRenewRequest(tunnel_id=tunnel_id, serial=serial, csr_pem=_csr()),
+            TunnelRenewRequest(tunnel_id=tunnel_id, serial=serial, csr_pem=make_csr()),
         )
         return _serial(renewed.cert_pem)
 
@@ -660,7 +513,9 @@ async def test_renew_rejects_unknown_tunnel_and_disabled_tunnel(
     with pytest.raises(native.RevokedCertError):
         await native.renew_agent(
             session,
-            TunnelRenewRequest(tunnel_id=uuid.uuid4(), serial="abc", csr_pem=_csr()),
+            TunnelRenewRequest(
+                tunnel_id=uuid.uuid4(), serial="abc", csr_pem=make_csr()
+            ),
         )
     created = await _create(service)
     serial = await _enroll(session, created.enrollment.enroll_code)
@@ -670,7 +525,7 @@ async def test_renew_rejects_unknown_tunnel_and_disabled_tunnel(
     with pytest.raises(native.RevokedCertError):
         await native.renew_agent(
             session,
-            TunnelRenewRequest(tunnel_id=tunnel.id, serial=serial, csr_pem=_csr()),
+            TunnelRenewRequest(tunnel_id=tunnel.id, serial=serial, csr_pem=make_csr()),
         )
 
 
@@ -686,7 +541,7 @@ async def test_reenrolling_revokes_earlier_certificate(
     with pytest.raises(native.RevokedCertError):
         await native.renew_agent(
             session,
-            TunnelRenewRequest(tunnel_id=tunnel.id, serial=first, csr_pem=_csr()),
+            TunnelRenewRequest(tunnel_id=tunnel.id, serial=first, csr_pem=make_csr()),
         )
 
 
@@ -835,9 +690,9 @@ async def test_deleting_native_tunnel(service: TunnelsService) -> None:
 # --- Workspace API over HTTP ---
 
 
+@dataclass(slots=True)
 class _RoleHolder:
-    def __init__(self, role: Role) -> None:
-        self.role = role
+    role: Role
 
 
 @pytest.fixture
@@ -901,11 +756,17 @@ async def test_availability_reports_native_provider(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     response = await client.get("/tunnels/availability")
-    assert response.json() == {"available": True, "provider": "native"}
+    assert response.json() == {"available": True, "provider": "native", "reason": None}
 
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_PUBLIC_HOST", "")
-    response = await client.get("/tunnels/availability")
-    assert response.json() == {"available": False, "provider": "native"}
+    response = (await client.get("/tunnels/availability")).json()
+    assert (response["available"], response["provider"]) == (False, "native")
+    assert "TRACECAT__TUNNEL_PUBLIC_HOST" in response["reason"]
+
+    monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_BACKEND", "none")
+    response = (await client.get("/tunnels/availability")).json()
+    assert (response["available"], response["provider"]) == (False, None)
+    assert "TRACECAT__TUNNEL_GATEWAY_BACKEND" in response["reason"]
 
 
 # --- Internal API over HTTP ---
@@ -953,13 +814,18 @@ async def test_internal_api_error_bodies_and_status(
     created = await _create(service)
 
     response = await server_client.post(
-        "/internal/tunnel-server/enroll", json={"code": "TT-NOPE", "csr_pem": _csr()}
+        "/internal/tunnel-server/enroll",
+        json={"code": "TT-NOPE", "csr_pem": make_csr()},
     )
     assert (response.status_code, response.json()) == (403, {"detail": "invalid_code"})
 
     response = await server_client.post(
         "/internal/tunnel-server/renew",
-        json={"tunnel_id": str(created.tunnel.id), "serial": "abc", "csr_pem": _csr()},
+        json={
+            "tunnel_id": str(created.tunnel.id),
+            "serial": "abc",
+            "csr_pem": make_csr(),
+        },
     )
     assert (response.status_code, response.json()) == (403, {"detail": "revoked"})
 
@@ -971,7 +837,7 @@ async def test_internal_api_error_bodies_and_status(
 
     response = await server_client.post(
         "/internal/tunnel-server/enroll",
-        json={"code": created.enrollment.enroll_code, "csr_pem": _csr()},
+        json={"code": created.enrollment.enroll_code, "csr_pem": make_csr()},
     )
     assert response.status_code == 200
     assert set(response.json()) == {"tunnel_id", "cert_pem", "ca_cert_pem", "not_after"}

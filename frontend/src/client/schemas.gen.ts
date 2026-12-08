@@ -51336,6 +51336,19 @@ export const $TunnelAvailabilityRead = {
       description:
         "Provider of tunnels created here: `pangolin` with the Kubernetes gateway backend, `native` with the tunnel server backend.",
     },
+    reason: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reason",
+      description:
+        "Why tunnels can't be created here, naming the setting to change.",
+    },
   },
   type: "object",
   required: ["available"],

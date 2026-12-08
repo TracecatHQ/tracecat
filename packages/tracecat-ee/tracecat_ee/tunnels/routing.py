@@ -23,6 +23,7 @@ from tracecat.secrets.encryption import decrypt_value
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels.gateways import (
+    NO_GATEWAY_BACKEND,
     deployment_provider,
     gateway_host,
     provider_requirement,
@@ -146,9 +147,7 @@ async def resolve_tunnel_target(
         raise ValueError("Pass exactly one of name or tunnel_id")
     served = deployment_provider()
     if served is None:
-        raise TunnelRouteError(
-            "Tunnels require a tunnel gateway backend (TRACECAT__TUNNEL_GATEWAY_BACKEND)"
-        )
+        raise TunnelRouteError(NO_GATEWAY_BACKEND)
     async with get_async_session_bypass_rls_context_manager() as session:
         if not await is_org_entitled(session, organization_id, Entitlement.TUNNELS):
             raise TunnelRouteError("Tunnels are not available on your current plan")

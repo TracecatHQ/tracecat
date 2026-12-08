@@ -1261,7 +1261,15 @@ class WorkspaceTunnel(WorkspaceModel):
     """Workspace-owned private network tunnel to a customer-managed provider."""
 
     __tablename__ = "workspace_tunnel"
-    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name"),
+        # Native tunnels have no Pangolin settings; Pangolin tunnels need all three.
+        CheckConstraint(
+            "provider <> 'pangolin' OR (endpoint IS NOT NULL AND client_id IS NOT "
+            "NULL AND encrypted_client_secret IS NOT NULL)",
+            name="pangolin_settings",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,

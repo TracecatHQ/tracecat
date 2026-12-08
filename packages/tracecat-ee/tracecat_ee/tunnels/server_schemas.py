@@ -8,9 +8,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from tracecat.identifiers import WorkspaceID
 from tracecat_ee.tunnels.schemas import TunnelHost, TunnelTarget
@@ -21,18 +21,6 @@ Serial = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{1,40}$")]
 
 MAX_REPORTED_AGENTS = 100_000
 """Upper bound on agents in one status report, far above any real installation."""
-
-
-def _truncate(limit: int):
-    def truncate(value: Any) -> Any:
-        return value[:limit] if isinstance(value, str) else value
-
-    return BeforeValidator(truncate)
-
-
-# Agents supply these values, so an odd one must not fail the whole report.
-ReportedText = Annotated[str | None, _truncate(255)]
-ReportedVersion = Annotated[str | None, _truncate(64)]
 
 
 class TunnelServerError(StrEnum):
@@ -95,24 +83,23 @@ class TunnelServerPolicyRead(BaseModel):
 
 
 class TunnelServerAgentStatus(BaseModel):
+    """One connected agent. The API reads only its tunnel ID."""
+
     model_config = ConfigDict(extra="ignore")
 
     tunnel_id: uuid.UUID
-    connected_at: datetime | None = None
-    remote_addr: ReportedText = None
-    agent_version: ReportedVersion = None
 
 
 class TunnelServerStatusReport(BaseModel):
     """The agents connected to the tunnel server right now.
 
-    The API stores only which tunnels are connected and the install script
-    hash; the other fields are accepted for the contract and for logs.
+    The API reads only the connected tunnel IDs and the install script hash.
+    The contract's other fields (versions, addresses, connection times) are
+    accepted and ignored, so an odd value from one agent can't fail the report.
     """
 
     model_config = ConfigDict(extra="ignore")
 
-    server_version: ReportedVersion = None
     install_sh_sha256: Sha256Hex | None = None
     agents: list[TunnelServerAgentStatus] = Field(
         default_factory=list, max_length=MAX_REPORTED_AGENTS

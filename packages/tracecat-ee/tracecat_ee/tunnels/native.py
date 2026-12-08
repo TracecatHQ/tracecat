@@ -15,8 +15,6 @@ import hashlib
 import ipaddress
 import secrets
 import uuid
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -33,6 +31,11 @@ from tracecat.secrets.encryption import decrypt_value, encrypt_value
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels import pki
+from tracecat_ee.tunnels.gateways import (
+    NATIVE_REQUIRES_PUBLIC_HOST,
+    TunnelGatewayUnavailableError,
+    public_host,
+)
 from tracecat_ee.tunnels.schemas import (
     NativeTunnelEnrollment,
     TunnelProvider,
@@ -58,11 +61,6 @@ SITE_ONLINE_WINDOW = timedelta(seconds=45)
 
 # Both installation-wide tables hold at most this one row.
 _SINGLETON_ID = 1
-
-_ca_writer_session: Callable[[], AbstractAsyncContextManager[AsyncSession]] = (
-    get_async_session_bypass_rls_context_manager
-)
-"""Opens the short session that creates the CA, apart from the caller's."""
 
 
 class InvalidEnrollCodeError(Exception):
@@ -144,9 +142,10 @@ async def start_enrollment(
     code = new_enroll_code()
     ca = await get_or_create_ca(session)
     status = await read_server_status(session)
-    server = server_address(
-        config.TRACECAT__TUNNEL_PUBLIC_HOST, config.TRACECAT__TUNNEL_PUBLIC_PORT
-    )
+    host = public_host()
+    if host is None:
+        raise TunnelGatewayUnavailableError(NATIVE_REQUIRES_PUBLIC_HOST)
+    server = server_address(host, config.TRACECAT__TUNNEL_PUBLIC_PORT)
     image = config.TRACECAT__TUNNEL_AGENT_IMAGE
     install_sh_sha256 = status.install_sh_sha256 if status else None
     enrollment = NativeTunnelEnrollment(
@@ -204,7 +203,8 @@ async def get_or_create_ca(session: AsyncSession) -> pki.TunnelCA:
     if (ca := await _read_ca(session)) is not None:
         return ca
     new_ca = pki.generate_ca()
-    async with _ca_writer_session() as writer:
+    # A separate short session, so creating the CA never commits the caller's.
+    async with get_async_session_bypass_rls_context_manager() as writer:
         await writer.execute(
             insert(TunnelCA)
             .values(
@@ -331,8 +331,10 @@ async def renew_agent(
     """
     ca = await get_or_create_ca(session)
     tunnel = await _lock_usable_tunnel(session, WorkspaceTunnel.id == params.tunnel_id)
-    valid = {tunnel.cert_serial, tunnel.previous_cert_serial} if tunnel else set()
-    if tunnel is None or params.serial not in valid - {None}:
+    if tunnel is None or params.serial not in (
+        tunnel.cert_serial,
+        tunnel.previous_cert_serial,
+    ):
         raise RevokedCertError
     return await _issue_agent_cert(
         session, ca, tunnel, params.csr_pem, previous_serial=tunnel.cert_serial

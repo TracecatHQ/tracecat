@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import sqlalchemy as sa
 import yaml
@@ -11,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.audit.logger import audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.db.models import (
@@ -67,6 +68,19 @@ from tracecat_ee.tunnels.tokens import (
     unverified_policy_token_tunnel_id,
     verify_gateway_policy_token,
 )
+
+
+# Create results wrap the tunnel, so name its ID for the audit event.
+def _managed_created_audit(
+    result: ManagedTunnelCreated, *args: Any, **kwargs: Any
+) -> AuditEventDetails:
+    return AuditEventDetails(resource_id=result.tunnel.id)
+
+
+def _native_created_audit(
+    result: NativeTunnelCreated, *args: Any, **kwargs: Any
+) -> AuditEventDetails:
+    return AuditEventDetails(resource_id=result.tunnel.id)
 
 
 class TunnelDisabledError(Exception):
@@ -467,7 +481,11 @@ class TunnelsService(BaseWorkspaceService):
         ).decode("utf-8")
 
     @require_scope("tunnel:create")
-    @audit_log(resource_type="workspace_tunnel", action="create")
+    @audit_log(
+        resource_type="workspace_tunnel",
+        action="create",
+        terminal_metadata=_managed_created_audit,
+    )
     async def create_managed_tunnel(
         self, params: ManagedTunnelCreate
     ) -> ManagedTunnelCreated:
@@ -543,7 +561,11 @@ class TunnelsService(BaseWorkspaceService):
         )
 
     @require_scope("tunnel:create")
-    @audit_log(resource_type="workspace_tunnel", action="create")
+    @audit_log(
+        resource_type="workspace_tunnel",
+        action="create",
+        terminal_metadata=_native_created_audit,
+    )
     async def create_native_tunnel(
         self, params: NativeTunnelCreate
     ) -> NativeTunnelCreated:

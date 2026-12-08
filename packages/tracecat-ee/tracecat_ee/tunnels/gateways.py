@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,10 +32,13 @@ from tracecat_ee.tunnels.k8s import (
     gateway_backend,
     reconcile_forever,
 )
-from tracecat_ee.tunnels.schemas import TunnelProvider
+from tracecat_ee.tunnels.schemas import TunnelHost, TunnelProvider
 
 # Arbitrary constant that identifies the gateway reconcile leader lock.
 _RECONCILE_LOCK_KEY = 0x7472_6163_7475_6E6C
+
+
+_PUBLIC_HOST = TypeAdapter(TunnelHost)
 
 
 class TunnelGatewayUnavailableError(TracecatValidationError):
@@ -51,6 +55,10 @@ _PROVIDER_REQUIREMENTS: dict[TunnelProvider, str] = {
         "(TRACECAT__TUNNEL_GATEWAY_BACKEND=server)"
     ),
 }
+NO_GATEWAY_BACKEND = (
+    "Tunnels require a tunnel gateway backend: set TRACECAT__TUNNEL_GATEWAY_BACKEND "
+    "to server (tunnel server) or kubernetes (Pangolin gateways)"
+)
 NATIVE_REQUIRES_PUBLIC_HOST = (
     "Native tunnels require TRACECAT__TUNNEL_PUBLIC_HOST, the host site agents dial"
 )
@@ -76,6 +84,17 @@ def provider_requirement(provider: TunnelProvider) -> str:
     return _PROVIDER_REQUIREMENTS[provider]
 
 
+def public_host() -> str | None:
+    """``TRACECAT__TUNNEL_PUBLIC_HOST``, normalized like a tunnel target host.
+
+    ``None`` when unset. Raises ``ValueError`` when it is not a hostname or IP
+    address.
+    """
+    if not (raw := config.TRACECAT__TUNNEL_PUBLIC_HOST):
+        return None
+    return _PUBLIC_HOST.validate_python(raw)
+
+
 def require_provider(provider: TunnelProvider) -> None:
     """Raise unless this deployment can manage tunnels of ``provider``.
 
@@ -84,7 +103,7 @@ def require_provider(provider: TunnelProvider) -> None:
     """
     if deployment_provider() is not provider:
         raise TunnelGatewayUnavailableError(provider_requirement(provider))
-    if provider is TunnelProvider.NATIVE and not config.TRACECAT__TUNNEL_PUBLIC_HOST:
+    if provider is TunnelProvider.NATIVE and public_host() is None:
         raise TunnelGatewayUnavailableError(NATIVE_REQUIRES_PUBLIC_HOST)
 
 
@@ -93,17 +112,25 @@ def kubernetes_enabled() -> bool:
 
 
 def validate_gateway_config() -> None:
-    """Fail at startup on a gateway host template the backend cannot use.
+    """Fail at startup on tunnel server settings that can't work.
 
     One tunnel server serves every native tunnel, so its host must not vary
-    per tunnel.
+    per tunnel, and the public host must be a valid hostname or IP address.
+    Every service that creates or routes tunnels calls this at startup.
     """
-    template = config.TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE
-    if gateway_backend() is TunnelGatewayBackend.SERVER and "{tunnel_id}" in template:
+    if gateway_backend() is not TunnelGatewayBackend.SERVER:
+        return
+    if "{tunnel_id}" in config.TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:
         raise ValueError(
             "TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE must be the tunnel server's "
             "host, without {tunnel_id}, when TRACECAT__TUNNEL_GATEWAY_BACKEND=server"
         )
+    try:
+        public_host()
+    except ValidationError as exc:
+        raise ValueError(
+            "TRACECAT__TUNNEL_PUBLIC_HOST must be a hostname or IP address"
+        ) from exc
 
 
 def gateway_host(provider: TunnelProvider, tunnel_id: uuid.UUID) -> str:

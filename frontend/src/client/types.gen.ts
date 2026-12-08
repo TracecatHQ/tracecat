@@ -16252,6 +16252,10 @@ export type TunnelAvailabilityRead = {
    * Provider of tunnels created here: `pangolin` with the Kubernetes gateway backend, `native` with the tunnel server backend.
    */
   provider?: TunnelProvider | null
+  /**
+   * Why tunnels can't be created here, naming the setting to change.
+   */
+  reason?: string | null
 }
 
 export type TunnelCreate = {

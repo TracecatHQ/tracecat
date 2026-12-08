@@ -9,7 +9,9 @@ to ``workspace_tunnel``, makes its Pangolin-only columns nullable (native
 tunnels have no Pangolin settings), and creates ``tunnel_ca`` (the
 installation's tunnel CA) and ``tunnel_server_status`` (the tunnel server's
 latest status report). Dropping NOT NULL and adding nullable columns are
-catalog-only changes.
+catalog-only changes. A CHECK keeps the three Pangolin settings required
+for Pangolin tunnels; adding it scans ``workspace_tunnel``, which is small,
+and every existing row passes.
 
 The previous app version keeps working until someone creates a native tunnel.
 After that, its replicas fail to list tunnels: they expect ``endpoint`` to be
@@ -37,11 +39,15 @@ _PANGOLIN_COLUMNS: tuple[tuple[str, sa.types.TypeEngine[Any]], ...] = (
     ("client_id", sa.String(length=255)),
     ("encrypted_client_secret", sa.LargeBinary()),
 )
-_NATIVE_COLUMNS = (
-    "enroll_code_hash",
-    "enroll_code_expires_at",
-    "cert_serial",
-    "previous_cert_serial",
+_NATIVE_COLUMNS: tuple[tuple[str, sa.types.TypeEngine[Any]], ...] = (
+    ("enroll_code_hash", sa.String(length=64)),
+    ("enroll_code_expires_at", sa.TIMESTAMP(timezone=True)),
+    ("cert_serial", sa.String(length=40)),
+    ("previous_cert_serial", sa.String(length=40)),
+)
+_PANGOLIN_SETTINGS_CHECK = (
+    "provider <> 'pangolin' OR (endpoint IS NOT NULL AND client_id IS NOT NULL "
+    "AND encrypted_client_secret IS NOT NULL)"
 )
 
 
@@ -65,22 +71,14 @@ def _timestamps() -> list[sa.Column[datetime]]:
 def upgrade() -> None:
     for column, type_ in _PANGOLIN_COLUMNS:
         op.alter_column("workspace_tunnel", column, existing_type=type_, nullable=True)
-    op.add_column(
+    # Every existing row is a Pangolin tunnel with all three settings.
+    op.create_check_constraint(
+        op.f("ck_workspace_tunnel_pangolin_settings"),
         "workspace_tunnel",
-        sa.Column("enroll_code_hash", sa.String(length=64), nullable=True),
+        _PANGOLIN_SETTINGS_CHECK,
     )
-    op.add_column(
-        "workspace_tunnel",
-        sa.Column("enroll_code_expires_at", sa.TIMESTAMP(timezone=True), nullable=True),
-    )
-    op.add_column(
-        "workspace_tunnel",
-        sa.Column("cert_serial", sa.String(length=40), nullable=True),
-    )
-    op.add_column(
-        "workspace_tunnel",
-        sa.Column("previous_cert_serial", sa.String(length=40), nullable=True),
-    )
+    for column, type_ in _NATIVE_COLUMNS:
+        op.add_column("workspace_tunnel", sa.Column(column, type_, nullable=True))
     op.create_unique_constraint(
         op.f("uq_workspace_tunnel_enroll_code_hash"),
         "workspace_tunnel",
@@ -126,7 +124,12 @@ def downgrade() -> None:
         "workspace_tunnel",
         type_="unique",
     )
-    for column in reversed(_NATIVE_COLUMNS):
+    for column, _ in reversed(_NATIVE_COLUMNS):
         op.drop_column("workspace_tunnel", column)
+    op.drop_constraint(
+        op.f("ck_workspace_tunnel_pangolin_settings"),
+        "workspace_tunnel",
+        type_="check",
+    )
     for column, type_ in _PANGOLIN_COLUMNS:
         op.alter_column("workspace_tunnel", column, existing_type=type_, nullable=False)

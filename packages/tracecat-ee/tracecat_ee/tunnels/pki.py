@@ -130,7 +130,17 @@ def load_ca(cert_pem: str, private_key_pem: bytes) -> TunnelCA:
     key = serialization.load_pem_private_key(private_key_pem, password=None)
     if not isinstance(key, ec.EllipticCurvePrivateKey):
         raise ValueError("Tunnel CA key is not an ECDSA key")
+    if _public_der(key.public_key()) != _public_der(cert.public_key()):
+        raise ValueError("Tunnel CA key does not match its certificate")
     return TunnelCA(cert=cert, key=key)
+
+
+def _public_der(key: object) -> bytes:
+    if not isinstance(key, ec.EllipticCurvePublicKey):
+        raise ValueError("Tunnel CA certificate does not hold an ECDSA key")
+    return key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
 
 
 def _csr_public_key(csr_pem: str) -> ec.EllipticCurvePublicKey:

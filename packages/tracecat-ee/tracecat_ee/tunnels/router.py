@@ -17,8 +17,10 @@ from tracecat.pagination import Page, PageParams, PaginationError
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels.gateways import (
+    NO_GATEWAY_BACKEND,
     TunnelGatewayUnavailableError,
     deployment_provider,
+    require_provider,
 )
 from tracecat_ee.tunnels.pangolin import PangolinError
 from tracecat_ee.tunnels.schemas import (
@@ -32,7 +34,6 @@ from tracecat_ee.tunnels.schemas import (
     TunnelDetailRead,
     TunnelGatewayKeyRead,
     TunnelGatewayPolicyRead,
-    TunnelProvider,
     TunnelRead,
     TunnelStatusRead,
     TunnelUpdate,
@@ -105,17 +106,17 @@ async def get_tunnel_availability(
     *,
     role: WorkspaceActorRouteRole,
 ) -> TunnelAvailabilityRead:
-    """Report whether this deployment can run tunnels, and of which provider.
-
-    With the tunnel server but no public host, the provider is ``native`` and
-    ``available`` is false, so the UI can name the missing setting.
-    """
+    """Report whether this deployment can run tunnels, of which provider, and if not, why."""
     provider = deployment_provider()
-    available = provider is not None and (
-        provider is not TunnelProvider.NATIVE
-        or bool(config.TRACECAT__TUNNEL_PUBLIC_HOST)
-    )
-    return TunnelAvailabilityRead(available=available, provider=provider)
+    if provider is None:
+        return TunnelAvailabilityRead(available=False, reason=NO_GATEWAY_BACKEND)
+    try:
+        require_provider(provider)
+    except TunnelGatewayUnavailableError as exc:
+        return TunnelAvailabilityRead(
+            available=False, provider=provider, reason=str(exc)
+        )
+    return TunnelAvailabilityRead(available=True, provider=provider)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

@@ -263,6 +263,10 @@ class TunnelAvailabilityRead(BaseModel):
             "gateway backend, `native` with the tunnel server backend."
         ),
     )
+    reason: str | None = Field(
+        default=None,
+        description="Why tunnels can't be created here, naming the setting to change.",
+    )
 
 
 class TunnelGatewayKeyRead(BaseModel):
