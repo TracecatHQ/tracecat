@@ -121,8 +121,8 @@ async def complete_with_target(
 ) -> str:
     """Execute a single-turn LLM completion against a pre-resolved target.
 
-    Does not touch the database; callers should release any DB session before
-    calling this function. Usage is added to ``agent_session_id``'s totals.
+    Holds no database session during the provider call; callers should release
+    theirs first. Passthrough usage is then recorded in a short session of its own.
 
     Raises:
         LLMCompletionError: If the provider request fails, returns an
