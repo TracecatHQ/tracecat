@@ -26,6 +26,10 @@ with workflow.unsafe.imports_passed_through():
         CaseAgentSessionBackfillWorkflow,
         case_agent_session_backfill_activity,
     )
+    from tracecat.cases.change_line_backfill.workflow import (
+        CaseEventChangeBackfillWorkflow,
+        case_event_change_backfill_activity,
+    )
     from tracecat.db.engine import verify_rls_enforceable_login
     from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
     from tracecat.dsl.client import get_temporal_client
@@ -101,6 +105,7 @@ def new_sandbox_runner() -> SandboxedWorkflowRunner:
 def get_activities() -> list[Callable]:
     activities: list[Callable] = [
         case_agent_session_backfill_activity,
+        case_event_change_backfill_activity,
         *DSLActivities.load(),
         *CollectionActivities.get_activities(),
         resolve_agent_preset_version_ref_activity,
@@ -169,6 +174,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         with ThreadPoolExecutor(max_workers=threadpool_max_workers) as executor:
             workflows: list[type] = [
                 CaseAgentSessionBackfillWorkflow,
+                CaseEventChangeBackfillWorkflow,
                 DSLWorkflow,
             ]
 

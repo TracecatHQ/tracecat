@@ -3765,6 +3765,36 @@ export type CaseDurationUpdate = {
 }
 
 /**
+ * Aggregate result of the case event change line backfill.
+ */
+export type CaseEventChangeBackfillResponse = {
+  batches_processed: number
+  events_scanned: number
+  events_backfilled: number
+  lines_written: number
+  parse_failures: number
+  skipped: {
+    [key: string]: number
+  }
+}
+
+/**
+ * Response after starting or joining the change line backfill.
+ */
+export type CaseEventChangeBackfillStartResponse = {
+  operation_id: string
+}
+
+/**
+ * Current state and optional result of the change line backfill.
+ */
+export type CaseEventChangeBackfillStatusResponse = {
+  operation_id: string
+  status: CaseAgentSessionBackfillStatus
+  report?: CaseEventChangeBackfillResponse | null
+}
+
+/**
  * Base read model for all event types.
  */
 export type CaseEventRead =
@@ -20108,6 +20138,16 @@ export type AdminMaintenanceGetCaseAgentSessionInteractionBackfillData = {
 export type AdminMaintenanceGetCaseAgentSessionInteractionBackfillResponse =
   CaseAgentSessionInteractionBackfillStatusResponse
 
+export type AdminMaintenanceStartCaseEventChangeBackfillResponse =
+  CaseEventChangeBackfillStartResponse
+
+export type AdminMaintenanceGetCaseEventChangeBackfillData = {
+  operationId: string
+}
+
+export type AdminMaintenanceGetCaseEventChangeBackfillResponse =
+  CaseEventChangeBackfillStatusResponse
+
 export type AdminRegistryListPlatformRepositoriesResponse =
   Array<RegistryRepositoryReadMinimal>
 
@@ -26850,6 +26890,31 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseAgentSessionInteractionBackfillStatusResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/admin/maintenance/case-event-changes/backfill": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        202: CaseEventChangeBackfillStartResponse
+      }
+    }
+  }
+  "/admin/maintenance/case-event-changes/backfill/{operation_id}": {
+    get: {
+      req: AdminMaintenanceGetCaseEventChangeBackfillData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseEventChangeBackfillStatusResponse
         /**
          * Validation Error
          */

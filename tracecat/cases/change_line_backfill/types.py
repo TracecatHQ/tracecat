@@ -1,0 +1,40 @@
+"""Types for the case event change line backfill."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+
+class CaseEventChangeBackfillSkipReason(StrEnum):
+    """Why a scanned event got no change lines."""
+
+    CASE_CREATED_WITHOUT_SNAPSHOT = "case_created_without_snapshot"
+    """A ``case_created`` event from before snapshots were stored."""
+    VALUES_NOT_STORED = "values_not_stored"
+    """A payload or description event: its values were never stored on it."""
+    NO_CHANGES = "no_changes"
+    """Any other event whose stored data records no change, e.g. no diffs."""
+
+
+@dataclass(frozen=True, slots=True)
+class CaseEventChangeBackfillReport:
+    """Totals for one backfill run, so far or at the end.
+
+    Also the activity's heartbeat details, so a retried attempt resumes after
+    ``last_surrogate_id`` and keeps adding to these totals.
+    """
+
+    last_surrogate_id: int = 0
+    """The last event scanned; the next batch starts after it."""
+    batches_processed: int = 0
+    events_scanned: int = 0
+    """Events without lines, of the types the backfill writes lines for."""
+    events_backfilled: int = 0
+    lines_written: int = 0
+    parse_failures: int = 0
+    """Events whose stored data the event schema no longer accepts."""
+    skipped: Mapping[CaseEventChangeBackfillSkipReason, int] = field(
+        default_factory=dict
+    )
