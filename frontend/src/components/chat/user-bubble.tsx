@@ -145,7 +145,7 @@ function MessageBubble({
 }
 
 /** Height a user message folds to; longer messages open with a toggle. */
-export const COLLAPSED_MESSAGE_HEIGHT = 160
+export const COLLAPSED_MESSAGE_HEIGHT = 96
 
 /** Folds long text to a few lines, with a toggle to read the rest. */
 function CollapsibleText({ children }: { children: ReactNode }) {
