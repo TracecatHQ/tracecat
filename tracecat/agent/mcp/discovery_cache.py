@@ -191,46 +191,6 @@ class UserMCPDiscoveryCache:
         self._total_bytes -= len(entry.payload)
         return True
 
-    def contains_fresh(self, key: UserMCPDiscoveryCacheKey) -> bool:
-        """Return whether an unexpired entry exists without deserializing definitions."""
-        entry = self._entries.get(key)
-        if entry is None:
-            return False
-        if entry.expires_at <= self._clock():
-            self._pop_entry(key)
-            return False
-        return True
-
-    def is_inflight(self, key: UserMCPDiscoveryCacheKey) -> bool:
-        """Return whether a peer task is currently discovering ``key``."""
-        return key in self._inflight
-
-    async def wait_inflight(
-        self, key: UserMCPDiscoveryCacheKey
-    ) -> tuple[bool, dict[str, MCPToolDefinition] | None, Exception | None]:
-        """Await an active in-flight discovery without starting a new one.
-
-        Returns ``(handled, definitions, error)``. When ``handled`` is False,
-        either no discovery was in flight or the leader was cancelled,
-        invalidated, or hit an unshared caller-local error.
-        """
-        inflight = self._inflight.get(key)
-        if inflight is None:
-            return (False, None, None)
-        inflight.waiters += 1
-        try:
-            await inflight.done.wait()
-        finally:
-            inflight.waiters -= 1
-        if inflight.succeeded:
-            if inflight.payload is not None:
-                return (True, _deserialize_definitions(inflight.payload), None)
-            if inflight.definitions is not None:
-                return (True, clone_tool_definitions(inflight.definitions), None)
-        if inflight.error is not None:
-            return (True, None, inflight.error)
-        return (False, None, None)
-
     def get(self, key: UserMCPDiscoveryCacheKey) -> dict[str, MCPToolDefinition] | None:
         """Return freshly deserialized tool definitions if present and unexpired."""
         entry = self._entries.get(key)
@@ -263,13 +223,20 @@ class UserMCPDiscoveryCache:
             if (cached := self.get(key)) is not None:
                 return cached
 
-            if key in self._inflight:
-                handled, definitions, error = await self.wait_inflight(key)
-                if handled:
-                    if error is not None:
-                        raise error
-                    if definitions is not None:
-                        return definitions
+            inflight = self._inflight.get(key)
+            if inflight is not None:
+                inflight.waiters += 1
+                try:
+                    await inflight.done.wait()
+                finally:
+                    inflight.waiters -= 1
+                if inflight.succeeded:
+                    if inflight.payload is not None:
+                        return _deserialize_definitions(inflight.payload)
+                    if inflight.definitions is not None:
+                        return clone_tool_definitions(inflight.definitions)
+                if inflight.error is not None:
+                    raise inflight.error
                 # Leader was cancelled, invalidated, or hit a caller-local
                 # error; re-check cache or elect a new leader.
                 continue

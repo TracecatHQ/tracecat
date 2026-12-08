@@ -2408,6 +2408,120 @@ class TestBuildToolDefinitionsActivity:
         ] == [True, True, True, True]
         USER_MCP_DISCOVERY_CACHE.clear()
 
+    @pytest.mark.anyio
+    async def test_queued_coordinator_servers_do_not_hold_slots_when_peer_registers_first(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Leader election happens before slot checkout, preventing TOCTOU slot starvation."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        local_ids = [uuid.uuid4() for _ in range(4)]
+        peer_busy_ids = [uuid.uuid4() for _ in range(4)]
+        shared_ids = [uuid.uuid4() for _ in range(4)]
+        healthy_id = uuid.uuid4()
+        all_ids = [*local_ids, *peer_busy_ids, *shared_ids, healthy_id]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now)
+            for iid in all_ids
+        }
+
+        def _ref(name: str, iid: uuid.UUID) -> dict[str, Any]:
+            return {
+                "type": "http",
+                "name": name,
+                "url": f"https://{name}.example.test/mcp",
+                "id": str(iid),
+            }
+
+        local_refs = [_ref(f"local_{i}", iid) for i, iid in enumerate(local_ids)]
+        peer_busy_refs = [_ref(f"peer_{i}", iid) for i, iid in enumerate(peer_busy_ids)]
+        shared_refs = [_ref(f"shared_{i}", iid) for i, iid in enumerate(shared_ids)]
+        healthy_ref = _ref("healthy", healthy_id)
+        all_refs = [*local_refs, *peer_busy_refs, *shared_refs, healthy_ref]
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=all_refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 4)
+        monkeypatch.setattr(
+            user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.05, raising=False
+        )
+        monkeypatch.setattr(
+            user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.14, raising=False
+        )
+
+        peer_started = asyncio.Event()
+
+        async def discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            del config
+            if server_name.startswith("peer_"):
+                peer_started.set()
+                await asyncio.sleep(0.03)
+            elif server_name.startswith("local_"):
+                await asyncio.sleep(0.03)
+            elif server_name.startswith("shared_"):
+                await asyncio.sleep(0.02)
+            return _mcp_tools(server_name, "ping")
+
+        monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", discover_once)
+
+        # Single-scope peer registers shared_* behind its own busy peer_* slots first.
+        peer_task = asyncio.create_task(
+            AgentActivities().build_tool_definitions(
+                BuildToolDefsArgs(
+                    role=mock_role,
+                    tool_filters=ToolFilters(actions=[]),
+                    mcp_servers=[
+                        cast(Any, dict(r)) for r in (*peer_busy_refs, *shared_refs)
+                    ],
+                    fail_on_mcp_discovery_error=False,
+                )
+            )
+        )
+        await asyncio.wait_for(peer_started.wait(), timeout=1.0)
+
+        coord_result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[
+                            cast(Any, dict(r))
+                            for r in (*local_refs, *shared_refs, healthy_ref)
+                        ],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="child",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(healthy_ref))],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                ],
+            )
+        )
+        await peer_task
+
+        root_tools = coord_result.scopes["root"].tool_definitions
+        assert "mcp__healthy__ping" in root_tools
+        for idx in range(4):
+            assert f"mcp__shared_{idx}__ping" in root_tools
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:

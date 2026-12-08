@@ -226,6 +226,8 @@ def _typed_discovery_error(
     exc: BaseException,
 ) -> UserMCPDiscoveryError:
     """Map a discovery failure onto the typed error that carries its owner."""
+    if isinstance(exc, UserMCPDiscoveryError):
+        return exc
     status_codes = _discovery_error_status_codes(exc)
     if status_codes & {
         int(httpx.codes.UNAUTHORIZED),

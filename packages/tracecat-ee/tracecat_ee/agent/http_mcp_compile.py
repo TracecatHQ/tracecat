@@ -20,7 +20,6 @@ from tracecat.agent.mcp.discovery_cache import (
     UserMCPDiscoveryCacheKey,
     clone_tool_definitions,
     compute_headers_digest,
-    user_mcp_discovery_cache_context,
 )
 from tracecat.auth.types import Role
 from tracecat.concurrency import gather_or_cancel
@@ -352,82 +351,63 @@ class HTTPMCPCompileCoordinator:
             async with lock:
                 if (existing := self._discovery_outcomes.get(dedup_key)) is not None:
                     return existing
-                server_cache_keys = (
-                    {server_name: cache_key} if cache_key is not None else None
-                )
+
+                async def _fetch_with_slot() -> dict[str, MCPToolDefinition]:
+                    async with slots:
+                        if self._budget_exhausted or loop.time() >= discovery_deadline:
+                            raise UserMCPDiscoveryBudgetExceededError(server_name)
+                        budget_timeout = asyncio.timeout_at(discovery_deadline)
+                        try:
+                            async with budget_timeout:
+                                return await discover_user_mcp_tools(
+                                    [server], fail_on_error=True
+                                )
+                        except TimeoutError as exc:
+                            raise UserMCPDiscoveryTimeoutError(server_name) from exc
+                        finally:
+                            if budget_timeout.expired():
+                                self._budget_exhausted = True
+
                 try:
-                    definitions: dict[str, MCPToolDefinition] | None = None
-                    # Await any peer build's in-flight discovery without holding
-                    # one of this compile's concurrency slots so healthy servers
-                    # in this compile can proceed immediately.
                     if cache_key is not None:
-                        while USER_MCP_DISCOVERY_CACHE.is_inflight(cache_key):
-                            if (
-                                self._budget_exhausted
-                                or loop.time() >= discovery_deadline
-                            ):
-                                raise UserMCPDiscoveryBudgetExceededError(server_name)
+                        # Warm hits bypass the network deadline and slots.
+                        if (
+                            cached := USER_MCP_DISCOVERY_CACHE.get(cache_key)
+                        ) is not None:
+                            definitions = cached
+                        else:
+                            # Acquire the compile semaphore only inside the
+                            # atomically elected single-flight leader callback
+                            # so peer waiters never hold local slots.
                             wait_timeout = asyncio.timeout_at(discovery_deadline)
                             try:
                                 async with wait_timeout:
-                                    (
-                                        handled,
-                                        shared_defs,
-                                        shared_error,
-                                    ) = await USER_MCP_DISCOVERY_CACHE.wait_inflight(
-                                        cache_key
+                                    definitions = (
+                                        await USER_MCP_DISCOVERY_CACHE.get_or_discover(
+                                            cache_key,
+                                            _fetch_with_slot,
+                                            share_error=lambda exc: (
+                                                not isinstance(
+                                                    exc,
+                                                    UserMCPDiscoveryBudgetExceededError,
+                                                )
+                                            ),
+                                        )
                                     )
                             except TimeoutError as exc:
                                 raise UserMCPDiscoveryTimeoutError(server_name) from exc
                             finally:
                                 if wait_timeout.expired():
                                     self._budget_exhausted = True
-                            if handled:
-                                if shared_error is not None:
-                                    if isinstance(shared_error, UserMCPDiscoveryError):
-                                        raise shared_error
-                                    raise _typed_discovery_error(
-                                        server_name, shared_error
-                                    ) from shared_error
-                                if shared_defs is not None:
-                                    definitions = shared_defs
-                                    break
-
-                    if definitions is not None:
-                        pass
-                    # Skip the compile concurrency slot and shared network
-                    # deadline when the TTL cache is already warm.
-                    elif (
-                        cache_key is not None
-                        and USER_MCP_DISCOVERY_CACHE.contains_fresh(cache_key)
-                    ):
-                        with user_mcp_discovery_cache_context(server_cache_keys):
-                            definitions = await discover_user_mcp_tools(
-                                [server], fail_on_error=True
-                            )
                     else:
-                        async with slots:
-                            if (
-                                self._budget_exhausted
-                                or loop.time() >= discovery_deadline
-                            ):
-                                raise UserMCPDiscoveryBudgetExceededError(server_name)
-                            budget_timeout = asyncio.timeout_at(discovery_deadline)
-                            try:
-                                async with budget_timeout:
-                                    with user_mcp_discovery_cache_context(
-                                        server_cache_keys
-                                    ):
-                                        definitions = await discover_user_mcp_tools(
-                                            [server], fail_on_error=True
-                                        )
-                            except TimeoutError as exc:
-                                raise UserMCPDiscoveryTimeoutError(server_name) from exc
-                            finally:
-                                if budget_timeout.expired():
-                                    self._budget_exhausted = True
+                        definitions = await _fetch_with_slot()
                 except Exception as exc:
-                    outcome = _CompiledServerDiscoveryOutcome(error=exc)
+                    typed_exc = (
+                        exc
+                        if isinstance(exc, UserMCPDiscoveryError)
+                        else _typed_discovery_error(server_name, exc)
+                    )
+                    outcome = _CompiledServerDiscoveryOutcome(error=typed_exc)
                 else:
                     outcome = _CompiledServerDiscoveryOutcome(definitions=definitions)
                 self._discovery_outcomes[dedup_key] = outcome
