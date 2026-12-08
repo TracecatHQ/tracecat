@@ -30,7 +30,6 @@ from redis.asyncio.connection import Connection
 from redis.auth.token import SimpleToken
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from tracecat.cases.durations.consumer import CaseDurationSyncConsumer
 from tracecat.redis import auth
 from tracecat.redis import client as redis_client_module
 from tracecat.redis.auth import (
@@ -196,44 +195,6 @@ async def test_blocking_stream_read_recovers_after_connection_is_killed(
 
     result = await asyncio.wait_for(read, timeout=5)
     assert result == [["events", [(message_id, {"n": "1"})]]]
-
-
-@pytest.mark.anyio
-async def test_case_duration_consumer_recovers_after_connections_are_killed(
-    redis_client: RedisClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def no_backfill() -> bool:
-        return True
-
-    monkeypatch.setattr(
-        "tracecat.cases.durations.consumer.enqueue_rollout_backfill_once",
-        no_backfill,
-    )
-    stop = asyncio.Event()
-    consumer = CaseDurationSyncConsumer(redis_client, stop_event=stop)
-    consumer.block_ms = 500
-    handled: asyncio.Queue[str] = asyncio.Queue()
-
-    async def handle(entries: list[tuple[str, dict[str, str]]]) -> None:
-        for message_id, _fields in entries:
-            await handled.put(message_id)
-        await redis_client.xack(
-            consumer.stream_key, consumer.group, [m for m, _ in entries]
-        )
-
-    monkeypatch.setattr(consumer, "_handle_entries", handle)
-    task = asyncio.create_task(consumer.run())
-    try:
-        await wait_for(blocked_in("xreadgroup"))
-        assert kill_connections() >= 1
-
-        with _admin() as admin:
-            message_id = admin.xadd(consumer.stream_key, {"job": "1"})
-        assert await asyncio.wait_for(handled.get(), timeout=10) == message_id
-        assert not task.done()
-    finally:
-        stop.set()
-        await asyncio.wait_for(task, timeout=5)
 
 
 @pytest.mark.anyio

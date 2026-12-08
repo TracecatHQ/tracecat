@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from tracecat.cases.durations.reconciliation import CaseDurationBackfills
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_serialized_session
 from tracecat.db.locks import pg_advisory_xact_lock
@@ -30,9 +29,7 @@ from tracecat.workspace_sync.operations.domain import (
     preview_summary,
 )
 from tracecat.workspace_sync.operations.reconciliation import (
-    CASE_DURATION_BACKFILLS,
     SCHEDULE_CHANGES,
-    reconcile_case_duration_backfills,
     reconcile_schedules,
 )
 from tracecat.workspace_sync.operations.schemas import (
@@ -244,10 +241,7 @@ async def workspace_sync_apply(ref: SyncOperationRef) -> None:
                     raise StaleSyncPreviewError(
                         "Preview artifact is no longer available"
                     ) from None
-                with (
-                    ScheduleChanges.capture(session) as changes,
-                    CaseDurationBackfills.capture(session) as backfills,
-                ):
+                with ScheduleChanges.capture(session) as changes:
                     result = await sync.apply(inputs, prepared, operation.id)
                 operation.result = json_document(
                     result.model_dump(mode="json")
@@ -260,9 +254,6 @@ async def workspace_sync_apply(ref: SyncOperationRef) -> None:
                         changes, mode="json"
                     ),
                     "schedule_role": role.model_dump(mode="json"),
-                    "case_duration_backfills": CASE_DURATION_BACKFILLS.dump_python(
-                        backfills, mode="json"
-                    ),
                 }
                 # The import and its pending external effects commit atomically.
                 # A retry with this receipt skips source guards and database writes.
@@ -271,7 +262,6 @@ async def workspace_sync_apply(ref: SyncOperationRef) -> None:
             if operation.status == "completed":
                 return
             await reconcile_schedules(session, ref.role, operation)
-            await reconcile_case_duration_backfills(operation)
             operation.status = "completed"
             operation.stage = "finished"
             operation.error = None

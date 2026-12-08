@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from tracecat.cases.durations.schemas import (
@@ -15,17 +16,19 @@ from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.event_schemas import CaseDurationSnapshot, DurationChangedEvent
 from tracecat.cases.events import CaseEventsService
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import Case, CaseDuration
-from tracecat.exceptions import TracecatValidationError
+from tracecat.db.models import Case, CaseDuration, CaseEvent
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.service import requires_entitlement
 from tracecat.tiers.enums import Entitlement
 
 
 class CaseDurationRecordsService(CaseDurationService):
-    """Edits a case's duration records by hand, recording each as a case event.
+    """Deprecated: edits a case's stored duration records by hand.
 
-    Kept apart from ``CaseDurationService`` because case events sync
-    durations through that service, so it cannot import the events service.
+    Durations are computed from case events when read, so these records no
+    longer change any duration the API, UI or MCP returns, except through the
+    ``duration_changed`` case event each edit records. The endpoints are
+    deprecated and will be removed with the ``case_duration`` table.
     """
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -173,6 +176,76 @@ class CaseDurationRecordsService(CaseDurationService):
                 old=old,
                 new=new,
             ),
-            # A recompute would overwrite the record edited by hand.
-            sync_durations=False,
+        )
+
+    async def _validate_event_references(
+        self, case_id: uuid.UUID, *event_ids: uuid.UUID | None
+    ) -> None:
+        requested = {event_id for event_id in event_ids if event_id is not None}
+        if not requested:
+            return
+        found = set(
+            await self.session.scalars(
+                select(CaseEvent.id)
+                .where(
+                    CaseEvent.workspace_id == self.workspace_id,
+                    CaseEvent.case_id == case_id,
+                    CaseEvent.id.in_(requested),
+                )
+                .with_for_update(read=True, key_share=True)
+            )
+        )
+        if found != requested:
+            raise TracecatNotFoundError("Duration event not found on case")
+
+    async def _ensure_unique_case_duration(
+        self,
+        case_id: uuid.UUID,
+        definition_id: uuid.UUID,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> None:
+        stmt = select(CaseDuration.id).where(
+            CaseDuration.workspace_id == self.workspace_id,
+            CaseDuration.case_id == case_id,
+            CaseDuration.definition_id == definition_id,
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(CaseDuration.id != exclude_id)
+        result = await self.session.execute(stmt)
+        if result.scalars().first() is not None:
+            raise TracecatValidationError(
+                "A duration for this definition already exists on the case"
+            )
+
+    async def _get_case_duration_entity(
+        self, duration_id: uuid.UUID, case_id: uuid.UUID, *, for_update: bool = False
+    ) -> CaseDuration:
+        stmt = select(CaseDuration).where(
+            CaseDuration.id == duration_id,
+            CaseDuration.workspace_id == self.workspace_id,
+            CaseDuration.case_id == case_id,
+        )
+        if for_update:
+            # Lock and reload, so the caller's before-and-after history
+            # describes the row as no concurrent edit can change it.
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        result = await self.session.execute(stmt)
+        entity = result.scalars().first()
+        if entity is None:
+            raise TracecatNotFoundError(
+                f"Case duration {duration_id} not found for this case"
+            )
+        return entity
+
+    def _to_read_model(self, entity: CaseDuration) -> CaseDurationRead:
+        return CaseDurationRead(
+            id=entity.id,
+            case_id=entity.case_id,
+            definition_id=entity.definition_id,
+            start_event_id=entity.start_event_id,
+            end_event_id=entity.end_event_id,
+            started_at=entity.started_at,
+            ended_at=entity.ended_at,
+            duration=entity.duration,
         )

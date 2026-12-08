@@ -238,9 +238,15 @@ class CaseDurationUpdate(BaseModel):
 
 
 class CaseDurationRead(CaseDurationBase):
-    """Read model for case duration records."""
+    """A case's duration for one definition, computed from its events."""
 
-    id: uuid.UUID = Field(...)
+    id: uuid.UUID = Field(
+        ...,
+        description=(
+            "The duration definition's ID, the same as definition_id. Stored "
+            "records from the deprecated create endpoint carry their own ID."
+        ),
+    )
     case_id: uuid.UUID = Field(...)
     model_config = ConfigDict(from_attributes=True)
 

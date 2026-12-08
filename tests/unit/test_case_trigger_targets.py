@@ -81,15 +81,6 @@ pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 # ----- Fixtures and helpers -----
 
 
-@pytest.fixture(autouse=True)
-def stub_case_duration_sync() -> Iterator[None]:
-    with patch(
-        "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-        return_value=None,
-    ):
-        yield
-
-
 @pytest.fixture
 def bypass_session(session: AsyncSession) -> Iterator[None]:
     """Route the dispatcher's privileged sessions to the test transaction."""

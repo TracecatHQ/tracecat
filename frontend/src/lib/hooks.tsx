@@ -393,7 +393,11 @@ import {
   hasActiveCaseCommentThreadInvocations,
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
-import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
+import {
+  caseDurationsQueryKey,
+  invalidateCaseActivityQueries,
+  invalidateCaseDurationQueries,
+} from "@/lib/cases/invalidation"
 import type { ModelInfo } from "@/lib/chat"
 import {
   getApiErrorDetail,
@@ -4284,13 +4288,9 @@ export function useCaseDurations({
     isLoading: caseDurationsIsLoading,
     error: caseDurationsError,
   } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: ["case-durations", caseId, workspaceId],
+    queryKey: caseDurationsQueryKey(caseId, workspaceId),
     queryFn: async () => await listCaseDurations(workspaceId, caseId),
     enabled: Boolean(caseId && workspaceId) && enabled,
-    // Durations materialize asynchronously (Redis consumer), so a mutation's
-    // one-shot invalidation can read before the worker finishes. Poll while
-    // the case is open so the recomputed values eventually appear.
-    refetchInterval: 5000,
   })
 
   return {
@@ -4413,6 +4413,8 @@ export function useCreateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment can start or end a duration.
+      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error creating comment", error)
@@ -4456,6 +4458,8 @@ export function useUpdateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment can start or end a duration.
+      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error updating comment", error)
@@ -4498,6 +4502,8 @@ export function useDeleteCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment can start or end a duration.
+      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error deleting comment", error)

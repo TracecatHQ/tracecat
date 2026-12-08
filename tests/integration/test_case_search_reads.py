@@ -28,8 +28,8 @@ from tracecat.db.models import (
     CaseDropdownDefinition,
     CaseDropdownOption,
     CaseDropdownValue,
-    CaseDuration,
     CaseDurationDefinition,
+    CaseEvent,
     CaseTableRow,
     CaseTag,
     User,
@@ -145,17 +145,26 @@ async def synthetic_search_cases(
         case.dropdown_values = [
             CaseDropdownValue(id=uuid.uuid4(), definition=dropdown, option=selected)
         ]
-        case.durations = [
-            CaseDuration(
-                id=uuid.uuid4(),
-                workspace_id=svc_role.workspace_id,
-                definition=duration_definition,
-                duration=timedelta(seconds=number),
-            )
-        ]
         cases.append(case)
     cases[1].parent_id = cases[0].id
-    session.add_all([*cases, unused])
+    session.add_all([*cases, unused, duration_definition])
+    await session.flush()
+    # Each case closes ``number`` seconds after it opens, so its computed
+    # duration is ``number`` seconds.
+    session.add_all(
+        CaseEvent(
+            workspace_id=svc_role.workspace_id,
+            case_id=case.id,
+            type=event_type,
+            data=data,
+            created_at=case.created_at + timedelta(seconds=offset),
+        )
+        for number, case in enumerate(cases, start=1)
+        for event_type, data, offset in (
+            (CaseEventType.CASE_CREATED, {}, 0),
+            (CaseEventType.CASE_CLOSED, {"old": "new", "new": "closed"}, number),
+        )
+    )
     await session.flush()
     result = SyntheticSearchCases(
         tuple(case.id for case in cases),
@@ -260,7 +269,11 @@ async def test_optional_payload_and_duration_hydration_excludes_lookahead_case(
         )
     assert len(page.items) == 2 and page.has_more
     assert all(
-        item.payload and item.durations and item.durations[0].case_id == item.id
+        item.payload
+        and item.durations
+        and item.durations[0].case_id == item.id
+        and item.durations[0].duration
+        == timedelta(seconds=synthetic_search_cases.ids.index(item.id) + 1)
         for item in page.items
     )
     main_query = next(

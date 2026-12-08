@@ -3589,7 +3589,7 @@ export type CaseDurationEventFilters = {
 }
 
 /**
- * Read model for case duration records.
+ * A case's duration for one definition, computed from its events.
  */
 export type CaseDurationRead = {
   /**
@@ -3616,6 +3616,9 @@ export type CaseDurationRead = {
    * Total elapsed time between start and end timestamps.
    */
   duration?: string | null
+  /**
+   * The duration definition's ID, the same as definition_id. Stored records from the deprecated create endpoint carry their own ID.
+   */
   id: string
   case_id: string
 }
@@ -12770,7 +12773,6 @@ export type Role = {
     | "tracecat-cli"
     | "tracecat-executor"
     | "tracecat-agent-executor"
-    | "tracecat-case-duration-sync"
     | "tracecat-case-triggers"
     | "tracecat-llm-gateway"
     | "tracecat-mcp"
@@ -12792,7 +12794,6 @@ export type service_id =
   | "tracecat-cli"
   | "tracecat-executor"
   | "tracecat-agent-executor"
-  | "tracecat-case-duration-sync"
   | "tracecat-case-triggers"
   | "tracecat-llm-gateway"
   | "tracecat-mcp"

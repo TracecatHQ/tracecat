@@ -12580,6 +12580,8 @@ export const $CaseDurationRead = {
       type: "string",
       format: "uuid",
       title: "Id",
+      description:
+        "The duration definition's ID, the same as definition_id. Stored records from the deprecated create endpoint carry their own ID.",
     },
     case_id: {
       type: "string",
@@ -12590,7 +12592,8 @@ export const $CaseDurationRead = {
   type: "object",
   required: ["definition_id", "id", "case_id"],
   title: "CaseDurationRead",
-  description: "Read model for case duration records.",
+  description:
+    "A case's duration for one definition, computed from its events.",
 } as const
 
 export const $CaseDurationSnapshot = {
@@ -40318,7 +40321,6 @@ export const $Role = {
         "tracecat-cli",
         "tracecat-executor",
         "tracecat-agent-executor",
-        "tracecat-case-duration-sync",
         "tracecat-case-triggers",
         "tracecat-llm-gateway",
         "tracecat-mcp",

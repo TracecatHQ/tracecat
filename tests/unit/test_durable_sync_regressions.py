@@ -348,7 +348,7 @@ async def test_schedule_capture_suppresses_volatile_callbacks(session, svc_role)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("effect", ["schedules", "case_duration_backfills"])
+@pytest.mark.parametrize("effect", ["schedules"])
 async def test_committed_import_resumes_schedule_reconciliation_after_failure(
     svc_role, monkeypatch, effect
 ):

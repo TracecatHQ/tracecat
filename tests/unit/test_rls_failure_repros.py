@@ -27,8 +27,6 @@ from tracecat.auth.saml import login as saml_login
 from tracecat.auth.saml import sso_acs
 from tracecat.auth.types import Role
 from tracecat.auth.users import UserManager
-from tracecat.cases.durations.consumer import CaseDurationSyncConsumer
-from tracecat.cases.durations.sync_queue import sync_workspace_case_durations_inline
 from tracecat.contexts import ctx_role
 from tracecat.db import rls as rls_module
 from tracecat.db.engine import get_async_session
@@ -434,8 +432,6 @@ def test_registry_sync_startup_uses_bypass_session_manager() -> None:
         get_workspace_organization_id_activity,
         get_registry_artifacts_for_lock,
         _load_manifest_entry,
-        sync_workspace_case_durations_inline,
-        CaseDurationSyncConsumer._process_backfill_job,
         _resolve_service_role_for_workspace,
         index_search_collection,
         get_tier_limits_activity,

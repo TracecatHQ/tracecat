@@ -1,5 +1,21 @@
 import type { QueryClient } from "@/lib/query"
 
+/** Query key for a case's computed durations. */
+export function caseDurationsQueryKey(caseId: string, workspaceId: string) {
+  return ["case-durations", caseId, workspaceId] as const
+}
+
+/** Refetch a case's durations after a change that can start or end one. */
+export function invalidateCaseDurationQueries(
+  queryClient: QueryClient,
+  caseId: string,
+  workspaceId: string
+) {
+  queryClient.invalidateQueries({
+    queryKey: caseDurationsQueryKey(caseId, workspaceId),
+  })
+}
+
 /** Invalidate field metadata and case data after a field definition changes. */
 export async function invalidateCaseFieldQueries(
   queryClient: QueryClient,
@@ -30,9 +46,7 @@ export function invalidateCaseActivityQueries(
   queryClient.invalidateQueries({
     queryKey: ["case-events", caseId, workspaceId],
   })
-  queryClient.invalidateQueries({
-    queryKey: ["case-durations", caseId, workspaceId],
-  })
+  invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
 }
 
 /** Refetch every view that shows parent/sub-case relationships. */

@@ -152,10 +152,12 @@ export function CasePanelView({
     caseId,
     workspaceId,
   })
+  // Wait for the case: loading it records the view, and a duration can
+  // start or end on that view.
   const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
     caseId,
     workspaceId,
-    enabled: caseAddonsEnabled,
+    enabled: caseAddonsEnabled && Boolean(caseData),
   })
   const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
     useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)

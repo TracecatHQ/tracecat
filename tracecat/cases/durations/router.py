@@ -192,7 +192,10 @@ async def list_case_durations(
     session: AsyncDBSession,
     case_id: uuid.UUID,
 ) -> list[CaseDurationRead]:
-    """List materialized case durations for the provided case."""
+    """List a case's durations, computed from its events.
+
+    Each duration's ``id`` is its definition's ID.
+    """
     service = CaseDurationService(session=session, role=role)
     try:
         return await service.list_durations(case_id)
@@ -212,7 +215,7 @@ async def get_case_duration(
     case_id: uuid.UUID,
     duration_id: uuid.UUID,
 ) -> CaseDurationRead:
-    """Retrieve a persisted case duration."""
+    """Compute one of a case's durations; ``duration_id`` is its definition's ID."""
     service = CaseDurationService(session=session, role=role)
     try:
         return await service.get_duration(case_id, duration_id)
@@ -230,7 +233,10 @@ async def get_case_duration(
 
 
 @durations_router.post(
-    "", response_model=CaseDurationRead, status_code=status.HTTP_201_CREATED
+    "",
+    response_model=CaseDurationRead,
+    status_code=status.HTTP_201_CREATED,
+    deprecated=True,
 )
 @require_scope("case:create")
 async def create_case_duration(
@@ -240,7 +246,14 @@ async def create_case_duration(
     case_id: uuid.UUID,
     params: CaseDurationCreate,
 ) -> CaseDurationRead:
-    """Create a persisted case duration."""
+    """Deprecated, with no replacement: store a case duration record.
+
+    Durations are computed from case events when read, so a stored record no
+    longer changes any duration this API, the UI or MCP returns, except
+    through the ``duration_changed`` event each edit records. A stored
+    record's ID is its own; the IDs that list and get return are definition
+    IDs and do not address stored records.
+    """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
         return await service.create_duration(case_id, params)
@@ -268,7 +281,9 @@ async def create_case_duration(
         ) from err
 
 
-@durations_router.patch("/{duration_id}", response_model=CaseDurationRead)
+@durations_router.patch(
+    "/{duration_id}", response_model=CaseDurationRead, deprecated=True
+)
 @require_scope("case:update")
 async def update_case_duration(
     *,
@@ -278,7 +293,14 @@ async def update_case_duration(
     duration_id: uuid.UUID,
     params: CaseDurationUpdate,
 ) -> CaseDurationRead:
-    """Update a persisted case duration."""
+    """Deprecated, with no replacement: edit a stored case duration record.
+
+    Durations are computed from case events when read, so a stored record no
+    longer changes any duration this API, the UI or MCP returns, except
+    through the ``duration_changed`` event each edit records. A stored
+    record's ID is its own; the IDs that list and get return are definition
+    IDs and do not address stored records.
+    """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
         return await service.update_duration(case_id, duration_id, params)
@@ -308,7 +330,10 @@ async def update_case_duration(
 
 
 @durations_router.delete(
-    "/{duration_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None
+    "/{duration_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    deprecated=True,
 )
 @require_scope("case:delete")
 async def delete_case_duration(
@@ -318,7 +343,14 @@ async def delete_case_duration(
     case_id: uuid.UUID,
     duration_id: uuid.UUID,
 ) -> None:
-    """Delete a persisted case duration."""
+    """Deprecated, with no replacement: delete a stored case duration record.
+
+    Durations are computed from case events when read, so a stored record no
+    longer changes any duration this API, the UI or MCP returns, except
+    through the ``duration_changed`` event each edit records. A stored
+    record's ID is its own; the IDs that list and get return are definition
+    IDs and do not address stored records.
+    """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
         await service.delete_duration(case_id, duration_id)

@@ -8467,7 +8467,9 @@ export const caseDurationsDeleteCaseDurationDefinition = (
 
 /**
  * List Case Durations
- * List materialized case durations for the provided case.
+ * List a case's durations, computed from its events.
+ *
+ * Each duration's ``id`` is its definition's ID.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId
@@ -8491,8 +8493,15 @@ export const caseDurationsListCaseDurations = (
 }
 
 /**
+ * @deprecated
  * Create Case Duration
- * Create a persisted case duration.
+ * Deprecated, with no replacement: store a case duration record.
+ *
+ * Durations are computed from case events when read, so a stored record no
+ * longer changes any duration this API, the UI or MCP returns, except
+ * through the ``duration_changed`` event each edit records. A stored
+ * record's ID is its own; the IDs that list and get return are definition
+ * IDs and do not address stored records.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId
@@ -8520,7 +8529,7 @@ export const caseDurationsCreateCaseDuration = (
 
 /**
  * Get Case Duration
- * Retrieve a persisted case duration.
+ * Compute one of a case's durations; ``duration_id`` is its definition's ID.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.durationId
@@ -8546,8 +8555,15 @@ export const caseDurationsGetCaseDuration = (
 }
 
 /**
+ * @deprecated
  * Update Case Duration
- * Update a persisted case duration.
+ * Deprecated, with no replacement: edit a stored case duration record.
+ *
+ * Durations are computed from case events when read, so a stored record no
+ * longer changes any duration this API, the UI or MCP returns, except
+ * through the ``duration_changed`` event each edit records. A stored
+ * record's ID is its own; the IDs that list and get return are definition
+ * IDs and do not address stored records.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.durationId
@@ -8576,8 +8592,15 @@ export const caseDurationsUpdateCaseDuration = (
 }
 
 /**
+ * @deprecated
  * Delete Case Duration
- * Delete a persisted case duration.
+ * Deprecated, with no replacement: delete a stored case duration record.
+ *
+ * Durations are computed from case events when read, so a stored record no
+ * longer changes any duration this API, the UI or MCP returns, except
+ * through the ``duration_changed`` event each edit records. A stored
+ * record's ID is its own; the IDs that list and get return are definition
+ * IDs and do not address stored records.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.durationId
