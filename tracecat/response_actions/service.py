@@ -346,7 +346,7 @@ class ResponseActionsService(BaseWorkspaceService):
 
         items: list[ResponseActionRead] = []
         for response_action in response_actions:
-            common: dict[str, Any] = {
+            common = {
                 "id": response_action.id,
                 "ref": response_action.ref,
                 "kind": ResponseActionKind(response_action.kind),
@@ -392,7 +392,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 slug, name = agents.get(agent_preset_id, (None, None))
                 items.append(
                     ResponseActionRead(
-                        **common,
+                        **common,  # ty: ignore[invalid-argument-type]
                         title=response_action.title or name or "Agent",
                         description=response_action.description,
                         agent=slug,
