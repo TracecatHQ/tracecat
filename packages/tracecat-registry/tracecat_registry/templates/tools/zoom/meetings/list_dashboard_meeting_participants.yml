@@ -12,7 +12,7 @@ definition:
     grant_type: client_credentials
   expects:
     meetingId:
-      type: str
+      type: int | str
       description: The meeting's ID or UUID. A UUID that begins with `/` or contains `//` must be URL-encoded once before it is passed here.
     type:
       type: str | None

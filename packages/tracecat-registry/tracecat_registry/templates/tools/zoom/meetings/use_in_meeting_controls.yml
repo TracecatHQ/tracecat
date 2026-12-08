@@ -12,7 +12,7 @@ definition:
     grant_type: client_credentials
   expects:
     meetingId:
-      type: str
+      type: int | str
       description: The live meeting's ID.
     method:
       type: str
