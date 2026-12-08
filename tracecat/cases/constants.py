@@ -5,3 +5,26 @@ MAX_DURATION_DEFINITION_IDS = 100
 """Most duration definitions one case search may ask to compute."""
 MAX_PAYLOAD_PATHS = 100
 MAX_PAYLOAD_PATH_KEYS = 32
+
+FIXED_CHANGE_FIELDS = frozenset(
+    {
+        "status",
+        "priority",
+        "severity",
+        "verdict",
+        "assignee",
+        "summary",
+        "description",
+        "payload",
+        "parent",
+    }
+)
+"""Case fields with one change line key each, named after the field (the keys
+of ``tracecat.cases.change_lines.FIXED_FIELDS``)."""
+
+CREATED_LINE_FIXED_FIELDS = frozenset(
+    {"priority", "severity", "verdict", "assignee", "summary", "description"}
+)
+"""Fixed fields that creating a case writes a change line for, when the creator
+set them (see ``tracecat.cases.change_lines.created_lines``). Custom fields
+the creator passed get one too."""

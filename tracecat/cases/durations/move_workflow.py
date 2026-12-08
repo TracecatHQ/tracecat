@@ -26,17 +26,32 @@ class CaseDurationMoveWorkflow:
 
     @workflow.run
     async def run(self) -> CaseDurationMoveReport:
+        await self._backfill()
+        report = await workflow.execute_activity(
+            move_case_duration_definitions_activity,
+            start_to_close_timeout=timedelta(minutes=30),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+        # Older app versions may still write events without change lines
+        # while a deployment rolls out. Give them time to finish, then
+        # backfill again: moved definitions read those lines.
+        await workflow.sleep(timedelta(hours=1))
+        await self._backfill()
         await workflow.execute_activity(
+            finish_case_duration_move_activity,
+            start_to_close_timeout=timedelta(minutes=5),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+        return report
+
+    async def _backfill(self) -> None:
+        backfill = await workflow.execute_activity(
             case_event_change_backfill_activity,
             start_to_close_timeout=timedelta(days=1),
             heartbeat_timeout=timedelta(minutes=5),
             retry_policy=RetryPolicy(maximum_attempts=3),
         )
-        return await workflow.execute_activity(
-            move_case_duration_definitions_activity,
-            start_to_close_timeout=timedelta(minutes=30),
-            retry_policy=RetryPolicy(maximum_attempts=3),
-        )
+        workflow.logger.info("Backfilled change lines: %s", backfill)
 
 
 @activity.defn
@@ -47,3 +62,13 @@ async def move_case_duration_definitions_activity() -> CaseDurationMoveReport:
 
     async with get_async_session_bypass_rls_context_manager() as session:
         return await move_definitions(session)
+
+
+@activity.defn
+async def finish_case_duration_move_activity() -> None:
+    """Record that the move finished, after both backfills."""
+    from tracecat.cases.durations.move import mark_move_done
+    from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+
+    async with get_async_session_bypass_rls_context_manager() as session:
+        await mark_move_done(session)

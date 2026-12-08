@@ -11303,11 +11303,6 @@ async def update_case_field(
 # ---------------------------------------------------------------------------
 
 
-def _ensure_case_read_scope(role: Role) -> None:
-    if not has_scope(role.scopes or frozenset(), "case:read"):
-        raise ToolError("Missing required scope: case:read")
-
-
 @mcp.tool()
 async def list_case_duration_definitions(
     workspace_id: uuid.UUID,
@@ -11324,7 +11319,6 @@ async def list_case_duration_definitions(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        _ensure_case_read_scope(role)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
             definitions = await svc.list_definitions()
             return _paginate_items(
@@ -11339,6 +11333,9 @@ async def list_case_duration_definitions(
             )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except EntitlementRequired as e:
         raise ToolError(str(e)) from e
     except ValueError as e:
@@ -11362,11 +11359,13 @@ async def get_case_duration_definition(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        _ensure_case_read_scope(role)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
             return await svc.get_definition(definition_id)
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except EntitlementRequired as e:
         raise ToolError(str(e)) from e
     except TracecatNotFoundError as e:

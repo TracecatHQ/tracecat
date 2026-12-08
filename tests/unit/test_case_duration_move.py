@@ -12,6 +12,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.durations import move as move_module
 from tracecat.cases.durations.move import (
     MOVE_DONE_SETTING_KEY,
+    mark_move_done,
     move_definitions,
     move_is_done,
     start_move_unless_done,
@@ -22,6 +23,7 @@ from tracecat.cases.durations.schemas import (
     CaseDurationEventFilters,
 )
 from tracecat.cases.durations.service import CaseDurationDefinitionService
+from tracecat.cases.durations.storage import anchor_columns
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import CaseDurationDefinition, PlatformSetting
 
@@ -54,13 +56,13 @@ async def _store_event_definition(
     end: CaseDurationEventAnchor,
 ) -> CaseDurationDefinition:
     """Store a definition as it was stored before the move."""
-    service = CaseDurationDefinitionService(session=session, role=role)
+    CaseDurationDefinitionService(session=session, role=role)
     assert role.workspace_id is not None
     entity = CaseDurationDefinition(
         workspace_id=role.workspace_id,
         name=name,
-        **service._anchor_attributes(start, "start"),
-        **service._anchor_attributes(end, "end"),
+        **anchor_columns(start, "start"),
+        **anchor_columns(end, "end"),
     )
     session.add(entity)
     await session.commit()
@@ -90,6 +92,9 @@ async def test_move_converts_value_anchors_and_records_done(
 
     assert report.definitions_moved == 2
     assert report.definitions_seen >= 2
+    # The marker is written by the workflow's last step, after both backfills.
+    assert not await move_is_done(session)
+    await mark_move_done(session)
     assert await move_is_done(session)
     service = CaseDurationDefinitionService(session=session, role=svc_role)
     close = await service.get_definition(time_to_close.id)
@@ -97,7 +102,7 @@ async def test_move_converts_value_anchors_and_records_done(
     # Occurrences stay event anchors; value changes become change anchors.
     assert close.start_anchor == created
     assert close.end_anchor == CaseDurationChangeAnchor(
-        field="status", to_values=["closed"], ignore_creation=True
+        field="status", to_values=["closed"]
     )
     assert view.start_anchor == CaseDurationChangeAnchor(
         field="priority", to_values=["high"], ignore_creation=True
@@ -126,7 +131,7 @@ async def test_start_skips_once_the_move_is_done(
     assert client.start_workflow.await_count == 1
     assert client.start_workflow.await_args.kwargs["id"] == move_module.MOVE_WORKFLOW_ID
 
-    await move_definitions(session)
+    await mark_move_done(session)
     client.start_workflow.reset_mock()
 
     assert await start_move_unless_done(client, "background") is False
@@ -139,3 +144,53 @@ async def test_start_skips_once_the_move_is_done(
         )
         == b"true"
     )
+
+
+@pytest.mark.anyio
+async def test_move_keeps_a_legacy_paired_definition_whole(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A legacy anchor is matched by a Python scan, which can't evaluate a
+    change anchor, so its partner stays an event anchor too."""
+    assert svc_role.workspace_id is not None
+    legacy_start = CaseDurationEventAnchor(
+        event_type=CaseEventType.STATUS_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["in_progress"]),
+    )
+    legacy_start._timestamp_path = "data.resolved_at"
+    closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+    definition = await _store_event_definition(
+        session, svc_role, "Legacy time to close", legacy_start, closed
+    )
+
+    await move_definitions(session)
+
+    service = CaseDurationDefinitionService(session=session, role=svc_role)
+    stored = await service.get_definition(definition.id)
+    assert isinstance(stored.start_anchor, CaseDurationEventAnchor)
+    assert isinstance(stored.end_anchor, CaseDurationEventAnchor)
+    assert stored.end_anchor.event_type is CaseEventType.CASE_CLOSED
+
+
+@pytest.mark.anyio
+async def test_move_skips_a_definition_it_cannot_read(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    broken = CaseDurationDefinition(
+        workspace_id=svc_role.workspace_id,
+        name="Broken",
+        start_event_type=None,
+        start_anchor={"version": 99},
+        end_event_type=CaseEventType.CASE_CLOSED,
+    )
+    session.add(broken)
+    await session.commit()
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+    await _store_event_definition(session, svc_role, "Time to close", created, closed)
+
+    report = await move_definitions(session)
+
+    assert report.definitions_failed == 1
+    assert report.definitions_moved == 1

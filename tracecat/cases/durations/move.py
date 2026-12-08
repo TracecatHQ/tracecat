@@ -10,7 +10,6 @@ deployments move without an operator step.
 from __future__ import annotations
 
 import asyncio
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
@@ -21,12 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
-from tracecat.auth.types import system_role
+from tracecat.cases.durations.conversion import convert_stored_definition
 from tracecat.cases.durations.move_workflow import CaseDurationMoveWorkflow
-from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.durations.types import CaseDurationMoveReport
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-from tracecat.db.models import CaseDurationDefinition, PlatformSetting, Workspace
+from tracecat.db.models import CaseDurationDefinition, PlatformSetting
 from tracecat.logger import logger
 
 MOVE_DONE_SETTING_KEY = "case_durations.change_anchor_move.v1"
@@ -47,43 +45,53 @@ async def move_is_done(session: AsyncSession) -> bool:
 
 
 async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
-    """Convert every workspace's value-change event anchors, then mark done.
+    """Convert every workspace's value-change event anchors.
 
     Needs a session that bypasses row-level security: it reads every
     workspace's definitions. Idempotent: anchors already converted, and
-    anchors that stay event anchors, are left as they are.
+    anchors that stay event anchors, are left as they are. A definition that
+    can't be read is logged and left as it is, so one bad row doesn't hold
+    up every other workspace.
     """
-    rows = await session.execute(
-        select(CaseDurationDefinition, Workspace.organization_id)
-        .join(Workspace, Workspace.id == CaseDurationDefinition.workspace_id)
-        .order_by(CaseDurationDefinition.workspace_id, CaseDurationDefinition.id)
-    )
-    definitions_seen = 0
-    definitions_moved = 0
-    services: dict[uuid.UUID, CaseDurationDefinitionService] = {}
-    for definition, organization_id in rows.tuples().all():
-        definitions_seen += 1
-        service = services.get(definition.workspace_id)
-        if service is None:
-            role = system_role().model_copy(
-                update={
-                    "workspace_id": definition.workspace_id,
-                    "organization_id": organization_id,
-                }
+    definitions = (
+        await session.scalars(
+            select(CaseDurationDefinition).order_by(
+                CaseDurationDefinition.workspace_id, CaseDurationDefinition.id
             )
-            service = CaseDurationDefinitionService(session, role=role)
-            services[definition.workspace_id] = service
-        if await service.convert_stored_anchors(definition):
-            definitions_moved += 1
+        )
+    ).all()
+    moved = 0
+    failed = 0
+    for definition in definitions:
+        try:
+            if await convert_stored_definition(session, definition):
+                moved += 1
+        except ValueError as exc:
+            failed += 1
+            logger.warning(
+                "Left a case duration definition unmoved",
+                definition_id=str(definition.id),
+                workspace_id=str(definition.workspace_id),
+                error=str(exc),
+            )
+    await session.commit()
+    report = CaseDurationMoveReport(
+        definitions_seen=len(definitions),
+        definitions_moved=moved,
+        definitions_failed=failed,
+    )
+    logger.info("Moved case duration definitions to change anchors", report=report)
+    return report
+
+
+async def mark_move_done(session: AsyncSession) -> None:
+    """Record that the move finished, so the background worker skips it."""
     await session.execute(
         insert(PlatformSetting)
         .values(key=MOVE_DONE_SETTING_KEY, value=b"true", value_type="bool")
         .on_conflict_do_nothing(index_elements=[PlatformSetting.key])
     )
     await session.commit()
-    return CaseDurationMoveReport(
-        definitions_seen=definitions_seen, definitions_moved=definitions_moved
-    )
 
 
 async def start_move_unless_done(client: Client, task_queue: str) -> bool:
@@ -99,7 +107,7 @@ async def start_move_unless_done(client: Client, task_queue: str) -> bool:
         CaseDurationMoveWorkflow.run,
         id=MOVE_WORKFLOW_ID,
         task_queue=task_queue,
-        execution_timeout=timedelta(days=2),
+        execution_timeout=timedelta(days=5),
         # A failed run starts again on a later worker start; the platform
         # setting, not the workflow ID, says when it is finished for good.
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
@@ -117,6 +125,7 @@ async def _start_move(client: Client, task_queue: str) -> None:
             logger.warning(
                 "Failed to start the case duration move; retrying in 5 minutes",
                 error_type=type(exc).__name__,
+                error=str(exc),
             )
         await asyncio.sleep(_START_RETRY_SECONDS)
 

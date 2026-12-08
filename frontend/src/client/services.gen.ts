@@ -94,10 +94,7 @@ import type {
   AdminListUsersResponse,
   AdminMaintenanceGetCaseAgentSessionInteractionBackfillData,
   AdminMaintenanceGetCaseAgentSessionInteractionBackfillResponse,
-  AdminMaintenanceGetCaseEventChangeBackfillData,
-  AdminMaintenanceGetCaseEventChangeBackfillResponse,
   AdminMaintenanceStartCaseAgentSessionInteractionBackfillResponse,
-  AdminMaintenanceStartCaseEventChangeBackfillResponse,
   AdminPreviewRolloutsData,
   AdminPreviewRolloutsResponse,
   AdminPromoteOrgRepositoryVersionData,
@@ -3129,43 +3126,6 @@ export const adminMaintenanceGetCaseAgentSessionInteractionBackfill = (
   return __request(OpenAPI, {
     method: "GET",
     url: "/admin/maintenance/case-agent-session-interactions/backfill/{operation_id}",
-    path: {
-      operation_id: data.operationId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Start Case Event Change Backfill
- * Start or join the durable backfill of change lines for old case events.
- * @returns CaseEventChangeBackfillStartResponse Successful Response
- * @throws ApiError
- */
-export const adminMaintenanceStartCaseEventChangeBackfill =
-  (): CancelablePromise<AdminMaintenanceStartCaseEventChangeBackfillResponse> => {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/admin/maintenance/case-event-changes/backfill",
-    })
-  }
-
-/**
- * Get Case Event Change Backfill
- * Poll a durable backfill of change lines for old case events.
- * @param data The data for the request.
- * @param data.operationId
- * @returns CaseEventChangeBackfillStatusResponse Successful Response
- * @throws ApiError
- */
-export const adminMaintenanceGetCaseEventChangeBackfill = (
-  data: AdminMaintenanceGetCaseEventChangeBackfillData
-): CancelablePromise<AdminMaintenanceGetCaseEventChangeBackfillResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/maintenance/case-event-changes/backfill/{operation_id}",
     path: {
       operation_id: data.operationId,
     },

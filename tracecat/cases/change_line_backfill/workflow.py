@@ -1,12 +1,15 @@
-"""Durable workflow for the case event change line backfill."""
+"""The change line backfill as a Temporal activity.
+
+``tracecat.cases.durations.move_workflow`` runs it once per deployment, before
+and after moving duration definitions onto change lines.
+"""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from contextlib import suppress
 
 from temporalio import activity, workflow
-from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
     from tracecat.cases.change_line_backfill.types import (
@@ -16,23 +19,6 @@ with workflow.unsafe.imports_passed_through():
 
 _KEEP_ALIVE_SECONDS = 60
 """How often the activity heartbeats while a batch is still running."""
-
-
-@workflow.defn
-class CaseEventChangeBackfillWorkflow:
-    """Run the resumable backfill outside the HTTP request lifecycle."""
-
-    @workflow.run
-    async def run(self) -> CaseEventChangeBackfillReport:
-        return await workflow.execute_activity(
-            case_event_change_backfill_activity,
-            start_to_close_timeout=timedelta(days=1),
-            heartbeat_timeout=timedelta(minutes=5),
-            # Each batch commits on its own and is heartbeated with the totals
-            # so far, so a retry (say, after a worker restart) resumes after
-            # the last batch it heard of and the report still covers the run.
-            retry_policy=RetryPolicy(maximum_attempts=3),
-        )
 
 
 @activity.defn
@@ -67,3 +53,5 @@ async def case_event_change_backfill_activity() -> CaseEventChangeBackfillReport
             )
     finally:
         keep_alive_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await keep_alive_task

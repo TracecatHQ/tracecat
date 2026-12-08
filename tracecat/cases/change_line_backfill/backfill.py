@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import exists, select
+from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.cases.change_line_backfill.types import (
@@ -40,6 +40,7 @@ BATCH_SIZE = 5000
 """Events read, and their lines written, per transaction."""
 _BATCH_PAUSE_SECONDS = 0.2
 """Pause between batches, so the backfill leaves room for live traffic."""
+_LOCK_TIMEOUT = "10min"
 _BATCH_LOCK_KEY = derive_lock_key_from_parts("case-event-change-backfill")
 """Held for each batch's transaction. A retried attempt can start while a
 timed-out one is still running; the lock makes their batches take turns, so
@@ -248,6 +249,11 @@ class CaseEventChangeBackfill:
         report = resume_from or CaseEventChangeBackfillReport()
         skipped: Counter[CaseEventChangeBackfillSkipReason] = Counter(report.skipped)
         while True:
+            # A stalled attempt holding the lock fails this one rather than
+            # blocking it, unseen, behind the keep-alive heartbeat.
+            await self.session.execute(
+                text(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
+            )
             await pg_advisory_xact_lock(self.session, _BATCH_LOCK_KEY)
             events = await self._next_batch(
                 after_surrogate_id=report.last_surrogate_id, batch_size=batch_size

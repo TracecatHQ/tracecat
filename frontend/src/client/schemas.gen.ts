@@ -12342,7 +12342,7 @@ export const $CaseDurationChangeAnchor_Input = {
     ignore_creation: {
       type: "boolean",
       title: "Ignore Creation",
-      description: `Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.`,
+      description: `Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only priority, severity, verdict, assignee, summary, description and custom fields have values set at creation.`,
       default: false,
     },
     selection: {
@@ -12424,7 +12424,7 @@ export const $CaseDurationChangeAnchor_Output = {
     ignore_creation: {
       type: "boolean",
       title: "Ignore Creation",
-      description: `Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.`,
+      description: `Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only priority, severity, verdict, assignee, summary, description and custom fields have values set at creation.`,
       default: false,
     },
     selection: {
@@ -13000,90 +13000,6 @@ export const $CaseDurationUpdate = {
   type: "object",
   title: "CaseDurationUpdate",
   description: "Patch payload for case duration records.",
-} as const
-
-export const $CaseEventChangeBackfillResponse = {
-  properties: {
-    batches_processed: {
-      type: "integer",
-      title: "Batches Processed",
-    },
-    events_scanned: {
-      type: "integer",
-      title: "Events Scanned",
-    },
-    events_backfilled: {
-      type: "integer",
-      title: "Events Backfilled",
-    },
-    lines_written: {
-      type: "integer",
-      title: "Lines Written",
-    },
-    parse_failures: {
-      type: "integer",
-      title: "Parse Failures",
-    },
-    skipped: {
-      additionalProperties: {
-        type: "integer",
-      },
-      type: "object",
-      title: "Skipped",
-    },
-  },
-  type: "object",
-  required: [
-    "batches_processed",
-    "events_scanned",
-    "events_backfilled",
-    "lines_written",
-    "parse_failures",
-    "skipped",
-  ],
-  title: "CaseEventChangeBackfillResponse",
-  description: "Aggregate result of the case event change line backfill.",
-} as const
-
-export const $CaseEventChangeBackfillStartResponse = {
-  properties: {
-    operation_id: {
-      type: "string",
-      format: "uuid",
-      title: "Operation Id",
-    },
-  },
-  type: "object",
-  required: ["operation_id"],
-  title: "CaseEventChangeBackfillStartResponse",
-  description: "Response after starting or joining the change line backfill.",
-} as const
-
-export const $CaseEventChangeBackfillStatusResponse = {
-  properties: {
-    operation_id: {
-      type: "string",
-      format: "uuid",
-      title: "Operation Id",
-    },
-    status: {
-      $ref: "#/components/schemas/CaseAgentSessionBackfillStatus",
-    },
-    report: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/CaseEventChangeBackfillResponse",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-  },
-  type: "object",
-  required: ["operation_id", "status"],
-  title: "CaseEventChangeBackfillStatusResponse",
-  description: "Current state and optional result of the change line backfill.",
 } as const
 
 export const $CaseEventRead = {

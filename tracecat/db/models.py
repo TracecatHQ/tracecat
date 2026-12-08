@@ -3803,6 +3803,17 @@ class CaseDurationDefinition(WorkspaceModel):
             "name",
             name="uq_case_duration_definition_workspace_name",
         ),
+        # Each side is stored one way: an event type or a change anchor.
+        CheckConstraint(
+            "(start_event_type IS NOT NULL) <> "
+            "(jsonb_typeof(start_anchor) IS NOT DISTINCT FROM 'object')",
+            name="start_anchor_stored_once",
+        ),
+        CheckConstraint(
+            "(end_event_type IS NOT NULL) <> "
+            "(jsonb_typeof(end_anchor) IS NOT DISTINCT FROM 'object')",
+            name="end_anchor_stored_once",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -3835,12 +3846,12 @@ class CaseDurationDefinition(WorkspaceModel):
         default=CaseDurationAnchorSelection.FIRST, nullable=False
     )
     start_anchor: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
+        JSONB(none_as_null=True),
         nullable=True,
         doc="The start's change anchor as a versioned document, if it is one.",
     )
     end_anchor: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
+        JSONB(none_as_null=True),
         nullable=True,
         doc="The end's change anchor as a versioned document, if it is one.",
     )

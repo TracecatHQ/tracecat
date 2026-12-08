@@ -6,52 +6,53 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal, NamedTuple
+from typing import Any
 
 from slugify import slugify
 from sqlalchemy import (
     DateTime,
     bindparam,
     column,
-    exists,
-    false,
     func,
     literal,
     literal_column,
-    or_,
     select,
     true,
-    tuple_,
     union_all,
 )
-from sqlalchemy import case as sql_case
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql import Select
-from sqlalchemy.sql.elements import ColumnElement
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
-from tracecat.cases.durations.conversion import convert_anchors
+from tracecat.cases.durations.conversion import (
+    convert_definition_anchors,
+    ensure_anchors_compatible,
+)
+from tracecat.cases.durations.probe_sql import (
+    anchor_event_types,
+    change_match,
+    event_match,
+)
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
-    CaseDurationChangeVia,
     CaseDurationComputation,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
-    CaseDurationEventFilters,
     CaseDurationMetric,
     CaseDurationRead,
-    ChangeValue,
-    change_anchor_from_storage,
-    change_anchor_to_storage,
+)
+from tracecat.cases.durations.storage import (
+    anchor_columns,
+    read_anchors,
+    write_anchor,
 )
 from tracecat.cases.durations.types import (
     AnchorKey,
@@ -64,7 +65,7 @@ from tracecat.cases.durations.types import (
 from tracecat.cases.enums import CaseEventType
 from tracecat.concurrency import cooperative_every
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import Case, CaseEvent, CaseEventChange, ChangeSet
+from tracecat.db.models import Case, CaseEvent
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 from tracecat.exceptions import (
     TracecatNotFoundError,
@@ -105,94 +106,18 @@ def _computed_read_model(
     )
 
 
-def _anchor_event_types(
-    anchor: CaseDurationEventAnchor,
-) -> tuple[CaseEventType, ...]:
-    """The event types an anchor matches: a status change also matches the
-    close and reopen events, which are status changes too."""
-    if anchor.event_type is CaseEventType.STATUS_CHANGED:
-        return (
-            CaseEventType.STATUS_CHANGED,
-            CaseEventType.CASE_CLOSED,
-            CaseEventType.CASE_REOPENED,
-        )
-    return (anchor.event_type,)
-
-
 def _anchor_requires_event_scan(anchor: CaseDurationAnchor) -> bool:
     """Whether SQL can't match this anchor, so its events are scanned in Python.
 
-    Only legacy event anchors (a timestamp path or filters the typed filters
-    can't express) need a scan; change anchors never do.
+    Only legacy event anchors need a scan; change anchors never do.
     """
-    if isinstance(anchor, CaseDurationChangeAnchor):
-        return False
-    return anchor._timestamp_path != "created_at" or anchor._has_unsupported_filters
-
-
-def _definition_has_change_anchor(definition: CaseDurationDefinitionRead) -> bool:
-    return isinstance(definition.start_anchor, CaseDurationChangeAnchor) or isinstance(
-        definition.end_anchor, CaseDurationChangeAnchor
-    )
+    return isinstance(anchor, CaseDurationEventAnchor) and anchor.is_legacy
 
 
 def _definition_requires_event_scan(definition: CaseDurationDefinitionRead) -> bool:
     return _anchor_requires_event_scan(
         definition.start_anchor
     ) or _anchor_requires_event_scan(definition.end_anchor)
-
-
-def _sql_field_key_condition(
-    field_key: InstrumentedAttribute[str], field: str
-) -> ColumnElement[bool]:
-    """Match a change anchor's field to line keys, expanding wildcards.
-
-    ``task:*:status`` matches ``task:<id>:status`` for every task, and
-    ``attachment:*`` matches every ``attachment:<id>`` key.
-    """
-    if field.startswith("task:*:"):
-        attribute = field.removeprefix("task:*:").replace("_", r"\_")
-        return field_key.like(f"task:%:{attribute}", escape="\\")
-    if field.endswith(":*"):
-        return field_key.startswith(field.removesuffix("*"), autoescape=True)
-    return field_key == field
-
-
-def _sql_value_in(
-    value: ColumnElement[Any] | InstrumentedAttribute[Any],
-    expected: Sequence[ChangeValue],
-) -> ColumnElement[bool]:
-    """Whether a JSONB value is one of ``expected``; None matches SQL NULL."""
-    conditions: list[ColumnElement[bool]] = []
-    if scalars := [item for item in expected if item is not None]:
-        conditions.append(
-            value.in_([bindparam(None, item, type_=JSONB) for item in scalars])
-        )
-    if any(item is None for item in expected):
-        conditions.append(value.is_(None))
-    return or_(*conditions)
-
-
-def _ensure_anchors_compatible(
-    start: CaseDurationAnchor, end: CaseDurationAnchor
-) -> None:
-    """Reject a change anchor paired with a legacy event anchor.
-
-    Legacy anchors (see ``_anchor_requires_event_scan``) are matched by a
-    Python scan of case events, which can't evaluate a change anchor.
-
-    Raises:
-        TracecatValidationError: If one anchor is a change anchor and the
-            other a legacy event anchor.
-    """
-    kinds = {isinstance(anchor, CaseDurationChangeAnchor) for anchor in (start, end)}
-    if kinds == {True, False} and any(
-        _anchor_requires_event_scan(anchor) for anchor in (start, end)
-    ):
-        raise TracecatValidationError(
-            "A change anchor can't be paired with a legacy event anchor. "
-            "Redefine both anchors."
-        )
 
 
 def _anchor_key(anchor: CaseDurationAnchor) -> AnchorKey:
@@ -281,14 +206,6 @@ def _computation(
     )
 
 
-class _AnchorStorage(NamedTuple):
-    event_type: CaseEventType | None
-    timestamp_path: str
-    field_filters: dict[str, Any]
-    selection: CaseDurationAnchorSelection
-    document: dict[str, Any] | None
-
-
 class CaseDurationDefinitionService(BaseWorkspaceService):
     """Manage case duration definitions stored in the database."""
 
@@ -297,6 +214,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
     def __init__(self, session: AsyncSession, role: Role | None = None):
         super().__init__(session, role)
 
+    @require_scope("case:read")
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def list_definitions(
         self, *, definition_ids: Sequence[uuid.UUID] | None = None
@@ -320,6 +238,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         result = await self.session.execute(stmt)
         return [self._to_read_model(row) for row in result.scalars().all()]
 
+    @require_scope("case:read")
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def get_definition(
         self, duration_id: uuid.UUID
@@ -339,17 +258,17 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
 
         await self._ensure_unique_name(params.name)
         # Value-change event anchors are stored as change anchors.
-        start_anchor, end_anchor = await convert_anchors(
-            self.session, self.workspace_id, (params.start_anchor, params.end_anchor)
+        start_anchor, end_anchor = await convert_definition_anchors(
+            self.session, self.workspace_id, params.start_anchor, params.end_anchor
         )
-        _ensure_anchors_compatible(start_anchor, end_anchor)
+        ensure_anchors_compatible(start_anchor, end_anchor)
 
         entity = CaseDurationDefinitionDB(
             workspace_id=self.workspace_id,
             name=params.name,
             description=params.description,
-            **self._anchor_attributes(start_anchor, "start"),
-            **self._anchor_attributes(end_anchor, "end"),
+            **anchor_columns(start_anchor, "start"),
+            **anchor_columns(end_anchor, "end"),
         )
         self.session.add(entity)
         try:
@@ -393,31 +312,26 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         if "description" in updates:
             entity.description = updates["description"]
 
-        if "start_anchor" in set_fields:
-            start_anchor = params.start_anchor
-            if start_anchor is None:
+        if {"start_anchor", "end_anchor"} & set_fields:
+            if params.start_anchor is None and "start_anchor" in set_fields:
                 raise TracecatValidationError(
                     "Start anchor cannot be null when updating a duration definition."
                 )
-            [start_anchor] = await convert_anchors(
-                self.session, self.workspace_id, (start_anchor,)
-            )
-            self._apply_anchor(entity, start_anchor, "start")
-
-        if "end_anchor" in set_fields:
-            end_anchor = params.end_anchor
-            if end_anchor is None:
+            if params.end_anchor is None and "end_anchor" in set_fields:
                 raise TracecatValidationError(
                     "End anchor cannot be null when updating a duration definition."
                 )
-            [end_anchor] = await convert_anchors(
-                self.session, self.workspace_id, (end_anchor,)
+            stored_start, stored_end = read_anchors(entity)
+            # Convert the new pair together: a legacy side keeps both as given.
+            start_anchor, end_anchor = await convert_definition_anchors(
+                self.session,
+                self.workspace_id,
+                params.start_anchor or stored_start,
+                params.end_anchor or stored_end,
             )
-            self._apply_anchor(entity, end_anchor, "end")
-
-        if {"start_anchor", "end_anchor"} & set_fields:
-            current = self._to_read_model(entity)
-            _ensure_anchors_compatible(current.start_anchor, current.end_anchor)
+            ensure_anchors_compatible(start_anchor, end_anchor)
+            write_anchor(entity, start_anchor, "start")
+            write_anchor(entity, end_anchor, "end")
 
         self.session.add(entity)
         try:
@@ -447,27 +361,6 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         entity = await self._get_definition_entity(duration_id)
         await self.session.delete(entity)
         await self.session.commit()
-
-    async def convert_stored_anchors(self, entity: CaseDurationDefinitionDB) -> bool:
-        """Store a definition's value-change event anchors as change anchors.
-
-        Used for definitions written without the service (Git sync imports)
-        and for the one-off move of stored definitions. Occurrence and legacy
-        anchors stay event anchors.
-
-        Returns:
-            Whether either anchor changed.
-        """
-        stored = self._anchors_from_entity(entity)
-        start, end = await convert_anchors(self.session, entity.workspace_id, stored)
-        changed = False
-        if start is not stored[0]:
-            self._apply_anchor(entity, start, "start")
-            changed = True
-        if end is not stored[1]:
-            self._apply_anchor(entity, end, "end")
-            changed = True
-        return changed
 
     async def _get_definition_entity(
         self, duration_id: uuid.UUID
@@ -500,7 +393,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
     def _to_read_model(
         self, entity: CaseDurationDefinitionDB
     ) -> CaseDurationDefinitionRead:
-        start_anchor, end_anchor = self._anchors_from_entity(entity)
+        start_anchor, end_anchor = read_anchors(entity)
         return CaseDurationDefinitionRead(
             id=entity.id,
             name=entity.name,
@@ -508,254 +401,6 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             start_anchor=start_anchor,
             end_anchor=end_anchor,
         )
-
-    def _anchors_from_entity(
-        self, entity: CaseDurationDefinitionDB
-    ) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
-        """A stored definition's start and end anchors."""
-        start_anchor: CaseDurationAnchor = (
-            change_anchor_from_storage(entity.start_anchor)
-            if entity.start_anchor is not None
-            else self._anchor_from_entity(entity, "start")
-        )
-        end_anchor: CaseDurationAnchor = (
-            change_anchor_from_storage(entity.end_anchor)
-            if entity.end_anchor is not None
-            else self._anchor_from_entity(entity, "end")
-        )
-        return start_anchor, end_anchor
-
-    def _anchor_from_entity(
-        self, entity: CaseDurationDefinitionDB, prefix: Literal["start", "end"]
-    ) -> CaseDurationEventAnchor:
-        storage = self._read_anchor_storage(entity, prefix)
-        raw_filters = storage.field_filters
-        event_type = storage.event_type
-        if event_type is None:
-            raise ValueError(
-                f"Duration definition {entity.id} has no {prefix} event type "
-                "and no change anchor"
-            )
-        selection = storage.selection
-        timestamp_path = storage.timestamp_path
-        filters, has_unsupported_filters = self._filters_from_storage(
-            event_type, raw_filters
-        )
-        allow_empty_required_filters = False
-        if has_unsupported_filters:
-            anchor = CaseDurationEventAnchor.model_construct(
-                event_type=event_type,
-                filters=filters,
-                selection=selection,
-            )
-        else:
-            try:
-                anchor = CaseDurationEventAnchor(
-                    event_type=event_type,
-                    filters=filters,
-                    selection=selection,
-                )
-            except ValueError:
-                if not raw_filters and filters.is_empty():
-                    allow_empty_required_filters = True
-                else:
-                    has_unsupported_filters = True
-                anchor = CaseDurationEventAnchor.model_construct(
-                    event_type=event_type,
-                    filters=filters,
-                    selection=selection,
-                )
-        anchor._has_unsupported_filters = has_unsupported_filters
-        anchor._allow_empty_required_filters = allow_empty_required_filters
-        anchor._timestamp_path = timestamp_path
-        anchor._legacy_field_filters = raw_filters
-        return anchor
-
-    def _anchor_attributes(
-        self, anchor: CaseDurationAnchor, prefix: Literal["start", "end"]
-    ) -> dict[str, Any]:
-        """Column values for one side's anchor.
-
-        A change anchor is stored as a document in ``<side>_anchor`` with no
-        event type; an event anchor in the event columns with no document.
-        """
-        storage = self._anchor_storage(anchor)
-        return {
-            f"{prefix}_event_type": storage.event_type,
-            f"{prefix}_timestamp_path": storage.timestamp_path,
-            f"{prefix}_field_filters": storage.field_filters,
-            f"{prefix}_selection": storage.selection,
-            f"{prefix}_anchor": storage.document,
-        }
-
-    def _anchor_storage(self, anchor: CaseDurationAnchor) -> _AnchorStorage:
-        if isinstance(anchor, CaseDurationChangeAnchor):
-            return _AnchorStorage(
-                event_type=None,
-                timestamp_path="created_at",
-                field_filters={},
-                selection=anchor.selection,
-                document=change_anchor_to_storage(anchor),
-            )
-        return _AnchorStorage(
-            event_type=anchor.event_type,
-            timestamp_path=anchor._timestamp_path,
-            field_filters=self._filters_to_storage(anchor.filters),
-            selection=anchor.selection,
-            document=None,
-        )
-
-    def _read_anchor_storage(
-        self, entity: CaseDurationDefinitionDB, prefix: Literal["start", "end"]
-    ) -> _AnchorStorage:
-        if prefix == "start":
-            event_type = entity.start_event_type
-            timestamp_path = entity.start_timestamp_path
-            field_filters = entity.start_field_filters
-            selection = entity.start_selection
-            document = entity.start_anchor
-        else:
-            event_type = entity.end_event_type
-            timestamp_path = entity.end_timestamp_path
-            field_filters = entity.end_field_filters
-            selection = entity.end_selection
-            document = entity.end_anchor
-        return _AnchorStorage(
-            event_type,
-            timestamp_path or "created_at",
-            dict(field_filters or {}),
-            selection,
-            document,
-        )
-
-    def _apply_anchor(
-        self,
-        entity: CaseDurationDefinitionDB,
-        anchor: CaseDurationAnchor,
-        prefix: Literal["start", "end"],
-    ) -> None:
-        storage = self._anchor_storage(anchor)
-        if prefix == "start":
-            entity.start_event_type = storage.event_type
-            entity.start_timestamp_path = storage.timestamp_path
-            entity.start_field_filters = storage.field_filters
-            entity.start_selection = storage.selection
-            entity.start_anchor = storage.document
-        else:
-            entity.end_event_type = storage.event_type
-            entity.end_timestamp_path = storage.timestamp_path
-            entity.end_field_filters = storage.field_filters
-            entity.end_selection = storage.selection
-            entity.end_anchor = storage.document
-
-    def _json_compatible(self, value: Any) -> Any:
-        if isinstance(value, Enum):
-            return value.value
-        if isinstance(value, dict):
-            return {key: self._json_compatible(item) for key, item in value.items()}
-        if isinstance(value, list | tuple | set):
-            return [self._json_compatible(item) for item in value]
-        return value
-
-    def _filters_to_storage(self, filters: CaseDurationEventFilters) -> dict[str, Any]:
-        payload: dict[str, Any] = {}
-        if filters.new_values:
-            payload["new_values"] = self._json_compatible(filters.new_values)
-        if filters.tag_refs:
-            payload["tag_refs"] = self._json_compatible(filters.tag_refs)
-        if filters.field_ids:
-            payload["field_ids"] = self._json_compatible(filters.field_ids)
-        if filters.dropdown_definition_id is not None:
-            payload["dropdown_definition_id"] = self._json_compatible(
-                filters.dropdown_definition_id
-            )
-        if filters.dropdown_option_ids:
-            payload["dropdown_option_ids"] = self._json_compatible(
-                filters.dropdown_option_ids
-            )
-        return payload
-
-    def _filters_from_storage(
-        self, event_type: CaseEventType, raw_filters: dict[str, Any]
-    ) -> tuple[CaseDurationEventFilters, bool]:
-        if not raw_filters:
-            return CaseDurationEventFilters(), False
-
-        if self._storage_filters_are_typed(raw_filters):
-            return CaseDurationEventFilters.model_validate(raw_filters), False
-
-        filters = self._known_legacy_filters_to_typed(event_type, raw_filters)
-        if filters is not None:
-            return filters, False
-        return CaseDurationEventFilters(), True
-
-    def _storage_filters_are_typed(self, raw_filters: dict[str, Any]) -> bool:
-        typed_keys = {
-            "new_values",
-            "tag_refs",
-            "field_ids",
-            "dropdown_definition_id",
-            "dropdown_option_ids",
-        }
-        return all(key in typed_keys for key in raw_filters)
-
-    def _known_legacy_filters_to_typed(
-        self, event_type: CaseEventType, raw_filters: dict[str, Any]
-    ) -> CaseDurationEventFilters | None:
-        if event_type in {
-            CaseEventType.PRIORITY_CHANGED,
-            CaseEventType.SEVERITY_CHANGED,
-            CaseEventType.STATUS_CHANGED,
-        }:
-            if set(raw_filters) == {"data.new"}:
-                values = self._normalize_string_filter_values(raw_filters["data.new"])
-                return CaseDurationEventFilters(new_values=values) if values else None
-            return None
-
-        if event_type in {CaseEventType.TAG_ADDED, CaseEventType.TAG_REMOVED}:
-            if set(raw_filters) == {"data.tag_ref"}:
-                values = self._normalize_string_filter_values(
-                    raw_filters["data.tag_ref"]
-                )
-                return CaseDurationEventFilters(tag_refs=values) if values else None
-            return None
-
-        if event_type is CaseEventType.FIELDS_CHANGED:
-            if set(raw_filters) == {"data.changes.field"}:
-                values = self._normalize_string_filter_values(
-                    raw_filters["data.changes.field"]
-                )
-                return CaseDurationEventFilters(field_ids=values) if values else None
-            return None
-
-        if event_type is CaseEventType.DROPDOWN_VALUE_CHANGED:
-            if set(raw_filters) == {"data.definition_id", "data.new_option_id"}:
-                definition_id = raw_filters["data.definition_id"]
-                if not isinstance(definition_id, str):
-                    return None
-                option_ids = self._normalize_string_filter_values(
-                    raw_filters["data.new_option_id"]
-                )
-                if not option_ids:
-                    return None
-                return CaseDurationEventFilters(
-                    dropdown_definition_id=definition_id,
-                    dropdown_option_ids=option_ids,
-                )
-        return None
-
-    def _normalize_string_filter_values(self, value: Any) -> list[str]:
-        if isinstance(value, Enum):
-            return [str(value.value)]
-        if isinstance(value, str):
-            return [value]
-        if isinstance(value, list | tuple | set):
-            return [
-                str(item.value) if isinstance(item, Enum) else item
-                for item in value
-                if isinstance(item, str | Enum)
-            ]
-        return []
 
 
 class CaseDurationService(BaseWorkspaceService):
@@ -948,27 +593,19 @@ class CaseDurationService(BaseWorkspaceService):
         """Compute every definition for every case, in definition order.
 
         Definitions with legacy anchors that SQL can't match are computed by
-        scanning each case's events in Python; the rest use SQL probes. A
-        legacy anchor paired with a change anchor can't be computed either
-        way (writes reject the pair), so it stays open.
+        scanning each case's events in Python; the rest use SQL probes. Writes
+        keep a legacy anchor from pairing with a change anchor, so a scanned
+        definition has only event anchors.
         """
         scanned: list[CaseDurationDefinitionRead] = []
         probed: list[CaseDurationDefinitionRead] = []
-        uncomputable: list[CaseDurationDefinitionRead] = []
         for definition in definitions:
-            if not _definition_requires_event_scan(definition):
-                probed.append(definition)
-            elif _definition_has_change_anchor(definition):
-                uncomputable.append(definition)
-            else:
+            if _definition_requires_event_scan(definition):
                 scanned.append(definition)
-        if uncomputable:
-            self.logger.warning(
-                "Duration definitions pair a change anchor with a legacy anchor",
-                definition_ids=[str(d.id) for d in uncomputable],
-            )
+            else:
+                probed.append(definition)
         results = await self._compute_probed_durations(case_ids, probed)
-        if not scanned and not uncomputable:
+        if not scanned:
             return results
         scan_results = await self._compute_scanned_durations(case_ids, scanned)
         for case_id in case_ids:
@@ -976,8 +613,6 @@ class CaseDurationService(BaseWorkspaceService):
                 computation.duration_id: computation
                 for computation in results[case_id] + scan_results[case_id]
             }
-            for definition in uncomputable:
-                by_definition[definition.id] = _computation(definition, None, None)
             results[case_id] = [by_definition[d.id] for d in definitions]
         return results
 
@@ -1039,7 +674,7 @@ class CaseDurationService(BaseWorkspaceService):
             for definition in definitions
             for anchor in (definition.start_anchor, definition.end_anchor)
             if isinstance(anchor, CaseDurationEventAnchor)
-            for event_type in _anchor_event_types(anchor)
+            for event_type in anchor_event_types(anchor)
         }
         events_by_case = await self._list_case_events_for_cases(case_ids, event_types)
         results_by_case: dict[uuid.UUID, list[CaseDurationComputation]] = {}
@@ -1087,9 +722,10 @@ class CaseDurationService(BaseWorkspaceService):
             if not isinstance(start_anchor, CaseDurationEventAnchor) or not isinstance(
                 end_anchor, CaseDurationEventAnchor
             ):
-                # Change anchors are probed in SQL, never scanned.
-                results.append(_computation(definition, None, None))
-                continue
+                raise ValueError(
+                    f"Duration definition {definition.id} pairs a legacy anchor "
+                    "with a change anchor"
+                )
             start_match = await self._find_matching_event(events, start_anchor)
             end_match = await self._find_matching_event(
                 events,
@@ -1114,7 +750,7 @@ class CaseDurationService(BaseWorkspaceService):
             created_at_ordered and anchor.selection is CaseDurationAnchorSelection.LAST
         )
         event_iter = reversed(events) if reverse_scan else events
-        event_types = _anchor_event_types(anchor)
+        event_types = anchor_event_types(anchor)
 
         async for event in cooperative_every(event_iter, every=128):
             if reverse_scan and earliest_after and event.created_at < earliest_after:
@@ -1276,9 +912,11 @@ class CaseDurationService(BaseWorkspaceService):
             )
             lower_bound = func.coalesce(bounds.c.earliest_after, _NO_LOWER_BOUND)
             match_query = (
-                self._change_match(anchor, bounds.c.case_id, lower_bound)
+                change_match(self.workspace_id, anchor, bounds.c.case_id, lower_bound)
                 if isinstance(anchor, CaseDurationChangeAnchor)
-                else self._event_match(anchor, bounds.c.case_id, lower_bound)
+                else event_match(
+                    self.workspace_id, anchor, bounds.c.case_id, lower_bound
+                )
             )
             match = match_query.lateral(f"duration_match_{index}")
             parts.append(
@@ -1297,154 +935,6 @@ class CaseDurationService(BaseWorkspaceService):
             results[index][case_id] = EventMatch(event_id, created_at)
         return results
 
-    def _event_match(
-        self,
-        anchor: CaseDurationEventAnchor,
-        case_id: ColumnElement[uuid.UUID],
-        lower_bound: ColumnElement[datetime],
-    ) -> Select[Any]:
-        """The case's first event matching an event anchor, in anchor order."""
-        return (
-            select(
-                CaseEvent.id.label("event_id"),
-                CaseEvent.created_at.label("created_at"),
-            )
-            .where(
-                CaseEvent.workspace_id == self.workspace_id,
-                CaseEvent.case_id == case_id,
-                self._sql_event_type_condition(anchor),
-                CaseEvent.created_at >= lower_bound,
-                *self._build_sql_filter_conditions(anchor),
-            )
-            .order_by(*self._sql_anchor_order_by(anchor))
-            .limit(1)
-        )
-
-    def _change_match(
-        self,
-        anchor: CaseDurationChangeAnchor,
-        case_id: ColumnElement[uuid.UUID],
-        lower_bound: ColumnElement[datetime],
-    ) -> Select[Any]:
-        """The case's first change line matching a change anchor, in anchor order.
-
-        Lines are read from ``ix_case_event_change_case_field_created`` and
-        ordered by ``created_at`` then ``id``. The previous value is the new
-        value of the field's line just before, not the line's stored old
-        value, which a concurrent writer can leave stale. A field's first line
-        has no line before it, so its own old value is used.
-
-        The match reports its event and the event's time, so a change anchor
-        and an event anchor on the same event agree.
-        """
-        line = CaseEventChange
-        conditions: list[ColumnElement[bool]] = [
-            line.workspace_id == self.workspace_id,
-            line.case_id == case_id,
-            _sql_field_key_condition(line.field_key, anchor.field),
-            line.created_at >= lower_bound,
-        ]
-        if anchor.to_values is not None:
-            conditions.append(_sql_value_in(line.new_value, anchor.to_values))
-        if anchor.from_values is not None:
-            previous = aliased(CaseEventChange, name="previous_line")
-            earlier_lines = (
-                select(previous.new_value)
-                .where(
-                    previous.workspace_id == self.workspace_id,
-                    previous.case_id == line.case_id,
-                    previous.field_key == line.field_key,
-                    tuple_(previous.created_at, previous.id)
-                    < tuple_(line.created_at, line.id),
-                )
-                .correlate(line)
-            )
-            previous_value = (
-                earlier_lines.order_by(previous.created_at.desc(), previous.id.desc())
-                .limit(1)
-                .scalar_subquery()
-            )
-            # A field's first line has no line before it: case creation writes
-            # none for status, nor for unset fields. Its own old value is then
-            # the only record of what the field held.
-            from_value = sql_case(
-                (earlier_lines.exists(), previous_value),
-                else_=line.old_value,
-            )
-            conditions.append(_sql_value_in(from_value, anchor.from_values))
-        if anchor.actor is not None:
-            conditions.extend(self._actor_conditions(anchor, line))
-        if anchor.ignore_creation:
-            # Lines a case is created with belong to its case_created event.
-            conditions.append(CaseEvent.type != CaseEventType.CASE_CREATED)
-        order_by = (
-            (line.created_at.desc(), line.id.desc())
-            if anchor.selection is CaseDurationAnchorSelection.LAST
-            else (line.created_at.asc(), line.id.asc())
-        )
-        return (
-            select(
-                line.event_id.label("event_id"),
-                CaseEvent.created_at.label("created_at"),
-            )
-            .join(CaseEvent, CaseEvent.id == line.event_id)
-            .where(*conditions, CaseEvent.workspace_id == self.workspace_id)
-            .order_by(*order_by)
-            .limit(1)
-        )
-
-    def _actor_conditions(
-        self, anchor: CaseDurationChangeAnchor, line: type[CaseEventChange]
-    ) -> list[ColumnElement[bool]]:
-        """Conditions on the line's change set for an anchor's actor filter."""
-        actor = anchor.actor
-        if actor is None:
-            return []
-        conditions: list[ColumnElement[bool]] = []
-        if actor.overrides_only:
-            conditions.append(line.is_override.is_(True))
-        change_set_conditions: list[ColumnElement[bool]] = []
-        if actor.types:
-            change_set_conditions.append(
-                ChangeSet.actor_type.in_([t.value for t in actor.types])
-            )
-        if actor.via:
-            via_conditions: list[ColumnElement[bool]] = []
-            named = [
-                v.value for v in actor.via if v is not CaseDurationChangeVia.DIRECT
-            ]
-            if named:
-                via_conditions.append(ChangeSet.via.in_(named))
-            if CaseDurationChangeVia.DIRECT in actor.via:
-                via_conditions.append(ChangeSet.via.is_(None))
-            change_set_conditions.append(or_(*via_conditions))
-        if change_set_conditions:
-            conditions.append(
-                exists().where(
-                    ChangeSet.id == line.change_set_id,
-                    ChangeSet.workspace_id == self.workspace_id,
-                    *change_set_conditions,
-                )
-            )
-        return conditions
-
-    def _sql_event_type_condition(
-        self, anchor: CaseDurationEventAnchor
-    ) -> ColumnElement[bool]:
-        event_types = _anchor_event_types(anchor)
-        if len(event_types) == 1:
-            return CaseEvent.type == event_types[0]
-        return CaseEvent.type.in_(event_types)
-
-    def _sql_anchor_order_by(
-        self, anchor: CaseDurationEventAnchor
-    ) -> tuple[ColumnElement[Any], ColumnElement[Any]]:
-        return (
-            (CaseEvent.created_at.desc(), CaseEvent.surrogate_id.desc())
-            if anchor.selection is CaseDurationAnchorSelection.LAST
-            else (CaseEvent.created_at.asc(), CaseEvent.surrogate_id.asc())
-        )
-
     async def _resolve_case(self, case: Case | uuid.UUID) -> Case:
         if isinstance(case, Case):
             if case.workspace_id != self.workspace_id:
@@ -1462,95 +952,3 @@ class CaseDurationService(BaseWorkspaceService):
         if resolved is None:
             raise TracecatNotFoundError(f"Case {case} not found in this workspace")
         return resolved
-
-    def _build_sql_filter_conditions(
-        self, anchor: CaseDurationEventAnchor
-    ) -> list[ColumnElement[bool]]:
-        filters = anchor.filters
-        conditions: list[ColumnElement[bool]] = []
-        if filters.new_values:
-            conditions.append(
-                self._build_jsonb_list_filter(CaseEvent.data["new"], filters.new_values)
-            )
-        if filters.tag_refs:
-            conditions.append(
-                self._build_jsonb_list_filter(
-                    CaseEvent.data["tag_ref"], filters.tag_refs
-                )
-            )
-        if filters.field_ids:
-            conditions.append(self._build_jsonb_change_field_filter(filters.field_ids))
-        if filters.dropdown_definition_id is not None:
-            conditions.append(
-                CaseEvent.data["definition_id"]
-                == self._jsonb_bindparam(filters.dropdown_definition_id)
-            )
-        if filters.dropdown_option_ids:
-            conditions.append(
-                self._build_jsonb_list_filter(
-                    CaseEvent.data["new_option_id"], filters.dropdown_option_ids
-                )
-            )
-        return conditions
-
-    def _build_jsonb_list_filter(
-        self, value_expr: ColumnElement[Any], expected: list[Any]
-    ) -> ColumnElement[bool]:
-        if not expected:
-            return false()
-
-        scalar_expected = [
-            self._jsonb_bindparam(item) for item in expected if item is not None
-        ]
-        scalar_matches = value_expr.in_(scalar_expected) if scalar_expected else false()
-
-        array_value = sql_case(
-            (func.jsonb_typeof(value_expr) == "array", value_expr),
-            else_=literal([], type_=JSONB),
-        )
-        elem = (
-            func.jsonb_array_elements(array_value)
-            .table_valued(column("value", JSONB))
-            .alias("filter_elem")
-        )
-        array_matches = (
-            select(literal(True))
-            .select_from(elem)
-            .where(elem.c.value.in_([self._jsonb_bindparam(item) for item in expected]))
-            .correlate(CaseEvent)
-            .exists()
-        )
-        return or_(scalar_matches, array_matches)
-
-    def _build_jsonb_change_field_filter(
-        self, field_ids: list[str]
-    ) -> ColumnElement[bool]:
-        if not field_ids:
-            return false()
-
-        changes_value = sql_case(
-            (
-                func.jsonb_typeof(CaseEvent.data["changes"]) == "array",
-                CaseEvent.data["changes"],
-            ),
-            else_=literal([], type_=JSONB),
-        )
-        elem = (
-            func.jsonb_array_elements(changes_value)
-            .table_valued(column("value", JSONB))
-            .alias("change_elem")
-        )
-        return (
-            select(literal(True))
-            .select_from(elem)
-            .where(
-                elem.c.value["field"].in_(
-                    [self._jsonb_bindparam(field_id) for field_id in field_ids]
-                )
-            )
-            .correlate(CaseEvent)
-            .exists()
-        )
-
-    def _jsonb_bindparam(self, value: Any) -> ColumnElement[Any]:
-        return bindparam(None, value, type_=JSONB)

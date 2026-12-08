@@ -38,28 +38,3 @@ class CaseAgentSessionInteractionBackfillStatusResponse(BaseModel):
     operation_id: uuid.UUID
     status: CaseAgentSessionBackfillStatus
     report: CaseAgentSessionInteractionBackfillResponse | None = None
-
-
-class CaseEventChangeBackfillStartResponse(BaseModel):
-    """Response after starting or joining the change line backfill."""
-
-    operation_id: uuid.UUID
-
-
-class CaseEventChangeBackfillResponse(BaseModel):
-    """Aggregate result of the case event change line backfill."""
-
-    batches_processed: int
-    events_scanned: int
-    events_backfilled: int
-    lines_written: int
-    parse_failures: int
-    skipped: dict[str, int]
-
-
-class CaseEventChangeBackfillStatusResponse(BaseModel):
-    """Current state and optional result of the change line backfill."""
-
-    operation_id: uuid.UUID
-    status: CaseAgentSessionBackfillStatus
-    report: CaseEventChangeBackfillResponse | None = None

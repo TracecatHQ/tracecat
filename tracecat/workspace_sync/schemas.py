@@ -26,6 +26,7 @@ from tracecat.case_types.schemas import (
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
+    anchor_kind,
 )
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.schemas import (
@@ -633,18 +634,10 @@ class CaseDurationAnchorSpec(BaseModel):
     )
 
 
-def _duration_anchor_spec_kind(value: Any) -> str:
-    if isinstance(value, CaseDurationChangeAnchor):
-        return "change"
-    if isinstance(value, dict) and value.get("kind") == "change":
-        return "change"
-    return "event"
-
-
 type CaseDurationAnchorSpecVariant = Annotated[
     Annotated[CaseDurationAnchorSpec, Tag("event")]
     | Annotated[CaseDurationChangeAnchor, Tag("change")],
-    Discriminator(_duration_anchor_spec_kind),
+    Discriminator(anchor_kind),
 ]
 """An event boundary, or (version 2) a field change boundary with ``kind: change``."""
 
@@ -654,7 +647,8 @@ class CaseDurationResourceSpec(BaseModel):
 
     Version 1 anchors are event boundaries. Version 2 also allows change
     anchors (``kind: change``); a duration with no change anchor is still
-    written as version 1, so existing repositories don't change.
+    written as version 1. Event anchors on value changes are stored as change
+    anchors on import, so such a version 1 file exports as version 2.
     """
 
     model_config = ConfigDict(extra="forbid")

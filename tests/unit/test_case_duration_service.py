@@ -26,6 +26,11 @@ from tracecat.cases.durations.service import (
     _anchor_requires_event_scan,
     _plan_probes,
 )
+from tracecat.cases.durations.storage import (
+    anchor_columns,
+    filters_from_storage,
+    read_anchors,
+)
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
@@ -82,8 +87,8 @@ async def _create_unconverted(
         workspace_id=definition_service.workspace_id,
         name=params.name,
         description=params.description,
-        **definition_service._anchor_attributes(params.start_anchor, "start"),
-        **definition_service._anchor_attributes(params.end_anchor, "end"),
+        **anchor_columns(params.start_anchor, "start"),
+        **anchor_columns(params.end_anchor, "end"),
     )
     definition_service.session.add(entity)
     await definition_service.session.flush()
@@ -542,13 +547,11 @@ async def test_duration_definition_update_accepts_nested_anchor_models(
     expected_start = CaseDurationChangeAnchor(
         field="status",
         to_values=[CaseStatus.IN_PROGRESS.value],
-        ignore_creation=True,
         selection=CaseDurationAnchorSelection.LAST,
     )
     expected_end = CaseDurationChangeAnchor(
         field="status",
         to_values=[CaseStatus.RESOLVED.value],
-        ignore_creation=True,
         selection=CaseDurationAnchorSelection.FIRST,
     )
     assert updated.start_anchor == expected_start
@@ -1131,9 +1134,9 @@ def test_duration_anchor_allows_empty_filters_for_unfiltered_events(
 async def test_duration_storage_maps_known_legacy_ui_filters(
     session: AsyncSession, svc_role
 ) -> None:
-    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    CaseDurationDefinitionService(session=session, role=svc_role)
 
-    filters, unsupported = definition_service._filters_from_storage(
+    filters, unsupported = filters_from_storage(
         CaseEventType.FIELDS_CHANGED,
         {"data.changes.field": ["severity_score"]},
     )
@@ -1146,9 +1149,9 @@ async def test_duration_storage_maps_known_legacy_ui_filters(
 async def test_duration_storage_marks_arbitrary_legacy_filters_unsupported(
     session: AsyncSession, svc_role
 ) -> None:
-    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    CaseDurationDefinitionService(session=session, role=svc_role)
 
-    filters, unsupported = definition_service._filters_from_storage(
+    filters, unsupported = filters_from_storage(
         CaseEventType.FIELDS_CHANGED,
         {"data.items.name": ["foo"]},
     )
@@ -1161,7 +1164,7 @@ async def test_duration_storage_marks_arbitrary_legacy_filters_unsupported(
 async def test_duration_storage_allows_empty_legacy_filters(
     session: AsyncSession, svc_role
 ) -> None:
-    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    CaseDurationDefinitionService(session=session, role=svc_role)
     assert svc_role.workspace_id is not None
     entity = CaseDurationDefinitionDB(
         workspace_id=svc_role.workspace_id,
@@ -1176,8 +1179,9 @@ async def test_duration_storage_allows_empty_legacy_filters(
         end_selection=CaseDurationAnchorSelection.FIRST,
     )
 
-    anchor = definition_service._anchor_from_entity(entity, "start")
+    anchor = read_anchors(entity)[0]
 
+    assert isinstance(anchor, CaseDurationEventAnchor)
     assert not anchor._has_unsupported_filters
     assert anchor._allow_empty_required_filters
     assert anchor.filters == CaseDurationEventFilters()

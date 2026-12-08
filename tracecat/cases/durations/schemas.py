@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.cases.constants import CREATED_LINE_FIXED_FIELDS, FIXED_CHANGE_FIELDS
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.tags.schemas import CaseTagRead
@@ -97,6 +98,13 @@ class CaseDurationEventAnchor(BaseModel):
     _timestamp_path: str = PrivateAttr(default="created_at")
     _legacy_field_filters: dict[str, Any] = PrivateAttr(default_factory=dict)
 
+    @property
+    def is_legacy(self) -> bool:
+        """Whether this is a stored anchor SQL can't match: filters or a
+        timestamp path from before the typed filters. Legacy anchors are
+        matched by scanning case events in Python."""
+        return self._timestamp_path != "created_at" or self._has_unsupported_filters
+
     @model_validator(mode="after")
     def validate_filters_for_event_type(self) -> CaseDurationEventAnchor:
         if self._has_unsupported_filters or (
@@ -168,21 +176,6 @@ def _allowed_filter_fields_for_event_type(event_type: CaseEventType) -> set[str]
         return {"dropdown_definition_id", "dropdown_option_ids"}
     return set()
 
-
-FIXED_CHANGE_FIELDS = frozenset(
-    {
-        "status",
-        "priority",
-        "severity",
-        "verdict",
-        "assignee",
-        "summary",
-        "description",
-        "payload",
-        "parent",
-    }
-)
-"""Case fields with one change line key each, named after the field."""
 
 TASK_CHANGE_ATTRIBUTES = frozenset(
     {
@@ -300,7 +293,9 @@ class CaseDurationChangeAnchor(BaseModel):
         description=(
             "Skip the values a case was created with, so only later changes "
             'match. For example, with to_values ["high"], a case created '
-            "with high priority doesn't match until its priority changes."
+            "with high priority doesn't match until its priority changes. "
+            "Only priority, severity, verdict, assignee, summary, description "
+            "and custom fields have values set at creation."
         ),
     )
     selection: CaseDurationAnchorSelection = Field(
@@ -313,18 +308,22 @@ class CaseDurationChangeAnchor(BaseModel):
     @field_validator("field")
     @classmethod
     def validate_field(cls, value: str) -> str:
-        if (
-            value in FIXED_CHANGE_FIELDS
-            or value in WILDCARD_CHANGE_FIELDS
-            or _KEYED_CHANGE_FIELD.match(value)
-        ):
+        if is_change_field(value):
             return value
         if value.startswith("task:*:"):
-            if value.removeprefix("task:*:") in TASK_CHANGE_ATTRIBUTES:
-                return value
             attributes = ", ".join(sorted(TASK_CHANGE_ATTRIBUTES))
             raise ValueError(f"Task attribute must be one of: {attributes}")
         raise ValueError(f"Unsupported change anchor field: {value}")
+
+    @model_validator(mode="after")
+    def validate_ignore_creation(self) -> CaseDurationChangeAnchor:
+        if self.ignore_creation and not field_has_creation_lines(self.field):
+            raise ValueError(
+                f"{self.field} has no values set at creation; "
+                "ignore_creation applies only to priority, severity, verdict, "
+                "assignee, summary, description and custom fields"
+            )
+        return self
 
     @field_validator("from_values", "to_values")
     @classmethod
@@ -336,7 +335,26 @@ class CaseDurationChangeAnchor(BaseModel):
         return value
 
 
-def _anchor_kind(value: Any) -> str:
+def is_change_field(field: str) -> bool:
+    """Whether a change anchor can name ``field`` (see its ``field``)."""
+    return (
+        field in FIXED_CHANGE_FIELDS
+        or field in WILDCARD_CHANGE_FIELDS
+        or bool(_KEYED_CHANGE_FIELD.match(field))
+        or (
+            field.startswith("task:*:")
+            and field.removeprefix("task:*:") in TASK_CHANGE_ATTRIBUTES
+        )
+    )
+
+
+def field_has_creation_lines(field: str) -> bool:
+    """Whether creating a case can write a change line for ``field``."""
+    return field in CREATED_LINE_FIXED_FIELDS or field.startswith("field:")
+
+
+def anchor_kind(value: Any) -> str:
+    """The kind of an anchor or anchor payload: ``change``, else ``event``."""
     if isinstance(value, CaseDurationChangeAnchor):
         return "change"
     if isinstance(value, CaseDurationEventAnchor):
@@ -349,7 +367,7 @@ def _anchor_kind(value: Any) -> str:
 type CaseDurationAnchor = Annotated[
     Annotated[CaseDurationEventAnchor, Tag("event")]
     | Annotated[CaseDurationChangeAnchor, Tag("change")],
-    Discriminator(_anchor_kind),
+    Discriminator(anchor_kind),
 ]
 """A duration boundary: an event anchor, or a change anchor (``kind: change``).
 

@@ -3523,7 +3523,7 @@ export type CaseDurationChangeAnchor_Input = {
    */
   actor?: CaseDurationActorFilter | null
   /**
-   * Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.
+   * Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only priority, severity, verdict, assignee, summary, description and custom fields have values set at creation.
    */
   ignore_creation?: boolean
   /**
@@ -3562,7 +3562,7 @@ export type CaseDurationChangeAnchor_Output = {
    */
   actor?: CaseDurationActorFilter | null
   /**
-   * Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.
+   * Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only priority, severity, verdict, assignee, summary, description and custom fields have values set at creation.
    */
   ignore_creation?: boolean
   /**
@@ -3770,36 +3770,6 @@ export type CaseDurationUpdate = {
   started_at?: string | null
   ended_at?: string | null
   duration?: string | null
-}
-
-/**
- * Aggregate result of the case event change line backfill.
- */
-export type CaseEventChangeBackfillResponse = {
-  batches_processed: number
-  events_scanned: number
-  events_backfilled: number
-  lines_written: number
-  parse_failures: number
-  skipped: {
-    [key: string]: number
-  }
-}
-
-/**
- * Response after starting or joining the change line backfill.
- */
-export type CaseEventChangeBackfillStartResponse = {
-  operation_id: string
-}
-
-/**
- * Current state and optional result of the change line backfill.
- */
-export type CaseEventChangeBackfillStatusResponse = {
-  operation_id: string
-  status: CaseAgentSessionBackfillStatus
-  report?: CaseEventChangeBackfillResponse | null
 }
 
 /**
@@ -20146,16 +20116,6 @@ export type AdminMaintenanceGetCaseAgentSessionInteractionBackfillData = {
 export type AdminMaintenanceGetCaseAgentSessionInteractionBackfillResponse =
   CaseAgentSessionInteractionBackfillStatusResponse
 
-export type AdminMaintenanceStartCaseEventChangeBackfillResponse =
-  CaseEventChangeBackfillStartResponse
-
-export type AdminMaintenanceGetCaseEventChangeBackfillData = {
-  operationId: string
-}
-
-export type AdminMaintenanceGetCaseEventChangeBackfillResponse =
-  CaseEventChangeBackfillStatusResponse
-
 export type AdminRegistryListPlatformRepositoriesResponse =
   Array<RegistryRepositoryReadMinimal>
 
@@ -26898,31 +26858,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseAgentSessionInteractionBackfillStatusResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/admin/maintenance/case-event-changes/backfill": {
-    post: {
-      res: {
-        /**
-         * Successful Response
-         */
-        202: CaseEventChangeBackfillStartResponse
-      }
-    }
-  }
-  "/admin/maintenance/case-event-changes/backfill/{operation_id}": {
-    get: {
-      req: AdminMaintenanceGetCaseEventChangeBackfillData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseEventChangeBackfillStatusResponse
         /**
          * Validation Error
          */

@@ -7708,6 +7708,39 @@ async def test_case_duration_sync_round_trips_change_anchors(
     assert duration_spec["end"] == event_end
 
 
+@pytest.mark.anyio
+async def test_pull_preview_compares_durations_as_imported(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A version 1 file whose anchors import as change anchors doesn't show as
+    changed on the next pull, though the workspace now exports version 2."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    duration_path = f"{CASE_DURATION_ROOT}/qa_time_to_close.yml"
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        duration_path: _yaml(
+            {
+                "version": 1,
+                "type": "case_duration",
+                "id": "qa_time_to_close",
+                "name": "qa_time_to_close",
+                "start": {"event": "case_created"},
+                "end": {"event": "case_closed", "selection": "last"},
+            }
+        ),
+    }
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="w" * 40)
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(snapshot.spec)
+
+    diffs = await service._resource_diffs_for_pull(snapshot, sync_schedules=False)
+
+    assert [diff for diff in diffs if diff.source_path == duration_path] == []
+
+
 def test_case_duration_spec_needs_version_2_for_change_anchors() -> None:
     with pytest.raises(ValidationError, match="need version: 2"):
         CaseDurationResourceSpec.model_validate(

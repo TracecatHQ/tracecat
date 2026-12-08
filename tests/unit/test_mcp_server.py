@@ -4594,7 +4594,15 @@ async def test_list_case_duration_definitions_needs_case_read(monkeypatch):
         return role.workspace_id, role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    _patch_duration_definitions_service(monkeypatch, SimpleNamespace())
+
+    async def _list_definitions():
+        raise ScopeDeniedError(
+            required_scopes=["case:read"], missing_scopes=["case:read"]
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(list_definitions=_list_definitions)
+    )
 
     with pytest.raises(ToolError, match="Missing required scope: case:read"):
         await _tool(mcp_server.list_case_duration_definitions)(

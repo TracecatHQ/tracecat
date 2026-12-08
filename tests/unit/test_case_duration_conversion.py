@@ -6,22 +6,32 @@ from collections.abc import Iterator
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.cases.durations.conversion import to_change_anchor
+from tracecat.cases.change_lines import FIXED_FIELDS, created_lines
+from tracecat.cases.constants import CREATED_LINE_FIXED_FIELDS, FIXED_CHANGE_FIELDS
+from tracecat.cases.durations.conversion import (
+    convert_definition_anchors,
+    to_change_anchor,
+)
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
     CaseDurationDefinitionCreate,
+    CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
+    field_has_creation_lines,
 )
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
 )
+from tracecat.cases.durations.storage import anchor_columns
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseStatus
+from tracecat.cases.event_schemas import CaseSnapshot
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
@@ -63,8 +73,9 @@ def _event(
 
 
 def _change(field: str, **kwargs: object) -> CaseDurationChangeAnchor:
+    # Converted anchors skip creation values on fields that have them.
     return CaseDurationChangeAnchor.model_validate(
-        {"field": field, "ignore_creation": True, **kwargs}
+        {"field": field, "ignore_creation": field_has_creation_lines(field), **kwargs}
     )
 
 
@@ -105,6 +116,25 @@ def _change(field: str, **kwargs: object) -> CaseDurationChangeAnchor:
             _event(CaseEventType.FIELDS_CHANGED, field_ids=["risk_score"]),
             _change("field:risk_score"),
         ),
+        (_event(CaseEventType.VERDICT_CHANGED), _change("verdict")),
+        (_event(CaseEventType.PARENT_CHANGED), _change("parent")),
+        (
+            _event(CaseEventType.SUB_CASES_ADDED),
+            _change("sub_case:*", to_values=[True]),
+        ),
+        (
+            _event(CaseEventType.TABLE_ROW_UNLINKED),
+            _change("row:*", to_values=[False]),
+        ),
+        (
+            _event(CaseEventType.ATTACHMENT_CREATED),
+            _change("attachment:*", from_values=[None]),
+        ),
+        (
+            _event(CaseEventType.ATTACHMENT_DELETED),
+            _change("attachment:*", to_values=[None]),
+        ),
+        (_event(CaseEventType.TASK_STATUS_CHANGED), _change("task:*:status")),
         (
             _event(
                 CaseEventType.DROPDOWN_VALUE_CHANGED,
@@ -133,6 +163,10 @@ def test_value_change_anchors_convert(
         _event(CaseEventType.FIELDS_CHANGED, field_ids=["a", "b"]),
         # A tag ref the workspace doesn't have.
         _event(CaseEventType.TAG_ADDED, tag_refs=["unknown"]),
+        # Older events of these types have no change lines.
+        _event(CaseEventType.DESCRIPTION_CHANGED),
+        _event(CaseEventType.PAYLOAD_CHANGED),
+        _event(CaseEventType.TASK_UPDATED),
     ],
 )
 def test_other_anchors_stay_event_anchors(anchor: CaseDurationEventAnchor) -> None:
@@ -178,8 +212,8 @@ async def test_converted_anchor_matches_what_the_event_anchor_matched(
     legacy = CaseDurationDefinitionDB(
         workspace_id=svc_role.workspace_id,
         name="Time to high (events)",
-        **definitions._anchor_attributes(created, "start"),
-        **definitions._anchor_attributes(to_high, "end"),
+        **anchor_columns(created, "start"),
+        **anchor_columns(to_high, "end"),
     )
     session.add(legacy)
     await session.flush()
@@ -200,3 +234,81 @@ async def test_converted_anchor_matches_what_the_event_anchor_matched(
     assert legacy_end is not None
     assert by_definition[converted.id].end_event_id == legacy_end
     assert by_definition[converted.id].ended_at == by_definition[legacy.id].ended_at
+
+
+@pytest.mark.anyio
+async def test_a_legacy_anchor_keeps_its_partner_an_event_anchor(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    legacy = _event(CaseEventType.STATUS_CHANGED, new_values=["in_progress"])
+    legacy._timestamp_path = "data.resolved_at"
+    closed = _event(CaseEventType.CASE_CLOSED)
+
+    start, end = await convert_definition_anchors(
+        session, svc_role.workspace_id, legacy, closed
+    )
+
+    assert (start, end) == (legacy, closed)
+
+
+@pytest.mark.anyio
+async def test_updating_one_side_of_a_legacy_pair_keeps_it_an_event_anchor(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The server converts on write, so it must not turn a client's valid
+    event anchor into a pair the client can't save."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    assert svc_role.workspace_id is not None
+    legacy = _event(CaseEventType.STATUS_CHANGED, new_values=["closed"])
+    legacy._timestamp_path = "data.closed_at"
+    stored = CaseDurationDefinitionDB(
+        workspace_id=svc_role.workspace_id,
+        name="Legacy close",
+        **anchor_columns(_event(CaseEventType.CASE_CREATED), "start"),
+        **anchor_columns(legacy, "end"),
+    )
+    session.add(stored)
+    await session.flush()
+
+    updated = await definitions.update_definition(
+        stored.id,
+        CaseDurationDefinitionUpdate(
+            start_anchor=_event(CaseEventType.PRIORITY_CHANGED, new_values=["high"])
+        ),
+    )
+
+    assert isinstance(updated.start_anchor, CaseDurationEventAnchor)
+    assert updated.start_anchor.event_type is CaseEventType.PRIORITY_CHANGED
+
+
+def test_ignore_creation_needs_a_field_with_creation_values() -> None:
+    assert CaseDurationChangeAnchor(field="priority", ignore_creation=True)
+    assert CaseDurationChangeAnchor(field="field:risk", ignore_creation=True)
+    with pytest.raises(ValidationError, match="no values set at creation"):
+        CaseDurationChangeAnchor(field="status", ignore_creation=True)
+    with pytest.raises(ValidationError, match="no values set at creation"):
+        CaseDurationChangeAnchor(field=f"tag:{TAG_ID}", ignore_creation=True)
+
+
+def test_field_lists_match_the_change_line_writer() -> None:
+    """The anchor field grammar and the lines case creation writes come from
+    tracecat.cases.constants; they must match what change_lines writes."""
+    assert set(FIXED_FIELDS) == FIXED_CHANGE_FIELDS
+    snapshot = CaseSnapshot.model_validate(
+        {
+            "id": str(uuid.uuid4()),
+            "short_id": "CASE-0001",
+            "summary": "Summary",
+            "description": "Description",
+            "status": "new",
+            "priority": "high",
+            "severity": "low",
+            "verdict": "true_positive",
+            "assignee_id": str(uuid.uuid4()),
+            "payload": {"a": 1},
+            "fields": {"risk": 5},
+        }
+    )
+    keys = {line.field_key for line in created_lines(snapshot, ["risk"])}
+    assert keys == CREATED_LINE_FIXED_FIELDS | {"field:risk"}

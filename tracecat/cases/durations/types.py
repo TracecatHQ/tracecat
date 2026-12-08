@@ -69,3 +69,4 @@ class CaseDurationMoveReport:
 
     definitions_seen: int
     definitions_moved: int
+    definitions_failed: int
