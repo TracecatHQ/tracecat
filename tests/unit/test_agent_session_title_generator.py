@@ -1,5 +1,6 @@
 """Tests for first-prompt session title generation."""
 
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -7,18 +8,25 @@ import pytest
 
 from tracecat.agent.llm import (
     LLMCompletionError,
+    ResolvedCompletionTarget,
     _call_litellm,
     _extract_chat_completion_content,
+    complete_with_target,
+    resolve_default_model_target,
 )
+from tracecat.agent.schemas import DefaultModelSelection
 from tracecat.agent.session.title_generator import (
     TITLE_GEN_MAX_TOKENS,
     TITLE_MAX_CHARS,
     TITLE_MAX_WORDS,
     fallback_session_title,
     generate_session_title,
+    generate_session_title_with_target,
     is_broken_session_title,
     sanitize_session_title,
 )
+from tracecat.auth.types import Role
+from tracecat.exceptions import TracecatNotFoundError
 
 
 def test_sanitize_session_title_enforces_word_and_character_limits() -> None:
@@ -282,3 +290,105 @@ async def test_call_litellm_forwards_max_tokens_and_extracts_reasoning_response(
 
     assert captured_body["max_tokens"] == TITLE_GEN_MAX_TOKENS
     assert result == "Triage suspicious login row"
+
+
+@pytest.mark.anyio
+async def test_resolve_default_model_target_and_complete_with_target() -> None:
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+    catalog_id = uuid.uuid4()
+    selection = DefaultModelSelection(
+        model_provider="openai",
+        model_name="gpt-4o-mini",
+        catalog_id=catalog_id,
+    )
+
+    mgmt_svc = AsyncMock()
+    mgmt_svc.get_default_model_selection = AsyncMock(return_value=selection)
+    mgmt_svc.get_catalog_credentials = AsyncMock(return_value={"api_key": "sk-secret"})
+    catalog_svc = AsyncMock()
+    catalog_svc.resolve_model_replacement = AsyncMock(return_value=None)
+
+    with (
+        patch("tracecat.agent.llm.AgentManagementService", return_value=mgmt_svc),
+        patch("tracecat.agent.llm.AgentCatalogService", return_value=catalog_svc),
+        patch(
+            "tracecat.agent.llm.resolve_gateway_provider_config",
+            return_value=None,
+        ),
+    ):
+        target = await resolve_default_model_target(session=AsyncMock(), role=role)
+
+    assert target == ResolvedCompletionTarget(
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=catalog_id,
+        passthrough=False,
+    )
+
+    call_litellm = AsyncMock(return_value=' "Triage login failures" ')
+    with (
+        patch("tracecat.agent.llm.mint_llm_token", return_value="jwt-token"),
+        patch("tracecat.agent.llm._call_litellm", call_litellm),
+    ):
+        title = await generate_session_title_with_target(
+            user_prompt="Users cannot sign in",
+            target=target,
+            role=role,
+        )
+
+    assert title == "Triage login failures"
+    call_litellm.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_resolved_target_hides_api_key_in_repr_and_routes_passthrough() -> None:
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+    target = ResolvedCompletionTarget(
+        model_name="custom-model",
+        model_provider="litellm",
+        catalog_id=uuid.uuid4(),
+        passthrough=True,
+        base_url="https://gateway.example.com/v1",
+        api_key="sk-super-secret",
+    )
+    assert "sk-super-secret" not in repr(target)
+
+    call_passthrough = AsyncMock(return_value="Passthrough title")
+    with patch("tracecat.agent.llm._call_passthrough", call_passthrough):
+        result = await complete_with_target(
+            target=target,
+            prompt="Check alert",
+            system_prompt="Summarize",
+            role=role,
+            max_tokens=TITLE_GEN_MAX_TOKENS,
+        )
+
+    assert result == "Passthrough title"
+    call_passthrough.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_resolve_default_model_target_raises_when_missing() -> None:
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+    mgmt_svc = AsyncMock()
+    mgmt_svc.get_default_model_selection = AsyncMock(return_value=None)
+    with (
+        patch("tracecat.agent.llm.AgentManagementService", return_value=mgmt_svc),
+        pytest.raises(TracecatNotFoundError, match="No default model set"),
+    ):
+        await resolve_default_model_target(session=AsyncMock(), role=role)

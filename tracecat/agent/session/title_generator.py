@@ -6,7 +6,15 @@ import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.llm import complete as llm_complete
+from tracecat.agent.llm import (
+    ResolvedCompletionTarget,
+)
+from tracecat.agent.llm import (
+    complete as llm_complete,
+)
+from tracecat.agent.llm import (
+    complete_with_target as llm_complete_with_target,
+)
 from tracecat.auth.types import Role
 
 TITLE_MAX_WORDS = 8
@@ -90,6 +98,32 @@ def fallback_session_title(user_prompt: str) -> str | None:
         ):
             return candidate
     return None
+
+
+async def generate_session_title_with_target(
+    *,
+    user_prompt: str,
+    target: ResolvedCompletionTarget,
+    role: Role,
+    timeout_seconds: float = TITLE_GEN_TIMEOUT_SECONDS,
+) -> str | None:
+    """Generate a sanitized session title using a pre-resolved LLM target.
+
+    Does not touch the database; callers should release any DB session before
+    awaiting this call.
+    """
+    prompt = user_prompt.strip()
+    if not prompt:
+        return None
+    raw = await llm_complete_with_target(
+        target=target,
+        prompt=f"User message:\n{prompt[:TITLE_PROMPT_MAX_CHARS]}",
+        system_prompt=_SYSTEM_PROMPT,
+        role=role,
+        max_tokens=TITLE_GEN_MAX_TOKENS,
+        timeout_seconds=timeout_seconds,
+    )
+    return sanitize_session_title(raw) if raw else None
 
 
 async def generate_session_title(

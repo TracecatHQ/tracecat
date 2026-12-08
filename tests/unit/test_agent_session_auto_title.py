@@ -1,14 +1,25 @@
 """Tests for AgentSessionService first-prompt auto-title behavior."""
 
+import contextlib
 import uuid
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
-from tracecat.agent.llm import LLMCompletionError, _extract_chat_completion_content
-from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.llm import (
+    LLMCompletionError,
+    ResolvedCompletionTarget,
+    _extract_chat_completion_content,
+)
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    AutoTitlePlan,
+    _auto_title_session,
+    complete_auto_title,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import AgentSession
@@ -78,7 +89,7 @@ async def test_auto_title_uses_service_role_for_generation(user_role: Role) -> N
     agent_session = AgentSession(
         workspace_id=user_role.workspace_id,
         title="New Chat",
-        entity_type="workflow",
+        entity_type="external_channel",
         entity_id=uuid.uuid4(),
     )
     agent_session.id = uuid.uuid4()
@@ -153,7 +164,7 @@ async def test_auto_title_does_not_raise_on_expected_generation_error(
     agent_session = AgentSession(
         workspace_id=role.workspace_id,
         title="New Chat",
-        entity_type="workflow",
+        entity_type="case",
         entity_id=uuid.uuid4(),
     )
     agent_session.id = uuid.uuid4()
@@ -179,7 +190,7 @@ async def test_auto_title_raises_on_unexpected_generation_error(role: Role) -> N
     agent_session = AgentSession(
         workspace_id=role.workspace_id,
         title="New Chat",
-        entity_type="workflow",
+        entity_type="case",
         entity_id=uuid.uuid4(),
     )
     agent_session.id = uuid.uuid4()
@@ -391,3 +402,198 @@ async def test_auto_title_fallback_respects_compare_and_set_guard(role: Role) ->
 
     assert agent_session.title == "Table Row Trigger Name"
     session.refresh.assert_awaited_once_with(agent_session)
+
+
+@pytest.mark.anyio
+async def test_auto_title_skips_workflow_sessions(role: Role) -> None:
+    session = AsyncMock()
+    service = AgentSessionService(session, role)
+    agent_session = AgentSession(
+        workspace_id=role.workspace_id,
+        title="Alert Triage Workflow",
+        entity_type="workflow",
+        entity_id=uuid.uuid4(),
+    )
+    agent_session.id = uuid.uuid4()
+
+    resolve_target = AsyncMock()
+    generate_title = AsyncMock()
+    with (
+        patch(
+            "tracecat.agent.session.auto_title.resolve_default_model_target",
+            resolve_target,
+        ),
+        patch(
+            "tracecat.agent.session.service.generate_session_title",
+            generate_title,
+        ),
+    ):
+        plan = await service.prepare_auto_title(
+            agent_session,
+            "Triage incoming webhook alert",
+            expected_title=agent_session.title,
+        )
+        await service.auto_title_session_on_first_prompt(
+            agent_session,
+            "Triage incoming webhook alert",
+            expected_title=agent_session.title,
+        )
+
+    assert plan is None
+    assert agent_session.title == "Alert Triage Workflow"
+    resolve_target.assert_not_awaited()
+    generate_title.assert_not_awaited()
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_detached_auto_title_releases_db_session_before_llm_call(
+    role: Role,
+) -> None:
+    """_auto_title_session must release the initial DB session before calling the LLM."""
+    session_id = uuid.uuid4()
+    agent_session = AgentSession(
+        workspace_id=role.workspace_id,
+        title="New Chat",
+        entity_type="case",
+        entity_id=uuid.uuid4(),
+    )
+    agent_session.id = session_id
+
+    events: list[str] = []
+    active_sessions = 0
+    sessions_active_during_llm: list[int] = []
+    target = ResolvedCompletionTarget(
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=uuid.uuid4(),
+        passthrough=False,
+    )
+
+    @contextlib.asynccontextmanager
+    async def tracked_with_session(
+        *, role: Role | None = None, session: object = None
+    ) -> AsyncIterator[AgentSessionService]:
+        nonlocal active_sessions
+        del session
+        db = MagicMock()
+        db.execute = AsyncMock(
+            return_value=SimpleNamespace(scalar_one_or_none=lambda: session_id)
+        )
+        db.commit = AsyncMock()
+        db.rollback = AsyncMock()
+        svc = AgentSessionService(db, role)
+        svc.get_session = AsyncMock(return_value=agent_session)  # type: ignore[method-assign]
+        active_sessions += 1
+        events.append("db_open")
+        try:
+            yield svc
+        finally:
+            active_sessions -= 1
+            events.append("db_close")
+
+    async def fake_generate_title(**kwargs: object) -> str:
+        del kwargs
+        sessions_active_during_llm.append(active_sessions)
+        events.append("llm_call")
+        return "Investigate login failures"
+
+    with (
+        patch.object(AgentSessionService, "with_session", tracked_with_session),
+        patch(
+            "tracecat.agent.session.auto_title.resolve_default_model_target",
+            AsyncMock(return_value=target),
+        ),
+        patch(
+            "tracecat.agent.session.service.generate_session_title_with_target",
+            side_effect=fake_generate_title,
+        ),
+    ):
+        await _auto_title_session(
+            session_id=session_id,
+            user_prompt="Users cannot sign in",
+            expected_title="New Chat",
+            role=role,
+        )
+
+    assert sessions_active_during_llm == [0]
+    assert events == ["db_open", "db_close", "llm_call", "db_open", "db_close"]
+
+
+@pytest.mark.anyio
+async def test_complete_auto_title_skips_second_session_when_llm_fails(
+    role: Role,
+) -> None:
+    plan = AutoTitlePlan(
+        session_id=uuid.uuid4(),
+        entity_type="external_channel",
+        prompt="Users cannot sign in",
+        expected_title="Slack thread",
+        role=role,
+        service_role=role,
+        target=ResolvedCompletionTarget(
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+            catalog_id=uuid.uuid4(),
+            passthrough=False,
+        ),
+    )
+    with_session = MagicMock()
+
+    with (
+        patch.object(AgentSessionService, "with_session", with_session),
+        patch(
+            "tracecat.agent.session.service.generate_session_title_with_target",
+            AsyncMock(side_effect=LLMCompletionError("timeout")),
+        ),
+    ):
+        result = await complete_auto_title(plan)
+
+    assert result is None
+    with_session.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_complete_auto_title_uses_fallback_and_persists(role: Role) -> None:
+    session_id = uuid.uuid4()
+    plan = AutoTitlePlan(
+        session_id=session_id,
+        entity_type="agent_preset",
+        prompt="Triage suspicious login alert\n\nExtra details",
+        expected_title="New Chat",
+        role=role,
+        service_role=role,
+        target=ResolvedCompletionTarget(
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+            catalog_id=uuid.uuid4(),
+            passthrough=False,
+        ),
+    )
+    db = MagicMock()
+    db.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: session_id)
+    )
+    db.commit = AsyncMock()
+    db.rollback = AsyncMock()
+
+    @contextlib.asynccontextmanager
+    async def fake_with_session(
+        *, role: Role | None = None, session: object = None
+    ) -> AsyncIterator[AgentSessionService]:
+        del session
+        yield AgentSessionService(db, role)
+
+    with (
+        patch.object(AgentSessionService, "with_session", fake_with_session),
+        patch(
+            "tracecat.agent.session.service.generate_session_title_with_target",
+            AsyncMock(return_value=None),
+        ),
+    ):
+        result = await complete_auto_title(plan)
+
+    assert result == "Triage suspicious login alert"
+    db.execute.assert_awaited_once()
+    db.commit.assert_awaited_once()
