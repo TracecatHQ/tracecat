@@ -33,16 +33,15 @@ from tracecat.agent.catalog.schemas import (
 )
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
-    UNCHANGED,
     AgentCatalogTokenRates,
     ModelKey,
     ModelLifecycle,
     ModelReplacement,
-    Unchanged,
 )
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
+from tracecat.common import UNSET, Unset
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,
@@ -141,12 +140,14 @@ class AgentCatalogService(BaseService):
         )
         upserted = (await self.session.execute(stmt)).tuples().all()
         list_rates_by_key = {
-            (entry.model_provider, entry.model_name): parse_token_rates(entry.metadata)
+            ModelKey(entry.model_provider, entry.model_name): parse_token_rates(
+                entry.metadata
+            )
             for entry in entries
         }
         await AgentCatalogPricingService(self.session).sync_platform_list_rates(
             {
-                catalog_id: list_rates_by_key[(provider, name)]
+                catalog_id: list_rates_by_key[ModelKey(provider, name)]
                 for catalog_id, provider, name in upserted
             }
         )
@@ -747,7 +748,7 @@ class AgentCatalogService(BaseService):
         org_id: UUID,
         expected_provider: str,
         metadata: dict[str, Any] | None,
-        customer_rates: AgentCatalogTokenRates | None | Unchanged = UNCHANGED,
+        customer_rates: AgentCatalogTokenRates | None | Unset = UNSET,
     ) -> AgentCatalog:
         """Update metadata, and optionally customer rates, on a pre-fetched org row.
 
@@ -757,7 +758,7 @@ class AgentCatalogService(BaseService):
         Platform rows (``organization_id IS NULL``) and rows from other orgs
         are rejected. Setting or clearing rates requires ``org:update``.
         """
-        if customer_rates is not UNCHANGED:
+        if not isinstance(customer_rates, Unset):
             check_scopes(None, CUSTOMER_RATES_SCOPE)
         if row.organization_id is None or row.organization_id != org_id:
             raise TracecatNotFoundError(f"Catalog entry {row.id} not found")
@@ -793,7 +794,7 @@ class AgentCatalogService(BaseService):
             # Lock agent_catalog before agent_catalog_pricing, as usage write-backs do.
             await self.session.flush()
             await pricing_service.delete_list_rates(org_id=org_id, catalog_id=row.id)
-        if customer_rates is not UNCHANGED:
+        if not isinstance(customer_rates, Unset):
             await pricing_service.set_customer_rates(
                 org_id=org_id, catalog_id=row.id, customer_rates=customer_rates
             )
