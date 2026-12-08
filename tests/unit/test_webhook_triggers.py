@@ -17,6 +17,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import VIEWER_SCOPES
 from tracecat.db.models import (
     AgentPreset,
+    ManagedResource,
     Trigger,
     TriggerBinding,
     Webhook,
@@ -25,6 +26,7 @@ from tracecat.db.models import (
 )
 from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.managed_resources.guard import ManagedResourceLockedError
 from tracecat.pagination import PageParams
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
@@ -47,6 +49,7 @@ from tracecat.triggers.schemas import (
 from tracecat.triggers.service import TriggersService
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookUpdate
+from tracecat.workspace_sync.enums import SyncResourceType
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -192,6 +195,43 @@ async def test_creating_in_the_tab_applies_the_settings(
     )
 
 
+async def test_creating_for_a_live_unlinked_webhook_keeps_it_online(
+    session: AsyncSession, svc_workspace: Workspace, triggers: TriggersService
+) -> None:
+    """Security r11: a webhook can be online with no trigger row (left by
+    the backfill, or turned on by the previous release mid-rollout). Making
+    it a trigger without a status must not turn it off."""
+    live = await _add_workflow(session, svc_workspace.id, "Live", webhook="online")
+
+    created = await triggers.create_trigger(
+        TriggerCreate(name="Live webhook", config=_config(live))
+    )
+
+    webhook = await _webhook(session, live)
+    trigger, _ = await _rows(session, created.id)
+    assert (webhook.status, webhook.trigger_id, trigger.status) == (
+        "online",
+        created.id,
+        "online",
+    )
+
+
+async def test_creating_with_an_explicit_offline_turns_it_off(
+    session: AsyncSession, svc_workspace: Workspace, triggers: TriggersService
+) -> None:
+    live = await _add_workflow(session, svc_workspace.id, "Live", webhook="online")
+
+    created = await triggers.create_trigger(
+        TriggerCreate(
+            name="Live webhook", config=_config(live), status=TriggerStatus.OFFLINE
+        )
+    )
+
+    webhook = await _webhook(session, live)
+    trigger, _ = await _rows(session, created.id)
+    assert (webhook.status, trigger.status) == ("offline", "offline")
+
+
 async def test_a_webhook_becomes_a_trigger_once(
     session: AsyncSession, triggers: TriggersService, workflow: SimpleNamespace
 ) -> None:
@@ -276,6 +316,61 @@ async def test_a_webhook_cannot_move_to_another_workflow(
 
     assert exc.value.code is TriggerErrorCode.INVALID
     assert (await _webhook(session, other)).trigger_id is None
+
+
+# ----- Managed workflows -----
+
+
+async def _manage(session: AsyncSession, workflow: SimpleNamespace) -> None:
+    session.add(
+        ManagedResource(
+            workspace_id=workflow.workspace_id,
+            resource_type=SyncResourceType.WORKFLOW.value,
+            local_id=workflow.id,
+            source_id=f"source-{workflow.id.hex[:8]}",
+            source_path=f"workflows/{workflow.id.hex[:8]}.yml",
+            deployed_tag="v1.0.0",
+            deployed_commit_sha="a" * 40,
+        )
+    )
+    await session.commit()
+
+
+async def test_a_rollout_landing_mid_request_still_hits_the_managed_check(
+    monkeypatch: pytest.MonkeyPatch,
+    session: AsyncSession,
+    triggers: TriggersService,
+    workflow: SimpleNamespace,
+) -> None:
+    """Security r1 / thermos r1: the request carries the settings from before
+    a rollout changed them. Compared with the row read before the ownership
+    lock it looks like a status toggle; compared with the row under the lock
+    it is a settings change, so the managed check must run."""
+    created = await triggers.create_trigger(
+        TriggerCreate(name="a", config=_config(workflow))
+    )
+    created_id = created.id
+    await _manage(session, workflow)
+    real_hold = webhook_service.hold_for_customer_write
+
+    async def _rollout_then_hold(db: AsyncSession, workspace_id: uuid.UUID) -> None:
+        # The rollout commits while the request waits for the lock.
+        await db.execute(
+            text("""UPDATE webhook SET methods = '["GET"]' WHERE workflow_id = :id"""),
+            {"id": workflow.id},
+        )
+        await real_hold(db, workspace_id)
+
+    monkeypatch.setattr(webhook_service, "hold_for_customer_write", _rollout_then_hold)
+
+    # The request carries the methods it saw before the rollout.
+    with pytest.raises(ManagedResourceLockedError):
+        await triggers.update_trigger(
+            created_id,
+            TriggerUpdate(
+                status=TriggerStatus.ONLINE, config=_config(workflow, methods=["POST"])
+            ),
+        )
 
 
 # ----- Bindings are fixed until webhooks read them -----
