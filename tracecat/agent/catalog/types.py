@@ -24,6 +24,14 @@ class ModelKey(NamedTuple):
     model_name: str
 
 
+class ModelSelection(NamedTuple):
+    """An agent's model: its catalog row, or provider and name on legacy configs."""
+
+    catalog_id: UUID | None
+    model_provider: str
+    model_name: str
+
+
 class ModelSelectionUpdate(TypedDict):
     """Fields a replacement rewrites on a run's model selection."""
 

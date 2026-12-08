@@ -21,9 +21,12 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    query_selected_model_facts,
     require_context_window,
+    visible_to_organization,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
 from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
@@ -704,9 +707,7 @@ class AgentPresetService(BaseWorkspaceService):
             else params.model_provider
         )
         await self._require_model_context_window(
-            catalog_id=params.catalog_id,
-            model_provider=model_provider,
-            model_name=model_name,
+            catalog_entry, model_provider=model_provider, model_name=model_name
         )
         preset = AgentPreset(
             workspace_id=self.workspace_id,
@@ -829,22 +830,24 @@ class AgentPresetService(BaseWorkspaceService):
 
     async def _require_model_context_window(
         self,
+        catalog_entry: AgentCatalog | None,
         *,
-        catalog_id: uuid.UUID | None,
         model_provider: str,
         model_name: str,
     ) -> None:
-        """Reject a model whose catalog window no agent runtime can run in.
+        """Reject a model whose catalog window is below the agent minimum.
 
-        The runtime is chosen per session, so this checks the smallest runtime
-        minimum; each runtime checks its own when a run starts.
+        ``catalog_entry`` is the selected row; without one, the platform row for
+        the model is read.
         """
-        facts = await AgentCatalogService(self.session).get_selected_model_facts(
-            org_id=self.organization_id,
-            catalog_id=catalog_id,
-            model_provider=model_provider,
-            model_name=model_name,
-        )
+        if catalog_entry is not None:
+            facts = CatalogModelFacts.from_metadata(catalog_entry.model_metadata)
+        else:
+            [facts] = await query_selected_model_facts(
+                self.session,
+                org_id=self.organization_id,
+                selections=[ModelSelection(None, model_provider, model_name)],
+            )
         require_context_window(
             model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
         )
@@ -861,10 +864,7 @@ class AgentPresetService(BaseWorkspaceService):
             )
         stmt = select(AgentCatalog).where(
             AgentCatalog.id == catalog_id,
-            sa.or_(
-                AgentCatalog.organization_id.is_(None),
-                AgentCatalog.organization_id == self.organization_id,
-            ),
+            visible_to_organization(self.organization_id),
         )
         catalog_entry = (await self.session.execute(stmt)).scalar_one_or_none()
         if catalog_entry is None:
@@ -1049,6 +1049,7 @@ class AgentPresetService(BaseWorkspaceService):
             )
             execution_changed = True
         effective_catalog_id = None
+        catalog_entry: AgentCatalog | None = None
         if "catalog_id" in set_fields:
             effective_catalog_id = set_fields["catalog_id"]
         elif "model_name" in set_fields or "model_provider" in set_fields:
@@ -1057,15 +1058,20 @@ class AgentPresetService(BaseWorkspaceService):
             catalog_entry = await self._get_enabled_catalog_entry(effective_catalog_id)
             set_fields["model_name"] = catalog_entry.model_name
             set_fields["model_provider"] = catalog_entry.model_provider
+        current_model = ModelSelection(
+            preset.catalog_id, preset.model_provider, preset.model_name
+        )
+        next_model = ModelSelection(
+            set_fields.get("catalog_id", preset.catalog_id),
+            set_fields.get("model_provider", preset.model_provider),
+            set_fields.get("model_name", preset.model_name),
+        )
         # Presets saved before the minimum keep accepting edits that leave the model as is.
-        if any(
-            field in set_fields and set_fields[field] != getattr(preset, field)
-            for field in ("catalog_id", "model_name", "model_provider")
-        ):
+        if next_model != current_model:
             await self._require_model_context_window(
-                catalog_id=set_fields.get("catalog_id", preset.catalog_id),
-                model_provider=set_fields.get("model_provider", preset.model_provider),
-                model_name=set_fields.get("model_name", preset.model_name),
+                catalog_entry,
+                model_provider=next_model.model_provider,
+                model_name=next_model.model_name,
             )
 
         if set_fields.get("tool_tunnels") or (
