@@ -46,21 +46,18 @@ PROVIDER_MAX_TOOLS_PER_REQUEST = 128
 _TOOL_ID_HASH_LENGTH = 8
 _TOOL_ID_PREFIX_LENGTH = OPENAI_MAX_TOOL_CALL_ID_LENGTH - _TOOL_ID_HASH_LENGTH - 1
 _SAFE_TOOL_REFERENCE_NAME_RE = re.compile(r"\A[A-Za-z0-9_.:/-]{1,128}\Z")
-# Providers whose OpenAI-format endpoints enforce (or may proxy to backends
-# that enforce) a hard 128-tool cap per request. Self-hosted/uncapped providers
-# (hosted_vllm, ollama_chat, bedrock, anthropic) are intentionally omitted so
-# their tools are never needlessly dropped.
-_CAPPED_TOOL_PROVIDERS = frozenset(
+# Fail-safe 128-tool cap: cap translated requests unless the target is a
+# known-uncapped provider or Claude-family model. Over-capping an uncapped
+# route only trims a few deferred tools on rare >128 turns, whereas
+# under-capping an OpenAI/Azure/Gemini/Mistral-backed route (including through
+# litellm_proxy or an unknown/empty provider) fails the entire turn with HTTP 400.
+_UNCAPPED_TOOL_PROVIDERS = frozenset(
     {
-        "openai",
-        "azure",
-        "azure_openai",
-        "azure_ai",
-        "gemini",
-        "mistral",
-        "vertex_ai",
-        "openrouter",
-        "litellm_proxy",
+        "anthropic",
+        "bedrock",
+        "bedrock_converse",
+        "hosted_vllm",
+        "ollama_chat",
     }
 )
 _patched_chat_translate: Any = None
@@ -199,11 +196,15 @@ def _provider_enforces_tool_cap(
     model: str,
     custom_llm_provider: str | None,
 ) -> bool:
-    """Return whether the target provider enforces a 128-tool request cap."""
+    """Return whether the target provider should be capped at 128 tools.
+
+    Fails safe: caps by default (including ``litellm_proxy`` and unknown/empty
+    providers), exempting only known-uncapped providers and Claude-family models.
+    """
     provider = (
         custom_llm_provider or (model.split("/", 1)[0] if "/" in model else "")
     ).lower()
-    if provider not in _CAPPED_TOOL_PROVIDERS:
+    if provider in _UNCAPPED_TOOL_PROVIDERS:
         return False
     return not is_claude_model_family(provider, model)
 

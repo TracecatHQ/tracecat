@@ -480,8 +480,9 @@ def test_chat_completions_caps_only_capped_providers_and_exempts_vllm_and_bedroc
     for tool in azure_tools:
         assert "defer_loading" not in tool["function"].get("parameters", {})
 
-    # Managed vLLM, Ollama, Bedrock, and Claude-on-OpenRouter/LiteLLM-proxy have no 128-tool cap.
-    for uncapped_provider in ("hosted_vllm", "ollama_chat", "bedrock"):
+    # Known-uncapped providers (hosted_vllm, ollama_chat, bedrock, anthropic)
+    # and Claude-family models are exempt from the 128-tool cap.
+    for uncapped_provider in ("hosted_vllm", "ollama_chat", "bedrock", "anthropic"):
         translated_uncapped, _ = adapter.translate_anthropic_to_openai(
             request, custom_llm_provider=uncapped_provider
         )
@@ -490,8 +491,16 @@ def test_chat_completions_caps_only_capped_providers_and_exempts_vllm_and_bedroc
         for tool in uncapped_tools:
             assert "defer_loading" not in tool["function"].get("parameters", {})
 
-    # Managed LiteLLM proxy with a non-Claude model (e.g. gpt-4o) retains the
-    # conservative 128-tool cap because its downstream backend may be OpenAI.
+    direct_vllm_req = cast(
+        AnthropicMessagesRequest,
+        {**request, "model": "hosted_vllm/qwen3-coder"},
+    )
+    translated_direct_vllm, _ = adapter.translate_anthropic_to_openai(
+        direct_vllm_req, custom_llm_provider=None
+    )
+    assert len(translated_direct_vllm.get("tools") or []) == len(all_tools)
+
+    # Fail safe: managed litellm_proxy and unknown/empty providers are capped to 128.
     litellm_gpt_req = cast(
         AnthropicMessagesRequest,
         {**request, "model": "litellm_proxy/gpt-4o"},
@@ -502,6 +511,14 @@ def test_chat_completions_caps_only_capped_providers_and_exempts_vllm_and_bedroc
     assert len(translated_litellm_gpt.get("tools") or []) == (
         PROVIDER_MAX_TOOLS_PER_REQUEST
     )
+
+    for fallback_provider in (None, "", "unknown_gateway"):
+        translated_fallback, _ = adapter.translate_anthropic_to_openai(
+            request, custom_llm_provider=fallback_provider
+        )
+        assert len(translated_fallback.get("tools") or []) == (
+            PROVIDER_MAX_TOOLS_PER_REQUEST
+        )
 
     for provider_slug, claude_model in (
         ("openrouter", "openrouter/anthropic/claude-sonnet-4-5"),
