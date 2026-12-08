@@ -5,8 +5,10 @@ one-time code, receives a client certificate signed by the installation's
 tunnel CA, and keeps one TLS connection open to the tunnel server. The tunnel
 server calls the internal API backed by this module; it stores nothing itself.
 
-This module owns every piece of native tunnel state. Callers handle
-permissions, entitlements and audit logging.
+This module owns every piece of native tunnel state. Workspace callers handle
+permissions, the caller's entitlement and audit logging; the tunnel server's
+requests have no caller, so enrollment, renewal and policy check the tunnel's
+organization entitlement here.
 """
 
 from __future__ import annotations
@@ -249,8 +251,10 @@ async def _lock_usable_tunnel(
 ) -> WorkspaceTunnel | None:
     """Lock the native tunnel matching ``condition``, if it may be used now.
 
-    The row lock serializes enrollment and renewal of one tunnel, so two
-    requests can't both redeem one code or both rotate from one serial.
+    The row lock serializes enrollment and renewal of one tunnel. Two requests
+    can't both redeem one code: the second finds it burned. Two renewals with
+    the same serial run one after the other; the second still succeeds,
+    because that serial has become the previous one.
     """
     row = (
         await session.execute(
