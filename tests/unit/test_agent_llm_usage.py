@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.unit.test_agent_llm_proxy import _direct_plan, _forward, _request
+from tracecat.agent.catalog import pricing_service as pricing_service_module
 from tracecat.agent.catalog.enums import PricingSource
 from tracecat.agent.catalog.pricing import (
     _litellm_cost_map,
@@ -357,7 +358,9 @@ async def test_list_rate_write_back_skips_row_retargeted_mid_call(
         catalog.model_metadata = retargeted
         return parse_token_rates(_LIST, model_name=_BEDROCK_MODEL_ID)
 
-    monkeypatch.setattr(usage_service, "lookup_list_rates", retarget_then_lookup)
+    monkeypatch.setattr(
+        pricing_service_module, "lookup_list_rates", retarget_then_lookup
+    )
     await record_llm_usage(
         _attribution(svc_workspace, mock_agent_session.id),
         service_id="tracecat-agent-executor",

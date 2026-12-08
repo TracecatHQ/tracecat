@@ -33,17 +33,16 @@ from tracecat.agent.catalog.schemas import (
 )
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
-    UNCHANGED,
     AgentCatalogCustomerRates,
     CatalogModelFacts,
     ModelKey,
     ModelLifecycle,
     ModelReplacement,
-    Unchanged,
 )
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
+from tracecat.common import UNSET, Unset
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,
@@ -167,14 +166,14 @@ class AgentCatalogService(BaseService):
         )
         upserted = (await self.session.execute(stmt)).tuples().all()
         list_rates_by_key = {
-            (entry.model_provider, entry.model_name): parse_token_rates(
+            ModelKey(entry.model_provider, entry.model_name): parse_token_rates(
                 entry.metadata, model_name=entry.model_name
             )
             for entry in entries
         }
         await AgentCatalogPricingService(self.session).sync_platform_list_rates(
             {
-                catalog_id: list_rates_by_key[(provider, name)]
+                catalog_id: list_rates_by_key[ModelKey(provider, name)]
                 for catalog_id, provider, name in upserted
             }
         )
@@ -799,7 +798,7 @@ class AgentCatalogService(BaseService):
         org_id: UUID,
         expected_provider: str,
         metadata: dict[str, Any] | None,
-        customer_rates: AgentCatalogCustomerRates | None | Unchanged = UNCHANGED,
+        customer_rates: AgentCatalogCustomerRates | None | Unset = UNSET,
     ) -> AgentCatalog:
         """Update metadata, and optionally customer rates, on a pre-fetched org row.
 
@@ -816,7 +815,7 @@ class AgentCatalogService(BaseService):
                 rates but the model's list rates have no long-context tier.
             TracecatValidationError: ``expected_provider`` does not match.
         """
-        if customer_rates is not UNCHANGED:
+        if not isinstance(customer_rates, Unset):
             check_scopes(None, CUSTOMER_RATES_SCOPE)
         if row.organization_id is None or row.organization_id != org_id:
             raise TracecatNotFoundError(f"Catalog entry {row.id} not found")
@@ -852,7 +851,7 @@ class AgentCatalogService(BaseService):
             # Lock agent_catalog before agent_catalog_pricing, as usage write-backs do.
             await self.session.flush()
             await pricing_service.delete_list_rates(org_id=org_id, catalog_id=row.id)
-        if customer_rates is not UNCHANGED:
+        if not isinstance(customer_rates, Unset):
             await pricing_service.set_customer_rates(
                 org_id=org_id, row=row, customer_rates=customer_rates
             )

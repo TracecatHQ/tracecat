@@ -18,15 +18,14 @@ _FRAME_END_OVERLAP = 3
 class SSEFrameBuffer:
     """Split relayed bytes into complete blank-line-terminated SSE frames.
 
-    Pending bytes past ``max_pending`` are released as one opaque frame, so a
+    Pending bytes past ``LLM_MAX_BODY_SIZE`` are released as one opaque frame, so a
     stream without frame breaks cannot grow the buffer without bound.
     """
 
-    __slots__ = ("_max_pending", "_pending")
+    __slots__ = ("_pending",)
 
-    def __init__(self, max_pending: int = LLM_MAX_BODY_SIZE) -> None:
+    def __init__(self) -> None:
         self._pending = bytearray()
-        self._max_pending = max_pending
 
     def frames(self, chunk: bytes) -> list[bytes]:
         """Consume ``chunk`` and return every frame it completes."""
@@ -38,7 +37,7 @@ class SSEFrameBuffer:
             frames.append(bytes(self._pending[start : match.end()]))
             start = search_from = match.end()
         del self._pending[:start]
-        if len(self._pending) > self._max_pending:
+        if len(self._pending) > LLM_MAX_BODY_SIZE:
             frames.append(self.remainder())
         return frames
 

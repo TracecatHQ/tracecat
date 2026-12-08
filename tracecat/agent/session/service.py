@@ -289,8 +289,8 @@ def message_run_id(session_id: uuid.UUID, request_id: str, attempt: int) -> uuid
 async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
     """Run the outbound auto-title LLM call with no DB session held, then persist.
 
-    Opens a short-lived DB session only if a new title is produced and needs to
-    be persisted via compare-and-set update.
+    Opens short-lived DB sessions only to record passthrough usage and to
+    persist a new title via compare-and-set update.
 
     Returns:
         The persisted new title when the compare-and-set update succeeded, or

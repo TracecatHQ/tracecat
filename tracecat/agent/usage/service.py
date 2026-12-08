@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import update
 
-from tracecat.agent.catalog.pricing import lookup_list_rates, price_usage
+from tracecat.agent.catalog.pricing import price_usage
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.gateway_providers import reports_billed_cost
 from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
@@ -67,24 +67,16 @@ class AgentSessionUsageService(BaseWorkspaceService):
     async def _catalog_cost(
         self, catalog_id: uuid.UUID, usage: LLMUsage
     ) -> Decimal | None:
-        """Price ``usage`` at a catalog row's rates, writing back list rates it lacks."""
-        pricing_service = AgentCatalogPricingService(self.session)
-        pricing = await pricing_service.get_call_pricing(
+        """Price ``usage`` at a catalog row's rates."""
+        pricing = await AgentCatalogPricingService(self.session).get_call_rates(
             org_id=self.organization_id, catalog_id=catalog_id
         )
         if pricing is None:
             return None
-        list_rates = pricing.list_rates
-        if list_rates is None:
-            list_rates = lookup_list_rates(
-                pricing.model_provider, pricing.model_metadata
-            )
-            if list_rates is not None:
-                await pricing_service.write_back_list_rates(pricing, list_rates)
         return price_usage(
             usage,
             customer_rates=pricing.customer_rates,
-            list_rates=list_rates,
+            list_rates=pricing.list_rates,
         )
 
 
