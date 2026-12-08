@@ -7,12 +7,16 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from tracecat.chat.schemas import ChatPageContext
+
 type AgentControlType = Literal["steer", "withdraw", "cancel"]
-type AgentControlStatus = Literal["accepted", "rejected", "withdrawn", "too_late"]
+type AgentControlStatus = Literal[
+    "accepted", "rejected", "started", "withdrawn", "too_late"
+]
 
 
 class AgentSteerControl(BaseModel):
-    """A message for the running turn to take into account before it answers."""
+    """A message for the running turn, or to start a new turn if none runs."""
 
     type: Literal["steer"]
     id: uuid.UUID = Field(
@@ -24,6 +28,13 @@ class AgentSteerControl(BaseModel):
     text: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100_000)
     ]
+    page_context: ChatPageContext | None = Field(
+        default=None,
+        description=(
+            "The page the chat is docked on. Used only when no turn is running "
+            "and this steer starts a new turn; ignored when steering a running turn."
+        ),
+    )
 
 
 class AgentWithdrawControl(BaseModel):

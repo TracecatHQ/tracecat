@@ -51,7 +51,6 @@ from tracecat.agent.approvals.types import (
 from tracecat.agent.backends.access import (
     missing_backend_entitlement,
     require_backend_entitlement,
-    require_session_backend_entitlement,
     session_backend_not_entitled,
 )
 from tracecat.agent.backends.base import AgentBackend, workflow_context
@@ -2937,6 +2936,7 @@ class AgentSessionService(BaseWorkspaceService):
         text: str,
         request_id: str,
         instructions: str | None = None,
+        page_context: ChatPageContext | None = None,
         author_id: uuid.UUID | None = None,
         origin: UserMessageOrigin = UserMessageOrigin.CHANNEL,
         trigger_id: uuid.UUID | None = None,
@@ -2989,7 +2989,7 @@ class AgentSessionService(BaseWorkspaceService):
                     agent_session,
                     user_prompt=text,
                     request_instructions=instructions,
-                    page_context=None,
+                    page_context=page_context,
                     is_first_prompt=None,
                     run_id=run_id,
                     origin=origin,
@@ -3810,25 +3810,112 @@ class AgentSessionService(BaseWorkspaceService):
     async def steer(
         self, session_id: uuid.UUID, request: AgentSteerControl
     ) -> AgentControlReceipt:
-        """Deliver a steering message to the session's running turn.
+        """Deliver a steering message to the running turn, or start a turn if none runs.
 
-        The backend deduplicates ``request.id`` across the session, so a retry
-        never reaches a later turn.
+        When the session has no running turn, or the running turn is closing and
+        refuses the steer, starts a new turn keyed by ``request.id`` through
+        ``start_message`` so retries return the same run and never start two
+        turns. ``request.page_context`` applies only when a new turn starts and
+        is ignored when steering a running turn.
         """
         refuse_channel_envelope(request.text)
-        backend, run_id = await self._get_control_turn(session_id, "steer")
-        accepted = await backend.steer(
-            run_id,
-            request.id,
-            request.text,
-            author_id=self.role.user_id if self.role.type == "user" else None,
-            origin=UserMessageOrigin.TRACECAT,
+        request_id = str(request.id)
+        author_id = self.role.user_id if self.role.type == "user" else None
+
+        agent_session, backend = await self._resolve_control_backend(
+            session_id, "steer"
         )
-        return AgentControlReceipt(
-            id=request.id,
-            type=request.type,
-            run_id=run_id,
-            status="accepted" if accepted else "rejected",
+        _require_parent_session(agent_session)
+        admission = await self._read_message_admission(agent_session)
+        # End the read transaction before any Temporal call.
+        await self.session.commit()
+
+        for attempt in range(_MESSAGE_ADMISSION_TRIES):
+            if attempt > 0:
+                admission = await self._read_message_admission(agent_session)
+                await self.session.commit()
+
+            # Looked up before any refusal or steer: a retry of a steer that
+            # already started its own turn returns that run and never steers
+            # into it or a later turn.
+            message_run = await self._message_run(backend, session_id, request_id)
+            if isinstance(message_run, RunStarted):
+                return AgentControlReceipt(
+                    id=request.id,
+                    type=request.type,
+                    run_id=message_run.run_id,
+                    status="started",
+                )
+            admission.raise_if_refused()
+            # Re-read curr_run_id in case the previous turn released the
+            # session, and commit before awaiting Temporal.
+            await self._reload_current_run(agent_session)
+
+            steered_run_id: uuid.UUID | None = None
+            steer_declined = False
+            # Never steer into this message's own reserved run; re-issue it
+            # through start_message instead.
+            if agent_session.curr_run_id != message_run:
+                lifecycle, run_id = await self.get_turn_lifecycle(agent_session)
+                if lifecycle is TurnLifecycle.RUNNING and run_id is not None:
+                    steered_run_id = run_id
+                    try:
+                        accepted = await backend.steer(
+                            run_id,
+                            request.id,
+                            request.text,
+                            author_id=author_id,
+                            origin=UserMessageOrigin.TRACECAT,
+                        )
+                    except AgentControlRejected:
+                        accepted = None
+                    if accepted is True:
+                        return AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=run_id,
+                            status="accepted",
+                        )
+                    steer_declined = accepted is False
+                    # Reload curr_run_id before start_message's pre-check so a
+                    # turn that just released the session isn't read as stale.
+                    await self._reload_current_run(agent_session)
+
+            try:
+                started = await self.start_message(
+                    session_id,
+                    text=request.text,
+                    request_id=request_id,
+                    page_context=request.page_context,
+                    author_id=author_id,
+                    origin=UserMessageOrigin.TRACECAT,
+                )
+            except SessionTurnActiveError as e:
+                if steered_run_id is not None and e.run_id == steered_run_id:
+                    if steer_declined:
+                        return AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=steered_run_id,
+                            status="rejected",
+                        )
+                    raise AgentControlRejected(
+                        "Agent control operation failed"
+                    ) from None
+                # Another turn now holds the session (either started while idle
+                # or replaced the closing turn); retry to steer it or return our
+                # own run if a concurrent retry of this steer won.
+                continue
+            return AgentControlReceipt(
+                id=request.id,
+                type=request.type,
+                run_id=started.run_id,
+                status="started",
+            )
+
+        raise TracecatConflictError(
+            f"Could not deliver steer {request.id} in session {session_id}: "
+            "it kept racing concurrent turns"
         )
 
     async def withdraw(
@@ -3850,15 +3937,15 @@ class AgentSessionService(BaseWorkspaceService):
             too_late=list(result.too_late),
         )
 
-    async def _get_control_turn(
+    async def _resolve_control_backend(
         self, session_id: uuid.UUID, control: Literal["steer", "withdraw"]
-    ) -> tuple[AgentBackend[Any, Any], uuid.UUID]:
-        """Resolve the backend and running turn a steer or withdraw targets.
+    ) -> tuple[AgentSession, AgentBackend[Any, Any]]:
+        """Resolve the session and backend for a control that requires a capability.
 
         Raises:
             TracecatNotFoundError: If no session exists with this ID.
             TracecatConflictError: If the backend is unavailable or lacks the
-                control, or the session has no running turn.
+                control.
         """
         agent_session = await self._controlled_session(session_id)
         try:
@@ -3870,15 +3957,6 @@ class AgentSessionService(BaseWorkspaceService):
             raise TracecatConflictError(str(e)) from e
         match control:
             case "steer":
-                # A steer is new user input and can be queued for a later turn,
-                # so it needs the entitlement like a new message. Withdrawing
-                # only takes input back and stays allowed.
-                await require_session_backend_entitlement(
-                    self.session,
-                    self.organization_id,
-                    agent_session.backend_id,
-                    entity_type=AgentSessionEntity(agent_session.entity_type),
-                )
                 supported, feature = backend.steering, "steering"
             case "withdraw":
                 supported, feature = backend.withdrawing, "withdrawing"
@@ -3886,6 +3964,21 @@ class AgentSessionService(BaseWorkspaceService):
             raise TracecatConflictError(
                 f"This agent backend does not support {feature}"
             )
+        return agent_session, backend
+
+    async def _get_control_turn(
+        self, session_id: uuid.UUID, control: Literal["withdraw"]
+    ) -> tuple[AgentBackend[Any, Any], uuid.UUID]:
+        """Resolve the backend and running turn a withdraw targets.
+
+        Raises:
+            TracecatNotFoundError: If no session exists with this ID.
+            TracecatConflictError: If the backend is unavailable or lacks the
+                control, or the session has no running turn.
+        """
+        agent_session, backend = await self._resolve_control_backend(
+            session_id, control
+        )
         lifecycle, curr_run_id = await self.get_turn_lifecycle(agent_session)
         if lifecycle is not TurnLifecycle.RUNNING or curr_run_id is None:
             raise TracecatConflictError(

@@ -685,6 +685,7 @@ export type AgentControlRequest =
 export type AgentControlStatus =
   | "accepted"
   | "rejected"
+  | "started"
   | "withdrawn"
   | "too_late"
 
@@ -1999,7 +2000,7 @@ export type AgentSettingsUpdate = {
 }
 
 /**
- * A message for the running turn to take into account before it answers.
+ * A message for the running turn, or to start a new turn if none runs.
  */
 export type AgentSteerControl = {
   type: "steer"
@@ -2008,6 +2009,10 @@ export type AgentSteerControl = {
    */
   id: string
   text: string
+  /**
+   * The page the chat is docked on. Used only when no turn is running and this steer starts a new turn; ignored when steering a running turn.
+   */
+  page_context?: ChatPageContext | null
 }
 
 /**

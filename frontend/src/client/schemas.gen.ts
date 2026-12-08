@@ -2185,7 +2185,7 @@ export const $AgentControlRequest = {
 
 export const $AgentControlStatus = {
   type: "string",
-  enum: ["accepted", "rejected", "withdrawn", "too_late"],
+  enum: ["accepted", "rejected", "started", "withdrawn", "too_late"],
 } as const
 
 export const $AgentControlType = {
@@ -7146,12 +7146,24 @@ export const $AgentSteerControl = {
       minLength: 1,
       title: "Text",
     },
+    page_context: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChatPageContext",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The page the chat is docked on. Used only when no turn is running and this steer starts a new turn; ignored when steering a running turn.",
+    },
   },
   type: "object",
   required: ["type", "id", "text"],
   title: "AgentSteerControl",
   description:
-    "A message for the running turn to take into account before it answers.",
+    "A message for the running turn, or to start a new turn if none runs.",
 } as const
 
 export const $AgentSubagentsConfig_Input = {

@@ -58,7 +58,10 @@ from tracecat.agent.session.schemas import (
     AgentSessionForkRequest,
     AgentSessionUpdate,
 )
-from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    SessionAwaitingApprovalsError,
+)
 from tracecat.agent.session.types import (
     AgentSessionEntity,
     SessionAccess,
@@ -76,6 +79,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CaseSeverity, CaseStatus
 from tracecat.chat.schemas import (
     ApprovalDecision,
+    ChatPageContext,
     ChatResponse,
     ContinueRunRequest,
     VercelChatRequest,
@@ -1989,6 +1993,20 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentSteerControl(type="steer", id=uuid.UUID(int=1), text="Stop"),
         ),
         (
+            {
+                "type": "steer",
+                "id": str(uuid.UUID(int=4)),
+                "text": "Follow up",
+                "page_context": {"kind": "form", "id": str(uuid.UUID(int=5))},
+            },
+            AgentSteerControl(
+                type="steer",
+                id=uuid.UUID(int=4),
+                text="Follow up",
+                page_context=ChatPageContext(kind="form", id=uuid.UUID(int=5)),
+            ),
+        ),
+        (
             {"type": "withdraw", "id": str(uuid.UUID(int=2))},
             AgentWithdrawControl(type="withdraw", id=uuid.UUID(int=2)),
         ),
@@ -1997,10 +2015,10 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentCancelControl(type="cancel", id=uuid.UUID(int=3)),
         ),
     ],
-    ids=["steer", "withdraw", "cancel"],
+    ids=["steer", "steer-with-page-context", "withdraw", "cancel"],
 )
 def test_control_session_dispatches_each_type_to_the_service(
-    body: dict[str, str],
+    body: dict[str, Any],
     expected: AgentSteerControl | AgentWithdrawControl | AgentCancelControl,
 ) -> None:
     agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
@@ -2069,6 +2087,21 @@ def test_control_session_dispatches_each_type_to_the_service(
             AgentControlUncertain("Agent control outcome is uncertain"),
             503,
             "Control outcome is unknown; retry with the same ID",
+        ),
+        (
+            SessionDispatchUncertain("Dispatch requires reconciliation"),
+            503,
+            "Control outcome is unknown; retry with the same ID",
+        ),
+        (
+            SessionAwaitingApprovalsError("Pending approvals"),
+            400,
+            "Pending approvals",
+        ),
+        (
+            AgentProviderCredentialsNotFoundError("Configure provider credentials"),
+            409,
+            "Configure provider credentials",
         ),
     ],
 )

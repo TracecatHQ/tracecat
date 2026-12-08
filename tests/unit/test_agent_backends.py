@@ -39,6 +39,7 @@ from tracecat.agent.backends.types import (
     SessionDeleteContext,
     SessionDispatchUncertain,
     SessionForkContext,
+    SessionTurnActiveError,
     SessionTurnContext,
     SessionWorkflowContext,
     TurnResult,
@@ -61,13 +62,14 @@ from tracecat.agent.session.activities import (
     create_session_activity,
 )
 from tracecat.agent.session.enums import UserMessageOrigin
+from tracecat.agent.session.results import RunStarted
 from tracecat.agent.session.schemas import AgentSessionCreate, AgentSessionUpdate
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity, TurnLifecycle
 from tracecat.agent.stream.feed import SessionFeedEventType
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
-from tracecat.chat.schemas import BasicChatRequest
+from tracecat.chat.schemas import BasicChatRequest, ChatPageContext
 from tracecat.db.models import AgentSession, AgentSessionHistory
 from tracecat.dsl._converter import get_data_converter
 from tracecat.exceptions import (
@@ -969,6 +971,7 @@ def _control_provider(
     provider.withdrawing = withdrawing
     provider.get_turn_lifecycle = AsyncMock(return_value=lifecycle)
     provider.get_turn_lifecycle_for_control = AsyncMock(return_value=lifecycle)
+    provider.turn_start_state = AsyncMock(return_value="missing")
     provider.steer = AsyncMock(return_value=True)
     provider.withdraw = AsyncMock(return_value=WithdrawResult())
     provider.cancel = AsyncMock()
@@ -982,6 +985,7 @@ def _patched_control(
     """Route the service to `provider`."""
     with (
         patch.object(service, "get_session", return_value=ctx.session),
+        patch.object(service, "has_pending_approvals", AsyncMock(return_value=False)),
         patch.object(service, "require_entitlement", AsyncMock(return_value=None)),
         patch(
             "tracecat.agent.session.service.get_agent_backend", return_value=provider
@@ -1108,19 +1112,13 @@ def _control_request(control: str) -> AgentSteerControl | AgentWithdrawControl:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("control", ["steer", "withdraw"])
-@pytest.mark.parametrize(
-    "supported,lifecycle",
-    [(False, TurnLifecycle.RUNNING), (True, TurnLifecycle.COMPLETED)],
-)
-async def test_controls_need_the_capability_and_a_running_turn(
-    control: str, supported: bool, lifecycle: TurnLifecycle
-):
+async def test_controls_need_the_capability(control: str):
     ctx = context()
     assert isinstance(ctx.db, AsyncMock)
     ctx.session.curr_run_id = ctx.run_id
     service = AgentSessionService(ctx.db, ctx.role)
     provider = _control_provider(
-        steering=supported, withdrawing=supported, lifecycle=lifecycle
+        steering=False, withdrawing=False, lifecycle=TurnLifecycle.RUNNING
     )
     with (
         _patched_control(service, ctx, provider),
@@ -1129,6 +1127,125 @@ async def test_controls_need_the_capability_and_a_running_turn(
         await service.control(ctx.session.id, _control_request(control))
     provider.steer.assert_not_awaited()
     provider.withdraw.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("control", ["withdraw", "cancel"])
+@pytest.mark.parametrize("lifecycle", [TurnLifecycle.COMPLETED, TurnLifecycle.NONE])
+async def test_withdraw_and_cancel_need_a_running_turn(
+    control: str, lifecycle: TurnLifecycle
+):
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    ctx.session.curr_run_id = None if lifecycle is TurnLifecycle.NONE else ctx.run_id
+    service = AgentSessionService(ctx.db, ctx.role)
+    provider = _control_provider(lifecycle=lifecycle)
+    request = (
+        AgentCancelControl(type="cancel", id=uuid4())
+        if control == "cancel"
+        else AgentWithdrawControl(type="withdraw", id=uuid4())
+    )
+    with (
+        _patched_control(service, ctx, provider),
+        pytest.raises(TracecatConflictError, match="does not have an active turn"),
+    ):
+        await service.control(ctx.session.id, request)
+    provider.withdraw.assert_not_awaited()
+    provider.cancel.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("lifecycle", [TurnLifecycle.COMPLETED, TurnLifecycle.NONE])
+async def test_steer_control_starts_a_turn_when_no_turn_is_running(
+    lifecycle: TurnLifecycle,
+):
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    ctx.session.curr_run_id = None if lifecycle is TurnLifecycle.NONE else ctx.run_id
+    user = Role(
+        type="user",
+        user_id=uuid4(),
+        service_id="tracecat-api",
+        organization_id=ctx.role.organization_id,
+        workspace_id=ctx.role.workspace_id,
+    )
+    service = AgentSessionService(ctx.db, user)
+    provider = _control_provider(lifecycle=lifecycle)
+    page_context = ChatPageContext(kind="form", id=uuid4())
+    request = AgentSteerControl(
+        type="steer",
+        id=uuid4(),
+        text="Follow up on the alert",
+        page_context=page_context,
+    )
+    started_run_id = uuid4()
+    start_message = AsyncMock(return_value=RunStarted(run_id=started_run_id))
+    with (
+        _patched_control(service, ctx, provider),
+        patch.object(service, "start_message", start_message),
+    ):
+        receipt = await service.control(ctx.session.id, request)
+    provider.steer.assert_not_awaited()
+    start_message.assert_awaited_once_with(
+        ctx.session.id,
+        text=request.text,
+        request_id=str(request.id),
+        page_context=page_context,
+        author_id=user.user_id,
+        origin=UserMessageOrigin.TRACECAT,
+    )
+    assert receipt == AgentControlReceipt(
+        id=request.id,
+        type="steer",
+        run_id=started_run_id,
+        status="started",
+    )
+
+
+@pytest.mark.anyio
+async def test_steer_control_falls_back_to_start_when_closing_turn_rejects():
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    ctx.session.curr_run_id = ctx.run_id
+    service = AgentSessionService(ctx.db, ctx.role)
+    provider = _control_provider(lifecycle=TurnLifecycle.RUNNING)
+    provider.steer = AsyncMock(side_effect=AgentControlRejected("closing"))
+    request = AgentSteerControl(type="steer", id=uuid4(), text="Follow up")
+    started_run_id = uuid4()
+    start_message = AsyncMock(return_value=RunStarted(run_id=started_run_id))
+    with (
+        _patched_control(service, ctx, provider),
+        patch.object(service, "start_message", start_message),
+    ):
+        receipt = await service.control(ctx.session.id, request)
+    provider.steer.assert_awaited_once()
+    start_message.assert_awaited_once()
+    assert receipt == AgentControlReceipt(
+        id=request.id,
+        type="steer",
+        run_id=started_run_id,
+        status="started",
+    )
+
+
+@pytest.mark.anyio
+async def test_steer_control_reraises_rejection_when_same_turn_stays_active():
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    ctx.session.curr_run_id = ctx.run_id
+    service = AgentSessionService(ctx.db, ctx.role)
+    provider = _control_provider(lifecycle=TurnLifecycle.RUNNING)
+    provider.steer = AsyncMock(side_effect=AgentControlRejected("refused"))
+    request = AgentSteerControl(type="steer", id=uuid4(), text="Follow up")
+    start_message = AsyncMock(side_effect=SessionTurnActiveError(ctx.run_id))
+    with (
+        _patched_control(service, ctx, provider),
+        patch.object(service, "start_message", start_message),
+        pytest.raises(AgentControlRejected),
+    ):
+        await service.control(ctx.session.id, request)
+    provider.steer.assert_awaited_once()
+    start_message.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -1164,8 +1281,36 @@ async def test_controlling_an_unavailable_backend_is_a_conflict(control: str):
 def test_a_steer_needs_text():
     steer = AgentSteerControl(type="steer", id=uuid4(), text=" Stop ")
     assert steer.text == "Stop"
+    assert steer.page_context is None
     with pytest.raises(ValidationError):
         AgentSteerControl(type="steer", id=uuid4(), text=" \n ")
+
+
+def test_steer_page_context_matches_chat_page_context_validation():
+    form_id = uuid4()
+    steer = AgentSteerControl.model_validate(
+        {
+            "type": "steer",
+            "id": str(uuid4()),
+            "text": "Check this form",
+            "page_context": {"kind": "form", "id": str(form_id)},
+        }
+    )
+    assert steer.page_context == ChatPageContext(kind="form", id=form_id)
+    for bad in [
+        {"kind": "case", "id": str(form_id)},
+        {"kind": "form", "id": "not-a-uuid"},
+        {"kind": "form", "id": str(form_id), "extra": "nope"},
+    ]:
+        with pytest.raises(ValidationError):
+            AgentSteerControl.model_validate(
+                {
+                    "type": "steer",
+                    "id": str(uuid4()),
+                    "text": "Check this form",
+                    "page_context": bad,
+                }
+            )
 
 
 def test_control_requests_are_tagged_by_type():

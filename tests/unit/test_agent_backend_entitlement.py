@@ -207,6 +207,7 @@ def _provider() -> Mock:
     provider.get_turn_lifecycle_for_control = AsyncMock(
         return_value=TurnLifecycle.RUNNING
     )
+    provider.turn_start_state = AsyncMock(return_value="missing")
     provider.steer = AsyncMock(return_value=True)
     provider.withdraw = AsyncMock(return_value=WithdrawResult())
     provider.cancel = AsyncMock()
@@ -448,6 +449,24 @@ async def test_entitled_backend_accepts_a_steer() -> None:
         )
     assert receipt.status == "accepted"
     provider.steer.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_revoked_backend_refuses_steer_fallback_with_no_running_turn() -> None:
+    service, _, role = _service()
+    agent_session = _existing_session(role, curr_run_id=None)
+    provider = _provider()
+    provider.get_turn_lifecycle = AsyncMock(return_value=TurnLifecycle.NONE)
+    with (
+        _existing_turn(service, agent_session, provider, is_entitled=False),
+        pytest.raises(EntitlementRequired),
+    ):
+        await service.control(
+            agent_session.id,
+            AgentSteerControl(type="steer", id=uuid.uuid4(), text="More"),
+        )
+    provider.steer.assert_not_awaited()
+    provider.start_turn.assert_not_awaited()
 
 
 # Workflow agent actions. They need ``agent_runtime_workflows`` on top of the
