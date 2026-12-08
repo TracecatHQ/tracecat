@@ -14,10 +14,15 @@ _ALLOWED_METADATA_KEYS = frozenset(
         "delete_mode",
         "operation",
         "release_tag",
+        "secret_name",
         "trigger_type",
+        "variable_name",
         "workflow_status",
     }
 )
+
+# Names of the keys a secret or variable holds. Values are never accepted.
+_ALLOWED_LIST_METADATA_KEYS = frozenset({"changed_fields", "key_names"})
 
 
 def sanitize_audit_metadata(
@@ -26,7 +31,8 @@ def sanitize_audit_metadata(
     """Return only operationally necessary, sanitized audit metadata.
 
     The audit payload accepts stable ``*_id``/``*_ids`` identifiers, changed-field names,
-    a small set of operation discriminators, boolean state summaries, and
+    key names, a small set of operation discriminators, secret and
+    variable names, boolean state summaries, and
     numeric counts. Unknown keys are dropped. This intentionally excludes raw
     bodies, headers, content, inputs, outputs, prompts, tool results, file data,
     secret-bearing values, before/after snapshots, and arbitrary resource names
@@ -75,7 +81,7 @@ def _is_allowed_metadata(key: str, value: AuditMetadataValue) -> bool:
 
     if key.endswith("_id"):
         return isinstance(value, str) or value is None
-    if key.endswith("_ids") or key == "changed_fields":
+    if key.endswith("_ids") or key in _ALLOWED_LIST_METADATA_KEYS:
         return isinstance(value, list)
     if key in _ALLOWED_METADATA_KEYS:
         return isinstance(value, str) or value is None

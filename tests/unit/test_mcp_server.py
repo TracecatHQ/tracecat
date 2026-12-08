@@ -26,7 +26,7 @@ from mcp import McpError
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,6 +85,7 @@ from tracecat.agent.skill.types import (
     SkillTableResource,
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
+from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
@@ -118,7 +119,14 @@ from tracecat.change_sets.schemas import (
     OverrideRecord,
 )
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
-from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
+from tracecat.db.models import (
+    Action,
+    CaseTrigger,
+    Schedule,
+    Workflow,
+    WorkflowDefinition,
+    WorkflowEvent,
+)
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
 from tracecat.exceptions import (
@@ -147,6 +155,7 @@ from tracecat.mcp.middleware import (
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
+from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
 from tracecat.tables.row_history import TableRowHistoryService
@@ -171,7 +180,9 @@ from tracecat.validation.schemas import (
     ValidationResult,
     ValidationResultType,
 )
+from tracecat.variables.schemas import VariableCreate
 from tracecat.views.schemas import ViewVisibility
+from tracecat.workflow.events.schemas import WorkflowUpdatedEvent
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
     TriggerType,
@@ -445,6 +456,15 @@ def _edit_role() -> Role:
         user_id=uuid.uuid4(),
         service_id="tracecat-api",
         scopes=frozenset({"*"}),
+    )
+
+
+def _events_stub() -> SimpleNamespace:
+    """Stand-in for ``WorkflowsManagementService.events`` on fake services."""
+    return SimpleNamespace(
+        recording_update=MagicMock(
+            side_effect=lambda *args, **kwargs: contextlib.nullcontext()
+        )
     )
 
 
@@ -1444,6 +1464,42 @@ def _patch_workflow_read(monkeypatch, workflow: SimpleNamespace) -> None:
 
 
 @pytest.mark.anyio
+async def test_list_workflow_activity_returns_service_activity(monkeypatch):
+    wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
+    activity = mcp_server.WorkflowActivityPage(
+        items=[], users=[], since=datetime.now(UTC), next_cursor="next", has_more=True
+    )
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    class _ActivityService:
+        async def list_activity(self, workflow_id, page):
+            assert workflow_id == wf_id
+            assert page == mcp_server.PageParams(limit=5, cursor="previous")
+            return activity
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowActivityService,
+        "with_session",
+        lambda role: _AsyncContext(_ActivityService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.list_workflow_activity)(
+            workspace_id=str(uuid.uuid4()),
+            workflow_id=wf_id.short(),
+            limit=5,
+            cursor="previous",
+        )
+    )
+    assert result["items"] == []
+    assert result["next_cursor"] == "next"
+    assert result["has_more"] is True
+
+
+@pytest.mark.anyio
 async def test_list_workflow_actions_returns_index_map(monkeypatch):
     workflow_id = uuid.uuid4()
     workflow = _chained_workflow_stub(workflow_id)
@@ -1925,6 +1981,7 @@ async def test_edit_workflow_refreshes_related_state_before_response_revision(
     class _WorkflowService:
         def __init__(self) -> None:
             self.session = _FakeSession()
+            self.events = _events_stub()
 
         async def get_workflow(self, _wf_id, *, for_update: bool = False):
             _ = for_update
@@ -2187,6 +2244,7 @@ async def test_edit_workflow_updates_metadata_with_disconnected_layout_actions(
     class _WorkflowService:
         def __init__(self) -> None:
             self.session = _FakeSession()
+            self.events = _events_stub()
 
         async def get_workflow(self, _wf_id, *, for_update: bool = False):
             _ = for_update
@@ -2272,7 +2330,11 @@ async def test_persist_workflow_edit_document_ignores_stale_layout_refs_after_de
         _replace_definition_from_dsl,
     )
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    service = SimpleNamespace(
+        session=_FakeSession(),
+        workspace_id=uuid.uuid4(),
+        events=_events_stub(),
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),
@@ -2589,6 +2651,7 @@ async def test_edit_workflow_apply_returns_post_save_action_map(monkeypatch):
     class _WorkflowService:
         def __init__(self) -> None:
             self.session = _FakeSession()
+            self.events = _events_stub()
 
         async def get_workflow(self, _wf_id, *, for_update: bool = False):
             _ = for_update
@@ -2970,7 +3033,10 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
         _replace_definition_from_dsl,
     )
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    events = _events_stub()
+    service = SimpleNamespace(
+        session=_FakeSession(), workspace_id=uuid.uuid4(), events=events
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),
@@ -2982,6 +3048,7 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
     assert captured["workflow"] is workflow
     assert workflow.status == "online"
     assert workflow.alias == "new-alias"
+    events.recording_update.assert_called_once_with(workflow.id)
 
 
 @pytest.mark.anyio
@@ -3038,7 +3105,11 @@ async def test_persist_workflow_edit_document_preserves_offline_schedule_status_
         _FakeWorkflowSchedulesService,
     )
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    service = SimpleNamespace(
+        session=_FakeSession(),
+        workspace_id=uuid.uuid4(),
+        events=_events_stub(),
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),
@@ -3233,6 +3304,164 @@ async def test_apply_workflow_yaml_update_bumps_graph_version_on_definition(
     assert refreshed.graph_version == 2
 
 
+async def _workflow_updates(
+    session: AsyncSession, workflow_id: uuid.UUID
+) -> list[WorkflowUpdatedEvent]:
+    result = await session.execute(
+        select(WorkflowEvent.data)
+        .where(WorkflowEvent.workflow_id == workflow_id)
+        .order_by(WorkflowEvent.seq)
+    )
+    return [WorkflowUpdatedEvent.model_validate(data) for data in result.scalars()]
+
+
+@pytest.mark.anyio
+async def test_apply_workflow_yaml_update_records_changes_for_long_description(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _validate_dsl(*_args: Any, **_kwargs: Any) -> set[Any]:
+        return set()
+
+    monkeypatch.setattr(mcp_server, "validate_dsl", _validate_dsl)
+    workflow = Workflow(
+        title="Long description workflow",
+        description="Short",
+        status="offline",
+        workspace_id=svc_role.workspace_id,
+    )
+    session.add(workflow)
+    await session.commit()
+
+    service = mcp_server.WorkflowsManagementService(session, role=svc_role)
+    workflow_id = mcp_server.WorkflowUUID.new(workflow.id)
+    loaded = await service.get_workflow(workflow_id, for_update=True)
+    assert loaded is not None
+    long_description = "x" * 1500
+    definition_yaml = (
+        "definition:\n"
+        "  title: Long description workflow\n"
+        f"  description: {long_description}\n"
+        "  entrypoint:\n"
+        "    ref: start\n"
+        "  actions:\n"
+        "    - ref: start\n"
+        "      action: core.transform.reshape\n"
+        "      args:\n"
+        "        value: hello\n"
+        "  config:\n"
+        "    scheduler: static\n"
+    )
+
+    await mcp_server._apply_workflow_yaml_update(
+        role=svc_role,
+        service=service,
+        workflow=loaded,
+        workflow_id=workflow_id,
+        update_params=mcp_server.WorkflowUpdate(),
+        yaml_payload=mcp_server._parse_workflow_yaml_payload(definition_yaml),
+        definition_yaml=definition_yaml,
+        update_mode="replace",
+    )
+
+    refreshed = (
+        await session.execute(select(Workflow).where(Workflow.id == workflow.id))
+    ).scalar_one()
+    assert refreshed.description == long_description
+    [update] = await _workflow_updates(session, workflow.id)
+    assert update.metadata is not None
+    assert update.metadata.new == {"description": long_description}
+    assert update.definition is not None
+    assert update.definition.actions_added == ["start"]
+
+
+@pytest.mark.anyio
+async def test_apply_workflow_yaml_update_records_changes_for_short_stored_title(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = Workflow(
+        title="ab",
+        description="Stored title is below the edit bound",
+        status="offline",
+        workspace_id=svc_role.workspace_id,
+    )
+    session.add(workflow)
+    await session.commit()
+
+    service = mcp_server.WorkflowsManagementService(session, role=svc_role)
+    workflow_id = mcp_server.WorkflowUUID.new(workflow.id)
+    loaded = await service.get_workflow(workflow_id, for_update=True)
+    assert loaded is not None
+
+    await mcp_server._apply_workflow_yaml_update(
+        role=svc_role,
+        service=service,
+        workflow=loaded,
+        workflow_id=workflow_id,
+        update_params=mcp_server.WorkflowUpdate(description="Updated"),
+        yaml_payload=None,
+        definition_yaml=None,
+        update_mode="patch",
+    )
+
+    [update] = await _workflow_updates(session, workflow.id)
+    assert update.metadata is not None
+    assert update.metadata.old == {
+        "description": "Stored title is below the edit bound"
+    }
+    assert update.metadata.new == {"description": "Updated"}
+    assert update.definition is None
+
+
+@pytest.mark.anyio
+async def test_apply_workflow_yaml_update_records_changes_for_non_mapping_inputs(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = Workflow(
+        title="Scalar inputs workflow",
+        description="Stored action inputs are not a mapping",
+        status="offline",
+        workspace_id=svc_role.workspace_id,
+    )
+    session.add(workflow)
+    await session.flush()
+    session.add(
+        Action(
+            workspace_id=svc_role.workspace_id,
+            workflow_id=workflow.id,
+            type="core.transform.reshape",
+            title="Scalar inputs",
+            description="",
+            inputs="just a string",
+        )
+    )
+    await session.commit()
+
+    service = mcp_server.WorkflowsManagementService(session, role=svc_role)
+    workflow_id = mcp_server.WorkflowUUID.new(workflow.id)
+    loaded = await service.get_workflow(workflow_id, for_update=True)
+    assert loaded is not None
+
+    await mcp_server._apply_workflow_yaml_update(
+        role=svc_role,
+        service=service,
+        workflow=loaded,
+        workflow_id=workflow_id,
+        update_params=mcp_server.WorkflowUpdate(title="Renamed scalar workflow"),
+        yaml_payload=None,
+        definition_yaml=None,
+        update_mode="patch",
+    )
+
+    refreshed = (
+        await session.execute(select(Workflow).where(Workflow.id == workflow.id))
+    ).scalar_one()
+    assert refreshed.title == "Renamed scalar workflow"
+    [update] = await _workflow_updates(session, workflow.id)
+    assert update.metadata is not None
+    assert update.metadata.new == {"title": "Renamed scalar workflow"}
+    assert update.definition is None
+
+
 @pytest.mark.anyio
 async def test_persist_workflow_edit_document_bumps_graph_version_on_definition(
     session: AsyncSession, svc_role: Role
@@ -3384,7 +3613,11 @@ async def test_persist_workflow_edit_document_resets_removed_layout(
         async def commit(self) -> None:
             return None
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    service = SimpleNamespace(
+        session=_FakeSession(),
+        workspace_id=uuid.uuid4(),
+        events=_events_stub(),
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),
@@ -3925,6 +4158,46 @@ async def test_list_secrets_metadata_returns_keys_not_values(monkeypatch):
     payload = _payload(result)
     assert payload["items"][0]["keys"] == ["API_KEY"]
     assert payload["has_more"] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_get_secret_metadata_audits_the_read(
+    session: AsyncSession, svc_admin_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = mcp_server.SecretsService(session, role=svc_admin_role)
+    secret = await service.create_secret(
+        SecretCreate(
+            name="slack",
+            keys=[SecretKeyValue(key="API_KEY", value=SecretStr("super-secret"))],
+        )
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return uuid.uuid4(), svc_admin_role
+
+    create_event = AsyncMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.SecretsService,
+        "with_session",
+        lambda role: _AsyncContext(mcp_server.SecretsService(session, role=role)),
+    )
+    monkeypatch.setattr(AuditService, "create_event", create_event)
+
+    payload = _payload(
+        await _tool(mcp_server.get_secret_metadata)(
+            workspace_id=str(svc_admin_role.workspace_id), secret_name="slack"
+        )
+    )
+
+    assert payload["keys"] == ["API_KEY"]
+    create_event.assert_awaited_once_with(
+        resource_type="secret",
+        action="read",
+        resource_id=secret.id,
+        data={"secret_name": "slack"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -12508,6 +12781,43 @@ async def test_delete_variable_reports_missing_variable(monkeypatch):
         )
 
     assert calls["delete"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_get_variable_audits_the_read(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = mcp_server.VariablesService(session, role=svc_role)
+    variable = await service.create_variable(
+        VariableCreate(name="splunk", values={"url": "https://splunk.example.com"})
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return uuid.uuid4(), svc_role
+
+    create_event = AsyncMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.VariablesService,
+        "with_session",
+        lambda role: _AsyncContext(mcp_server.VariablesService(session, role=role)),
+    )
+    monkeypatch.setattr(AuditService, "create_event", create_event)
+
+    payload = _payload(
+        await _tool(mcp_server.get_variable)(
+            workspace_id=str(svc_role.workspace_id), variable_name="splunk"
+        )
+    )
+
+    assert payload["keys"] == ["url"]
+    create_event.assert_awaited_once_with(
+        resource_type="workspace_variable",
+        action="read",
+        resource_id=variable.id,
+        data={"variable_name": "splunk", "key_names": ["url"]},
+    )
 
 
 def test_workflow_artifact_redis_uses_resolved_url(

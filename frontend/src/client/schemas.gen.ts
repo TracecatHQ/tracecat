@@ -41031,6 +41031,82 @@ export const $RunContext = {
     "This is the runtime context model for a workflow run. Passed into activities.",
 } as const
 
+export const $RunStartedActivity = {
+  properties: {
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+    type: {
+      type: "string",
+      const: "run_started",
+      title: "Type",
+      default: "run_started",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The workflow execution ID.",
+    },
+    status: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "RUNNING",
+            "COMPLETED",
+            "FAILED",
+            "CANCELED",
+            "TERMINATED",
+            "CONTINUED_AS_NEW",
+            "TIMED_OUT",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+      description: "The current status of the run.",
+    },
+    trigger_type: {
+      $ref: "#/components/schemas/TriggerType",
+      description: "How the run was started.",
+    },
+    close_time: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Close Time",
+      description: "When the run finished, if it has.",
+    },
+  },
+  type: "object",
+  required: ["created_at", "wf_exec_id", "trigger_type"],
+  title: "RunStartedActivity",
+  description:
+    "A run read from Temporal. Its actor is the user who started it, else Tracecat.",
+} as const
+
 export const $RunUsage = {
   properties: {
     requests: {
@@ -41057,6 +41133,42 @@ export const $RunUsage = {
   type: "object",
   title: "RunUsage",
   description: "LLM usage associated with an agent run.",
+} as const
+
+export const $RunViewedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "run_viewed",
+      title: "Type",
+      default: "run_viewed",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The workflow execution that was viewed.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["wf_exec_id", "created_at"],
+  title: "RunViewedActivity",
 } as const
 
 export const $RuntimeErrorKind = {
@@ -55823,6 +55935,116 @@ export const $WebhookWaitFailureDetail = {
   description: "Public metadata for a user-owned workflow failure.",
 } as const
 
+export const $WorkflowActivityPage = {
+  properties: {
+    items: {
+      items: {
+        oneOf: [
+          {
+            $ref: "#/components/schemas/WorkflowCreatedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowUpdatedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowPublishedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowDeletedActivity",
+          },
+          {
+            $ref: "#/components/schemas/RunViewedActivity",
+          },
+          {
+            $ref: "#/components/schemas/RunStartedActivity",
+          },
+        ],
+        discriminator: {
+          propertyName: "type",
+          mapping: {
+            run_started: "#/components/schemas/RunStartedActivity",
+            run_viewed: "#/components/schemas/RunViewedActivity",
+            workflow_created: "#/components/schemas/WorkflowCreatedActivity",
+            workflow_deleted: "#/components/schemas/WorkflowDeletedActivity",
+            workflow_published:
+              "#/components/schemas/WorkflowPublishedActivity",
+            workflow_updated: "#/components/schemas/WorkflowUpdatedActivity",
+          },
+        },
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    users: {
+      items: {
+        $ref: "#/components/schemas/UserRead",
+      },
+      type: "array",
+      title: "Users",
+      description: "The people this page's actors name, by user ID.",
+    },
+    since: {
+      type: "string",
+      format: "date-time",
+      title: "Since",
+      description: "Start of the activity window.",
+    },
+  },
+  type: "object",
+  required: ["items", "users", "since"],
+  title: "WorkflowActivityPage",
+  description:
+    "A page of workflow activity in the window, newest first, with its people.",
+} as const
+
 export const $WorkflowAlias = {
   properties: {
     component_id: {
@@ -55961,6 +56183,79 @@ export const $WorkflowCommitResponse = {
   title: "WorkflowCommitResponse",
 } as const
 
+export const $WorkflowCreatedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_created",
+      title: "Type",
+      default: "workflow_created",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["created_at"],
+  title: "WorkflowCreatedActivity",
+} as const
+
+export const $WorkflowDefinitionChange = {
+  properties: {
+    actions_added: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Actions Added",
+      description: "Refs of the actions added.",
+    },
+    actions_removed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Actions Removed",
+      description: "Refs of the actions removed.",
+    },
+    actions_edited: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Actions Edited",
+      description: "Refs of the actions edited.",
+    },
+    settings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Settings",
+      description:
+        "Other definition settings that changed: entrypoint, expects, returns or config.",
+    },
+  },
+  type: "object",
+  title: "WorkflowDefinitionChange",
+  description:
+    "What changed in the draft definition, by action ref. Values are not kept.",
+} as const
+
 export const $WorkflowDefinitionRead = {
   properties: {
     id: {
@@ -56055,6 +56350,42 @@ export const $WorkflowDefinitionReadMinimal = {
   type: "object",
   required: ["id", "version", "created_at"],
   title: "WorkflowDefinitionReadMinimal",
+} as const
+
+export const $WorkflowDeletedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_deleted",
+      title: "Type",
+      default: "workflow_deleted",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "The workflow's title when deleted.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["title", "created_at"],
+  title: "WorkflowDeletedActivity",
 } as const
 
 export const $WorkflowDirectoryItem = {
@@ -58121,6 +58452,42 @@ export const $WorkflowMoveToFolder = {
   title: "WorkflowMoveToFolder",
 } as const
 
+export const $WorkflowPublishedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_published",
+      title: "Type",
+      default: "workflow_published",
+    },
+    version: {
+      type: "integer",
+      title: "Version",
+      description: "The published definition version.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["version", "created_at"],
+  title: "WorkflowPublishedActivity",
+} as const
+
 export const $WorkflowRead = {
   properties: {
     id: {
@@ -59287,6 +59654,73 @@ export const $WorkflowSchedule = {
   title: "WorkflowSchedule",
 } as const
 
+export const $WorkflowScheduleChange = {
+  properties: {
+    schedule_id: {
+      type: "string",
+      format: "uuid",
+      title: "Schedule Id",
+      description: "The schedule.",
+    },
+    old: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Old",
+      description:
+        "Its changed settings before, or every setting of a removed schedule. Null when it was added.",
+    },
+    new: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "New",
+      description:
+        "Its changed settings after, or every setting of an added schedule. Null when it was removed.",
+    },
+  },
+  type: "object",
+  required: ["schedule_id"],
+  title: "WorkflowScheduleChange",
+  description: "One schedule added, removed or changed.",
+} as const
+
+export const $WorkflowSettingsChange = {
+  properties: {
+    old: {
+      additionalProperties: true,
+      type: "object",
+      title: "Old",
+      description: "Each changed setting before.",
+    },
+    new: {
+      additionalProperties: true,
+      type: "object",
+      title: "New",
+      description: "Each changed setting after.",
+    },
+  },
+  type: "object",
+  required: ["old", "new"],
+  title: "WorkflowSettingsChange",
+  description: `The settings that changed, each before and after.
+
+Settings are keyed by name; the values are whatever JSON the setting
+holds, which is why these are plain dictionaries.`,
+} as const
+
 export const $WorkflowSummary = {
   properties: {
     id: {
@@ -59579,6 +60013,80 @@ export const $WorkflowUpdate = {
   },
   type: "object",
   title: "WorkflowUpdate",
+} as const
+
+export const $WorkflowUpdatedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_updated",
+      title: "Type",
+      default: "workflow_updated",
+    },
+    metadata: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowSettingsChange",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Changed settings: title, description, status, alias, error_handler, icon_url or version.",
+    },
+    definition: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowDefinitionChange",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Changes to the draft definition.",
+    },
+    schedules: {
+      items: {
+        $ref: "#/components/schemas/WorkflowScheduleChange",
+      },
+      type: "array",
+      title: "Schedules",
+      description: "Schedules added, removed or changed.",
+    },
+    case_trigger: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowSettingsChange",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Changed case trigger settings: status, event_types or tag_filters.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["created_at"],
+  title: "WorkflowUpdatedActivity",
 } as const
 
 export const $WorkspaceAgentModelAccessRead = {

@@ -28,6 +28,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers import UserID, WorkspaceID
+from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.service import BaseOrgService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
@@ -367,7 +368,11 @@ class WorkspaceService(BaseOrgService):
             session=self.session, role=bootstrap_role
         )
         for schedule in await schedule_service.list_schedules():
-            await schedule_service.delete_schedule(schedule.id, commit=False)
+            # The workspace's workflow history goes with it, so record nothing.
+            async with schedule_service.events.recording_update(
+                WorkflowUUID.new(schedule.workflow_id), frozenset()
+            ):
+                await schedule_service.delete_schedule(schedule.id, commit=False)
 
         case_fields_service = CaseFieldsService(
             session=self.session, role=bootstrap_role

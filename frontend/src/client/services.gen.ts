@@ -1415,6 +1415,8 @@ import type {
   WorkflowsGetSyncDiffResponse,
   WorkflowsGetSyncOperationData,
   WorkflowsGetSyncOperationResponse,
+  WorkflowsGetWorkflowActivityData,
+  WorkflowsGetWorkflowActivityResponse,
   WorkflowsGetWorkflowData,
   WorkflowsGetWorkflowDefinitionData,
   WorkflowsGetWorkflowDefinitionResponse,
@@ -20086,6 +20088,7 @@ export const workflowExecutionsGetWorkflowExecution = (
  * @param data.workspaceId
  * @param data.executionId
  * @param data.runId Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+ * @param data.trackView Record that the current user viewed this run.
  * @returns WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_ Successful Response
  * @throws ApiError
  */
@@ -20101,6 +20104,7 @@ export const workflowExecutionsGetWorkflowExecutionCompact = (
     },
     query: {
       run_id: data.runId,
+      track_view: data.trackView,
     },
     errors: {
       422: "Validation Error",
@@ -20865,6 +20869,39 @@ export const workflowsMoveWorkflowToFolder = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Activity
+ * Get a page of a workflow's activity and runs from the last 7 days, newest first.
+ *
+ * A deleted workflow's history is still listed.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.limit
+ * @param data.cursor
+ * @returns WorkflowActivityPage Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetWorkflowActivity = (
+  data: WorkflowsGetWorkflowActivityData
+): CancelablePromise<WorkflowsGetWorkflowActivityResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/activity",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
     errors: {
       422: "Validation Error",
     },

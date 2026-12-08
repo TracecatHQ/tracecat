@@ -80,3 +80,15 @@ class OverrideExportCutOff:
     """An export stopped before its last record: resume it from ``next_cursor``."""
 
     next_cursor: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChangedValues:
+    """The keys whose value changed, each before and after.
+
+    Keys are setting names and values whatever JSON the setting holds, which
+    is why these are plain dictionaries.
+    """
+
+    old: dict[str, Any]
+    new: dict[str, Any]
