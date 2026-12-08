@@ -533,6 +533,10 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     () => [...new Set(durationDefinitionIds)].sort(),
     [durationDefinitionIds]
   )
+  const requestedDurationIds =
+    normalizedDurationDefinitionIds.length > 0
+      ? normalizedDurationDefinitionIds
+      : undefined
   const initialFilterStateRef = useRef<CasesFilterStateSnapshot | null>(null)
   if (initialFilterStateRef.current === null) {
     initialFilterStateRef.current = initialFilters
@@ -1009,12 +1013,8 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
             cursor: (pageParam as string | null) ?? undefined,
             field_ids:
               normalizedFieldIds.length > 0 ? normalizedFieldIds : undefined,
-            include_durations:
-              normalizedDurationDefinitionIds.length > 0 || undefined,
-            duration_definition_ids:
-              normalizedDurationDefinitionIds.length > 0
-                ? normalizedDurationDefinitionIds
-                : undefined,
+            include_durations: requestedDurationIds ? true : undefined,
+            duration_definition_ids: requestedDurationIds,
             include_count: false,
           } satisfies CaseSearchRequest,
         })

@@ -12,16 +12,6 @@ export const caseCommentQueryKeys = {
     ["case-comment-threads", caseId, workspaceId] as const,
 }
 
-function commentHasActiveInvocation(comment: CaseCommentRead): boolean {
-  return Boolean(
-    comment.mentions?.some(({ invocation }) =>
-      invocation
-        ? invocation.status === "pending" || invocation.status === "running"
-        : false
-    )
-  )
-}
-
 function activeInvocationIds(comment: CaseCommentRead): string[] {
   return (comment.mentions ?? []).flatMap(({ invocation }) =>
     invocation &&
@@ -52,20 +42,14 @@ export function activeCaseCommentThreadInvocationIds(
 export function hasActiveCaseCommentInvocations(
   comments: CaseCommentRead[] | undefined
 ): boolean {
-  return Boolean(comments?.some(commentHasActiveInvocation))
+  return activeCaseCommentInvocationIds(comments).length > 0
 }
 
 /** Return whether threaded comment data contains a pending or running invocation. */
 export function hasActiveCaseCommentThreadInvocations(
   threads: CaseCommentThreadRead[] | undefined
 ): boolean {
-  return Boolean(
-    threads?.some(
-      ({ comment, replies }) =>
-        commentHasActiveInvocation(comment) ||
-        Boolean(replies?.some(commentHasActiveInvocation))
-    )
-  )
+  return activeCaseCommentThreadInvocationIds(threads).length > 0
 }
 
 /** Invalidate both flat and threaded case-comment query families. */

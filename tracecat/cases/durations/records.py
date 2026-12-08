@@ -239,13 +239,4 @@ class CaseDurationRecordsService(CaseDurationService):
         return entity
 
     def _to_read_model(self, entity: CaseDuration) -> CaseDurationRead:
-        return CaseDurationRead(
-            id=entity.id,
-            case_id=entity.case_id,
-            definition_id=entity.definition_id,
-            start_event_id=entity.start_event_id,
-            end_event_id=entity.end_event_id,
-            started_at=entity.started_at,
-            ended_at=entity.ended_at,
-            duration=entity.duration,
-        )
+        return CaseDurationRead.model_validate(entity)

@@ -398,7 +398,6 @@ import {
 import {
   caseDurationsQueryKey,
   invalidateCaseActivityQueries,
-  invalidateCaseDurationQueries,
 } from "@/lib/cases/invalidation"
 import type { ModelInfo } from "@/lib/chat"
 import {
@@ -4295,6 +4294,9 @@ export function useCaseDurations({
     queryKey: caseDurationsQueryKey(caseId, workspaceId),
     queryFn: async () => await listCaseDurations(workspaceId, caseId),
     enabled: Boolean(caseId && workspaceId) && enabled,
+    // The case panel refetches durations after each case fetch, which also
+    // runs on focus; a focus refetch here would compute them twice.
+    refetchOnWindowFocus: false,
   })
 
   return {
@@ -4347,28 +4349,27 @@ export function useCaseFields(workspaceId: string, enabled = true) {
   }
 }
 /**
- * Refetch a case's durations each time a comment agent invocation settles.
+ * Refetch a case's activity each time a comment agent invocation settles.
  *
- * An agent's reply is written after the comment mutation returns, and a
- * reply can start or end a duration. Comment polling sees each invocation
- * leave the pending or running state; each time one does, durations refetch
- * once, even while other invocations are still running.
+ * An agent's reply is written after the comment mutation returns, and it is
+ * a case event: the feed and durations show it. Comment polling sees each
+ * invocation leave the pending or running state; each time one does, case
+ * activity refetches once, even while other invocations are still running.
  */
-function useRefreshDurationsWhenInvocationsSettle(
+function useRefreshCaseActivityWhenInvocationsSettle(
   activeInvocationIds: string[],
   caseId: string,
   workspaceId: string
 ) {
   const queryClient = useQueryClient()
   const activeKey = [...activeInvocationIds].sort().join(",")
-  const previous = useRef(activeKey)
+  const previous = useRef(new Set(activeInvocationIds))
   useEffect(() => {
-    const before = previous.current ? previous.current.split(",") : []
-    const now = new Set(activeKey ? activeKey.split(",") : [])
-    if (before.some((id) => !now.has(id))) {
-      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
+    const now = new Set(activeInvocationIds)
+    if ([...previous.current].some((id) => !now.has(id))) {
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     }
-    previous.current = activeKey
+    previous.current = now
   }, [activeKey, queryClient, caseId, workspaceId])
 }
 
@@ -4390,7 +4391,7 @@ export function useCaseComments({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
-  useRefreshDurationsWhenInvocationsSettle(
+  useRefreshCaseActivityWhenInvocationsSettle(
     activeCaseCommentInvocationIds(caseComments),
     caseId,
     workspaceId
@@ -4421,7 +4422,7 @@ export function useCaseCommentThreads({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
-  useRefreshDurationsWhenInvocationsSettle(
+  useRefreshCaseActivityWhenInvocationsSettle(
     activeCaseCommentThreadInvocationIds(caseCommentThreads),
     caseId,
     workspaceId
@@ -4453,8 +4454,8 @@ export function useCreateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
-      // A comment can start or end a duration.
-      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error creating comment", error)
@@ -4498,8 +4499,8 @@ export function useUpdateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
-      // A comment can start or end a duration.
-      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error updating comment", error)
@@ -4542,8 +4543,8 @@ export function useDeleteCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
-      // A comment can start or end a duration.
-      invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error deleting comment", error)

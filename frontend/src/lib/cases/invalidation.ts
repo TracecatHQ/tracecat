@@ -1,19 +1,14 @@
 import type { QueryClient } from "@/lib/query"
 
-/** Query key for a case's computed durations. */
+/**
+ * Query key for a case's computed durations.
+ *
+ * Durations are computed from case events, and the case panel refetches them
+ * after every fetch of the case (`case-panel-view.tsx`). To refresh them after
+ * a change, invalidate the case, as `invalidateCaseActivityQueries` does.
+ */
 export function caseDurationsQueryKey(caseId: string, workspaceId: string) {
   return ["case-durations", caseId, workspaceId] as const
-}
-
-/** Refetch a case's durations after a change that can start or end one. */
-export function invalidateCaseDurationQueries(
-  queryClient: QueryClient,
-  caseId: string,
-  workspaceId: string
-) {
-  queryClient.invalidateQueries({
-    queryKey: caseDurationsQueryKey(caseId, workspaceId),
-  })
 }
 
 /** Invalidate field metadata and case data after a field definition changes. */
@@ -32,7 +27,8 @@ export async function invalidateCaseFieldQueries(
 
 /**
  * Invalidate the common set of case queries that should refresh
- * after any case-mutating action (events, durations, case detail).
+ * after any case-mutating action (events and case detail; durations follow
+ * the case detail refetch).
  *
  * Individual hooks should still invalidate their domain-specific keys
  * (e.g., "case-tasks", "case-tags") in addition to calling this.
@@ -46,13 +42,9 @@ export function invalidateCaseActivityQueries(
   queryClient.invalidateQueries({
     queryKey: ["case-events", caseId, workspaceId],
   })
-  invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
 }
 
-/**
- * Refetch every view that shows parent/sub-case relationships, and every
- * case's durations, which a sub-case or parent change can start or end.
- */
+/** Refetch every view that shows parent/sub-case relationships. */
 export async function invalidateCaseHierarchy(
   queryClient: QueryClient
 ): Promise<void> {
@@ -60,6 +52,5 @@ export async function invalidateCaseHierarchy(
     queryClient.invalidateQueries({ queryKey: ["cases"] }),
     queryClient.invalidateQueries({ queryKey: ["case"] }),
     queryClient.invalidateQueries({ queryKey: ["case-events"] }),
-    queryClient.invalidateQueries({ queryKey: ["case-durations"] }),
   ])
 }

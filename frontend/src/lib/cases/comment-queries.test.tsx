@@ -13,7 +13,6 @@ import {
   caseCommentQueryKeys,
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
-import { caseDurationsQueryKey } from "@/lib/cases/invalidation"
 import { ENTITY_TO_INVALIDATION } from "@/lib/chat"
 import {
   useCaseComments,
@@ -221,14 +220,15 @@ describe("case comment query behavior", () => {
       useView: (): unknown => useCaseCommentThreads({ caseId, workspaceId }),
     },
   ])(
-    "refreshes durations once each time an agent invocation settles ($view)",
+    "refreshes case activity once each time an agent invocation settles ($view)",
     async ({ listMock, wrap, useView }) => {
       const queryClient = createQueryClient()
-      const durationsKey = caseDurationsQueryKey(caseId, workspaceId)
-      const durationRefreshes = jest.spyOn(queryClient, "invalidateQueries")
-      const countDurationRefreshes = () =>
-        durationRefreshes.mock.calls.filter(
-          ([filters]) => filters?.queryKey?.[0] === durationsKey[0]
+      // Case activity (the case, its events, and so its durations) refreshes
+      // through invalidateCaseActivityQueries; count its case-events refreshes.
+      const invalidations = jest.spyOn(queryClient, "invalidateQueries")
+      const countActivityRefreshes = () =>
+        invalidations.mock.calls.filter(
+          ([filters]) => filters?.queryKey?.[0] === "case-events"
         ).length
       // clearAllMocks keeps queued responses from earlier tests; drop them.
       const list = listMock() as jest.Mock
@@ -249,7 +249,7 @@ describe("case comment query behavior", () => {
       })
       await flushImmediateTimers()
       // Both still running: no agent reply has been written yet.
-      expect(countDurationRefreshes()).toBe(0)
+      expect(countActivityRefreshes()).toBe(0)
 
       // One settles while the other keeps running.
       await act(async () => {
@@ -257,7 +257,7 @@ describe("case comment query behavior", () => {
           CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         )
       })
-      await waitFor(() => expect(countDurationRefreshes()).toBe(1))
+      await waitFor(() => expect(countActivityRefreshes()).toBe(1))
 
       // The other settles; polling then stops.
       await act(async () => {
@@ -265,13 +265,13 @@ describe("case comment query behavior", () => {
           CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         )
       })
-      await waitFor(() => expect(countDurationRefreshes()).toBe(2))
+      await waitFor(() => expect(countActivityRefreshes()).toBe(2))
       await act(async () => {
         await jest.advanceTimersByTimeAsync(
           CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS * 3
         )
       })
-      expect(countDurationRefreshes()).toBe(2)
+      expect(countActivityRefreshes()).toBe(2)
 
       unmount()
     }

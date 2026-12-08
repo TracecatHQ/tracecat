@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Any, Literal, NamedTuple
@@ -43,6 +42,14 @@ from tracecat.cases.durations.schemas import (
     CaseDurationMetric,
     CaseDurationRead,
 )
+from tracecat.cases.durations.types import (
+    AnchorKey,
+    AnchorProbe,
+    EndProbe,
+    EventMatch,
+    PlannedDefinition,
+    ProbePlan,
+)
 from tracecat.cases.enums import CaseEventType
 from tracecat.concurrency import cooperative_every
 from tracecat.db.errors import is_unique_violation
@@ -58,8 +65,6 @@ from tracecat.service import BaseWorkspaceService, requires_entitlement
 from tracecat.tables.common import coerce_to_utc_datetime
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.enums import SyncResourceType
-
-type _AnchorKey = tuple[Any, ...]
 
 # Many probes push the estimate past jit_above_cost, and compiling them cost
 # about 100 ms against about 30 ms of execution (40 definitions, 50 cases).
@@ -89,53 +94,21 @@ def _computed_read_model(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _AnchorProbe:
-    """One anchor to match on every case in a batch.
-
-    ``bounds`` lines up with the batch's case IDs: each case's earliest
-    allowed event time, or None where that case has no bound.
-    """
-
-    anchor: CaseDurationEventAnchor
-    bounds: list[datetime | None]
-
-
-@dataclass(frozen=True, slots=True)
-class _EventMatch:
-    """The event an anchor matched, and the time it counts from."""
-
-    event_id: uuid.UUID
-    at: datetime
+def _anchor_event_types(
+    anchor: CaseDurationEventAnchor,
+) -> tuple[CaseEventType, ...]:
+    """The event types an anchor matches: a status change also matches the
+    close and reopen events, which are status changes too."""
+    if anchor.event_type is CaseEventType.STATUS_CHANGED:
+        return (
+            CaseEventType.STATUS_CHANGED,
+            CaseEventType.CASE_CLOSED,
+            CaseEventType.CASE_REOPENED,
+        )
+    return (anchor.event_type,)
 
 
-@dataclass(frozen=True, slots=True)
-class _EndProbe:
-    """An end anchor and the start probe whose matches bound it."""
-
-    anchor: CaseDurationEventAnchor
-    start_slot: int
-
-
-@dataclass(frozen=True, slots=True)
-class _PlannedDefinition:
-    """A definition and the positions of its start and end probes."""
-
-    definition: CaseDurationDefinitionRead
-    start_slot: int
-    end_slot: int
-
-
-@dataclass(frozen=True, slots=True)
-class _ProbePlan:
-    """The distinct probes a set of definitions needs, and who uses which."""
-
-    start_anchors: list[CaseDurationEventAnchor]
-    end_probes: list[_EndProbe]
-    rows: list[_PlannedDefinition]
-
-
-def _anchor_key(anchor: CaseDurationEventAnchor) -> _AnchorKey:
+def _anchor_key(anchor: CaseDurationEventAnchor) -> AnchorKey:
     """What makes two anchors match the same events, so they share a probe.
 
     Only probed anchors get a key: anchors with legacy filters or timestamp
@@ -160,18 +133,18 @@ def _freeze_filter_value(value: Any) -> Any:
     return value
 
 
-def _plan_probes(definitions: Sequence[CaseDurationDefinitionRead]) -> _ProbePlan:
+def _plan_probes(definitions: Sequence[CaseDurationDefinitionRead]) -> ProbePlan:
     """Share probes between definitions.
 
     Definitions with the same start anchor share a start probe. An end probe
     is shared only by definitions that also share the start anchor, because
     the start match bounds it.
     """
-    start_slots: dict[_AnchorKey, int] = {}
-    end_slots: dict[tuple[_AnchorKey, _AnchorKey], int] = {}
+    start_slots: dict[AnchorKey, int] = {}
+    end_slots: dict[tuple[AnchorKey, AnchorKey], int] = {}
     start_anchors: list[CaseDurationEventAnchor] = []
-    end_probes: list[_EndProbe] = []
-    rows: list[_PlannedDefinition] = []
+    end_probes: list[EndProbe] = []
+    rows: list[PlannedDefinition] = []
     for definition in definitions:
         start_key = _anchor_key(definition.start_anchor)
         if start_key not in start_slots:
@@ -181,15 +154,15 @@ def _plan_probes(definitions: Sequence[CaseDurationDefinitionRead]) -> _ProbePla
         end_key = (_anchor_key(definition.end_anchor), start_key)
         if end_key not in end_slots:
             end_slots[end_key] = len(end_probes)
-            end_probes.append(_EndProbe(definition.end_anchor, start_slot))
-        rows.append(_PlannedDefinition(definition, start_slot, end_slots[end_key]))
-    return _ProbePlan(start_anchors=start_anchors, end_probes=end_probes, rows=rows)
+            end_probes.append(EndProbe(definition.end_anchor, start_slot))
+        rows.append(PlannedDefinition(definition, start_slot, end_slots[end_key]))
+    return ProbePlan(start_anchors=start_anchors, end_probes=end_probes, rows=rows)
 
 
 def _computation(
     definition: CaseDurationDefinitionRead,
-    start: _EventMatch | None,
-    end: _EventMatch | None,
+    start: EventMatch | None,
+    end: EventMatch | None,
 ) -> CaseDurationComputation:
     """One definition's duration from its start and end matches.
 
@@ -611,6 +584,9 @@ class CaseDurationService(BaseWorkspaceService):
             session=self.session,
             role=self.role,
         )
+        # Share the entitlement cache, so a read checks the org's tier once,
+        # not once per service.
+        self.definitions._entitlement_cache = self._entitlement_cache
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def list_durations(self, case: Case | uuid.UUID) -> list[CaseDurationRead]:
@@ -818,7 +794,7 @@ class CaseDurationService(BaseWorkspaceService):
         results_by_case: dict[uuid.UUID, list[CaseDurationComputation]] = {
             case_id: [] for case_id in case_ids
         }
-        if not case_ids or not definitions:
+        if not definitions:
             return results_by_case
 
         plan = _plan_probes(definitions)
@@ -826,12 +802,12 @@ class CaseDurationService(BaseWorkspaceService):
         async with transaction_settings(self.session, _PROBE_PLANNER_SETTINGS):
             starts = await self._find_matching_events_db(
                 case_ids,
-                [_AnchorProbe(anchor, no_bounds) for anchor in plan.start_anchors],
+                [AnchorProbe(anchor, no_bounds) for anchor in plan.start_anchors],
             )
             ends = await self._find_matching_events_db(
                 case_ids,
                 [
-                    _AnchorProbe(
+                    AnchorProbe(
                         end.anchor,
                         [
                             match.at
@@ -870,9 +846,13 @@ class CaseDurationService(BaseWorkspaceService):
         case_ids: Sequence[uuid.UUID],
         definitions: Sequence[CaseDurationDefinitionRead],
     ) -> dict[uuid.UUID, list[CaseDurationComputation]]:
-        if not case_ids:
-            return {}
-        events_by_case = await self._list_case_events_for_cases(case_ids)
+        event_types = {
+            event_type
+            for definition in definitions
+            for anchor in (definition.start_anchor, definition.end_anchor)
+            for event_type in _anchor_event_types(anchor)
+        }
+        events_by_case = await self._list_case_events_for_cases(case_ids, event_types)
         results_by_case: dict[uuid.UUID, list[CaseDurationComputation]] = {}
         async for case_id in cooperative_every(case_ids, every=8):
             results_by_case[case_id] = await self._compute_durations_from_events(
@@ -882,13 +862,15 @@ class CaseDurationService(BaseWorkspaceService):
         return results_by_case
 
     async def _list_case_events_for_cases(
-        self, case_ids: Sequence[uuid.UUID]
+        self, case_ids: Sequence[uuid.UUID], event_types: set[CaseEventType]
     ) -> dict[uuid.UUID, list[CaseEvent]]:
+        """The cases' events of the given types, oldest first."""
         stmt = (
             select(CaseEvent)
             .where(
                 CaseEvent.workspace_id == self.workspace_id,
                 CaseEvent.case_id.in_(case_ids),
+                CaseEvent.type.in_(event_types),
             )
             .order_by(
                 CaseEvent.case_id.asc(),
@@ -931,25 +913,19 @@ class CaseDurationService(BaseWorkspaceService):
         anchor: CaseDurationEventAnchor,
         *,
         earliest_after: datetime | None = None,
-    ) -> _EventMatch | None:
-        best_match: _EventMatch | None = None
+    ) -> EventMatch | None:
+        best_match: EventMatch | None = None
         created_at_ordered = anchor._timestamp_path == "created_at"
         reverse_scan = (
             created_at_ordered and anchor.selection is CaseDurationAnchorSelection.LAST
         )
         event_iter = reversed(events) if reverse_scan else events
+        event_types = _anchor_event_types(anchor)
 
         async for event in cooperative_every(event_iter, every=128):
             if reverse_scan and earliest_after and event.created_at < earliest_after:
                 break
-            if anchor.event_type is CaseEventType.STATUS_CHANGED:
-                if event.type not in (
-                    CaseEventType.STATUS_CHANGED,
-                    CaseEventType.CASE_CLOSED,
-                    CaseEventType.CASE_REOPENED,
-                ):
-                    continue
-            elif event.type != anchor.event_type:
+            if event.type not in event_types:
                 continue
             if not self._matches_anchor_filters(event, anchor):
                 continue
@@ -959,7 +935,7 @@ class CaseDurationService(BaseWorkspaceService):
             if earliest_after and timestamp < earliest_after:
                 continue
             if created_at_ordered:
-                return _EventMatch(event.id, timestamp)
+                return EventMatch(event.id, timestamp)
 
             if (
                 best_match is None
@@ -972,7 +948,7 @@ class CaseDurationService(BaseWorkspaceService):
                     and timestamp >= best_match.at
                 )
             ):
-                best_match = _EventMatch(event.id, timestamp)
+                best_match = EventMatch(event.id, timestamp)
 
         return best_match
 
@@ -1067,8 +1043,8 @@ class CaseDurationService(BaseWorkspaceService):
     async def _find_matching_events_db(
         self,
         case_ids: Sequence[uuid.UUID],
-        probes: Sequence[_AnchorProbe],
-    ) -> list[dict[uuid.UUID, _EventMatch]]:
+        probes: Sequence[AnchorProbe],
+    ) -> list[dict[uuid.UUID, EventMatch]]:
         """Find each probe's matching event per case, in one statement.
 
         Each probe is a ``LATERAL`` subquery per case that reads the case's
@@ -1081,8 +1057,8 @@ class CaseDurationService(BaseWorkspaceService):
             One dict per probe, in probe order, from case ID to the matching
             event's ID and time. Cases with no match are absent.
         """
-        results: list[dict[uuid.UUID, _EventMatch]] = [{} for _ in probes]
-        if not case_ids or not probes:
+        results: list[dict[uuid.UUID, EventMatch]] = [{} for _ in probes]
+        if not probes:
             return results
 
         parts: list[Select[Any]] = []
@@ -1133,21 +1109,16 @@ class CaseDurationService(BaseWorkspaceService):
 
         rows = await self.session.execute(union_all(*parts))
         for index, case_id, event_id, created_at in rows.tuples():
-            results[index][case_id] = _EventMatch(event_id, created_at)
+            results[index][case_id] = EventMatch(event_id, created_at)
         return results
 
     def _sql_event_type_condition(
         self, anchor: CaseDurationEventAnchor
     ) -> ColumnElement[bool]:
-        if anchor.event_type is CaseEventType.STATUS_CHANGED:
-            return CaseEvent.type.in_(
-                (
-                    CaseEventType.STATUS_CHANGED,
-                    CaseEventType.CASE_CLOSED,
-                    CaseEventType.CASE_REOPENED,
-                )
-            )
-        return CaseEvent.type == anchor.event_type
+        event_types = _anchor_event_types(anchor)
+        if len(event_types) == 1:
+            return CaseEvent.type == event_types[0]
+        return CaseEvent.type.in_(event_types)
 
     def _sql_anchor_order_by(
         self, anchor: CaseDurationEventAnchor
