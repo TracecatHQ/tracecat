@@ -40,7 +40,6 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.expressions.common import ExprContext
 from tracecat.identifiers.workflow import (
     AnyWorkflowID,
     WorkflowUUID,
@@ -53,7 +52,6 @@ from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.calls import (
     agent_call_args,
-    call_context,
     validate_call_args,
     validate_prompt,
 )
@@ -473,9 +471,7 @@ class ResponseActionsService(BaseWorkspaceService):
         if call.agent is not None:
             assert call.prompt is not None
             agent_preset_id, _ = await self._agent_by_slug(call.agent)
-            validate_prompt(
-                call.prompt, context=call_context(kind), what=f"{kind.value} prompt"
-            )
+            validate_prompt(call.prompt, call=kind, what=f"{kind.value} prompt")
             return ResponseActionTarget(
                 agent_preset_id=agent_preset_id, prompt=call.prompt
             )
@@ -691,7 +687,7 @@ class ResponseActionsService(BaseWorkspaceService):
         elif params.agent is not None:
             assert params.prompt is not None
             agent_preset_id, agent_name = await self._agent_by_slug(params.agent)
-            validate_prompt(params.prompt, context=ExprContext.TRIGGER)
+            validate_prompt(params.prompt)
             title = params.title or agent_name
             values |= {
                 "kind": ResponseActionKind.AGENT.value,
@@ -794,7 +790,7 @@ class ResponseActionsService(BaseWorkspaceService):
             if "prompt" in fields:
                 if params.prompt is None:
                     raise TracecatValidationError("prompt cannot be null")
-                validate_prompt(params.prompt, context=ExprContext.TRIGGER)
+                validate_prompt(params.prompt)
                 response_action.prompt = params.prompt
         if "classification" in fields:
             response_action.classification = _merge_classification(
@@ -944,8 +940,9 @@ class ResponseActionsService(BaseWorkspaceService):
         """What the given runs revert, are reverted by, and whether they can be.
 
         A run can be reverted when its response action has a revert, it has no
-        revert yet, and it is not itself a revert or a check. The caller
-        still checks that it completed.
+        revert yet, and it is not itself a revert or a check. It can be
+        checked when its response action has a check and it is not itself a
+        revert or a check. The caller still checks that it completed.
 
         Args:
             runs: The execution ID and Temporal run ID of each run.
@@ -995,24 +992,39 @@ class ResponseActionsService(BaseWorkspaceService):
                 workflow_ids[run] = exec_id_to_parts(run[0])[0]
             except ValueError:
                 continue
-        revertible = await self.session.execute(
-            select(ResponseAction.id, ResponseAction.workflow_id).where(
+        has_revert = _has_call(ResponseActionCallKind.REVERT)
+        has_check = _has_call(ResponseActionCallKind.CHECK)
+        with_calls = await self.session.execute(
+            select(
+                ResponseAction.id,
+                ResponseAction.workflow_id,
+                has_revert,
+                has_check,
+            ).where(
                 ResponseAction.workspace_id == self.workspace_id,
-                _has_call(ResponseActionCallKind.REVERT),
                 sa.or_(
                     ResponseAction.id.in_(workflow_ids.values()),
                     ResponseAction.workflow_id.in_(workflow_ids.values()),
                 ),
             )
         )
-        revertible_ids = {
-            wf_id for row in revertible.tuples().all() for wf_id in row if wf_id
-        }
+        response_action_ids: dict[uuid.UUID, uuid.UUID] = {}
+        revertible_ids: set[uuid.UUID] = set()
+        checkable_ids: set[uuid.UUID] = set()
+        for id_, workflow_id, revertible, checkable in with_calls.tuples().all():
+            ids = {wf_id for wf_id in (id_, workflow_id) if wf_id}
+            response_action_ids |= dict.fromkeys(ids, id_)
+            if revertible:
+                revertible_ids |= ids
+            if checkable:
+                checkable_ids |= ids
         for run, wf_id in workflow_ids.items():
             state = states[run]
-            state.has_revert = (
-                wf_id in revertible_ids and state.reverts is None and not state.is_check
-            )
+            state.response_action_id = response_action_ids.get(wf_id)
+            # A revert or a check is not a run of the response action
+            is_run = state.reverts is None and not state.is_check
+            state.has_revert = wf_id in revertible_ids and is_run
+            state.has_check = wf_id in checkable_ids and is_run
         return states
 
     async def workflow_trigger_defaults(self, workflow_id: uuid.UUID) -> dict[str, Any]:

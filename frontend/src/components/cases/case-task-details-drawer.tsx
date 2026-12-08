@@ -54,6 +54,7 @@ import {
   useRevertResponseActionRun,
 } from "@/hooks/use-response-actions"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
+import { getApiErrorDetail } from "@/lib/errors"
 import { parseExecutionId } from "@/lib/event-history"
 import { cn, undoSlugify } from "@/lib/utils"
 
@@ -364,7 +365,7 @@ function ResponseActionSection({
         onError: (error) =>
           toast({
             title: "Could not start check",
-            description: error.message,
+            description: getApiErrorDetail(error) ?? error.message,
             variant: "destructive",
           }),
       }
@@ -849,6 +850,26 @@ function WorkflowRunRow({
   )
   const revertRun = useRevertResponseActionRun(workspaceId)
   const [revertConfirmOpen, setRevertConfirmOpen] = useState(false)
+  const checkRun = useCheckResponseActionRun(workspaceId)
+  const [checkConfirmOpen, setCheckConfirmOpen] = useState(false)
+  // The check of a finished run reads its inputs and what it returned
+  const checkOf = run.checkable ? run.response_action_id : null
+
+  function handleCheck() {
+    if (!checkOf) return
+    checkRun.mutate(
+      { responseActionId: checkOf, wfExecId: run.id },
+      {
+        onSuccess: () => toast({ title: "Check started", description: title }),
+        onError: (error) =>
+          toast({
+            title: "Could not start check",
+            description: getApiErrorDetail(error) ?? error.message,
+            variant: "destructive",
+          }),
+      }
+    )
+  }
   // A started revert re-renders the list and removes the Revert control, and
   // either drops focus to the page behind the drawer. Until focus moves
   // elsewhere, hold it on the control, then on the row once the control is gone.
@@ -876,25 +897,12 @@ function WorkflowRunRow({
     holdFocusRef.current = true
     revertRun.mutate(run.id, {
       onSuccess: () => toast({ title: "Revert started", description: title }),
-      onError: (error) => {
-        const detail = (error.body as { detail?: unknown } | undefined)?.detail
-        let description = error.message
-        if (typeof detail === "string") {
-          description = detail
-        } else if (
-          detail &&
-          typeof detail === "object" &&
-          "message" in detail &&
-          typeof detail.message === "string"
-        ) {
-          description = detail.message
-        }
+      onError: (error) =>
         toast({
           title: "Failed to revert run",
-          description,
+          description: getApiErrorDetail(error) ?? error.message,
           variant: "destructive",
-        })
-      },
+        }),
     })
   }
 
@@ -969,8 +977,30 @@ function WorkflowRunRow({
             Open
           </Link>
         ) : null}
+        {checkOf ? (
+          <button
+            type="button"
+            aria-label="Check run"
+            className={cn(RUN_ROW_CONTROL_CLASS, "mr-2")}
+            aria-disabled={checkRun.isPending}
+            onClick={
+              checkRun.isPending ? undefined : () => setCheckConfirmOpen(true)
+            }
+          >
+            <CircleCheck className="size-3" />
+            Check
+          </button>
+        ) : null}
         {revertState}
       </div>
+      <CaseTaskRunConfirmDialog
+        open={checkConfirmOpen}
+        onOpenChange={setCheckConfirmOpen}
+        title="Check this run?"
+        description={`The check of "${title}" starts as soon as you confirm. It reads the inputs and the result of this run.`}
+        confirmLabel="Check"
+        onConfirm={handleCheck}
+      />
       <CaseTaskRunConfirmDialog
         open={revertConfirmOpen}
         onOpenChange={setRevertConfirmOpen}

@@ -38,8 +38,8 @@ from tracecat.response_actions.enums import ResponseActionKind
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     ResponseActionCall,
+    ResponseActionCheckRunCreate,
     ResponseActionCreate,
-    ResponseActionRunCreate,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
@@ -48,9 +48,12 @@ from tracecat.workflow.executions.service import WorkflowExecutionsService
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
 RUN_PROMPT = "Delete ${{ TRIGGER.db_instance_id }} after a final snapshot."
-CHECK_PROMPT = "Confirm ${{ TRIGGER.db_instance_id }} exists."
+CHECK_PROMPT = (
+    "Confirm ${{ TRIGGER.db_instance_id }} exists, or its snapshot"
+    " ${{ RUN.result.output.snapshot || 'to come' }}."
+)
 REVERT_PROMPT = (
-    "Restore ${{ RUN.inputs.db_instance_id }} from ${{ RUN.result.output.snapshot }}."
+    "Restore ${{ TRIGGER.db_instance_id }} from ${{ RUN.result.output.snapshot }}."
 )
 
 
@@ -171,18 +174,43 @@ async def test_agent_targets_are_validated(service: ResponseActionsService) -> N
                 agent="rds-operator", prompt="Use ${{ SECRETS.aws.KEY }}", ref="leak"
             )
         )
+    # The run's own prompt has no finished run to read
     with pytest.raises(TracecatValidationError, match="RUN"):
-        await service.update_response_action(
-            delete.id,
-            ResponseActionUpdate(
-                check=ResponseActionCall(agent="rds-operator", prompt=REVERT_PROMPT)
-            ),
+        await service.create_response_action(
+            ResponseActionCreate(agent="rds-operator", prompt=REVERT_PROMPT, ref="run")
         )
-    with pytest.raises(TracecatValidationError, match="TRIGGER"):
+    # A check and a revert read the same contexts: the inputs are in TRIGGER
+    for slot in ("check", "revert"):
+        with pytest.raises(TracecatValidationError, match="from TRIGGER"):
+            await service.update_response_action(
+                delete.id,
+                ResponseActionUpdate.model_validate(
+                    {
+                        slot: {
+                            "agent": "rds-operator",
+                            "prompt": "Restore ${{ RUN.inputs.db_instance_id }}.",
+                        }
+                    }
+                ),
+            )
+        with pytest.raises(TracecatValidationError, match="SECRETS"):
+            await service.update_response_action(
+                delete.id,
+                ResponseActionUpdate.model_validate(
+                    {
+                        slot: {
+                            "agent": "rds-operator",
+                            "prompt": "Use ${{ SECRETS.aws.KEY }}",
+                        }
+                    }
+                ),
+            )
+        # Either prompt suits either slot
+        prompt = CHECK_PROMPT if slot == "revert" else REVERT_PROMPT
         await service.update_response_action(
             delete.id,
-            ResponseActionUpdate(
-                revert=ResponseActionCall(agent="rds-operator", prompt=CHECK_PROMPT)
+            ResponseActionUpdate.model_validate(
+                {slot: {"agent": "rds-operator", "prompt": prompt}}
             ),
         )
 
@@ -439,17 +467,36 @@ async def test_an_agent_check_and_revert_read_the_inputs_and_the_run(
         service,
         stand_in,
         delete.ref,
-        ResponseActionRunCreate(inputs={"db_instance_id": "db-1"}),
+        ResponseActionCheckRunCreate(inputs={"db_instance_id": "db-1"}),
     )
     check = executions.started[-1]
     assert check["wf_id"] == delete.id
-    assert _step(check).args["user_prompt"] == CHECK_PROMPT
-    assert check["payload"] == {"db_instance_id": "db-1"}
+    # The run is the check's trigger, and is never written into the prompt
+    check_prompt = (
+        "Confirm ${{ TRIGGER.inputs.db_instance_id }} exists, or its snapshot"
+        " ${{ TRIGGER.result.output.snapshot || 'to come' }}."
+    )
+    assert _step(check).args["user_prompt"] == check_prompt
+    # Before a run, the check has no result to read
+    assert check["payload"] == {"inputs": {"db_instance_id": "db-1"}, "result": None}
 
     wf_exec_id = generate_exec_id(WorkflowUUID.new(delete.id))
     executions.runs[wf_exec_id] = _Execution()
     executions.inputs = {"db_instance_id": "db-1"}
     executions.result = {"output": {"snapshot": "snap-db-1"}, "session_id": "s"}
+    # A check of the finished run reads what the agent answered
+    await start_check_run(
+        service,
+        stand_in,
+        delete.ref,
+        ResponseActionCheckRunCreate(wf_exec_id=wf_exec_id),
+    )
+    check = executions.started[-1]
+    assert _step(check).args["user_prompt"] == check_prompt
+    assert check["payload"] == {
+        "inputs": executions.inputs,
+        "result": executions.result,
+    }
     await start_revert_run(service, stand_in, wf_exec_id)
     revert = executions.started[-1]
     # The reverted run is the revert's trigger, and is never written into the prompt
@@ -463,7 +510,7 @@ async def test_an_agent_check_and_revert_read_the_inputs_and_the_run(
     }
     # Each call gets its own session
     sessions = {_step(started).args["session_id"] for started in executions.started}
-    assert len(sessions) == 2
+    assert len(sessions) == 3
 
     # A run whose agent returned free text has no field to read
     executions.result = {"output": "Deleted db-1", "session_id": "s"}

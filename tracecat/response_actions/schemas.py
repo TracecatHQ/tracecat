@@ -79,7 +79,7 @@ _DESCRIPTION_DESCRIPTION = (
 _REVERT_DESCRIPTION = (
     "The workflow, registry action or agent that undoes a run of this "
     "response action, and the arguments or prompt it is called with. They "
-    "may be expressions over the run being reverted: `RUN.inputs` is what it "
+    "may be expressions over the run being reverted: `TRIGGER` is what it "
     "was started with and `RUN.result` is what it returned, for example "
     "`${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's "
     "answer under `RUN.result.output`. A workflow with no arguments starts "
@@ -87,9 +87,13 @@ _REVERT_DESCRIPTION = (
 )
 _CHECK_DESCRIPTION = (
     "The workflow, registry action or agent that checks a run of this "
-    "response action before it starts, and the arguments or prompt it is "
-    "called with. They may read the inputs the run would start with from "
-    "`TRIGGER`. A workflow with no arguments starts with those inputs."
+    "response action, before it starts or after it finished, and the "
+    "arguments or prompt it is called with. They may read the inputs of the "
+    "run from `TRIGGER` and, when the check is started from a finished run, "
+    "what it returned from `RUN.result`. `RUN.result` is empty before the "
+    "run, so fall back to the inputs, for example "
+    "`${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow "
+    "with no arguments starts with the inputs of the run."
 )
 _AGENT_DESCRIPTION = (
     "Slug of the agent to run, for example `rds-operator`. The agent keeps "
@@ -450,3 +454,26 @@ class ResponseActionRunCreate(Schema):
         default=None,
         description="Case task that started this run; the run is listed under it.",
     )
+
+
+class ResponseActionCheckRunCreate(ResponseActionRunCreate):
+    wf_exec_id: str | None = Field(
+        default=None,
+        description=(
+            "Completed run of this response action to check. The check reads "
+            "its inputs from `TRIGGER` and what it returned from `RUN.result`, "
+            "and is listed under the case task the run was started from. "
+            "Leave out to check a run before it starts, with `inputs`."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def run_or_inputs(self) -> Self:
+        if self.wf_exec_id is not None and (
+            self.inputs is not None or self.case_task_id is not None
+        ):
+            raise ValueError(
+                "wf_exec_id cannot be combined with inputs or case_task_id: "
+                "the check reads the inputs and the case task of that run"
+            )
+        return self

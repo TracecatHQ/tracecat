@@ -35,7 +35,7 @@ type RunEvent = NonNullable<
 /**
  * Read what a run started with, returned and failed with from its events.
  *
- * These are what a revert reads as `RUN.inputs` and `RUN.result`: the inputs
+ * These are what a revert or a check reads as `TRIGGER` and `RUN.result`: the inputs
  * the run was started with and what the run returned.
  */
 export function getCaseTaskRunOutcome(
@@ -113,7 +113,7 @@ export function CaseTaskRunResults({ run }: { run: WorkflowRunReadMinimal }) {
           <JsonViewWithControls
             src={inputs}
             defaultExpanded
-            copyPrefix="RUN.inputs"
+            copyPrefix="TRIGGER"
             copyMode="jsonpath-and-payload"
           />
         )}
