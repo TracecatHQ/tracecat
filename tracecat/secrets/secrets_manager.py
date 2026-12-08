@@ -228,7 +228,7 @@ async def resolve_action_secrets(
         secrets=all_basic_secrets,
         environment=environment if environment is not None else get_runtime_env(),
         optional_secrets=optional_basic_secrets,
-    ) as sandbox:
+    ) as sandbox:  # ty: ignore[invalid-context-manager]
         secrets |= sandbox.secrets.copy()
     _inject_runtime_aws_external_id(secrets)
 

@@ -13378,6 +13378,7 @@ async def create_agent_preset(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        create_data: dict[str, Any]
         if inherit_default_model is True:
             if (
                 model_name is not None
@@ -13388,7 +13389,7 @@ async def create_agent_preset(
                     "Cannot pass model_name, model_provider, or base_url when "
                     "inherit_default_model is true"
                 )
-            create_data: dict[str, Any] = {
+            create_data = {
                 "name": name,
                 "inherit_default_model": True,
             }

@@ -84,12 +84,12 @@ async def test_org_policy_requires_mfa_uses_single_query_for_multi_org_user() ->
     mfa_policy.clear_mfa_policy_cache()
     try:
         # None of the 10 orgs require MFA: must execute 1 query in 1 auth checkout.
-        assert await mfa_policy._org_policy_requires_mfa(user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(user_id) is False
         assert len(checkouts) == 1
         assert len(queries) == 1
 
         # Cached hit runs zero additional queries.
-        assert await mfa_policy._org_policy_requires_mfa(user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(user_id) is False
         assert len(checkouts) == 1
         assert len(queries) == 1
 
@@ -110,7 +110,7 @@ async def test_org_policy_requires_mfa_uses_single_query_for_multi_org_user() ->
         queries.clear()
         checkouts.clear()
 
-        assert await mfa_policy._org_policy_requires_mfa(user_id) is True  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(user_id) is True
         assert len(checkouts) == 1
         assert len(queries) == 1
     finally:
@@ -192,10 +192,10 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
     mfa_policy.clear_mfa_policy_cache()
     try:
         # 1. User with no memberships returns False.
-        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False
 
         # 2. Stored string "true" and bool False both evaluate to False (strict `is True`).
-        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False
 
         # 3. Superuser break-glass bypasses admin MFA when no org requires MFA.
         monkeypatch.setattr(
@@ -221,8 +221,8 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
             lambda key: "true" if key == ORG_MFA_REQUIRED_KEY else None,
         )
         mfa_policy.clear_mfa_policy_cache()
-        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is True  # pyright: ignore[reportPrivateUsage]
-        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is True
+        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False
 
         # Superuser break-glass still enforces org MFA when an org requires it.
         async with get_async_session_bypass_rls_context_manager() as db:
@@ -256,7 +256,7 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
             lambda key: "false" if key == ORG_MFA_REQUIRED_KEY else None,
         )
         mfa_policy.clear_mfa_policy_cache()
-        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False
     finally:
         mfa_policy.clear_mfa_policy_cache()
         async with get_async_session_bypass_rls_context_manager() as db:

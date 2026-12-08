@@ -48,12 +48,12 @@ def _apply_masks_object[T](
 ) -> T:
     match obj:
         case str():
-            return _apply_mask_pattern(obj, pattern)
+            return _apply_mask_pattern(obj, pattern)  # ty: ignore[invalid-explicit-return]
         case Sequence():
             masked_sequence = (
                 _apply_masks_object(item, pattern, mask_keys=mask_keys) for item in obj
             )
-            return type(obj)(masked_sequence)  # pyright: ignore[reportCallIssue]
+            return type(obj)(masked_sequence)  # ty: ignore[too-many-positional-arguments]
         case Mapping():
             masked_items = (
                 (
@@ -62,7 +62,7 @@ def _apply_masks_object[T](
                 )
                 for k, v in obj.items()
             )
-            return type(obj)(masked_items)  # pyright: ignore[reportCallIssue]
+            return type(obj)(masked_items)  # ty: ignore[too-many-positional-arguments]
         case _:
             return obj
 

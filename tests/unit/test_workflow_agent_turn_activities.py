@@ -82,7 +82,7 @@ class InstalledTurnWorkflow:
 
 
 class InstalledBackend(AgentBackend[dict[str, Any], dict[str, Any]]):
-    workflow = InstalledTurnWorkflow
+    workflow = InstalledTurnWorkflow  # ty: ignore[invalid-assignment]
     name = "Installed"
     default_harness = "installed"
     supported_harnesses = frozenset({"installed"})

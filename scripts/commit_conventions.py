@@ -102,7 +102,7 @@ def _require_str_list(
     value = table.get(key, [])
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ConventionsError(f"[{section}].{key} must be a list of strings")
-    return tuple(value)  # pyright: ignore[reportUnknownArgumentType]
+    return tuple(value)
 
 
 def load_conventions(path: Path | None = None) -> Conventions:
@@ -164,7 +164,7 @@ def load_conventions(path: Path | None = None) -> Conventions:
             raise ConventionsError(
                 f"[ambiguous_scopes].{name} must be a list of candidate scopes"
             )
-        ambiguous[name] = tuple(entry)  # pyright: ignore[reportUnknownArgumentType]
+        ambiguous[name] = tuple(entry)
 
     conventions = Conventions(
         max_length=int(title.get("max_length", 72)),

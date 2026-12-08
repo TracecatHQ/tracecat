@@ -53,7 +53,7 @@ async def test_auth_sandbox_with_secrets(mocker: pytest_mock.MockFixture, test_r
         AuthSandbox, "_get_secrets", return_value=[mock_secret]
     )
 
-    async with AuthSandbox(secrets=["my_secret"]) as sandbox:
+    async with AuthSandbox(secrets=["my_secret"]) as sandbox:  # ty: ignore[invalid-context-manager]
         assert sandbox.secrets == {"my_secret": {"SECRET_KEY": "my_secret_key"}}
 
     mock_get_secrets.assert_called_once()
@@ -65,7 +65,7 @@ async def test_auth_sandbox_without_secrets(test_role, mock_user_id):
     with TemporaryRole(
         type="service", user_id=mock_user_id, service_id="tracecat-service"
     ):
-        async with AuthSandbox() as sandbox:
+        async with AuthSandbox() as sandbox:  # ty: ignore[invalid-context-manager]
             assert sandbox.secrets == {}
             assert sandbox._role == Role(
                 type="service",
@@ -97,7 +97,7 @@ async def test_auth_sandbox_custom_runtime_env_target(
         )
 
     # Verify that the correct secret is picked up
-    async with AuthSandbox(secrets=["test_secret"], environment="__FIRST__") as sandbox:
+    async with AuthSandbox(secrets=["test_secret"], environment="__FIRST__") as sandbox:  # ty: ignore[invalid-context-manager]
         assert "test_secret" in sandbox.secrets
         assert "KEY" in sandbox.secrets["test_secret"]
         assert sandbox.secrets["test_secret"]["KEY"] == "FIRST_VALUE"
@@ -107,7 +107,7 @@ async def test_auth_sandbox_custom_runtime_env_target(
     # Verify that if we change the environment, the incorrect secret is picked up
     async with AuthSandbox(
         secrets=["test_secret"], environment="__SECOND__"
-    ) as sandbox:
+    ) as sandbox:  # ty: ignore[invalid-context-manager]
         assert "test_secret" in sandbox.secrets
         assert "KEY" in sandbox.secrets["test_secret"]
         assert sandbox.secrets["test_secret"]["KEY"] == "SECOND_VALUE"
@@ -217,7 +217,7 @@ async def test_auth_sandbox_optional_secrets(
     async with AuthSandbox(
         secrets=["required_secret", "optional_secret"],
         optional_secrets=["optional_secret"],
-    ) as sandbox:
+    ) as sandbox:  # ty: ignore[invalid-context-manager]
         # Required secret should be present
         assert "required_secret" in sandbox.secrets
         assert sandbox.secrets["required_secret"]["REQ_KEY"] == "required_value"
@@ -238,7 +238,7 @@ async def test_auth_sandbox_optional_secrets(
         async with AuthSandbox(
             secrets=["required_secret", "optional_secret"],
             optional_secrets=["optional_secret"],
-        ):
+        ):  # ty: ignore[invalid-context-manager]
             pass
 
     error_message = str(exc_info.value)
@@ -332,7 +332,7 @@ async def test_auth_sandbox_resolves_available_optional_secrets(
     async with AuthSandbox(
         secrets=requested,
         optional_secrets=["optional_secret"],
-    ) as sandbox:
+    ) as sandbox:  # ty: ignore[invalid-context-manager]
         assert sandbox.secrets == expected
 
     mock_secrets_service.search_secrets.assert_called_once_with(

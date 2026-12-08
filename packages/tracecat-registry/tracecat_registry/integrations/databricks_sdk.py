@@ -65,7 +65,7 @@ class _OAuthAccessTokenCredentials(CredentialsStrategy):
     def auth_type(self) -> str:
         return "oauth-access-token"
 
-    def __call__(self, _: Config) -> CredentialsProvider:
+    def __call__(self, _: Config) -> CredentialsProvider:  # ty: ignore[lost-keyword-for-regular-parameter]
         def headers() -> dict[str, str]:
             return {"Authorization": f"Bearer {self.token}"}
 

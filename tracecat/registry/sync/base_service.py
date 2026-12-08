@@ -488,7 +488,7 @@ class BaseRegistrySyncService[
 
         if promote:
             # Auto-promote: set new version as current
-            db_repo.current_version_id = version.id
+            db_repo.current_version_id = version.id  # ty: ignore[invalid-assignment]
             self.session.add(db_repo)
 
         _ = await versions_service.populate_index_from_manifest(version, commit=False)
@@ -835,7 +835,7 @@ class BaseRegistrySyncService[
 
         if promote:
             # Auto-promote: set new version as current
-            db_repo.current_version_id = version.id
+            db_repo.current_version_id = version.id  # ty: ignore[invalid-assignment]
             self.session.add(db_repo)
 
         _ = await versions_service.populate_index_from_manifest(version, commit=False)

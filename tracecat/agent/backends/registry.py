@@ -98,8 +98,8 @@ def _validate_backend(identifier: str, backend: AgentBackend[Any, Any]) -> None:
             f"Agent backend {identifier}: workflow requires a named @workflow.defn"
         )
     if (
-        definition.run_fn is not workflow_class.run
-        or workflow._Definition.from_run_fn(workflow_class.run) is not definition
+        definition.run_fn is not workflow_class.run  # ty: ignore[missing-attribute]
+        or workflow._Definition.from_run_fn(workflow_class.run) is not definition  # ty: ignore[missing-attribute]
     ):
         raise TypeError(
             f"Agent backend {identifier}: workflow.run must be the @workflow.run entry point"

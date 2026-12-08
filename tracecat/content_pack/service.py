@@ -243,7 +243,7 @@ class ContentPackService(BaseWorkspaceService):
             "fingerprint": fingerprint,
         }
         settings[_LAST_TESTS_SETTINGS_KEY] = last_tests
-        workspace.settings = settings  # type: ignore[assignment]
+        workspace.settings = settings  # ty: ignore[invalid-assignment]
         await self.session.commit()
 
     async def model_status(self) -> ModelStatusRead:

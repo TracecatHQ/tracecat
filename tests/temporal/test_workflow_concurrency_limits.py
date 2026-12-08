@@ -31,7 +31,11 @@ from temporalio.worker import Replayer, Worker
 from tests.shared import TEST_WF_ID, generate_test_exec_id, recorded_patch_ids
 from tracecat import config
 from tracecat.admission import gate, waiting
-from tracecat.admission.leases import LeaseStore
+from tracecat.admission.leases import (
+    LeaseStore,
+    get_lease_store_runtime,
+    shutdown_lease_store,
+)
 from tracecat.admission.limits import clear_limits_cache
 from tracecat.admission.types import (
     ADMISSION_ACK_SIGNAL,
@@ -109,9 +113,11 @@ async def limits_enabled(
     monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT", 0)
     clear_limits_cache()
     gate.reset_breaker()
+    await shutdown_lease_store()
     redis_wrapper = await get_redis_client()
     await redis_wrapper.close()
     yield
+    await shutdown_lease_store()
     await redis_wrapper.close()
     clear_limits_cache()
     gate.reset_breaker()
@@ -845,9 +851,10 @@ async def test_overloaded_executor_defers_without_using_a_retry(
     assert org_id is not None
     await _configure_org_limits(org_id, max_concurrent_actions=1)
 
-    lagging = MagicMock()
-    lagging.max_lag_seconds = MagicMock(return_value=1.0)
-    monkeypatch.setattr(gate, "loop_lag", lagging)
+    runtime = get_lease_store_runtime()
+    monkeypatch.setattr(
+        runtime.loop_lag, "max_lag_seconds", MagicMock(return_value=1.0)
+    )
     real_try_acquire = LeaseStore.try_acquire
     timeouts_left = 2
 

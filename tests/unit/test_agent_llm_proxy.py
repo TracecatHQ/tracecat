@@ -2067,7 +2067,7 @@ async def test_restart_reports_active_stream_failure(short_socket_path: Path) ->
 def _tls_context(client: httpx.AsyncClient) -> ssl.SSLContext | None:
     transport = client._transport
     assert isinstance(transport, httpx.AsyncHTTPTransport)
-    return transport._pool._ssl_context
+    return transport._pool._ssl_context  # ty: ignore[missing-union-attribute]
 
 
 @pytest.mark.anyio

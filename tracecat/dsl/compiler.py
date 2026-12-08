@@ -129,7 +129,7 @@ class DSLDependencyPlanCache:
     ) -> None:
         self._lock = threading.Lock()
         self._max_payload_bytes = max_payload_bytes
-        self._cache: TTLCache[bytes, DSLDependencyPlan] = TTLCache(
+        self._cache: TTLCache[bytes, DSLDependencyPlan] = TTLCache(  # ty: ignore[invalid-type-form]
             maxsize=maxsize,
             ttl=ttl,
             timer=timer,

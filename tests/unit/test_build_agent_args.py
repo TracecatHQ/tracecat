@@ -649,9 +649,11 @@ def test_agent_action_args_limits_have_no_ceiling(
     common = {"user_prompt": "hi", "max_tool_calls": 10_000, "max_requests": 30_000}
     if args_cls is AgentActionArgs:
         args = AgentActionArgs(
-            model_name="claude-sonnet-4-6", model_provider="anthropic", **common
+            model_name="claude-sonnet-4-6",
+            model_provider="anthropic",
+            **common,  # ty: ignore[invalid-argument-type]
         )
     else:
-        args = PresetAgentActionArgs(preset="analyst", **common)
+        args = PresetAgentActionArgs(preset="analyst", **common)  # ty: ignore[invalid-argument-type]
     assert args.max_tool_calls == 10_000
     assert args.max_requests == 30_000

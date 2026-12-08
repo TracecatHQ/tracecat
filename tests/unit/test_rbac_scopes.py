@@ -31,7 +31,7 @@ from tracecat.exceptions import ScopeDeniedError, TracecatAuthorizationError
 
 
 @pytest.fixture(autouse=True)
-def _reset_ctx_role():  # pyright: ignore[reportUnusedFunction]
+def _reset_ctx_role():
     """Ensure role context is isolated per test in this module."""
     token = ctx_role.set(None)
     try:

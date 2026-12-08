@@ -453,7 +453,7 @@ def _artifact_tuple(
         case None:
             return ()
         case ArtifactSchema():
-            return (artifacts,)
+            return (artifacts,)  # ty: ignore[invalid-explicit-return]
         case _:
             return tuple(artifacts)
 

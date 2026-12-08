@@ -78,7 +78,7 @@ lint-fix: lint-fix-ui lint-fix-app
 fix: lint-fix
 
 typecheck:
-	uv run basedpyright --warnings --threads 4
+	uv run ty check
 gen-client:
 	pnpm -C frontend generate-client
 	just lint-fix

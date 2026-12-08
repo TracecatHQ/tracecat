@@ -54,7 +54,7 @@ from tests.temporal.test_durable_agent_workflow import (
 )
 from tracecat import config
 from tracecat.admission import gate
-from tracecat.admission.leases import LeaseStore
+from tracecat.admission.leases import LeaseStore, shutdown_lease_store
 from tracecat.admission.limits import clear_limits_cache
 from tracecat.admission.types import ConcurrencyResource, parse_not_admitted
 from tracecat.agent.common.stream_types import ToolCallContent
@@ -105,9 +105,11 @@ async def limits_enabled(
     monkeypatch.setattr(config, "TRACECAT__AGENT_TOOL_CALL_CAPACITY_WAIT_SECONDS", 1.0)
     clear_limits_cache()
     gate.reset_breaker()
+    await shutdown_lease_store()
     redis_wrapper = await get_redis_client()
     await redis_wrapper.close()
     yield
+    await shutdown_lease_store()
     await redis_wrapper.close()
     clear_limits_cache()
     gate.reset_breaker()
@@ -520,7 +522,7 @@ async def test_approved_tool_call_waits_durably_for_tool_capacity(
                     approvals={TOOL_CALL_ID: True},
                     approved_by=role.user_id,
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
             # The approved call is not admitted and waits on a durable timer.
             async with asyncio.timeout(20):
                 while await _not_admitted_count(handle, temporal_client) == 0:
@@ -656,7 +658,7 @@ async def test_cancel_ends_a_turn_capacity_wait(
         await waiter_handle.execute_update(
             DurableAgentWorkflow.request_cancel,
             WorkflowCancelRequest(reason="user_cancel"),
-        )
+        )  # ty: ignore[no-matching-overload]
         await asyncio.wait_for(waiter_handle.result(), timeout=20)
         # Ends without waiting out the backoff; the turn never ran, and no turn
         # activity was scheduled after the cancel (every one was refused).
@@ -714,7 +716,7 @@ async def test_cancel_during_tool_capacity_wait_never_starts_the_tool(
                     approvals={TOOL_CALL_ID: True},
                     approved_by=role.user_id,
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
             async with asyncio.timeout(20):
                 while await _not_admitted_count(handle, temporal_client) == 0:
                     await asyncio.sleep(0.1)
@@ -723,7 +725,7 @@ async def test_cancel_during_tool_capacity_wait_never_starts_the_tool(
             await handle.execute_update(
                 DurableAgentWorkflow.request_cancel,
                 WorkflowCancelRequest(reason="user_cancel"),
-            )
+            )  # ty: ignore[no-matching-overload]
             await asyncio.wait_for(handle.result(), timeout=20)
 
         assert tool_key not in fake_actions.started

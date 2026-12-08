@@ -19,7 +19,7 @@ class ExprParser:
             logger.error("Failed to parse expression", kind=e.__class__.__name__)
             if hasattr(e, "allowed"):
                 # Zero out the allowed attribute to hide allowed characters
-                e.allowed = None  # pyright: ignore[reportAttributeAccessIssue]
+                e.allowed = None  # ty: ignore[invalid-assignment]
             raise TracecatExpressionError(
                 f"Failed to parse expression: {e}", detail=str(e)
             ) from e

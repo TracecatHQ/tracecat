@@ -447,7 +447,7 @@ async def _claim_pending(session: AsyncSession, invitation: Invitation) -> None:
         )
         .values(status=InvitationStatus.ACCEPTED, accepted_at=now)
     )
-    if update_result.rowcount != 0:  # pyright: ignore[reportAttributeAccessIssue]
+    if update_result.rowcount != 0:  # ty: ignore[missing-attribute]
         # The claim may have waited on a row lock past the initial expiry check.
         if invitation.expires_at < datetime.now(UTC):
             raise TracecatAuthorizationError("Invitation has expired")
@@ -492,7 +492,7 @@ async def accept_invitation_for_user(
         raise TracecatNotFoundError("Invitation not found")
 
     user = (
-        await session.execute(select(User).where(User.id == user_id))  # pyright: ignore[reportArgumentType]
+        await session.execute(select(User).where(User.id == user_id))  # ty: ignore[invalid-argument-type]
     ).scalar_one_or_none()
     if user is None:
         raise TracecatAuthorizationError("User not found")
@@ -633,7 +633,7 @@ async def reset_invitation_email(session: AsyncSession, invitation: Invitation) 
         # Preserve the last successful delivery even if this attempt fails.
         .values(email_claimed_at=None, email_attempts=0)
     )
-    if result.rowcount != 1:  # pyright: ignore[reportAttributeAccessIssue]
+    if result.rowcount != 1:  # ty: ignore[missing-attribute]
         # The WHERE clause also fails when another request changed the row, so
         # re-read it before attributing the miss to the cooldown.
         fresh = await session.get(Invitation, invitation.id, populate_existing=True)

@@ -155,6 +155,6 @@ def install_drain_logging() -> None:
         _finish_drain_log()
         litellm_start_shutdown()
 
-    GracefulShutdownManager.start_shutdown = start_shutdown
+    GracefulShutdownManager.start_shutdown = start_shutdown  # ty: ignore[invalid-assignment]
     signal.signal(signal.SIGTERM, handle_sigterm)
     _drain_logging_installed = True

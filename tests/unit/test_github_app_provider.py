@@ -116,7 +116,7 @@ async def test_mints_token_for_single_installation(
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         token = request.headers["Authorization"].removeprefix("Bearer ")
-        claims = jwt.decode(token, public_key, algorithms=["RS256"])  # pyright: ignore[reportArgumentType]
+        claims = jwt.decode(token, public_key, algorithms=["RS256"])  # ty: ignore[invalid-argument-type]
         assert claims["iss"] == "Iv23liAppClient"
         if request.method == "GET":
             assert request.url.path == "/app/installations"

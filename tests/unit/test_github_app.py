@@ -109,7 +109,7 @@ def mock_secret():
         encrypted_keys=b"encrypted-data",
         created_at=datetime.now(),
         tags={},
-    )  # type: ignore
+    )
 
 
 class TestGitHubAppService:

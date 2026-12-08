@@ -86,7 +86,7 @@ class LdapClient:
             port=self.port,
             **self.server_kwargs,
         )
-        self.connection = ldap3.Connection(
+        self.connection = ldap3.Connection(  # ty: ignore[invalid-assignment]
             server,
             user=self.user,
             password=self.password,

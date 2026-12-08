@@ -518,7 +518,7 @@ async def ensure_single_tenant_user_defaults_in_session(
             )
         )
         assignment_result = await session.execute(assignment_insert)
-        changed = changed or (assignment_result.rowcount or 0) > 0  # pyright: ignore[reportAttributeAccessIssue]
+        changed = changed or (assignment_result.rowcount or 0) > 0  # ty: ignore[missing-attribute]
         return changed
 
     # A superuser still holding a non-owner org-wide role is repaired here.

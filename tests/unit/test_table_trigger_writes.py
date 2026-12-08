@@ -243,7 +243,7 @@ async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
     def _record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
         statements.append(statement)
 
-    engine = session.bind.sync_engine  # pyright: ignore[reportAttributeAccessIssue]
+    engine = session.bind.sync_engine
     event.listen(engine, "before_cursor_execute", _record)
     try:
         row = await _insert(tables, table, key="a", severity="high", score=1)
