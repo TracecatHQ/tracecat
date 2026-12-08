@@ -338,8 +338,10 @@ async def test_invalidation_during_cached_load_is_not_stored(
         return results[load]
 
     async def _wait_for_loads(count: int) -> None:
-        while len(loads) < count:
-            await asyncio.sleep(0)
+        # Fail instead of hanging if a call is served from cache without loading.
+        async with asyncio.timeout(5):
+            while len(loads) < count:
+                await asyncio.sleep(0)
 
     monkeypatch.setattr(tiers_access, "_resolve_org_entitlements", _resolve)
 
