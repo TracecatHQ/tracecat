@@ -20,13 +20,13 @@ definition:
       description: "API-native UserRiskRequest body. Documented fields: `riskLevel` (required; `HIGH`, `MEDIUM` or `LOW`) and `riskReason` (optional; the reason for the risk change, defaults to `override.by.admin`; only alphanumeric characters, spaces, hyphens, commas, and periods; maximum 500 characters). Example: `{riskLevel: HIGH, riskReason: Impossible travel}`."
     base_url:
       type: str | None
-      description: "Okta organization URL, for example https://example.okta.com. Defaults to the `okta.base_url` workspace variable."
+      description: "Okta organization URL, for example https://example.okta.com. Used only when the `okta.base_url` workspace variable is not set."
       default: null
   steps:
     - ref: request
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.okta.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/risk
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/risk
         method: PUT
         headers:
           Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"

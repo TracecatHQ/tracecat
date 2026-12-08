@@ -15,13 +15,13 @@ definition:
       description: "`id` of the device"
     base_url:
       type: str | None
-      description: "Okta organization URL, for example https://example.okta.com. Defaults to the `okta.base_url` workspace variable."
+      description: "Okta organization URL, for example https://example.okta.com. Used only when the `okta.base_url` workspace variable is not set."
       default: null
   steps:
     - ref: request
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.okta.base_url }}/api/v1/devices/${{ FN.url_encode(inputs.deviceId) }}/lifecycle/unsuspend
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/devices/${{ FN.url_encode(inputs.deviceId) }}/lifecycle/unsuspend
         method: POST
         headers:
           Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
