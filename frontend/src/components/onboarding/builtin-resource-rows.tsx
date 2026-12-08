@@ -326,7 +326,9 @@ export function ResourceTableHeader() {
       <div role="columnheader">Integrations</div>
       <div role="columnheader">Triggers</div>
       <div role="columnheader">Status</div>
-      <div role="columnheader">Actions</div>
+      <div role="columnheader" className="text-right">
+        Actions
+      </div>
     </div>
   )
 }
