@@ -181,8 +181,6 @@ class HTTPMCPCompileCoordinator:
             _CompileDiscoveryKey, _CompiledServerDiscoveryOutcome
         ] = {}
         self._discovery_slots: asyncio.Semaphore | None = None
-        self._discovery_deadline: float | None = None
-        self._budget_exhausted = False
 
     async def load_integrations(self) -> LoadedHTTPMCPMetadata:
         """Load all unique HTTP MCP rows across scopes in one DB query.
@@ -321,16 +319,16 @@ class HTTPMCPCompileCoordinator:
             self._discovery_slots = asyncio.Semaphore(
                 user_client.MCP_DISCOVERY_CONCURRENCY
             )
-        if self._discovery_deadline is None:
-            self._discovery_deadline = (
-                loop.time() + user_client.MCP_DISCOVERY_TIMEOUT_SECONDS
-            )
         slots = self._discovery_slots
-        discovery_deadline = self._discovery_deadline
+        # Each scope gets its own discovery budget starting once that scope
+        # finishes hydrating credentials/tunnels, matching independent scopes.
+        scope_deadline = loop.time() + user_client.MCP_DISCOVERY_TIMEOUT_SECONDS
+        scope_budget_exhausted = False
 
         async def _discover_one(
             server: MCPHttpServerConfig,
         ) -> _CompiledServerDiscoveryOutcome:
+            nonlocal scope_budget_exhausted
             server_name = server["name"]
             cache_key = cache_keys.get(server_name)
             dedup_key: _CompileDiscoveryKey = (
@@ -352,10 +350,14 @@ class HTTPMCPCompileCoordinator:
                 if (existing := self._discovery_outcomes.get(dedup_key)) is not None:
                     return existing
 
+                hit_scope_budget = False
+
                 async def _fetch_after_slot() -> dict[str, MCPToolDefinition]:
-                    if self._budget_exhausted or loop.time() >= discovery_deadline:
+                    nonlocal scope_budget_exhausted, hit_scope_budget
+                    if scope_budget_exhausted or loop.time() >= scope_deadline:
+                        hit_scope_budget = True
                         raise UserMCPDiscoveryBudgetExceededError(server_name)
-                    budget_timeout = asyncio.timeout_at(discovery_deadline)
+                    budget_timeout = asyncio.timeout_at(scope_deadline)
                     try:
                         async with budget_timeout:
                             return await discover_user_mcp_tools(
@@ -365,7 +367,8 @@ class HTTPMCPCompileCoordinator:
                         raise UserMCPDiscoveryTimeoutError(server_name) from exc
                     finally:
                         if budget_timeout.expired():
-                            self._budget_exhausted = True
+                            scope_budget_exhausted = True
+                            hit_scope_budget = True
 
                 try:
                     if cache_key is not None:
@@ -378,7 +381,7 @@ class HTTPMCPCompileCoordinator:
                             # Pass `slots` into get_or_discover so queued tasks
                             # never claim global leadership while waiting for a
                             # slot, and waiters release slots before waiting.
-                            wait_timeout = asyncio.timeout_at(discovery_deadline)
+                            wait_timeout = asyncio.timeout_at(scope_deadline)
                             try:
                                 async with wait_timeout:
                                     definitions = (
@@ -398,7 +401,8 @@ class HTTPMCPCompileCoordinator:
                                 raise UserMCPDiscoveryTimeoutError(server_name) from exc
                             finally:
                                 if wait_timeout.expired():
-                                    self._budget_exhausted = True
+                                    scope_budget_exhausted = True
+                                    hit_scope_budget = True
                     else:
                         async with slots:
                             definitions = await _fetch_after_slot()
@@ -411,7 +415,8 @@ class HTTPMCPCompileCoordinator:
                     outcome = _CompiledServerDiscoveryOutcome(error=typed_exc)
                 else:
                     outcome = _CompiledServerDiscoveryOutcome(definitions=definitions)
-                self._discovery_outcomes[dedup_key] = outcome
+                if not hit_scope_budget:
+                    self._discovery_outcomes[dedup_key] = outcome
                 return outcome
 
         async def _discover_for_scope(

@@ -2642,6 +2642,90 @@ class TestBuildToolDefinitionsActivity:
         assert "mcp__healthy__ping" in compile_b.scopes["child"].tool_definitions
         USER_MCP_DISCOVERY_CACHE.clear()
 
+    @pytest.mark.anyio
+    async def test_early_scope_discovery_does_not_consume_late_scope_budget(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Each scope starts its discovery budget after finishing its own hydration."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        early_id = uuid.uuid4()
+        late_id = uuid.uuid4()
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            early_id: MagicMock(spec=MCPIntegration, id=early_id, updated_at=now),
+            late_id: MagicMock(spec=MCPIntegration, id=late_id, updated_at=now),
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": "early",
+                "url": "https://early.example.test/mcp",
+                "id": str(early_id),
+            },
+            {
+                "type": "http",
+                "name": "late",
+                "url": "https://late.example.test/mcp",
+                "id": str(late_id),
+            },
+        ]
+
+        async def slow_late_secrets(row: MCPIntegration) -> dict[str, str]:
+            if row.id == late_id:
+                await asyncio.sleep(0.06)
+            return {"authorization": f"Bearer {row.id}"}
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        preset_service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=slow_late_secrets
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(
+            user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.04, raising=False
+        )
+        monkeypatch.setattr(
+            UserMCPClient,
+            "_discover_server_tools_once",
+            AsyncMock(side_effect=lambda name, _cfg: _mcp_tools(name, "ping")),
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="early_scope",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(refs[0]))],
+                        fail_on_mcp_discovery_error=True,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="late_scope",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(refs[1]))],
+                        fail_on_mcp_discovery_error=True,
+                    ),
+                ],
+            )
+        )
+
+        assert set(result.scopes["early_scope"].tool_definitions) == {
+            "mcp__early__ping"
+        }
+        assert set(result.scopes["late_scope"].tool_definitions) == {"mcp__late__ping"}
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:
