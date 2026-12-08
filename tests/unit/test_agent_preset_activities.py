@@ -20,9 +20,11 @@ from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.catalog.types import ModelReplacement
 from tracecat.agent.preset.activities import (
     AgentPresetRef,
+    LoadSessionAndAgentsActivityInput,
     ResolveAgentConfigActivityInput,
     ResolveAgentPresetConfigActivityInput,
     ResolveAgentsConfigActivityInput,
+    load_session_and_agents_activity,
     resolve_agent_config_activity,
     resolve_agent_preset_config_activity,
     resolve_agents_config_activity,
@@ -36,7 +38,12 @@ from tracecat.agent.preset.resolver import (
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.service import AgentManagementService
-from tracecat.agent.subagents import AgentSubagentsConfig, ResolvedAttachedSubagentRef
+from tracecat.agent.session.activities import LoadSessionResult
+from tracecat.agent.subagents import (
+    AgentSubagentsConfig,
+    ResolvedAgentsConfig,
+    ResolvedAttachedSubagentRef,
+)
 from tracecat.agent.types import AgentConfig
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.auth.types import Role
@@ -648,8 +655,10 @@ async def test_resolve_agent_config_activity_returns_resolved_preset(
         )
     )
 
-    # The workflow prunes tool tunnels after its own action overrides.
+    # The workflow prunes tool tunnels after its own action overrides and
+    # resolves subagents in its own preparation step right after.
     assert with_preset_config.call_args.kwargs["prune_tool_tunnels"] is False
+    assert with_preset_config.call_args.kwargs["resolve_subagents"] is False
     assert result.model_name == "gpt-5.6-sol"
 
 
@@ -806,6 +815,14 @@ async def test_resolve_agents_config_rejects_subagent_with_tool_approvals(
         resolve_preset_tool_policy=AsyncMock(
             return_value=SimpleNamespace(tool_approvals=version.tool_approvals)
         ),
+        get_preset=AsyncMock(return_value=None),
+        resolve_agent_preset_config=AsyncMock(
+            return_value=AgentConfig(
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                tool_approvals=version.tool_approvals,
+            )
+        ),
         use_latest_resource_versions=AsyncMock(return_value=False),
     )
     role = _role()
@@ -832,6 +849,7 @@ async def test_resolve_agents_config_rejects_subagent_with_tool_approvals(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
     assert exc_info.value.non_retryable is True
+    service.resolve_preset_tool_policy.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -891,6 +909,14 @@ async def test_resolve_agents_config_classifies_malformed_persisted_agents_as_pl
         resolve_agent_preset_version=AsyncMock(return_value=version),
         resolve_preset_tool_policy=AsyncMock(
             return_value=SimpleNamespace(tool_approvals=version.tool_approvals)
+        ),
+        get_preset=AsyncMock(return_value=None),
+        resolve_agent_preset_config=AsyncMock(
+            return_value=AgentConfig(
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                tool_approvals=version.tool_approvals,
+            )
         ),
         use_latest_resource_versions=AsyncMock(return_value=False),
     )
@@ -1016,3 +1042,491 @@ async def test_resolve_custom_model_provider_config_classifies_revoked_catalog(
     assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
     assert exc_info.value.non_retryable is True
     assert "catalog access revoked" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_resolves_inline_gateway_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _role()
+    catalog_id = uuid.uuid4()
+    replacement_catalog_id = uuid.uuid4()
+    replacement = ModelReplacement(
+        model_provider="custom-model-provider",
+        model_name="custom",
+        catalog_id=replacement_catalog_id,
+    )
+    resolve_replacement = AsyncMock(return_value=replacement)
+    monkeypatch.setattr(
+        AgentCatalogService, "resolve_model_replacement", resolve_replacement
+    )
+    load_creds = AsyncMock(
+        return_value={
+            "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://gateway.example.com/v1/",
+            "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "upstream-model",
+            "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+        }
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._load_custom_model_provider_creds",
+        load_creds,
+    )
+    fake_service = SimpleNamespace(session=object())
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(fake_service),
+    )
+
+    result = await resolve_agent_config_activity(
+        ResolveAgentConfigActivityInput(
+            role=role,
+            source=AgentConfigPayload(
+                model_name="old-model",
+                model_provider="custom-model-provider",
+                catalog_id=catalog_id,
+                retries=3,
+            ),
+        )
+    )
+
+    load_creds.assert_awaited_once_with(
+        fake_service,
+        catalog_id=replacement_catalog_id,
+        model_provider="custom-model-provider",
+    )
+    assert result.catalog_id == replacement_catalog_id
+    assert result.base_url == "https://gateway.example.com/v1"
+    assert result.passthrough is True
+    assert result.model_name == "upstream-model"
+
+
+@pytest.mark.anyio
+async def test_resolve_agents_config_activity_deduplicates_gateway_providers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _role()
+    shared_catalog_id = uuid.uuid4()
+    other_catalog_id = uuid.uuid4()
+    subagent_specs = [
+        ("child-1", "custom-model-provider", shared_catalog_id, "custom"),
+        ("child-2", "custom-model-provider", shared_catalog_id, "custom"),
+        ("child-3", "custom-model-provider", shared_catalog_id, "custom"),
+        ("child-4", "litellm", other_catalog_id, "proxy-model"),
+        ("child-5", "anthropic", uuid.uuid4(), "claude-sonnet-4-5"),
+    ]
+    versions_by_slug = {
+        slug: SimpleNamespace(
+            id=uuid.uuid4(),
+            preset_id=uuid.uuid4(),
+            version=1,
+            agents={},
+            tool_approvals={},
+        )
+        for slug, *_ in subagent_specs
+    }
+    configs_by_version_id = {
+        versions_by_slug[slug].id: AgentConfig(
+            model_name=model_name,
+            model_provider=provider,
+            catalog_id=catalog_id,
+            retries=3,
+        )
+        for slug, provider, catalog_id, model_name in subagent_specs
+    }
+
+    service = SimpleNamespace(
+        session=object(),
+        resolve_agent_preset_version=AsyncMock(
+            side_effect=lambda *, slug, **_: versions_by_slug[slug]
+        ),
+        resolve_preset_tool_policy=AsyncMock(),
+        get_preset=AsyncMock(return_value=SimpleNamespace(description="Subagent")),
+        resolve_agent_preset_config=AsyncMock(
+            side_effect=lambda *, preset_version_id, **_: configs_by_version_id[
+                preset_version_id
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentPresetService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+    mgmt_service = SimpleNamespace(session=service.session)
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService",
+        lambda session, role: mgmt_service,
+    )
+
+    async def fake_load_creds(
+        svc: object,
+        *,
+        catalog_id: uuid.UUID | None,
+        model_provider: str,
+    ) -> dict[str, str]:
+        assert svc is mgmt_service
+        if catalog_id == shared_catalog_id:
+            return {
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://shared.example.com/v1",
+                "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "shared-resolved-model",
+                "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+            }
+        assert model_provider == "litellm"
+        assert catalog_id == other_catalog_id
+        return {
+            "LITELLM_BASE_URL": "https://litellm.example.com",
+            "LITELLM_PASSTHROUGH": "false",
+        }
+
+    load_creds = AsyncMock(side_effect=fake_load_creds)
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._load_custom_model_provider_creds",
+        load_creds,
+    )
+
+    result = await resolve_agents_config_activity(
+        ResolveAgentsConfigActivityInput(
+            role=role,
+            agents=AgentSubagentsConfig.model_validate(
+                {"subagents": [{"preset": slug} for slug, *_ in subagent_specs]}
+            ),
+        )
+    )
+
+    # 3 subagents shared (custom-model-provider, shared_catalog_id), 1 used
+    # (litellm, other_catalog_id), and 1 used non-gateway anthropic => 2 lookups.
+    assert load_creds.await_count == 2
+    # Runtime config resolution never repeats resolve_preset_tool_policy.
+    service.resolve_preset_tool_policy.assert_not_awaited()
+    by_alias = {s.alias: s.config for s in result.subagents}
+    for alias in ("child-1", "child-2", "child-3"):
+        assert by_alias[alias].base_url == "https://shared.example.com/v1"
+        assert by_alias[alias].passthrough is True
+        assert by_alias[alias].model_name == "shared-resolved-model"
+    assert by_alias["child-4"].base_url == "https://litellm.example.com"
+    assert by_alias["child-4"].passthrough is False
+    assert by_alias["child-4"].model_name == "proxy-model"
+    assert by_alias["child-5"].base_url is None
+    assert by_alias["child-5"].passthrough is False
+    assert by_alias["child-5"].model_name == "claude-sonnet-4-5"
+
+
+@pytest.mark.anyio
+async def test_load_session_and_agents_activity_fresh_and_resumed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _role()
+    session_id = uuid.uuid4()
+    shared_catalog_id = uuid.uuid4()
+    child_preset_id = uuid.uuid4()
+    pinned_version_id = uuid.uuid4()
+    head_version_id = uuid.uuid4()
+
+    pinned_ref = ResolvedAttachedSubagentRef(
+        preset="analyst",
+        preset_version=1,
+        preset_id=child_preset_id,
+        preset_version_id=pinned_version_id,
+    )
+    head_ref = ResolvedAttachedSubagentRef(
+        preset="analyst",
+        preset_version=2,
+        preset_id=child_preset_id,
+        preset_version_id=head_version_id,
+    )
+    pinned_version = SimpleNamespace(
+        id=pinned_version_id,
+        preset_id=child_preset_id,
+        version=1,
+        agents={},
+        tool_approvals={},
+    )
+    head_version = SimpleNamespace(
+        id=head_version_id,
+        preset_id=child_preset_id,
+        version=2,
+        agents={},
+        tool_approvals={},
+    )
+
+    fake_db_session = object()
+    session_service = SimpleNamespace(session=fake_db_session)
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentSessionService.with_session",
+        lambda **_: _AsyncContext(session_service),
+    )
+
+    preset_service = SimpleNamespace(
+        resolve_agent_preset_version=AsyncMock(
+            side_effect=lambda *, preset_id=None, preset_version_id=None, **_: (
+                pinned_version
+                if preset_version_id == pinned_version_id
+                else head_version
+            )
+        ),
+        resolve_preset_tool_policy=AsyncMock(),
+        get_preset=AsyncMock(return_value=SimpleNamespace(description="Analyst")),
+        resolve_agent_preset_config=AsyncMock(
+            return_value=AgentConfig(
+                model_name="custom",
+                model_provider="custom-model-provider",
+                catalog_id=shared_catalog_id,
+                retries=3,
+            )
+        ),
+    )
+    preset_ctor = Mock(return_value=preset_service)
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentPresetService", preset_ctor
+    )
+    mgmt_service = SimpleNamespace(session=fake_db_session)
+    mgmt_ctor = Mock(return_value=mgmt_service)
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService", mgmt_ctor
+    )
+    load_creds = AsyncMock(
+        return_value={
+            "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://gateway.example.com/v1",
+            "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "resolved-model",
+            "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+        }
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._load_custom_model_provider_creds",
+        load_creds,
+    )
+
+    # 1. Resumed session with stored binding pins to pinned_version_id even when
+    # incoming args point at head_version_id.
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.load_session_metadata",
+        AsyncMock(
+            return_value=LoadSessionResult(
+                found=True,
+                sdk_session_id="sdk-1",
+                agents_binding=ResolvedAgentsConfig(subagents=[pinned_ref]),
+                has_resume_state=True,
+            )
+        ),
+    )
+    resumed = await load_session_and_agents_activity(
+        LoadSessionAndAgentsActivityInput(
+            role=role,
+            session_id=session_id,
+            agents=AgentSubagentsConfig(subagents=[head_ref]),
+        )
+    )
+    assert resumed.session.sdk_session_id == "sdk-1"
+    assert len(resumed.agents.subagents) == 1
+    assert resumed.agents.subagents[0].binding.preset_version_id == pinned_version_id
+    assert (
+        resumed.agents.subagents[0].config.base_url == "https://gateway.example.com/v1"
+    )
+    assert resumed.agents.subagents[0].config.model_name == "resolved-model"
+    assert resumed.agents.subagents[0].config.passthrough is True
+    preset_ctor.assert_called_once_with(session=fake_db_session, role=role)
+    mgmt_ctor.assert_called_once_with(fake_db_session, role=role)
+    preset_service.resolve_preset_tool_policy.assert_not_awaited()
+
+    # 2. Resumed session with resume state and no stored binding preserves empty
+    # subagents and skips preset/gateway work entirely.
+    preset_ctor.reset_mock()
+    load_creds.reset_mock()
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.load_session_metadata",
+        AsyncMock(
+            return_value=LoadSessionResult(
+                found=True,
+                sdk_session_id="sdk-legacy",
+                agents_binding=None,
+                has_resume_state=True,
+            )
+        ),
+    )
+    legacy_resumed = await load_session_and_agents_activity(
+        LoadSessionAndAgentsActivityInput(
+            role=role,
+            session_id=session_id,
+            agents=AgentSubagentsConfig(subagents=[head_ref]),
+        )
+    )
+    assert legacy_resumed.session.sdk_session_id == "sdk-legacy"
+    assert legacy_resumed.agents.subagents == []
+    preset_ctor.assert_not_called()
+    load_creds.assert_not_awaited()
+
+    # 3. Fresh session follows child heads.
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.load_session_metadata",
+        AsyncMock(return_value=LoadSessionResult(found=False)),
+    )
+    fresh = await load_session_and_agents_activity(
+        LoadSessionAndAgentsActivityInput(
+            role=role,
+            session_id=session_id,
+            agents=AgentSubagentsConfig(subagents=[pinned_ref]),
+        )
+    )
+    assert fresh.session.found is False
+    assert fresh.agents.subagents[0].binding.preset_version_id == head_version_id
+    load_creds.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_gateway_preset_fails_closed_on_missing_catalog_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing catalog row fails closed even if with_preset_config fell back to org creds."""
+    role = _role()
+    missing_catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name="custom",
+        model_provider="custom-model-provider",
+        catalog_id=missing_catalog_id,
+        base_url="https://org-legacy.example.com/v1",
+        passthrough=True,
+    )
+    fake_session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None))
+    )
+    service = SimpleNamespace(
+        session=fake_session,
+        organization_id=role.organization_id,
+        with_preset_config=Mock(return_value=_AsyncContext(preset_config)),
+        get_catalog_credentials=AsyncMock(),
+        get_workspace_provider_credentials=AsyncMock(
+            return_value={
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://ws-legacy.example.com/v1",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=role,
+                source=AgentPresetRef(preset_slug="gateway-preset"),
+            )
+        )
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert exc_info.value.non_retryable is True
+    service.get_catalog_credentials.assert_not_awaited()
+    service.get_workspace_provider_credentials.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_gateway_preset_fails_closed_on_deleted_custom_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleted custom provider row fails closed instead of running on org fallback creds."""
+    role = _role()
+    catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name="custom",
+        model_provider="custom-model-provider",
+        catalog_id=catalog_id,
+        base_url="https://org-legacy.example.com/v1",
+        passthrough=True,
+    )
+    fake_session = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=SimpleNamespace(
+                scalar_one_or_none=lambda: SimpleNamespace(
+                    custom_provider_id=uuid.uuid4(),
+                    model_provider="custom-model-provider",
+                )
+            )
+        )
+    )
+    service = SimpleNamespace(
+        session=fake_session,
+        organization_id=role.organization_id,
+        with_preset_config=Mock(return_value=_AsyncContext(preset_config)),
+        # Deleted AgentCustomProvider row makes get_catalog_credentials return None.
+        get_catalog_credentials=AsyncMock(return_value=None),
+        get_workspace_provider_credentials=AsyncMock(
+            return_value={
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://ws-legacy.example.com/v1",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=role,
+                source=AgentPresetRef(preset_slug="gateway-preset"),
+            )
+        )
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert exc_info.value.non_retryable is True
+    service.get_catalog_credentials.assert_awaited_once_with(catalog_id)
+    service.get_workspace_provider_credentials.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_gateway_preset_populates_non_passthrough_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-passthrough gateway presets get base_url and model_name via gateway resolution."""
+    role = _role()
+    catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name="custom",
+        model_provider="custom-model-provider",
+        catalog_id=catalog_id,
+        base_url=None,
+        passthrough=False,
+    )
+    fake_session = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=SimpleNamespace(
+                scalar_one_or_none=lambda: SimpleNamespace(
+                    custom_provider_id=uuid.uuid4(),
+                    model_provider="custom-model-provider",
+                )
+            )
+        )
+    )
+    service = SimpleNamespace(
+        session=fake_session,
+        organization_id=role.organization_id,
+        with_preset_config=Mock(return_value=_AsyncContext(preset_config)),
+        get_catalog_credentials=AsyncMock(
+            return_value={
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://managed.example.com/v1/",
+                "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "managed-routed-model",
+                "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "false",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    result = await resolve_agent_config_activity(
+        ResolveAgentConfigActivityInput(
+            role=role,
+            source=AgentPresetRef(preset_slug="gateway-preset"),
+        )
+    )
+
+    assert result.base_url == "https://managed.example.com/v1"
+    assert result.passthrough is False
+    assert result.model_name == "managed-routed-model"
