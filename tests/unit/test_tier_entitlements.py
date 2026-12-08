@@ -382,13 +382,16 @@ async def test_cached_entitlements_expire_after_ttl(
 
     # Capture the expiry timer instead of waiting 30 s for it.
     loop = asyncio.get_running_loop()
+    real_call_later = loop.call_later
     expiries: list[tuple[float, Callable[..., object], tuple[object, ...]]] = []
 
     def _call_later(
         delay: float, callback: Callable[..., object], *args: object, **_: object
     ) -> asyncio.TimerHandle:
         expiries.append((delay, callback, args))
-        return asyncio.TimerHandle(loop.time() + delay, lambda: None, (), loop)
+        # A real no-op timer from this loop, so cache teardown can cancel it on
+        # any loop implementation (uvloop does not accept foreign handles).
+        return real_call_later(delay, lambda: None)
 
     monkeypatch.setattr(loop, "call_later", _call_later)
 
