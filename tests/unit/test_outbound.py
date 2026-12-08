@@ -45,8 +45,10 @@ from tracecat.integrations.schemas import MCPHttpIntegrationTestConnectionReques
 from tracecat.integrations.service import IntegrationService
 from tracecat.network import DisallowedUrlError
 from tracecat.outbound import (
+    OutboundHTTPTransport,
     OutboundNetworkBackend,
     SocketOption,
+    _cached_default_ssl_context,
     create_outbound_http_client,
     resolve_outbound_addresses,
 )
@@ -951,3 +953,60 @@ def test_explicit_tunnel_proxy_routes_through_gateway(
     )
     assert type(vars(direct._transport)["_pool"]).__name__ == "AsyncConnectionPool"
     assert type(vars(tunneled._transport)["_pool"]).__name__ == "AsyncHTTPProxy"
+
+
+def test_outbound_memoizes_default_ssl_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    create_context = Mock(wraps=ssl.create_default_context)
+    monkeypatch.setattr(ssl, "create_default_context", create_context)
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+    assert create_context.call_count == 1
+
+    # http2=True uses a distinct cached context so ALPN settings cannot collide.
+    h2 = OutboundHTTPTransport(http2=True)
+    h2_second = OutboundHTTPTransport(http2=True)
+    assert vars(h2._pool)["_ssl_context"] is vars(h2_second._pool)["_ssl_context"]
+    assert vars(h2._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    assert create_context.call_count == 2
+
+    # Operator CA env overrides miss the default cache key and take effect.
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    custom_dir = OutboundHTTPTransport()
+    assert (
+        vars(custom_dir._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    )
+    assert create_context.call_count == 3
+
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_skips_ssl_context_cache_when_client_cert_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    default_transport = OutboundHTTPTransport()
+    default_ctx = vars(default_transport._pool)["_ssl_context"]
+
+    fresh_ctx = ssl.create_default_context()
+    load_chain = Mock()
+    monkeypatch.setattr(
+        "tracecat.outbound.httpx.create_ssl_context",
+        Mock(return_value=fresh_ctx),
+    )
+    monkeypatch.setattr(fresh_ctx, "load_cert_chain", load_chain)
+
+    with_cert = OutboundHTTPTransport(cert="synthetic-cert.pem")
+    assert vars(with_cert._pool)["_ssl_context"] is fresh_ctx
+    assert vars(with_cert._pool)["_ssl_context"] is not default_ctx
+    load_chain.assert_called_once_with("synthetic-cert.pem")
+    _cached_default_ssl_context.cache_clear()

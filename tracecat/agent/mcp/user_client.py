@@ -10,6 +10,7 @@ allowing the sandboxed runtime to access user tools via the Unix socket proxy.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -34,6 +35,12 @@ from tracecat.agent.common.exceptions import (
     UserMCPDiscoveryUnavailableError,
 )
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
+from tracecat.agent.mcp.discovery_cache import (
+    USER_MCP_DISCOVERY_CACHE,
+    UserMCPDiscoveryCache,
+    UserMCPDiscoveryCacheKey,
+    current_user_mcp_discovery_cache_keys,
+)
 from tracecat.agent.mcp.http_limits import (
     MCPResponseTooLargeError,
     create_bounded_mcp_http_client,
@@ -267,14 +274,24 @@ class UserMCPClient:
     full network access to reach user-provided endpoints.
     """
 
-    def __init__(self, configs: list[MCPHttpServerConfig]):
+    def __init__(
+        self,
+        configs: list[MCPHttpServerConfig],
+        *,
+        discovery_cache: UserMCPDiscoveryCache | None = None,
+        cache_keys: Mapping[str, UserMCPDiscoveryCacheKey] | None = None,
+    ):
         """Initialize with user MCP server configurations.
 
         Args:
             configs: List of user MCP server configurations.
+            discovery_cache: Optional single-flight TTL cache for raw discovery.
+            cache_keys: Per-server cache keys for ``discovery_cache``.
 
         """
         self._configs = {cfg["name"]: cfg for cfg in configs}
+        self._discovery_cache = discovery_cache
+        self._cache_keys = cache_keys or {}
 
     async def discover_tools(
         self,
@@ -305,40 +322,92 @@ class UserMCPClient:
         """
         tools_by_server: dict[str, dict[str, MCPToolDefinition]] = {}
         errors_by_server: dict[str, str] = {}
-        loop = asyncio.get_running_loop()
-        discovery_deadline = loop.time() + MCP_DISCOVERY_TIMEOUT_SECONDS
-        budget_exhausted = False
-        slots = asyncio.Semaphore(MCP_DISCOVERY_CONCURRENCY)
+        uncached_servers: list[tuple[str, MCPHttpServerConfig]] = []
+        cache_hits = 0
 
-        async def discover(server_name: str, config: MCPHttpServerConfig) -> None:
-            nonlocal budget_exhausted
-            async with slots:
-                # Never start another connection after the shared budget expires.
-                if budget_exhausted or loop.time() >= discovery_deadline:
-                    budget_error = UserMCPDiscoveryBudgetExceededError(server_name)
+        if self._discovery_cache is not None and self._cache_keys:
+            for server_name, config in self._configs.items():
+                cache_key = self._cache_keys.get(server_name)
+                if (
+                    cache_key is not None
+                    and (cached := self._discovery_cache.get(cache_key)) is not None
+                ):
+                    tools_by_server[server_name] = cached
+                    cache_hits += 1
+                else:
+                    uncached_servers.append((server_name, config))
+        else:
+            uncached_servers = list(self._configs.items())
+
+        if uncached_servers:
+            loop = asyncio.get_running_loop()
+            discovery_deadline = loop.time() + MCP_DISCOVERY_TIMEOUT_SECONDS
+            budget_exhausted = False
+            slots = asyncio.Semaphore(MCP_DISCOVERY_CONCURRENCY)
+
+            async def discover(server_name: str, config: MCPHttpServerConfig) -> None:
+                nonlocal budget_exhausted
+                cache_key = (
+                    self._cache_keys.get(server_name)
+                    if self._discovery_cache is not None
+                    else None
+                )
+
+                async def _discover_with_slot() -> dict[str, MCPToolDefinition]:
+                    nonlocal budget_exhausted
+                    async with slots:
+                        # Never start another connection after the shared budget expires.
+                        if budget_exhausted or loop.time() >= discovery_deadline:
+                            raise UserMCPDiscoveryBudgetExceededError(server_name)
+                        server_timeout = min(
+                            config.get("timeout")
+                            or MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
+                            MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
+                        )
+                        server_deadline = min(
+                            loop.time() + server_timeout, discovery_deadline
+                        )
+                        timeout = asyncio.timeout_at(server_deadline)
+                        try:
+                            async with timeout:
+                                return await self._discover_server_tools(
+                                    server_name, config
+                                )
+                        finally:
+                            # Timer callbacks can fire slightly before the clock reaches
+                            # their deadline. Once the shared timeout fired, never start
+                            # a queued server even if its clock read is still earlier.
+                            if (
+                                server_deadline == discovery_deadline
+                                and timeout.expired()
+                            ):
+                                budget_exhausted = True
+
+                try:
+                    if self._discovery_cache is not None and cache_key is not None:
+                        # Waiters on a peer's single-flight lock don't hold a
+                        # concurrency slot, but still respect the shared budget.
+                        wait_timeout = asyncio.timeout_at(discovery_deadline)
+                        try:
+                            async with wait_timeout:
+                                tools_by_server[
+                                    server_name
+                                ] = await self._discovery_cache.get_or_discover(
+                                    cache_key, _discover_with_slot
+                                )
+                        finally:
+                            if wait_timeout.expired():
+                                budget_exhausted = True
+                    else:
+                        tools_by_server[server_name] = await _discover_with_slot()
+                except UserMCPDiscoveryBudgetExceededError as budget_error:
                     logger.error(
                         "Skipped user MCP server after the discovery budget expired",
                         server_name=server_name,
                     )
                     errors_by_server[server_name] = type(budget_error).__name__
                     if fail_on_error:
-                        raise budget_error
-                    return
-                timeout: asyncio.Timeout | None = None
-                server_deadline: float | None = None
-                try:
-                    server_timeout = min(
-                        config.get("timeout") or MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
-                        MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
-                    )
-                    server_deadline = min(
-                        loop.time() + server_timeout, discovery_deadline
-                    )
-                    timeout = asyncio.timeout_at(server_deadline)
-                    async with timeout:
-                        tools_by_server[
-                            server_name
-                        ] = await self._discover_server_tools(server_name, config)
+                        raise
                 except Exception as e:
                     error_summary = _safe_discovery_error_summary(e)
                     logger.error(
@@ -349,28 +418,18 @@ class UserMCPClient:
                     errors_by_server[server_name] = error_summary
                     if fail_on_error:
                         raise _typed_discovery_error(server_name, e) from e
-                finally:
-                    # Timer callbacks can fire slightly before the clock reaches
-                    # their deadline. Once the shared timeout fired, never start
-                    # a queued server even if its clock read is still earlier.
-                    if (
-                        timeout is not None
-                        and server_deadline == discovery_deadline
-                        and timeout.expired()
-                    ):
-                        budget_exhausted = True
 
-        first_error: Exception | None = None
-        try:
-            async with asyncio.TaskGroup() as group:
-                for server_name, config in self._configs.items():
-                    group.create_task(discover(server_name, config))
-        except ExceptionGroup as errors:
-            # Only reachable with ``fail_on_error``: surface the first failure
-            # as the typed error callers expect, not a group.
-            first_error = errors.exceptions[0]
-        if first_error is not None:
-            raise first_error
+            first_error: Exception | None = None
+            try:
+                async with asyncio.TaskGroup() as group:
+                    for server_name, config in uncached_servers:
+                        group.create_task(discover(server_name, config))
+            except ExceptionGroup as errors:
+                # Only reachable with ``fail_on_error``: surface the first failure
+                # as the typed error callers expect, not a group.
+                first_error = errors.exceptions[0]
+            if first_error is not None:
+                raise first_error
 
         # Merge in configuration order so the tool list doesn't depend on
         # which server answered first.
@@ -384,6 +443,7 @@ class UserMCPClient:
         logger.info(
             "Discovered user MCP tools",
             server_count=len(self._configs),
+            cache_hits=cache_hits,
             tool_count=len(tools),
             tools=list(tools.keys()),
             failed_servers=list(failed_servers),
@@ -562,7 +622,12 @@ async def discover_user_mcp_tools(
     if not configs:
         return {}
 
-    client = UserMCPClient(configs)
+    cache_keys = current_user_mcp_discovery_cache_keys()
+    client = UserMCPClient(
+        configs,
+        discovery_cache=USER_MCP_DISCOVERY_CACHE if cache_keys else None,
+        cache_keys=cache_keys,
+    )
     return await client.discover_tools(fail_on_error=fail_on_error)
 
 

@@ -23,6 +23,7 @@ from pydantic import SecretStr
 from slugify import slugify
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import TerminatedError
@@ -30,6 +31,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat import config
 from tracecat.agent.common.types import MCPHttpServerConfig
+from tracecat.agent.mcp.discovery_cache import invalidate_user_mcp_discovery_cache
 from tracecat.agent.mcp.stdio_probe_types import (
     MCP_STDIO_PROBE_TIMEOUT_CAP,
     StdioMCPProbeResult,
@@ -4262,9 +4264,16 @@ class IntegrationService(BaseWorkspaceService):
             mcp_integration_id=mcp_integration.id,
         )
         mcp_integration.tools = [tool.model_dump() for tool in merged_tools]
+        # Force an UPDATE even if names/descriptions match so updated_at bumps
+        # and remote workers miss stale cached inputSchemas after re-verify.
+        flag_modified(mcp_integration, "tools")
         self.session.add(mcp_integration)
         await self.session.commit()
         await self.session.refresh(mcp_integration)
+        invalidate_user_mcp_discovery_cache(
+            workspace_id=self.workspace_id,
+            integration_id=mcp_integration.id,
+        )
         self.logger.info(
             "MCP integration tools persisted",
             mcp_integration_id=str(mcp_integration.id),
@@ -5079,10 +5088,15 @@ class IntegrationService(BaseWorkspaceService):
                 mcp_integration_id=mcp_integration.id,
             )
             mcp_integration.tools = [tool.model_dump() for tool in merged_tools]
+            flag_modified(mcp_integration, "tools")
 
         self.session.add(mcp_integration)
         await self._commit_integration()
         await self.session.refresh(mcp_integration)
+        invalidate_user_mcp_discovery_cache(
+            workspace_id=self.workspace_id,
+            integration_id=mcp_integration.id,
+        )
 
         if stdio_connection_changed and verify_connection:
             verification = await self.verify_mcp_integration(
@@ -5351,6 +5365,11 @@ class IntegrationService(BaseWorkspaceService):
         except Exception:
             await self.session.rollback()
             raise
+
+        invalidate_user_mcp_discovery_cache(
+            workspace_id=self.workspace_id,
+            integration_id=mcp_integration_id,
+        )
 
         self.logger.info(
             "Deleted MCP integration",

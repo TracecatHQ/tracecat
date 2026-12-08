@@ -11,7 +11,9 @@ import asyncio
 import ipaddress
 import os
 import socket
+import ssl
 from collections.abc import Iterable
+from functools import lru_cache
 from typing import Any
 
 import anyio
@@ -188,6 +190,21 @@ def tunnel_proxy_url() -> str | None:
     return os.environ.get(TUNNEL_PROXY_ENV) or None
 
 
+@lru_cache(maxsize=16)
+def _cached_default_ssl_context(
+    ssl_cert_file: str,
+    ssl_cert_dir: str,
+    http2: bool,
+) -> ssl.SSLContext:
+    """Return a cached SSLContext matching httpx's verify=True, trust_env=True.
+
+    Keyed on the operator CA env vars that httpx reads and on ``http2`` because
+    httpcore sets ALPN protocols on the context per transport protocol mode.
+    """
+    del ssl_cert_file, ssl_cert_dir, http2
+    return httpx.create_ssl_context(verify=True, trust_env=True)
+
+
 class OutboundHTTPTransport(httpx.AsyncHTTPTransport):
     """HTTPX transport with socket-level egress policy and optional origin binding.
 
@@ -208,7 +225,16 @@ class OutboundHTTPTransport(httpx.AsyncHTTPTransport):
         if kwargs.get("verify", True) is True:
             # Trust operator-provided CA bundles without enabling env proxies.
             # Explicit verify contexts/paths retain their normal precedence.
-            kwargs["verify"] = httpx.create_ssl_context(verify=True, trust_env=True)
+            # Skip caching when a client cert is provided because httpx loads
+            # the cert chain onto the SSLContext in place.
+            if kwargs.get("cert"):
+                kwargs["verify"] = httpx.create_ssl_context(verify=True, trust_env=True)
+            else:
+                kwargs["verify"] = _cached_default_ssl_context(
+                    os.environ.get("SSL_CERT_FILE") or "",
+                    os.environ.get("SSL_CERT_DIR") or "",
+                    bool(kwargs.get("http2", False)),
+                )
         if tunnel_proxy is not None:
             kwargs["proxy"] = httpx.Proxy(tunnel_proxy)
         super().__init__(trust_env=False, **kwargs)
