@@ -120,7 +120,6 @@ async def test_run_turn_stamps_tracecat_search_attributes(
             "is_first_prompt_for_session",
             first_prompt_check,
         ),
-        patch.object(service, "auto_title_session_on_first_prompt", AsyncMock()),
         patch.object(service, "_build_agent_config", _mock_agent_config_context),
         patch(
             "tracecat.agent.backends.base.get_temporal_client",

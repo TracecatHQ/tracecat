@@ -26,6 +26,7 @@ from tracecat.expressions.eval import (
     extract_expressions,
     extract_templated_secrets,
 )
+from tracecat.expressions.parser import core as parser_core
 from tracecat.expressions.parser.core import ExprParser
 from tracecat.expressions.parser.evaluator import ExprEvaluator
 from tracecat.expressions.patterns import STANDALONE_TEMPLATE
@@ -1826,7 +1827,9 @@ def test_expr_parser_lru_cache_hits_eviction_bounds_and_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """ExprParser caches valid bounded expressions, evicts LRU, and skips errors."""
-    expr_parser = ExprParser(cache_maxsize=2, cache_max_expr_length=32)
+    monkeypatch.setattr(parser_core, "_EXPR_PARSE_CACHE_MAXSIZE", 2)
+    monkeypatch.setattr(parser_core, "_EXPR_PARSE_CACHE_MAX_EXPR_LENGTH", 32)
+    expr_parser = ExprParser()
     parse_calls = 0
     real_parse = expr_parser.parser.parse
 
@@ -1849,7 +1852,10 @@ def test_expr_parser_lru_cache_hits_eviction_bounds_and_errors(
     expr_parser.parse("ACTIONS.a.result")
     expr_parser.parse("ACTIONS.c.result")
     assert parse_calls == 3
-    assert list(expr_parser._cache.keys()) == ["ACTIONS.a.result", "ACTIONS.c.result"]
+    expr_parser.parse("ACTIONS.a.result")
+    assert parse_calls == 3
+    expr_parser.parse("ACTIONS.b.result")
+    assert parse_calls == 4
 
     # Oversized valid expression parses cleanly without being retained.
     long_expr = "ACTIONS." + ("x" * 40) + ".result"
@@ -1857,23 +1863,23 @@ def test_expr_parser_lru_cache_hits_eviction_bounds_and_errors(
     long_2 = expr_parser.parse(long_expr)
     assert long_1 is not None
     assert long_1 is not long_2
-    assert long_expr not in expr_parser._cache
-    assert parse_calls == 5
+    assert parse_calls == 6
 
     # Invalid expressions are never cached.
     with pytest.raises(TracecatExpressionError):
         expr_parser.parse("1 + * 2")
     with pytest.raises(TracecatExpressionError):
         expr_parser.parse("1 + * 2")
-    assert "1 + * 2" not in expr_parser._cache
-    assert parse_calls == 7
+    assert parse_calls == 8
+    assert expr_parser._parse_cached.cache_info().currsize == 2
 
 
-def test_expr_parser_cache_thread_safety() -> None:
+def test_expr_parser_cache_thread_safety(monkeypatch: pytest.MonkeyPatch) -> None:
     """Concurrent threads safely share and evict entries from ExprParser's LRU cache."""
     cache_maxsize = 4
     worker_count = 8
-    expr_parser = ExprParser(cache_maxsize=cache_maxsize)
+    monkeypatch.setattr(parser_core, "_EXPR_PARSE_CACHE_MAXSIZE", cache_maxsize)
+    expr_parser = ExprParser()
     exprs = [f"ACTIONS.step_{i}.result.value" for i in range(16)]
     barrier = threading.Barrier(worker_count)
 
@@ -1890,7 +1896,7 @@ def test_expr_parser_cache_thread_safety() -> None:
         results = list(pool.map(worker, range(worker_count)))
 
     assert all(results)
-    assert len(expr_parser._cache) <= cache_maxsize
+    assert expr_parser._parse_cached.cache_info().currsize <= cache_maxsize
 
 
 def test_eval_templated_object_plain_string_fast_path_and_custom_pattern() -> None:

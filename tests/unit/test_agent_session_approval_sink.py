@@ -1676,9 +1676,8 @@ async def test_run_turn_merges_basic_chat_request_instructions(
             "has_pending_approvals",
             AsyncMock(return_value=False),
         ),
-        patch.object(
-            service,
-            "auto_title_session_on_first_prompt",
+        patch(
+            "tracecat.agent.session.service._auto_title_session",
             AsyncMock(return_value=None),
         ),
         patch(
