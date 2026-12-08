@@ -493,6 +493,13 @@
       "description": "Look up people, organization structure, time off, and contracts in Deel HR",
       "category": "HR",
       "icon": "https://www.google.com/s2/favicons?domain=deel.com&sz=128"
+    },
+    {
+      "slug": "coralogix-mcp",
+      "name": "Coralogix",
+      "description": "Run DataPrime queries, investigate logs, spans, and metrics, and manage SIEM alerts and cases in Coralogix",
+      "category": "SIEM / Datalake",
+      "icon": "https://coralogix.com/docs/img/logo.svg"
     }
   ]
 }

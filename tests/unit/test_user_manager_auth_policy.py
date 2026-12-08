@@ -11,9 +11,8 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
-from fastapi_users.db import SQLAlchemyUserDatabase
 from fastapi_users.password import PasswordHelper
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.support.membership import (
@@ -25,7 +24,7 @@ from tracecat.api.common import bootstrap_role
 from tracecat.auth import users as users_mod
 from tracecat.auth.enums import AuthErrorCode, AuthType, CredentialChangeErrorCode
 from tracecat.auth.schemas import UserCreate
-from tracecat.auth.users import UserManager
+from tracecat.auth.users import TracecatSQLAlchemyUserDatabase, UserManager
 from tracecat.authz.enums import ScimConnectionStatus
 from tracecat.db.models import (
     AccessToken,
@@ -47,7 +46,7 @@ pytestmark = pytest.mark.usefixtures("db")
 
 @pytest.fixture
 def user_manager(session: AsyncSession) -> UserManager:
-    user_db = SQLAlchemyUserDatabase(session, User, OAuthAccount)
+    user_db = TracecatSQLAlchemyUserDatabase(session, User, OAuthAccount)
     return UserManager(user_db)
 
 
@@ -1002,3 +1001,153 @@ async def test_set_email_without_org_scope_allows_multi_org_member(
     updated = await user_manager.set_email(user, new_email="new@acme-em10.com")
 
     assert updated.email == "new@acme-em10.com"
+
+
+@pytest.mark.anyio
+async def test_user_lookup_does_not_query_oauth_accounts(
+    session: AsyncSession,
+    user_manager: UserManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regular User lookups must not emit a selectin query against oauth_account."""
+    from sqlalchemy import event
+
+    user = await _create_basic_user(session, monkeypatch, email="no-oauth@acme-oa1.com")
+    session.expunge_all()
+
+    statements: list[str] = []
+
+    def _on_execute(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _ctx: Any,
+        _execmany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    sync_conn = await session.connection()
+    assert sync_conn.sync_connection is not None
+    sync_engine = sync_conn.sync_connection.engine
+    event.listen(sync_engine, "before_cursor_execute", _on_execute)
+    try:
+        loaded_by_id = await user_manager.get(user.id)
+        assert loaded_by_id.id == user.id
+        session.expunge_all()
+        loaded_by_email = await user_manager.get_by_email(user.email)
+        assert loaded_by_email.id == user.id
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _on_execute)
+
+    assert not any("oauth_account" in stmt for stmt in statements), statements
+
+
+@pytest.mark.anyio
+async def test_oauth_callback_creates_associates_updates_and_deletes_with_lazy_select(
+    session: AsyncSession,
+    user_manager: UserManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OAuth create, associate-by-email, repeat login update, and user delete all work."""
+    monkeypatch.setattr(config, "TRACECAT__AUTH_ALLOWED_DOMAINS", ["acme-oa2.com"])
+    monkeypatch.setattr(
+        config, "TRACECAT__AUTH_SUPERADMIN_EMAIL", "new-oauth@acme-oa2.com"
+    )
+    monkeypatch.setattr(user_manager, "on_after_register", AsyncMock())
+    monkeypatch.setattr(user_manager, "_enforce_login_ip_allowlist", AsyncMock())
+
+    # 1. Create brand-new user + OAuthAccount (exercises add_oauth_account).
+    created = await user_manager.oauth_callback(
+        oauth_name="google",
+        access_token="tok-initial",
+        account_id="acct-create-1",
+        account_email="new-oauth@acme-oa2.com",
+        associate_by_email=True,
+        is_verified_by_default=True,
+    )
+    assert created.email == "new-oauth@acme-oa2.com"
+
+    # 2. Repeat OAuth login updates existing OAuthAccount even when user is
+    # already in the session identity map from get_by_email (SAML policy check).
+    monkeypatch.setattr(config, "TRACECAT__AUTH_TYPES", [AuthType.SAML, AuthType.OIDC])
+    updated = await user_manager.oauth_callback(
+        oauth_name="google",
+        access_token="tok-refreshed",
+        account_id="acct-create-1",
+        account_email="new-oauth@acme-oa2.com",
+        associate_by_email=True,
+        is_verified_by_default=True,
+    )
+    assert updated.id == created.id
+
+    stored = (
+        await session.execute(
+            select(OAuthAccount).where(
+                cast(Any, OAuthAccount.account_id) == "acct-create-1",
+                cast(Any, OAuthAccount.oauth_name) == "google",
+            )
+        )
+    ).scalar_one()
+    assert stored.access_token == "tok-refreshed"
+
+    # 3. Associate a second OAuth provider with the same existing user.
+    associated = await user_manager.oauth_callback(
+        oauth_name="github",
+        access_token="tok-gh-1",
+        account_id="gh-acct-1",
+        account_email="new-oauth@acme-oa2.com",
+        associate_by_email=True,
+        is_verified_by_default=True,
+    )
+    assert associated.id == created.id
+    all_accounts = (
+        (
+            await session.execute(
+                select(OAuthAccount).where(
+                    cast(Any, OAuthAccount.user_id) == created.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert {acct.oauth_name for acct in all_accounts} == {"google", "github"}
+
+    # 4. Deleting the user succeeds without lazy-loading oauth_accounts (passive_deletes).
+    session.expunge_all()
+    reloaded = await user_manager.get(created.id)
+    delete_statements: list[str] = []
+
+    def _on_delete_execute(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _ctx: Any,
+        _execmany: bool,
+    ) -> None:
+        delete_statements.append(statement)
+
+    sync_conn = await session.connection()
+    assert sync_conn.sync_connection is not None
+    sync_engine = sync_conn.sync_connection.engine
+    event.listen(sync_engine, "before_cursor_execute", _on_delete_execute)
+    try:
+        await session.delete(reloaded)
+        await session.commit()
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _on_delete_execute)
+    assert not any("oauth_account" in stmt for stmt in delete_statements)
+    remaining = (
+        (
+            await session.execute(
+                select(OAuthAccount).where(
+                    cast(Any, OAuthAccount.user_id) == created.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert remaining == []

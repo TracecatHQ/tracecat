@@ -330,6 +330,50 @@ def audit_log[**P, R](
     return decorator
 
 
+async def emit_audit_event(
+    *,
+    resource_type: AuditResourceType,
+    action: AuditAction,
+    resource_id: uuid.UUID | None = None,
+    data: AuditMetadata | None = None,
+    role: Role | None = None,
+    session: AsyncSession | None = None,
+) -> None:
+    """Emit one best-effort audit event for an operation without an attempt phase.
+
+    Use this for reads, where there is no attempt/outcome lifecycle to record.
+    Failures are logged and never raised to the caller.
+
+    Args:
+        resource_type: Type of resource the actor acted on.
+        action: Operation performed on the resource.
+        resource_id: Stable resource ID, when one is available.
+        data: Explicitly selected audit metadata; the audit service applies
+            its metadata allowlist before delivery.
+        role: Actor role. Defaults to the role context.
+        session: Database session to reuse for actor lookups.
+    """
+
+    actor = role or ctx_role.get()
+    if actor is None or actor.actor_id is None:
+        return
+    try:
+        async with AuditService.with_session(actor, session=session) as svc:
+            await svc.create_event(
+                resource_type=resource_type,
+                action=action,
+                resource_id=resource_id,
+                data=data,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Audit event log failed",
+            resource_type=resource_type,
+            action=action,
+            error=redact_sensitive_text(str(exc), redact_emails=True),
+        )
+
+
 def _extract_resource_id(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any
@@ -22,11 +23,13 @@ RUN_RESULT_KEY = "result"
 
 
 class _Contexts(Visitor[Token]):
-    """Collect the ``RUN`` paths an expression reads, and its other contexts."""
+    """Collect the ``RUN`` and ``TRIGGER`` paths an expression reads, and its
+    other contexts."""
 
     def __init__(self) -> None:
         self.found: set[str] = set()
         self.run_paths: set[str] = set()
+        self.trigger_paths: set[str] = set()
         self.run_count = 0
         self.trigger_count = 0
 
@@ -50,8 +53,10 @@ class _Contexts(Visitor[Token]):
     def local_vars(self, _node: Tree[Token]) -> None:
         self.found.add(ExprContext.LOCAL_VARS.value)
 
-    def trigger(self, _node: Tree[Token]) -> None:
+    def trigger(self, node: Tree[Token]) -> None:
         self.found.add(ExprContext.TRIGGER.value)
+        if node.children and node.children[0] is not None:
+            self.trigger_paths.add(str(node.children[0]))
         self.trigger_count += 1
 
     def template_action_inputs(self, _node: Tree[Token]) -> None:
@@ -65,14 +70,44 @@ class _Contexts(Visitor[Token]):
 _ACTION_CONTEXTS = frozenset(
     {ExprContext.SECRETS.value, ExprContext.VARS.value, ExprContext.ENV.value}
 )
-_CALL_CONTEXT = {
-    ResponseActionCallKind.REVERT: ExprContext.RUN.value,
-    ResponseActionCallKind.CHECK: ExprContext.TRIGGER.value,
-}
-# A quoted string, or RUN where it starts a path
+# Every call reads the inputs of the run from TRIGGER, and what a finished run
+# returned from RUN.result
+_CALL_CONTEXTS = frozenset({ExprContext.TRIGGER.value, ExprContext.RUN.value})
+# A quoted string, RUN where it starts a path, or TRIGGER
 _RUN_TOKEN = re.compile(
     r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|(?<![\w.])RUN(?=\s*[.\[])"""
+    r"""|(?<![\w.])TRIGGER(?!\w)"""
 )
+# RUN.result, RUN["result"] or RUN['result'], alone or followed by a path
+_RUN_RESULT_PATH = re.compile(
+    rf"""(?:\.{RUN_RESULT_KEY}|\[\s*(['"]){RUN_RESULT_KEY}\1\s*\])(?=$|[.\[])"""
+)
+
+
+def _is_result_path(path: str) -> bool:
+    return _RUN_RESULT_PATH.match(path) is not None
+
+
+def _check_contexts(
+    visited: _Contexts, *, allowed: frozenset[str] | set[str], what: str
+) -> None:
+    if extra := visited.found - allowed:
+        raise TracecatValidationError(
+            f"{what.capitalize()} can read only "
+            + ", ".join(sorted(allowed | {ExprContext.FN.value}))
+            + ", not "
+            + ", ".join(sorted(extra))
+        )
+    if other := sorted(
+        ExprContext.RUN + path
+        for path in visited.run_paths
+        if not _is_result_path(path)
+    ):
+        raise TracecatValidationError(
+            f"{what.capitalize()} can read only RUN.result of the run, not "
+            + ", ".join(other)
+            + ". Read the inputs of the run from TRIGGER"
+        )
 
 
 def _visit(args: Any, *, what: str) -> _Contexts:
@@ -97,9 +132,9 @@ def validate_call_args(
 ) -> None:
     """Check the contexts that the arguments of a revert or check read.
 
-    Revert args read the reverted run from ``RUN``, and check args read the
-    inputs of the run to come from ``TRIGGER``. An action's arguments may also
-    read ``SECRETS``, ``VARS`` and ``ENV``, as they do in a workflow.
+    Both read the inputs of the run from ``TRIGGER``, as the run itself does,
+    and what a finished run returned from ``RUN.result``. An action's arguments
+    may also read ``SECRETS``, ``VARS`` and ``ENV``, as they do in a workflow.
 
     Raises:
         TracecatValidationError: If an expression does not parse, or reads
@@ -108,97 +143,161 @@ def validate_call_args(
     if not args:
         return
     what = f"{call.value} args"
-    allowed = {_CALL_CONTEXT[call]} | (_ACTION_CONTEXTS if is_action else set())
-    if extra := _visit(args, what=what).found - allowed:
-        raise TracecatValidationError(
-            f"{what.capitalize()} can read only "
-            + ", ".join(sorted(allowed | {ExprContext.FN.value}))
-            + ", not "
-            + ", ".join(sorted(extra))
-        )
+    allowed = _CALL_CONTEXTS | (_ACTION_CONTEXTS if is_action else frozenset())
+    _check_contexts(_visit(args, what=what), allowed=allowed, what=what)
 
 
-def reads_run_result(revert_args: Mapping[str, Any] | None) -> bool:
-    """Whether revert args read the result of the run they revert."""
-    if not revert_args:
-        return False
-    # Any path that is not plainly under the inputs may reach the result
-    inputs = "." + RUN_INPUTS_KEY
-    return not all(
-        path == inputs or path.startswith((inputs + ".", inputs + "["))
-        for path in _visit(revert_args, what="revert args").run_paths
+def validate_prompt(
+    prompt: str,
+    *,
+    call: ResponseActionCallKind | None = None,
+    what: str = "prompt",
+) -> None:
+    """Check that an agent's prompt reads only the contexts of its call.
+
+    A prompt is sent to a model, so it reads the run's inputs from ``TRIGGER``
+    and, in a revert or a check, a finished run's ``RUN.result``, and never
+    ``SECRETS``. Without a call, the prompt is that of the run itself.
+
+    Raises:
+        TracecatValidationError: If an expression does not parse, or reads
+            another context.
+    """
+    allowed = (
+        _CALL_CONTEXTS if call is not None else frozenset({ExprContext.TRIGGER.value})
     )
+    _check_contexts(_visit(prompt, what=what), allowed=allowed, what=what)
 
 
-def _check_run_paths(
+AGENT_PROMPT_ARG = "user_prompt"
+"""Argument of ``ai.preset_agent`` that holds the prompt of an agent target."""
+
+
+def agent_call_args(
+    *, agent: str, prompt: str | None, session_id: uuid.UUID
+) -> dict[str, Any]:
+    """Arguments of the ``ai.preset_agent`` step that runs an agent target.
+
+    Raises:
+        TracecatValidationError: If the agent target has no prompt.
+    """
+    if prompt is None:
+        raise TracecatValidationError("The agent has no prompt")
+    return {"preset": agent, AGENT_PROMPT_ARG: prompt, "session_id": str(session_id)}
+
+
+def reads_run_result(call_args: Mapping[str, Any] | None) -> bool:
+    """Whether revert or check args read the result of a finished run."""
+    if not call_args:
+        return False
+    return bool(_visit(call_args, what="args").run_paths)
+
+
+def _operand(inputs: Any, result: Any) -> dict[str | StrEnum, Any]:
+    return {ExprContext.TRIGGER: inputs, ExprContext.RUN: {RUN_RESULT_KEY: result}}
+
+
+def _check_paths(
     revert_args: Mapping[str, Any], operand: Mapping[str | StrEnum, Any]
 ) -> None:
+    visited = _visit(revert_args, what="revert args")
     missing: list[str] = []
-    for path in sorted(_visit(revert_args, what="revert args").run_paths):
-        try:
-            eval_jsonpath(ExprContext.RUN + path, operand, strict=True)
-        except TracecatExpressionError:
-            missing.append(ExprContext.RUN + path)
+    for context, paths in (
+        (ExprContext.TRIGGER, visited.trigger_paths),
+        (ExprContext.RUN, visited.run_paths),
+    ):
+        for path in sorted(paths):
+            try:
+                eval_jsonpath(context + path, operand, strict=True)
+            except TracecatExpressionError:
+                missing.append(context + path)
     if missing:
         raise TracecatValidationError(
             "The run does not have what its revert args read: " + ", ".join(missing)
         )
 
 
-def build_revert_inputs(
-    revert_args: Mapping[str, Any] | None, *, inputs: Any, result: Any
+def build_call_inputs(
+    call_args: Mapping[str, Any] | None,
+    *,
+    call: ResponseActionCallKind,
+    inputs: Any,
+    result: Any = None,
 ) -> Any:
-    """Inputs of the workflow run that reverts a run with these inputs and result.
+    """Inputs of the workflow run that reverts or checks a run.
 
-    Without revert args, the revert runs with the inputs of the run it reverts.
+    The args read the inputs of the run from ``TRIGGER`` and what a finished
+    run returned from ``RUN.result``. Without args, the workflow runs with the
+    inputs of the run.
+
+    A revert fails when the run lacks a value its args read. A check reads a
+    missing value as empty, so the check of a run that has not started can fall
+    back from ``RUN.result`` to ``TRIGGER``.
 
     Raises:
-        TracecatValidationError: If the reverted run lacks a value the revert
-            args read.
+        TracecatValidationError: If the args cannot be evaluated, or the
+            reverted run lacks a value the revert args read.
     """
-    if not revert_args:
+    if not call_args:
         return inputs
-    operand: dict[str | StrEnum, Any] = {
-        ExprContext.RUN: {RUN_INPUTS_KEY: inputs, RUN_RESULT_KEY: result}
-    }
-    _check_run_paths(revert_args, operand)
+    operand = _operand(inputs, result)
+    if call is ResponseActionCallKind.REVERT:
+        _check_paths(call_args, operand)
     try:
-        return eval_templated_object(dict(revert_args), operand=operand)
+        return eval_templated_object(dict(call_args), operand=operand)
     except TracecatExpressionError as e:
         raise TracecatValidationError(
-            f"The run does not have what its revert args read: {e}"
+            f"Could not evaluate {call.value} args: {e}"
         ) from e
 
 
-def build_revert_action_call(
-    revert_args: Mapping[str, Any] | None, *, inputs: Any, result: Any
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Arguments and trigger inputs of the action run that reverts a run.
+def _to_action_trigger(match: re.Match[str]) -> str:
+    match match.group(0):
+        case "RUN":
+            return ExprContext.TRIGGER.value
+        case "TRIGGER":
+            return f"{ExprContext.TRIGGER.value}.{RUN_INPUTS_KEY}"
+        case quoted:
+            return quoted
 
-    The action evaluates its arguments when it runs, so the reverted run is
-    handed to it as trigger inputs and ``RUN`` in the arguments is read from
-    ``TRIGGER``. Values of the reverted run are never written into the
-    arguments, where they would be evaluated as expressions.
+
+def build_action_call(
+    call_args: Mapping[str, Any] | None,
+    *,
+    call: ResponseActionCallKind,
+    inputs: Any,
+    result: Any = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Arguments and trigger inputs of the action run that reverts or checks a run.
+
+    The action evaluates its arguments when it runs, so the run is handed to
+    it as trigger inputs: ``TRIGGER`` in the arguments is read from
+    ``TRIGGER.inputs`` and ``RUN.result`` from ``TRIGGER.result``. Values of
+    the run are never written into the arguments, where they would be
+    evaluated as expressions.
 
     Raises:
         TracecatValidationError: If the reverted run lacks a value the revert
             args read.
     """
     run = {RUN_INPUTS_KEY: inputs, RUN_RESULT_KEY: result}
-    if not revert_args:
+    if not call_args:
         return {}, run
-    _check_run_paths(revert_args, {ExprContext.RUN: run})
+    what = f"{call.value} args"
+    if call is ResponseActionCallKind.REVERT:
+        _check_paths(call_args, _operand(inputs, result))
     args = _map_expressions(
-        dict(revert_args),
-        lambda expr: _RUN_TOKEN.sub(
-            lambda m: ExprContext.TRIGGER.value if m.group(0) == "RUN" else m.group(0),
-            expr,
-        ),
+        dict(call_args), lambda expr: _RUN_TOKEN.sub(_to_action_trigger, expr)
     )
-    before = _visit(revert_args, what="revert args")
-    after = _visit(args, what="revert args")
-    if after.run_count or after.trigger_count != before.run_count:
-        raise TracecatValidationError("Revert args read RUN in an unsupported way")
+    before = _visit(call_args, what=what)
+    after = _visit(args, what=what)
+    if (
+        after.run_count
+        or after.trigger_count != before.run_count + before.trigger_count
+    ):
+        raise TracecatValidationError(
+            f"{what.capitalize()} read TRIGGER or RUN in an unsupported way"
+        )
     return args, run
 
 
@@ -217,21 +316,3 @@ def _map_expressions(value: Any, rewrite: Any) -> Any:
             return [_map_expressions(item, rewrite) for item in value]
         case _:
             return value
-
-
-def build_check_inputs(check_args: Mapping[str, Any] | None, *, inputs: Any) -> Any:
-    """Inputs of the workflow run that checks a run with these inputs.
-
-    Without check args, the check runs with the inputs themselves.
-
-    Raises:
-        TracecatValidationError: If the check args cannot be evaluated.
-    """
-    if not check_args:
-        return inputs
-    try:
-        return eval_templated_object(
-            dict(check_args), operand={ExprContext.TRIGGER: inputs}
-        )
-    except TracecatExpressionError as e:
-        raise TracecatValidationError(f"Could not evaluate check args: {e}") from e

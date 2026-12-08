@@ -1,3 +1,4 @@
+import { MousePointerClickIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import type { ResponseActionRead } from "@/client"
 import { DynamicLucideIcon } from "@/components/dynamic-lucide-icon"
@@ -53,8 +54,9 @@ export interface ResponseActionIconProps {
 }
 
 /**
- * The icon of a response action: the registry icon of an action, or the custom
- * icon of a workflow. A workflow without a custom icon renders `fallback`.
+ * The icon of a response action: the registry icon of an action, the agent
+ * icon of an agent, or the custom icon of a workflow. A workflow without a
+ * custom icon renders `fallback`.
  */
 export function ResponseActionIcon({
   responseAction,
@@ -67,6 +69,18 @@ export function ResponseActionIcon({
       className: cn("shrink-0", className),
       inline: true,
     })
+  }
+  if (responseAction.kind === "agent") {
+    return (
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center text-muted-foreground",
+          className
+        )}
+      >
+        <MousePointerClickIcon className={iconClassName} />
+      </span>
+    )
   }
   const custom = parseResponseActionIcon(responseAction.icon)
   if (!custom) {

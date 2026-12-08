@@ -113,6 +113,7 @@ from tracecat.triggers.enums import (
     SubscriptionStatus,
     TriggerStatus,
 )
+from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workspaces.schemas import WorkspaceSettings
 
 _UNSET = object()
@@ -922,7 +923,8 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
         "OAuthAccount",
         back_populates="user",
         cascade="all, delete",
-        lazy="selectin",
+        lazy="select",
+        passive_deletes=True,
     )
     workspaces: Mapped[list[Workspace]] = relationship(
         "Workspace",
@@ -4533,6 +4535,10 @@ class CaseEventChange(Base):
     - ``status``, ``priority``, ``severity``, ``verdict``, ``assignee``,
       ``summary``, ``description``, ``payload``, ``parent``: fixed fields.
     - ``case``: the whole case (a snapshot), new on create and old on delete.
+      Creating a case also writes, with ``old`` null, a line per fixed field
+      above that the creator gave a value (not ``status``, ``payload`` or
+      ``parent``, nor one that is null, empty or ``unknown``) and per custom
+      field the creator passed, so a later change to one supersedes it.
     - ``field:<ref>``: a custom field.
     - ``dropdown:<definition_id>``: a dropdown's option ID. Keyed by ID, not
       ref, so the key survives a rename of the definition.
@@ -4574,6 +4580,13 @@ class CaseEventChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Overrides, newest first: only override lines.
+        Index(
+            "ix_case_event_change_override",
+            "workspace_id",
+            "created_at",
+            postgresql_where=text("is_override"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4599,16 +4612,42 @@ class CaseEventChange(Base):
     new_value: Mapped[Any] = mapped_column(
         JSONB(none_as_null=True), nullable=True, doc="Null when there is no value."
     )
+    supersedes_change_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "For a person's direct change, the line it replaced: the latest "
+            "line of the same case and field from another change set. Null "
+            "for automated changes, for the ``case`` key, and when the field "
+            "had no earlier line. No foreign key."
+        ),
+    )
+    is_override: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+        doc=(
+            "Whether the line it supersedes is automated (an agent's, or made "
+            "via a workflow), which makes this line an override. Set when the "
+            "line is written."
+        ),
+    )
     created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+        TIMESTAMP(timezone=True),
+        server_default=func.statement_timestamp(),
+        nullable=False,
+        doc=(
+            "Start of the statement that wrote the line, so a field's lines "
+            "order correctly even within one transaction."
+        ),
     )
 
 
 class ChangeSet(WorkspaceModel):
     """The receipt for the changes one transaction made: who made them and why.
 
-    Each change line (a case event, a table row change or a table schema
-    event) points at one change set. Rows are only ever inserted, never
+    Each change line (a case event, a table row change, a table schema event
+    or a workflow event) points at one change set. Rows are only ever inserted, never
     updated.
     """
 
@@ -4724,6 +4763,13 @@ class TableRowChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Overrides, newest first: only override lines.
+        Index(
+            "ix_table_row_change_override",
+            "workspace_id",
+            "created_at",
+            postgresql_where=text("is_override"),
+        ),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -4749,6 +4795,84 @@ class TableRowChange(Base):
     new: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     change_set_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, nullable=True, doc="The change set naming who made the change."
+    )
+    supersedes_change_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "For a person's direct change, the line it replaced. Each column "
+            "the change touched has a latest earlier line from another change "
+            "set that touched it; this is the most recent automated one of "
+            "those, else the most recent. Null for automated changes, and "
+            "when there was no such line. No foreign key."
+        ),
+    )
+    is_override: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+        doc=(
+            "Whether the line it supersedes is automated (an agent's, or made "
+            "via a workflow), which makes this line an override. Set when the "
+            "line is written."
+        ),
+    )
+
+
+class WorkflowEvent(Base):
+    """One thing someone did to a workflow: created, updated, published or
+    deleted it, or viewed one of its runs.
+
+    Written in the same transaction as the change, with its change set. Rows
+    are only ever inserted. ``workflow_id`` has no foreign key, so a deleted
+    workflow keeps its history. Runs are read from Temporal, not stored here.
+    """
+
+    __tablename__ = "workflow_event"
+    __table_args__ = (
+        # Leads with workspace_id, so a workspace delete's cascade uses it.
+        Index(
+            "ix_workflow_event_workspace_workflow_created_at_seq",
+            "workspace_id",
+            "workflow_id",
+            "created_at",
+            "seq",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    workflow_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        nullable=False,
+        doc="The workflow. No foreign key, so it outlives the workflow.",
+    )
+    type: Mapped[WorkflowEventType] = mapped_column(String, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        doc="What happened; the shape depends on ``type``.",
+    )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "The ``change_set.id`` of the transaction that wrote this event: "
+            "who did it, on whose behalf, and through what. No foreign key, "
+            "like case events."
+        ),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        nullable=False,
+        doc="Write order: the tiebreak between events with one timestamp.",
     )
 
 
@@ -4898,16 +5022,32 @@ class ResponseAction(WorkspaceModel):
         UniqueConstraint("workspace_id", "ref"),
         CheckConstraint(
             "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
-            " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
+            " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)"
+            " OR (kind = 'agent' AND agent_preset_id IS NOT NULL"
+            " AND workflow_id IS NULL AND action_name IS NULL)",
             name="kind_target",
         ),
         CheckConstraint(
-            "revert_workflow_id IS NULL OR revert_action_name IS NULL",
+            "num_nonnulls(revert_workflow_id, revert_action_name,"
+            " revert_agent_preset_id) <= 1",
             name="revert_target",
         ),
         CheckConstraint(
-            "check_workflow_id IS NULL OR check_action_name IS NULL",
+            "num_nonnulls(check_workflow_id, check_action_name,"
+            " check_agent_preset_id) <= 1",
             name="check_target",
+        ),
+        # An agent target has a prompt, and nothing else does
+        CheckConstraint(
+            "(agent_preset_id IS NULL) = (prompt IS NULL)", name="agent_prompt"
+        ),
+        CheckConstraint(
+            "(revert_agent_preset_id IS NULL) = (revert_prompt IS NULL)",
+            name="revert_agent_prompt",
+        ),
+        CheckConstraint(
+            "(check_agent_preset_id IS NULL) = (check_prompt IS NULL)",
+            name="check_agent_prompt",
         ),
     )
 
@@ -4933,6 +5073,18 @@ class ResponseAction(WorkspaceModel):
         index=True,
     )
     action_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("agent_preset.id"),
+        nullable=True,
+        index=True,
+        doc="The agent that runs it, when it is an agent.",
+    )
+    prompt: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="What the agent is asked to do; may hold TRIGGER expressions.",
+    )
     title: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
@@ -4978,6 +5130,18 @@ class ResponseAction(WorkspaceModel):
     revert_args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, doc="Arguments that workflow or action is called with."
     )
+    revert_agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("agent_preset.id"),
+        nullable=True,
+        index=True,
+        doc="The agent that undoes a run of this one, when it is an agent.",
+    )
+    revert_prompt: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="What that agent is asked to do.",
+    )
     check_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="SET NULL"),
@@ -4992,6 +5156,18 @@ class ResponseAction(WorkspaceModel):
     )
     check_args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, doc="Arguments that workflow or action is called with."
+    )
+    check_agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("agent_preset.id"),
+        nullable=True,
+        index=True,
+        doc="The agent that checks a run of this one before it starts, when it is an agent.",
+    )
+    check_prompt: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="What that agent is asked to do.",
     )
 
     workflow: Mapped[Workflow | None] = relationship(

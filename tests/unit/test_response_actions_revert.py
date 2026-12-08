@@ -14,27 +14,32 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.expressions.common import ExprContext
+from tracecat.expressions.eval import eval_templated_object
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.calls import (
-    build_check_inputs,
-    build_revert_action_call,
-    build_revert_inputs,
+    build_action_call,
+    build_call_inputs,
     reads_run_result,
     validate_call_args,
+    validate_prompt,
 )
 from tracecat.response_actions.check_runs import start_check_run
 from tracecat.response_actions.enums import ResponseActionCallKind
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     ResponseActionCall,
+    ResponseActionCheckRunCreate,
     ResponseActionCreate,
-    ResponseActionRunCreate,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
-from tracecat.response_actions.types import ResponseActionRunTarget
+from tracecat.response_actions.types import (
+    ResponseActionRunTarget,
+    ResponseActionTarget,
+)
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.executions.service import (
     WorkflowExecutionNotFoundError,
@@ -45,14 +50,19 @@ pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
 ACTION_NAME = "core.transform.reshape"
 REVERT_ARGS = {
-    "db_instance_id": "${{ RUN.inputs.db_instance_id }}",
+    "db_instance_id": "${{ TRIGGER.db_instance_id }}",
     "snapshot_id": "${{ RUN.result.final_snapshot_id }}",
 }
+# Reads the result of a finished run, and the inputs before there is one
+FALLBACK = "${{ RUN.result.final_snapshot_id || TRIGGER.snapshot_id }}"
+CALLS = [ResponseActionCallKind.REVERT, ResponseActionCallKind.CHECK]
 
 
-def test_revert_args_read_the_run_inputs_and_result() -> None:
-    assert build_revert_inputs(
-        {**REVERT_ARGS, "note": "from ${{ FN.uppercase(RUN.inputs.db_instance_id) }}"},
+@pytest.mark.parametrize("call", CALLS)
+def test_call_args_read_the_run_inputs_and_result(call: ResponseActionCallKind) -> None:
+    assert build_call_inputs(
+        {**REVERT_ARGS, "note": "from ${{ FN.uppercase(TRIGGER.db_instance_id) }}"},
+        call=call,
         inputs={"db_instance_id": "db-1"},
         result={"final_snapshot_id": "snap-1"},
     ) == {"db_instance_id": "db-1", "snapshot_id": "snap-1", "note": "from DB-1"}
@@ -61,91 +71,184 @@ def test_revert_args_read_the_run_inputs_and_result() -> None:
 @pytest.mark.parametrize(
     ("expression", "reads_result"),
     [
-        ("${{ RUN.inputs.db_instance_id }}", False),
-        ("${{ RUN.inputs }}", False),
+        ("${{ TRIGGER.db_instance_id }}", False),
+        ("${{ TRIGGER }}", False),
         ("${{ RUN.result.final_snapshot_id }}", True),
         ('${{ RUN["result"].final_snapshot_id }}', True),
-        ("${{ RUN.inputs.a + RUN.result.b }}", True),
+        ("${{ TRIGGER.a + RUN.result.b }}", True),
+        (FALLBACK, True),
     ],
 )
-def test_revert_args_that_read_the_result_are_detected(
+def test_call_args_that_read_the_result_are_detected(
     expression: str, reads_result: bool
 ) -> None:
     assert reads_run_result({"value": expression}) is reads_result
     assert not reads_run_result(None)
 
 
-def test_without_revert_args_a_revert_gets_the_run_inputs() -> None:
+@pytest.mark.parametrize("call", CALLS)
+def test_without_call_args_a_workflow_gets_the_run_inputs(
+    call: ResponseActionCallKind,
+) -> None:
     inputs = {"host_id": "host-1"}
-    assert build_revert_inputs(None, inputs=inputs, result=None) == inputs
-    assert build_revert_inputs({}, inputs=inputs, result=None) == inputs
+    assert build_call_inputs(None, call=call, inputs=inputs) == inputs
+    assert build_call_inputs({}, call=call, inputs=inputs) == inputs
 
 
 @pytest.mark.parametrize("result", [None, {"other": 1}, "text"])
 def test_a_run_without_what_revert_args_read_is_rejected(result: Any) -> None:
     with pytest.raises(TracecatValidationError, match="RUN.result.final_snapshot_id"):
-        build_revert_inputs(
-            REVERT_ARGS, inputs={"db_instance_id": "db-1"}, result=result
+        build_call_inputs(
+            REVERT_ARGS,
+            call=ResponseActionCallKind.REVERT,
+            inputs={"db_instance_id": "db-1"},
+            result=result,
+        )
+    with pytest.raises(TracecatValidationError, match="TRIGGER.db_instance_id"):
+        build_call_inputs(
+            REVERT_ARGS,
+            call=ResponseActionCallKind.REVERT,
+            inputs={},
+            result={"final_snapshot_id": "snap-1"},
         )
 
 
 @pytest.mark.parametrize(
+    ("result", "snapshot_id", "bare"),
+    [
+        # Before a run there is no result: RUN.result is empty
+        (None, "snap-in", None),
+        # A finished run that returned something else
+        ({"other": 1}, "snap-in", None),
+        ("text", "snap-in", None),
+        ({"final_snapshot_id": "snap-out"}, "snap-out", "snap-out"),
+    ],
+)
+def test_a_check_reads_an_empty_result_before_the_run(
+    result: Any, snapshot_id: str, bare: str | None
+) -> None:
+    args = {
+        "snapshot_id": FALLBACK,
+        "bare": "${{ RUN.result.final_snapshot_id }}",
+        "whole": "${{ RUN.result }}",
+    }
+    inputs = {"snapshot_id": "snap-in"}
+    expected = {"snapshot_id": snapshot_id, "bare": bare, "whole": result}
+    assert (
+        build_call_inputs(
+            args, call=ResponseActionCallKind.CHECK, inputs=inputs, result=result
+        )
+        == expected
+    )
+    # An action or agent evaluates the same args when it runs
+    action_args, payload = build_action_call(
+        args, call=ResponseActionCallKind.CHECK, inputs=inputs, result=result
+    )
+    assert payload == {"inputs": inputs, "result": result}
+    assert (
+        eval_templated_object(action_args, operand={ExprContext.TRIGGER: payload})
+        == expected
+    )
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize(
     ("expression", "message"),
     [
         ("${{ SECRETS.aws.KEY }}", "SECRETS"),
-        ("${{ FN.add(TRIGGER.count, 1) }}", "TRIGGER"),
         ("${{ ACTIONS.step.result }}", "ACTIONS"),
         ("${{ VARS.aws.region }}", "VARS"),
         ("${{ RUN. }}", "Invalid expression"),
+        # The inputs of the run are TRIGGER, in every call
+        ("${{ RUN.inputs.db_instance_id }}", "RUN.inputs.db_instance_id"),
+        ("${{ RUN['inputs'] }}", "Read the inputs of the run from TRIGGER"),
+        ("${{ RUN.results }}", "RUN.results"),
     ],
 )
-def test_revert_workflow_args_read_only_the_run(expression: str, message: str) -> None:
-    validate_call_args(REVERT_ARGS, call=ResponseActionCallKind.REVERT, is_action=False)
+def test_workflow_call_args_read_only_the_trigger_and_the_run_result(
+    call: ResponseActionCallKind, expression: str, message: str
+) -> None:
+    validate_call_args(REVERT_ARGS, call=call, is_action=False)
+    validate_call_args(
+        {"a": FALLBACK, "b": "${{ TRIGGER }}"}, call=call, is_action=False
+    )
     with pytest.raises(TracecatValidationError, match=message):
         validate_call_args(
-            {"nested": [{"value": expression}]},
-            call=ResponseActionCallKind.REVERT,
-            is_action=False,
+            {"nested": [{"value": expression}]}, call=call, is_action=False
         )
 
 
-def test_action_args_also_read_secrets_and_check_args_read_the_trigger() -> None:
-    secret = {"token": "${{ SECRETS.aws.KEY }}", "region": "${{ VARS.aws.region }}"}
-    validate_call_args(
-        {**REVERT_ARGS, **secret}, call=ResponseActionCallKind.REVERT, is_action=True
-    )
-    trigger = {"db_instance_id": "${{ TRIGGER.db_instance_id }}"}
-    validate_call_args(
-        {**trigger, **secret}, call=ResponseActionCallKind.CHECK, is_action=True
-    )
-    validate_call_args(trigger, call=ResponseActionCallKind.CHECK, is_action=False)
-    # No run exists when a check starts, and a revert has no trigger of its own
-    with pytest.raises(TracecatValidationError, match="RUN"):
+@pytest.mark.parametrize(
+    "expr",
+    [
+        '${{ RUN["result"].id }}',
+        "${{ RUN['result']['id'] }}",
+        '${{ RUN.result["id"] }}',
+        "${{ RUN.result }}",
+    ],
+)
+def test_the_run_result_is_read_in_either_notation(expr: str) -> None:
+    validate_call_args({"a": expr}, call=ResponseActionCallKind.CHECK, is_action=False)
+    assert build_call_inputs(
+        {"a": expr},
+        call=ResponseActionCallKind.REVERT,
+        inputs={},
+        result={"id": 1},
+    )["a"] in (1, {"id": 1})
+
+
+@pytest.mark.parametrize(
+    "expr", ['${{ RUN["inputs"].id }}', "${{ RUN.results.id }}", "${{ RUN.resulted }}"]
+)
+def test_only_the_run_result_is_read_in_either_notation(expr: str) -> None:
+    with pytest.raises(TracecatValidationError, match="from TRIGGER"):
         validate_call_args(
-            REVERT_ARGS, call=ResponseActionCallKind.CHECK, is_action=True
+            {"a": expr}, call=ResponseActionCallKind.CHECK, is_action=True
         )
-    with pytest.raises(TracecatValidationError, match="TRIGGER"):
-        validate_call_args(trigger, call=ResponseActionCallKind.REVERT, is_action=True)
+
+
+@pytest.mark.parametrize("call", CALLS)
+def test_action_args_also_read_secrets(call: ResponseActionCallKind) -> None:
+    secret = {"token": "${{ SECRETS.aws.KEY }}", "region": "${{ VARS.aws.region }}"}
+    validate_call_args({**REVERT_ARGS, **secret}, call=call, is_action=True)
     with pytest.raises(TracecatValidationError, match="ACTIONS"):
         validate_call_args(
-            {"a": "${{ ACTIONS.step.result }}"},
-            call=ResponseActionCallKind.CHECK,
-            is_action=True,
+            {"a": "${{ ACTIONS.step.result }}"}, call=call, is_action=True
         )
+    with pytest.raises(TracecatValidationError, match="RUN.inputs.a"):
+        validate_call_args({"a": "${{ RUN.inputs.a }}"}, call=call, is_action=True)
 
 
-def test_a_revert_action_reads_the_run_when_it_runs() -> None:
-    args, payload = build_revert_action_call(
+def test_prompts_read_the_trigger_and_never_secrets() -> None:
+    # The prompt of the run itself has no finished run to read
+    validate_prompt("Delete ${{ TRIGGER.db_instance_id }}.")
+    with pytest.raises(TracecatValidationError, match="RUN"):
+        validate_prompt("Delete ${{ RUN.result.output }}.")
+    for call in CALLS:
+        validate_prompt(f"Look up {FALLBACK}.", call=call)
+        with pytest.raises(TracecatValidationError, match="SECRETS"):
+            validate_prompt("Use ${{ SECRETS.aws.KEY }}.", call=call)
+        with pytest.raises(TracecatValidationError, match="RUN.inputs.a"):
+            validate_prompt("Use ${{ RUN.inputs.a }}.", call=call)
+    with pytest.raises(TracecatValidationError, match="SECRETS"):
+        validate_prompt("Use ${{ SECRETS.aws.KEY }}.")
+
+
+@pytest.mark.parametrize("call", CALLS)
+def test_a_call_action_reads_the_run_when_it_runs(call: ResponseActionCallKind) -> None:
+    args, payload = build_action_call(
         {
             "service_name": "rds",
             "params": {
-                "DBInstanceIdentifier": "${{ RUN.inputs.db_instance_id }}",
+                "DBInstanceIdentifier": "${{ TRIGGER.db_instance_id }}",
                 "DBSnapshotIdentifier": "${{ RUN.result.final_snapshot_id }}",
-                "Tags": ["${{ FN.uppercase(RUN['inputs'].db_instance_id) }}"],
+                "Tags": ["${{ FN.uppercase(TRIGGER['db_instance_id']) }}"],
+                "All": "${{ TRIGGER }}",
             },
             "token": "${{ SECRETS.aws.KEY }}",
-            "note": "${{ 'RUN.inputs stays text' }} for ${{ RUN.inputs.db_instance_id }}",
+            "note": "${{ 'RUN.result and TRIGGER.x stay text' }} for ${{ TRIGGER.db_instance_id }}",
         },
+        call=call,
         inputs={"db_instance_id": "db-1"},
         # A value that looks like an expression stays data
         result={"final_snapshot_id": "${{ SECRETS.other.KEY }}"},
@@ -155,27 +258,40 @@ def test_a_revert_action_reads_the_run_when_it_runs() -> None:
         "params": {
             "DBInstanceIdentifier": "${{ TRIGGER.inputs.db_instance_id }}",
             "DBSnapshotIdentifier": "${{ TRIGGER.result.final_snapshot_id }}",
-            "Tags": ["${{ FN.uppercase(TRIGGER['inputs'].db_instance_id) }}"],
+            "Tags": ["${{ FN.uppercase(TRIGGER.inputs['db_instance_id']) }}"],
+            "All": "${{ TRIGGER.inputs }}",
         },
         "token": "${{ SECRETS.aws.KEY }}",
-        "note": "${{ 'RUN.inputs stays text' }} for ${{ TRIGGER.inputs.db_instance_id }}",
+        "note": "${{ 'RUN.result and TRIGGER.x stay text' }} for ${{ TRIGGER.inputs.db_instance_id }}",
     }
     assert payload == {
         "inputs": {"db_instance_id": "db-1"},
         "result": {"final_snapshot_id": "${{ SECRETS.other.KEY }}"},
     }
+    assert build_action_call(None, call=call, inputs={"a": 1}) == (
+        {},
+        {"inputs": {"a": 1}, "result": None},
+    )
+
+
+def test_a_revert_action_is_rejected_when_the_run_lacks_what_it_reads() -> None:
     with pytest.raises(TracecatValidationError, match="RUN.result.final_snapshot_id"):
-        build_revert_action_call(
-            REVERT_ARGS, inputs={"db_instance_id": "db-1"}, result=None
+        build_action_call(
+            REVERT_ARGS,
+            call=ResponseActionCallKind.REVERT,
+            inputs={"db_instance_id": "db-1"},
+            result=None,
         )
 
 
-def test_check_workflow_inputs_come_from_the_inputs_of_the_run() -> None:
-    inputs = {"db_instance_id": "db-1", "region": "us-east-1"}
-    assert build_check_inputs(None, inputs=inputs) == inputs
-    assert build_check_inputs(
-        {"id": "${{ TRIGGER.db_instance_id }}", "dry_run": True}, inputs=inputs
-    ) == {"id": "db-1", "dry_run": True}
+def test_a_check_is_of_a_finished_run_or_of_inputs() -> None:
+    assert ResponseActionCheckRunCreate(wf_exec_id="wf/exec").wf_exec_id == "wf/exec"
+    assert ResponseActionCheckRunCreate(inputs={"a": 1}).wf_exec_id is None
+    for extra in ({"inputs": {"a": 1}}, {"case_task_id": str(uuid.uuid4())}):
+        with pytest.raises(ValueError, match="cannot be combined"):
+            ResponseActionCheckRunCreate.model_validate(
+                {"wf_exec_id": "wf/exec", **extra}
+            )
 
 
 @pytest.fixture
@@ -191,14 +307,14 @@ def service(
         )
 
     async def workflow_target(
-        response_action: ResponseAction, **kwargs: Any
+        response_action: ResponseAction, target: ResponseActionTarget, **kwargs: Any
     ) -> ResponseActionRunTarget:
-        if kwargs["workflow_id"] is None:
-            return await build_target(response_action, **kwargs)
+        if target.workflow_id is None:
+            return await build_target(response_action, target, **kwargs)
         # A workflow target needs a published definition, which is not under test
         return ResponseActionRunTarget(
             dsl=cast(DSLInput, None),
-            wf_id=WorkflowUUID.new(kwargs["workflow_id"]),
+            wf_id=WorkflowUUID.new(target.workflow_id),
             registry_lock=None,
             title="Workflow",
             alias=None,
@@ -478,7 +594,7 @@ async def test_revert_rejects_runs_it_cannot_revert(
         ResponseActionUpdate(
             revert=ResponseActionCall(
                 workflow_id=WorkflowUUID.new(restore.id),
-                args={"db_instance_id": "${{ RUN.inputs.db_instance_id }}"},
+                args={"db_instance_id": "${{ TRIGGER.db_instance_id }}"},
             )
         ),
     )
@@ -527,12 +643,24 @@ async def test_a_revert_action_runs_under_the_response_action_and_is_not_reverti
         await _revert(service, executions, revert_exec_id)
 
 
+async def _check(
+    service: ResponseActionsService,
+    executions: _Executions,
+    response_action: ResponseAction,
+    params: ResponseActionCheckRunCreate,
+) -> str:
+    response = await start_check_run(
+        service, cast(WorkflowExecutionsService, executions), response_action.id, params
+    )
+    return response["wf_exec_id"]
+
+
 async def test_check_runs_the_check_without_the_run(
     service: ResponseActionsService,
 ) -> None:
     delete, restore = await _delete_database(service)
     executions = _Executions()
-    params = ResponseActionRunCreate(inputs={"db_instance_id": "db-1"})
+    params = ResponseActionCheckRunCreate(inputs={"db_instance_id": "db-1"})
 
     response = await start_check_run(
         service, cast(WorkflowExecutionsService, executions), delete.ref, params
@@ -542,34 +670,206 @@ async def test_check_runs_the_check_without_the_run(
     assert started["wf_id"] == delete.id
     (statement,) = started["dsl"].actions
     assert statement.action == "core.http_request"
-    assert started["payload"] == {"db_instance_id": "db-1"}
-    # A check lists as one and cannot be reverted
+    # The action reads the inputs of the run, and no result, when it runs
+    assert statement.args == {
+        "url": "https://example.com/${{ TRIGGER.inputs.db_instance_id }}"
+    }
+    assert started["payload"] == {"inputs": {"db_instance_id": "db-1"}, "result": None}
+    assert started["correlation_id"] is None
+    # A check lists as one and cannot be reverted or checked
     check_exec_id = response["wf_exec_id"]
     executions.runs[check_exec_id].status = WorkflowExecutionStatus.COMPLETED
     check_run = (check_exec_id, "run-1")
     state = (await service.revert_states([check_run]))[check_run]
-    assert (state.is_check, state.has_revert) == (True, False)
+    assert (state.is_check, state.has_revert, state.has_check) == (True, False, False)
     with pytest.raises(TracecatValidationError, match="cannot be reverted"):
         await _revert(service, executions, check_exec_id)
+    with pytest.raises(TracecatValidationError, match="cannot be reverted or checked"):
+        await _check(
+            service,
+            executions,
+            delete,
+            ResponseActionCheckRunCreate(wf_exec_id=check_exec_id),
+        )
 
-    # A check workflow starts with its args evaluated against the inputs
+    # A check workflow starts with its args evaluated against the inputs,
+    # and an empty RUN.result
     await service.update_response_action(
         delete.id,
         ResponseActionUpdate(
             check=ResponseActionCall(
                 workflow_id=WorkflowUUID.new(restore.id),
-                args={"id": "${{ TRIGGER.db_instance_id }}"},
+                args={
+                    "id": "${{ TRIGGER.db_instance_id }}",
+                    "snapshot_id": FALLBACK,
+                    "bare": "${{ RUN.result.final_snapshot_id }}",
+                },
             )
         ),
     )
-    await start_check_run(
-        service, cast(WorkflowExecutionsService, executions), delete.id, params
+    params = ResponseActionCheckRunCreate(
+        inputs={"db_instance_id": "db-1", "snapshot_id": "snap-in"}
     )
+    await _check(service, executions, delete, params)
     assert executions.started[-1]["wf_id"] == restore.id
-    assert executions.started[-1]["payload"] == {"id": "db-1"}
+    assert executions.started[-1]["payload"] == {
+        "id": "db-1",
+        "snapshot_id": "snap-in",
+        "bare": None,
+    }
 
     await service.update_response_action(delete.id, ResponseActionUpdate(check=None))
     with pytest.raises(TracecatValidationError, match="no check"):
-        await start_check_run(
-            service, cast(WorkflowExecutionsService, executions), delete.id, params
+        await _check(service, executions, delete, params)
+
+
+async def test_check_of_a_finished_run_reads_its_inputs_and_result(
+    service: ResponseActionsService,
+) -> None:
+    delete, restore = await _delete_database(service)
+    wf_exec_id = generate_exec_id(WorkflowUUID.new(delete.id))
+    correlation_id = "case-task:" + str(uuid.uuid4())
+    executions = _Executions(
+        runs={wf_exec_id: _Execution(correlation_id=correlation_id)},
+        inputs={"db_instance_id": "db-1", "case_id": "c", "task_id": "t"},
+        result={"final_snapshot_id": "snap-1"},
+    )
+    run = (wf_exec_id, "run-1")
+    state = (await service.revert_states([run]))[run]
+    assert (state.has_check, state.has_revert) == (True, True)
+    assert state.response_action_id == delete.id
+    params = ResponseActionCheckRunCreate(wf_exec_id=wf_exec_id)
+
+    # The saved check reads only TRIGGER, so the result is not loaded
+    executions.result_expired = True
+    check_exec_id = await _check(service, executions, delete, params)
+    executions.result_expired = False
+
+    (started,) = executions.started
+    assert started["wf_id"] == delete.id
+    assert started["payload"] == {"inputs": executions.inputs, "result": None}
+    # The check is listed under the case task of the run it checks
+    assert started["correlation_id"] == correlation_id
+    check_run = (check_exec_id, "run-1")
+    states = await service.revert_states([run, check_run])
+    assert states[check_run].is_check
+    # A check leaves the run to be checked again, and reverted
+    assert (states[run].has_check, states[run].has_revert) == (True, True)
+    assert states[run].reverted_by is None
+
+    # An action check that reads the result gets it when it runs
+    await service.update_response_action(
+        delete.id,
+        ResponseActionUpdate(
+            check=ResponseActionCall(
+                action_name="core.http_request",
+                args={"url": "https://example.com/" + FALLBACK},
+            )
+        ),
+    )
+    await _check(service, executions, delete, params)
+    (statement,) = executions.started[-1]["dsl"].actions
+    assert statement.args == {
+        "url": "https://example.com/${{ TRIGGER.result.final_snapshot_id"
+        " || TRIGGER.inputs.snapshot_id }}"
+    }
+    assert executions.started[-1]["payload"] == {
+        "inputs": executions.inputs,
+        "result": {"final_snapshot_id": "snap-1"},
+    }
+
+    # A check workflow starts with its args evaluated against the run
+    await service.update_response_action(
+        delete.id,
+        ResponseActionUpdate(
+            check=ResponseActionCall(
+                workflow_id=WorkflowUUID.new(restore.id),
+                args={"id": "${{ TRIGGER.db_instance_id }}", "snapshot_id": FALLBACK},
+            )
+        ),
+    )
+    await _check(service, executions, delete, params)
+    assert executions.started[-1]["wf_id"] == restore.id
+    assert executions.started[-1]["payload"] == {
+        "id": "db-1",
+        "snapshot_id": "snap-1",
+        "case_id": "c",
+        "task_id": "t",
+    }
+    assert executions.started[-1]["correlation_id"] == correlation_id
+    # With no args, it starts with the inputs of the run
+    await service.update_response_action(
+        delete.id,
+        ResponseActionUpdate(
+            check=ResponseActionCall(workflow_id=WorkflowUUID.new(restore.id))
+        ),
+    )
+    await _check(service, executions, delete, params)
+    assert executions.started[-1]["payload"] == executions.inputs
+    # The run can still be reverted after its checks
+    await _revert(service, executions, wf_exec_id)
+    states = await service.revert_states([run])
+    assert states[run].reverted_by is not None
+    assert states[run].has_check
+
+
+async def test_check_rejects_runs_it_cannot_check(
+    service: ResponseActionsService,
+) -> None:
+    delete, _ = await _delete_database(service)
+    other = await service.create_response_action(
+        ResponseActionCreate(
+            action_name="core.workflow.execute",
+            ref="other",
+            check=ResponseActionCall(action_name="core.http_request"),
         )
+    )
+    executions = _Executions(inputs={"db_instance_id": "db-1"})
+
+    async def check(wf_exec_id: str) -> str:
+        return await _check(
+            service,
+            executions,
+            delete,
+            ResponseActionCheckRunCreate(wf_exec_id=wf_exec_id),
+        )
+
+    # Not a response action's run, or a run that is not visible
+    with pytest.raises(TracecatNotFoundError):
+        await check(generate_exec_id(WorkflowUUID.new(uuid.uuid4())))
+    with pytest.raises(TracecatNotFoundError):
+        await check("not-an-execution-id")
+    wf_exec_id = generate_exec_id(WorkflowUUID.new(delete.id))
+    with pytest.raises(TracecatNotFoundError):
+        await check(wf_exec_id)
+    # A run of another response action
+    other_exec_id = generate_exec_id(WorkflowUUID.new(other.id))
+    executions.runs[other_exec_id] = _Execution()
+    with pytest.raises(TracecatValidationError, match="not of this response action"):
+        await check(other_exec_id)
+    # A run that did not complete
+    executions.runs[wf_exec_id] = _Execution(status=WorkflowExecutionStatus.RUNNING)
+    with pytest.raises(TracecatValidationError, match="completed"):
+        await check(wf_exec_id)
+    # A revert of the run
+    executions.runs[wf_exec_id].status = WorkflowExecutionStatus.COMPLETED
+    executions.result = {"final_snapshot_id": "snap-1"}
+    await service.update_response_action(
+        delete.id,
+        ResponseActionUpdate(
+            revert=ResponseActionCall(action_name="core.http_request"),
+            check=ResponseActionCall(
+                action_name="core.http_request", args={"url": FALLBACK}
+            ),
+        ),
+    )
+    revert_exec_id = await _revert(service, executions, wf_exec_id)
+    executions.runs[revert_exec_id].status = WorkflowExecutionStatus.COMPLETED
+    started = len(executions.started)
+    with pytest.raises(TracecatValidationError, match="cannot be reverted or checked"):
+        await check(revert_exec_id)
+    # Its result is gone from object storage
+    executions.result_expired = True
+    with pytest.raises(TracecatValidationError, match="no longer be read"):
+        await check(wf_exec_id)
+    assert len(executions.started) == started

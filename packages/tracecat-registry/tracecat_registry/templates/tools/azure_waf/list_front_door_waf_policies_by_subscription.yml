@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: List Front Door WAF policies by subscription
+  description: >-
+    Lists all of the protection policies within a subscription. Returns one page; `nextLink`
+    in the response is set when more results exist.
+  display_group: Azure WAF
+  doc_url: https://learn.microsoft.com/en-us/rest/api/frontdoorservice/webapplicationfirewall/policies/list-by-subscription?view=rest-frontdoorservice-webapplicationfirewall-2026-04-01
+  namespace: tools.azure_waf
+  name: list_front_door_waf_policies_by_subscription
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        The ID of the target subscription. The value must be an UUID.
+    api_version:
+      type: str
+      description: API version.
+      default: "2026-04-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: list_front_door_waf_policies_by_subscription
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/providers/Microsoft.Network/FrontDoorWebApplicationFirewallPolicies
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.list_front_door_waf_policies_by_subscription.result }}

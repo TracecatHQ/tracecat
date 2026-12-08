@@ -811,6 +811,40 @@ describe("CaseTasksPanel", () => {
     )
   })
 
+  it("cancels the new-task card with Escape alone, with labeled field pills", () => {
+    renderPanel()
+
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }))
+
+    expect(
+      screen.queryByRole("button", { name: "Cancel" })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Assignee" })).toHaveTextContent(
+      "Assignee"
+    )
+    expect(screen.getByRole("button", { name: "Action" })).toBeInTheDocument()
+
+    fireEvent.keyDown(screen.getByPlaceholderText("Task title"), {
+      key: "Escape",
+    })
+    expect(screen.queryByPlaceholderText("Task title")).not.toBeInTheDocument()
+  })
+
+  it("shows a chosen assignee as avatar and first name, not a pill", async () => {
+    renderPanel()
+
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }))
+    fireEvent.click(screen.getByRole("button", { name: "Assignee" }))
+    fireEvent.click(
+      await screen.findByRole("option", { name: /analyst@example.com/i })
+    )
+
+    const trigger = screen.getByRole("button", { name: "Assignee: Ana" })
+    expect(trigger).toHaveTextContent("Ana")
+    expect(trigger).not.toHaveTextContent("Lyst")
+    expect(trigger).not.toHaveClass("border")
+  })
+
   it("creates on Enter with exactly the six form keys, then resets for rapid entry", async () => {
     const user = userEvent.setup()
     renderPanel()

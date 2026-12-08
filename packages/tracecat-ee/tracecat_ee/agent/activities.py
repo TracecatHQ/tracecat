@@ -32,6 +32,10 @@ from tracecat.agent.error_policy import (
     registry_lock_invalid_data,
     tenant_entitlement_denied,
 )
+from tracecat.agent.mcp.discovery_cache import (
+    UserMCPDiscoveryCacheKey,
+    build_user_mcp_discovery_cache_key,
+)
 from tracecat.agent.mcp.internal_tools import (
     BUILDER_BUNDLED_ACTIONS,
     BUILDER_INTERNAL_TOOL_NAMES,
@@ -64,6 +68,7 @@ from tracecat.agent.tools import build_agent_tools
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.common import all_activities
+from tracecat.concurrency import gather_or_cancel
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
@@ -82,8 +87,15 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
 )
 from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat_ee.agent.http_mcp_compile import (
+    HTTPMCPCompileCoordinator,
+    build_http_mcp_compile_coordinator,
+    integration_updated_at,
+    resolve_http_refs_by_integration_id,
+)
 
 if TYPE_CHECKING:
+    from tracecat.db.models import MCPIntegration
     from tracecat.integrations.schemas import MCPToolSummary
 
 
@@ -460,6 +472,7 @@ class AgentActivities:
         *,
         role: Role,
         plugin_grant: SessionPluginGrant,
+        http_mcp_coordinator: HTTPMCPCompileCoordinator | None = None,
     ) -> BuildToolDefsResult:
         if any(is_http_mcp_server(server) for server in args.mcp_servers or ()):
             # Authored approval rules may still use an HTTP integration's old
@@ -650,71 +663,99 @@ class AgentActivities:
                         continue
                     configs_with_integration_id.append((hydrated, integration_id))
                     integration_id_by_server_name[hydrated["name"]] = integration_id
+            integrations: dict[uuid.UUID, MCPIntegration] = {}
             tool_policies_by_integration_id: dict[
                 uuid.UUID, dict[str, MCPToolSummary]
             ] = {}
             if configs_with_integration_id:
-                async with AgentPresetService.with_session(role=role) as svc:
-                    # One workspace-scoped read serves policy, address and
-                    # credentials for every server in this compile.
-                    integrations = await svc.load_mcp_integrations(
-                        {i for _, i in configs_with_integration_id}
+                if http_mcp_coordinator is not None:
+                    loaded_meta = await http_mcp_coordinator.load_integrations()
+                    integrations = loaded_meta.integrations
+                    tool_policies_by_integration_id = (
+                        loaded_meta.tool_policies_by_integration_id
                     )
-                    tool_policies_by_integration_id = svc.mcp_tool_policies(
-                        integrations.values()
-                    )
-                    # Address, route and credentials all come from the
-                    # integration row, as they do at execution. A stale or
-                    # edited payload can't send fresh credentials to an old
-                    # URL, or go direct by dropping ``tunnel_id``.
-                    try:
-                        refs = svc.mcp_integration_refs(
-                            [str(i) for _, i in configs_with_integration_id],
-                            integrations,
+                    http_ref_by_integration_id = loaded_meta.http_ref_by_integration_id
+                    resolvable_ids = list(
+                        dict.fromkeys(
+                            integration_id
+                            for _, integration_id in configs_with_integration_id
+                            if str(integration_id) in http_ref_by_integration_id
                         )
-                    except TracecatValidationError:
-                        refs = None
-                    http_ref_by_integration_id = {
-                        ref_id: ref
-                        for ref in refs or []
-                        if is_http_mcp_server(ref) and (ref_id := ref.get("id"))
-                    }
-                    for hydrated, integration_id in configs_with_integration_id:
-                        ref = http_ref_by_integration_id.get(str(integration_id))
-                        if ref is None:
-                            unusable_servers[hydrated["name"]] = (
-                                f"MCP integration for server {hydrated['name']!r} "
-                                "was not found in this workspace"
+                    )
+                    # Resolve this scope's integrations sequentially so a single
+                    # scope holds at most one outer DB session at a time (leaving
+                    # pool headroom for nested OAuth token refreshes), while
+                    # independent scopes still resolve concurrently in parallel.
+                    secrets_by_integration_id = {}
+                    for integration_id in resolvable_ids:
+                        secrets_by_integration_id[
+                            integration_id
+                        ] = await http_mcp_coordinator.resolve_integration_secrets(
+                            integration_id
+                        )
+                else:
+                    async with AgentPresetService.with_session(role=role) as svc:
+                        integrations = await svc.load_mcp_integrations(
+                            {i for _, i in configs_with_integration_id}
+                        )
+                        tool_policies_by_integration_id = svc.mcp_tool_policies(
+                            integrations.values()
+                        )
+                        http_ref_by_integration_id = (
+                            resolve_http_refs_by_integration_id(
+                                svc,
+                                [i for _, i in configs_with_integration_id],
+                                integrations,
                             )
-                            continue
-                        hydrated["url"] = ref["url"]
-                        if (transport := ref.get("transport")) is not None:
-                            hydrated["transport"] = transport
-                        else:
-                            hydrated.pop("transport", None)
-                        if (timeout := ref.get("timeout")) is not None:
-                            hydrated["timeout"] = timeout
-                        else:
-                            hydrated.pop("timeout", None)
-                        if tunnel_id := ref.get("tunnel_id"):
-                            hydrated["tunnel_id"] = tunnel_id
-                        else:
-                            hydrated.pop("tunnel_id", None)
-                        # Only credentials resolved below may reach the URL.
-                        hydrated.pop("headers", None)
-                        try:
-                            secrets = await svc.resolve_loaded_mcp_integration_secrets(
-                                integrations[integration_id]
-                            )
-                        except (ValueError, MCPSecretResolutionError):
-                            secrets = None
-                        if secrets:
-                            hydrated["headers"] = secrets
+                        )
+                        secrets_by_integration_id = {}
+                        for _, integration_id in configs_with_integration_id:
+                            if (
+                                str(integration_id) not in http_ref_by_integration_id
+                                or integration_id in secrets_by_integration_id
+                            ):
+                                continue
+                            try:
+                                secrets = (
+                                    await svc.resolve_loaded_mcp_integration_secrets(
+                                        integrations[integration_id]
+                                    )
+                                )
+                            except (ValueError, MCPSecretResolutionError):
+                                secrets = None
+                            secrets_by_integration_id[integration_id] = secrets
+
+                for hydrated, integration_id in configs_with_integration_id:
+                    ref = http_ref_by_integration_id.get(str(integration_id))
+                    if ref is None:
+                        unusable_servers[hydrated["name"]] = (
+                            f"MCP integration for server {hydrated['name']!r} "
+                            "was not found in this workspace"
+                        )
+                        continue
+                    hydrated["url"] = ref["url"]
+                    if (transport := ref.get("transport")) is not None:
+                        hydrated["transport"] = transport
+                    else:
+                        hydrated.pop("transport", None)
+                    if (timeout := ref.get("timeout")) is not None:
+                        hydrated["timeout"] = timeout
+                    else:
+                        hydrated.pop("timeout", None)
+                    if tunnel_id := ref.get("tunnel_id"):
+                        hydrated["tunnel_id"] = tunnel_id
+                    else:
+                        hydrated.pop("tunnel_id", None)
+                    # Only credentials resolved below may reach the URL.
+                    hydrated.pop("headers", None)
+                    if secrets := secrets_by_integration_id.get(integration_id):
+                        hydrated["headers"] = dict(secrets)
 
             # Tunneled servers get a short-lived gateway proxy for discovery.
             # It is dropped with the hydrated configs and never crosses the
             # Temporal boundary. A tunnel that cannot be used fails closed.
             reachable_servers: list[MCPHttpServerConfig] = []
+            cache_keys: dict[str, UserMCPDiscoveryCacheKey] = {}
             for hydrated in hydrated_servers:
                 if reason := unusable_servers.get(hydrated["name"]):
                     if args.fail_on_mcp_discovery_error:
@@ -727,14 +768,25 @@ class AgentActivities:
                     continue
                 if tunnel_id_str := hydrated.get("tunnel_id"):
                     try:
-                        if role.workspace_id is None or role.organization_id is None:
-                            raise ValueError("MCP tunnels require a workspace role")
-                        hydrated["tunnel_proxy"] = await resolve_mcp_tunnel_proxy(
-                            workspace_id=role.workspace_id,
-                            organization_id=role.organization_id,
-                            tunnel_id=uuid.UUID(tunnel_id_str),
-                            subject=f"mcp_integration:{hydrated.get('id', '')}",
-                        )
+                        if http_mcp_coordinator is not None:
+                            hydrated[
+                                "tunnel_proxy"
+                            ] = await http_mcp_coordinator.resolve_tunnel_proxy(
+                                tunnel_id=uuid.UUID(tunnel_id_str),
+                                subject=f"mcp_integration:{hydrated.get('id', '')}",
+                            )
+                        else:
+                            if (
+                                role.workspace_id is None
+                                or role.organization_id is None
+                            ):
+                                raise ValueError("MCP tunnels require a workspace role")
+                            hydrated["tunnel_proxy"] = await resolve_mcp_tunnel_proxy(
+                                workspace_id=role.workspace_id,
+                                organization_id=role.organization_id,
+                                tunnel_id=uuid.UUID(tunnel_id_str),
+                                subject=f"mcp_integration:{hydrated.get('id', '')}",
+                            )
                     except (ValueError, MCPConfigurationError) as e:
                         if args.fail_on_mcp_discovery_error:
                             raise
@@ -744,12 +796,26 @@ class AgentActivities:
                             error=str(e),
                         )
                         continue
+                if (
+                    integration_id := integration_id_by_server_name.get(
+                        hydrated["name"]
+                    )
+                ) is not None and (
+                    integration := integrations.get(integration_id)
+                ) is not None:
+                    cache_keys[hydrated["name"]] = build_user_mcp_discovery_cache_key(
+                        workspace_id=role.workspace_id,
+                        integration_id=integration_id,
+                        updated_at=integration_updated_at(integration),
+                        config=hydrated,
+                    )
                 reachable_servers.append(hydrated)
 
             try:
                 user_mcp_tools = await discover_user_mcp_tools(
                     reachable_servers,
                     fail_on_error=args.fail_on_mcp_discovery_error,
+                    cache_keys=cache_keys or None,
                 )
                 # Add user MCP tools to definitions, honoring stored policy:
                 # disabled or missing tools are dropped, approval-gated tools
@@ -979,6 +1045,11 @@ class AgentActivities:
         # Compile all agent scopes in one activity while preserving partitioned
         # outputs for MCP tokens, approvals, user MCP claims, and registry locks.
         ctx_role.set(args.role)
+        if len({scope.scope for scope in args.scopes}) != len(args.scopes):
+            raise_application_error_from_classification(
+                agent_preparation_failed(retryable=False)
+            )
+
         root_session_id = next(
             (scope.session_id for scope in args.scopes if scope.session_id), None
         )
@@ -987,18 +1058,30 @@ class AgentActivities:
         subagent_grant = SessionPluginGrant(
             superseded_namespaces=root_grant.superseded_namespaces
         )
-        results: dict[str, BuildToolDefsResult] = {}
-        for scope in args.scopes:
-            if scope.scope in results:
-                raise_application_error_from_classification(
-                    agent_preparation_failed(retryable=False)
-                )
-            results[scope.scope] = await self._build_scope_tool_definitions(
-                scope,
-                role=args.role,
-                plugin_grant=root_grant if scope.session_id else subagent_grant,
-            )
 
+        http_mcp_coordinator = build_http_mcp_compile_coordinator(
+            args.scopes,
+            role=args.role,
+        )
+        try:
+            compiled = await gather_or_cancel(
+                *(
+                    self._build_scope_tool_definitions(
+                        scope,
+                        role=args.role,
+                        plugin_grant=root_grant if scope.session_id else subagent_grant,
+                        http_mcp_coordinator=http_mcp_coordinator,
+                    )
+                    for scope in args.scopes
+                )
+            )
+        finally:
+            if http_mcp_coordinator is not None:
+                http_mcp_coordinator.clear_secrets()
+        results = {
+            scope.scope: scope_result
+            for scope, scope_result in zip(args.scopes, compiled, strict=True)
+        }
         return BuildAgentToolDefsResult(scopes=results)
 
     @activity.defn

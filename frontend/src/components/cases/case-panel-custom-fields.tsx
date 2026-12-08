@@ -5,8 +5,8 @@ import { z } from "zod"
 import type { CaseFieldRead, CaseUpdate } from "@/client"
 import {
   ExpandFieldCell,
-  JsonFieldDrawer,
-  LongTextFieldDrawer,
+  JsonFieldDialog,
+  LongTextFieldDialog,
 } from "@/components/cases/case-field-kind-dialogs"
 import {
   UrlFieldPopover,
@@ -187,7 +187,7 @@ function LongTextCustomField({
         onClick={() => setDialogOpen(true)}
         hasValue={currentValue.length > 0}
       />
-      <LongTextFieldDrawer
+      <LongTextFieldDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         fieldLabel={customField.display_name}
@@ -267,7 +267,7 @@ function JsonCustomField({
         onClick={() => setDialogOpen(true)}
         hasValue={hasValue}
       />
-      <JsonFieldDrawer
+      <JsonFieldDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         fieldLabel={customField.display_name}

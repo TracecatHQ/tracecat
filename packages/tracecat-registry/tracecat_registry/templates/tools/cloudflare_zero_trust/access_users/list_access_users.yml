@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: List Access users
+  description: >-
+    Gets a list of users for an account.
+  display_group: Cloudflare Zero Trust
+  doc_url: https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/users/methods/list/
+  namespace: tools.cloudflare_zero_trust
+  name: list_access_users
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Identifier.
+    name:
+      type: str | None
+      description: >-
+        The name of the user.
+      default: null
+    email:
+      type: str | None
+      description: >-
+        The email of the user.
+      default: null
+    search:
+      type: str | None
+      description: >-
+        Search for users by other listed query parameters.
+      default: null
+    page:
+      type: int | None
+      description: >-
+        Page number of results.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        Number of results per page. Maximum 1000.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/access/users
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          name: ${{ inputs.name }}
+          email: ${{ inputs.email }}
+          search: ${{ inputs.search }}
+          page: ${{ inputs.page }}
+          per_page: ${{ inputs.per_page }}
+  returns: ${{ steps.request.result }}

@@ -9,17 +9,25 @@ from pydantic import BaseModel
 from slugify import slugify
 from sqlalchemy import select
 
-from tracecat.db.models import ResponseAction, Workflow
+from tracecat.db.models import AgentPreset, ResponseAction, Workflow
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.response_actions.calls import validate_call_args
+from tracecat.response_actions.calls import (
+    validate_call_args,
+    validate_prompt,
+)
 from tracecat.response_actions.enums import (
     ResponseActionCallKind,
     ResponseActionErrorCode,
     ResponseActionKind,
 )
 from tracecat.response_actions.schemas import ResponseActionClassification
-from tracecat.response_actions.service import ResponseActionsService
+from tracecat.response_actions.service import (
+    ResponseActionsService,
+    call_of,
+    set_call,
+)
+from tracecat.response_actions.types import ResponseActionTarget
 from tracecat.sync import PullDiagnostic
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
@@ -48,7 +56,8 @@ class ResponseActionAdapter(FlatManifestAdapter):
 
     A response action's Git identity is a UUID, minted from its own row id on
     first push. Its file is named after its title. A workflow target is
-    written as the workflow's alias, or its Git source id when it has none.
+    written as the workflow's alias, or its Git source id when it has none,
+    and an agent target as the agent preset's slug.
     Case type files name it by its ref, so a pull does not rename the ref of
     one that is in use.
     """
@@ -76,10 +85,15 @@ class ResponseActionAdapter(FlatManifestAdapter):
             or response_action.action
             or response_action.workflow_alias
             or response_action.workflow_id
+            or response_action.agent
         )
 
     def import_identity(self, spec: BaseModel) -> tuple[str, ...] | None:
-        """Return the target: a workspace holds one response action per target."""
+        """Return the target: a workspace holds one response action per target.
+
+        Agents are the exception: any number of response actions run the same
+        agent with different prompts.
+        """
         response_action = cast(ResponseActionResourceSpec, spec)
         if response_action.action is not None:
             return ("action", response_action.action)
@@ -125,13 +139,34 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 )
             )
             aliases = dict(alias_rows.tuples().all())
+        slug_rows = await workspace_service.session.execute(
+            select(AgentPreset.id, AgentPreset.slug).where(
+                AgentPreset.workspace_id == workspace_service.workspace_id
+            )
+        )
+        slugs = dict(slug_rows.tuples().all())
         mapped = await self.source_ids_by_local_id(workspace_service)
         workflow_source_ids = await _workflow_source_ids(workspace_service)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
         for response_action, workflow in rows:
             source_id = mapped.get(response_action.id) or str(response_action.id)
-            if workflow is None:
+            if (agent_preset_id := response_action.agent_preset_id) is not None:
+                if (slug := slugs.get(agent_preset_id)) is None:
+                    # Its agent was deleted: there is nothing to name
+                    continue
+                spec = ResponseActionResourceSpec(
+                    id=source_id,
+                    ref=response_action.ref,
+                    title=response_action.title,
+                    description=response_action.description,
+                    agent=slug,
+                    prompt=response_action.prompt,
+                    classification=ResponseActionClassification.model_validate(
+                        response_action.classification
+                    ),
+                )
+            elif workflow is None:
                 if response_action.action_name is None:
                     continue
                 spec = ResponseActionResourceSpec(
@@ -168,17 +203,15 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     ),
                 )
             spec.check = _call_spec(
-                response_action.check_workflow_id,
-                response_action.check_action_name,
-                response_action.check_args,
+                call_of(response_action, ResponseActionCallKind.CHECK),
                 aliases=aliases,
+                slugs=slugs,
                 source_ids=workflow_source_ids,
             )
             spec.revert = _call_spec(
-                response_action.revert_workflow_id,
-                response_action.revert_action_name,
-                response_action.revert_args,
+                call_of(response_action, ResponseActionCallKind.REVERT),
                 aliases=aliases,
+                slugs=slugs,
                 source_ids=workflow_source_ids,
             )
             specs[source_id] = spec
@@ -215,11 +248,12 @@ class ResponseActionAdapter(FlatManifestAdapter):
         *,
         paths: PathsByType,
     ) -> list[PullDiagnostic]:
-        """Block pulls whose response actions name a workflow found nowhere.
+        """Block pulls whose response actions name a workflow or agent found nowhere.
 
-        A workflow resolves in the incoming commit first, then in the
-        workspace.
+        A workflow or an agent resolves in the incoming commit first, then in
+        the workspace.
         """
+        incoming_agents = {preset.slug for preset in spec.agent_presets.values()}
         incoming_aliases = {
             workflow.alias for workflow in spec.workflows.values() if workflow.alias
         }
@@ -235,6 +269,29 @@ class ResponseActionAdapter(FlatManifestAdapter):
             if target is not None
         ]
         for source_id, response_action, target in references:
+            if (agent := target.agent) is not None:
+                if (
+                    agent in incoming_agents
+                    or await _local_preset_id(workspace_service, agent) is not None
+                ):
+                    continue
+                diagnostics.append(
+                    PullDiagnostic(
+                        workflow_path=self.path_in(paths, source_id),
+                        workflow_title=self.display_name(response_action),
+                        error_type="dependency",
+                        message=(
+                            f"Response action references an agent with slug "
+                            f"{agent!r} that is in neither this commit nor "
+                            "the workspace"
+                        ),
+                        details={
+                            "code": "response_action_agent_not_found",
+                            "agent": agent,
+                        },
+                    )
+                )
+                continue
             alias = target.workflow_alias
             workflow_id = target.workflow_id
             if alias is not None:
@@ -300,6 +357,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         workflow_id=(
                             None
                             if response_action.action is not None
+                            or response_action.agent is not None
                             else await _local_workflow_id(
                                 workspace_service, response_action
                             )
@@ -359,7 +417,21 @@ class ResponseActionAdapter(FlatManifestAdapter):
         )
         for source_id, spec in ordered:
             workflow: Workflow | None = None
-            if spec.action is None:
+            agent_preset_id: uuid.UUID | None = None
+            if spec.agent is not None:
+                agent_preset_id = await _local_preset_id(workspace_service, spec.agent)
+                if agent_preset_id is None:
+                    raise TracecatValidationError(
+                        f"Response action {self.display_name(spec)!r} references "
+                        "an agent that does not exist in this workspace"
+                    )
+                try:
+                    validate_prompt(spec.prompt or "")
+                except TracecatValidationError as e:
+                    raise TracecatValidationError(
+                        f"Response action {self.display_name(spec)!r}: {e}"
+                    ) from e
+            elif spec.action is None:
                 workflow_id = await _local_workflow_id(workspace_service, spec)
                 if workflow_id is not None:
                     workflow = await session.scalar(
@@ -401,7 +473,15 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         reserved=file_refs,
                     ),
                 )
-            if workflow is not None:
+            response_action.agent_preset_id = agent_preset_id
+            response_action.prompt = spec.prompt if agent_preset_id else None
+            if agent_preset_id is not None:
+                response_action.kind = ResponseActionKind.AGENT.value
+                response_action.workflow_id = None
+                response_action.action_name = None
+                response_action.title = spec.title
+                response_action.description = spec.description
+            elif workflow is not None:
                 response_action.kind = ResponseActionKind.WORKFLOW.value
                 response_action.workflow_id = workflow.id
                 response_action.action_name = None
@@ -428,20 +508,15 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 if spec.classification
                 else {}
             )
-            (
-                response_action.check_workflow_id,
-                response_action.check_action_name,
-                response_action.check_args,
-            ) = await self._import_call(
-                workspace_service, spec, ResponseActionCallKind.CHECK, spec.check
-            )
-            (
-                response_action.revert_workflow_id,
-                response_action.revert_action_name,
-                response_action.revert_args,
-            ) = await self._import_call(
-                workspace_service, spec, ResponseActionCallKind.REVERT, spec.revert
-            )
+            for kind, call in (
+                (ResponseActionCallKind.CHECK, spec.check),
+                (ResponseActionCallKind.REVERT, spec.revert),
+            ):
+                set_call(
+                    response_action,
+                    kind,
+                    await self._import_call(workspace_service, spec, kind, call),
+                )
             if spec.ref is not None:
                 await refs.change_ref(response_action, spec.ref)
             session.add(response_action)
@@ -457,16 +532,35 @@ class ResponseActionAdapter(FlatManifestAdapter):
         spec: ResponseActionResourceSpec,
         kind: ResponseActionCallKind,
         call: ResponseActionCallSpec | None,
-    ) -> tuple[uuid.UUID | None, str | None, dict[str, Any] | None]:
-        """Workflow ID, action name and arguments to save for a revert or check.
+    ) -> ResponseActionTarget:
+        """What to save for a revert or check.
 
         Raises:
-            TracecatValidationError: If its workflow is not in the workspace,
-                or its arguments read a context they may not.
+            TracecatValidationError: If its workflow or agent is not in the
+                workspace, or its arguments or prompt read a context they may
+                not.
         """
         if call is None:
-            return None, None, None
+            return ResponseActionTarget()
         name = f"Response action {self.display_name(spec)!r}"
+        if call.agent is not None:
+            agent_preset_id = await _local_preset_id(workspace_service, call.agent)
+            if agent_preset_id is None:
+                raise TracecatValidationError(
+                    f"{name} has a {kind.value} agent that does not exist "
+                    "in this workspace"
+                )
+            try:
+                validate_prompt(
+                    call.prompt or "",
+                    call=kind,
+                    what=f"{kind.value} prompt",
+                )
+            except TracecatValidationError as e:
+                raise TracecatValidationError(f"{name}: {e}") from e
+            return ResponseActionTarget(
+                agent_preset_id=agent_preset_id, prompt=call.prompt
+            )
         workflow_id: uuid.UUID | None = None
         if call.action is None:
             workflow_id = await _local_workflow_id(workspace_service, call)
@@ -479,7 +573,9 @@ class ResponseActionAdapter(FlatManifestAdapter):
             validate_call_args(call.args, call=kind, is_action=call.action is not None)
         except TracecatValidationError as e:
             raise TracecatValidationError(f"{name}: {e}") from e
-        return workflow_id, call.action, call.args or None
+        return ResponseActionTarget(
+            workflow_id=workflow_id, action_name=call.action, args=call.args or None
+        )
 
     async def _row_for_target(
         self,
@@ -524,15 +620,37 @@ class ResponseActionAdapter(FlatManifestAdapter):
         )
 
 
+async def _local_preset_id(
+    workspace_service: SyncMappingService, slug: str
+) -> uuid.UUID | None:
+    """The workspace's live agent preset with this slug."""
+    return await workspace_service.session.scalar(
+        select(AgentPreset.id).where(
+            AgentPreset.workspace_id == workspace_service.workspace_id,
+            AgentPreset.slug == slug,
+            AgentPreset.deleted_at.is_(None),
+        )
+    )
+
+
 def _call_spec(
-    workflow_id: uuid.UUID | None,
-    action_name: str | None,
-    args: dict[str, Any] | None,
+    target: ResponseActionTarget,
     *,
     aliases: dict[uuid.UUID, str | None],
+    slugs: dict[uuid.UUID, str],
     source_ids: dict[uuid.UUID, str],
 ) -> ResponseActionCallSpec | None:
     """Project a revert or a check, naming its workflow as the target is named."""
+    workflow_id, action_name, args = (
+        target.workflow_id,
+        target.action_name,
+        target.args,
+    )
+    if target.agent_preset_id is not None:
+        if (slug := slugs.get(target.agent_preset_id)) is None:
+            # Its agent was deleted: there is nothing to name
+            return None
+        return ResponseActionCallSpec(agent=slug, prompt=target.prompt)
     if action_name is not None:
         return ResponseActionCallSpec(action=action_name, args=args or None)
     if workflow_id is None:

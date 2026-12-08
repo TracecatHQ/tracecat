@@ -9,7 +9,7 @@ export interface CommentWorkflowItem {
   /** Response action ID, sent as the comment's `response_action_id`. */
   id: string
   title: string
-  /** Workflow alias, or the registry action name for an action. */
+  /** Workflow alias, the registry action name of an action, or the slug of an agent. */
   alias: string | null
   kind: ResponseActionRead["kind"]
 }
@@ -19,7 +19,7 @@ export function toCommentWorkflowItems(
   responseActions: readonly ResponseActionRead[]
 ): CommentWorkflowItem[] {
   // The trigger consumer fails a comment whose workflow has no published
-  // definition or whose action left the registry, so neither is offered.
+  // definition or whose action or agent is gone, so neither is offered.
   const runnable = responseActions.filter((item) =>
     item.kind === "workflow"
       ? item.workflow_published === true
@@ -29,8 +29,9 @@ export function toCommentWorkflowItems(
     id: item.id,
     title: item.title,
     alias:
-      (item.kind === "workflow" ? item.workflow_alias : item.action_name) ??
-      null,
+      (item.kind === "workflow"
+        ? item.workflow_alias
+        : (item.action_name ?? item.agent)) ?? null,
     kind: item.kind,
   }))
 }

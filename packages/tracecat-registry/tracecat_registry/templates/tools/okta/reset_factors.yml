@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: Reset all factors
+  description: >-
+    Resets all factors for the specified user. All MFA factor enrollments return to the
+    unenrolled state.
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userlifecycle/#tag/UserLifecycle/operation/resetFactors
+  namespace: tools.okta
+  name: reset_factors
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    id:
+      type: str
+      description: >-
+        An ID, login, or login shortname (as long as the shortname is unambiguous) of an
+        existing Okta user.
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.id) }}/lifecycle/reset_factors
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+  returns: ${{ steps.request.result }}

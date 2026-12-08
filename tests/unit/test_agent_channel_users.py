@@ -49,7 +49,7 @@ from tracecat.auth.dependencies import OrgUserRole
 from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org, seed_system_scopes
-from tracecat.db.engine import get_async_session
+from tracecat.db.engine import AuthSession, get_async_session
 from tracecat.db.models import (
     AgentChannelBot,
     AgentChannelUser,
@@ -61,6 +61,7 @@ from tracecat.db.models import (
 )
 from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.redis.client import RedisClient
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.tiers.enums import Entitlement
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
@@ -137,6 +138,15 @@ async def _entitle(
     entitled: bool = True,
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+
+    @asynccontextmanager
+    async def _auth_session_cm() -> AsyncIterator[AuthSession]:
+        yield AuthSession(session)
+
+    monkeypatch.setattr(
+        "tracecat.tiers.access.get_async_session_auth_context_manager",
+        _auth_session_cm,
+    )
     tier = Tier(
         display_name=f"Tier {uuid.uuid4().hex[:8]}",
         entitlements={Entitlement.AGENT_CHANNELS_PREVIEW.value: entitled},
@@ -148,6 +158,7 @@ async def _entitle(
     await session.flush()
     session.add(OrganizationTier(organization_id=organization_id, tier_id=tier.id))
     await session.commit()
+    invalidate_org_entitlement_cache(organization_id)
 
 
 @pytest.fixture(autouse=True)

@@ -154,12 +154,17 @@ class MCPTokenClaims(BaseModel):
     here by name and runs the grant's action on its pinned resource. Names
     listed in ``deferred_actions`` are listed but refused.
     """
+    always_load_actions: list[str] = Field(default_factory=list)
+    """Canonical tool names marked with ``anthropic/alwaysLoad`` metadata.
 
-    @field_validator("deferred_actions")
+    Used only when tool search is enabled above the non-Anthropic tool-count
+    budget so explicitly selected preset tools load eagerly on turn 1.
+    """
+
+    @field_validator("deferred_actions", "always_load_actions")
     @classmethod
     def _canonicalize_deferred_actions(cls, names: list[str]) -> list[str]:
-        # Execution checks a call under its canonical name, so a deferred name
-        # in any other spelling would never match and the deny would not hold.
+        # Execution and metadata checks match tools under their canonical names.
         return list(dict.fromkeys(canonical_mcp_tool_name(name) for name in names))
 
 
@@ -180,6 +185,7 @@ def mint_mcp_token(
     internal_tool_context: InternalToolContext | None = None,
     tool_tunnels: dict[str, str] | None = None,
     resource_grants: dict[str, ResourceToolGrant] | None = None,
+    always_load_actions: list[str] | None = None,
     ttl_seconds: int | None = None,
 ) -> str:
     """Create a signed MCP JWT containing workspace identity and allowed actions.
@@ -208,6 +214,8 @@ def mint_mcp_token(
         tool_tunnels: Workspace tunnel name by registry action
         resource_grants: Generated resource tools by canonical name. These
             names must not also be allowed actions or internal tools.
+        always_load_actions: Optional canonical tool names to tag with
+            ``anthropic/alwaysLoad`` metadata when listed by the trusted server
         ttl_seconds: Token TTL in seconds (defaults to the agent sandbox timeout
             plus a small buffer so the token outlives one full turn)
 
@@ -266,6 +274,7 @@ def mint_mcp_token(
             tool_tunnels=tool_tunnels or {},
             registry_lock=registry_lock,
             resource_grants=resource_grants,
+            always_load_actions=always_load_actions or [],
         ).model_dump(mode="json", exclude_none=True)
     )
 

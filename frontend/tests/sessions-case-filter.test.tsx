@@ -222,6 +222,66 @@ describe("Sessions case filtering", () => {
     })
   })
 
+  it("loads more pages until the linked session shows up", async () => {
+    const mockListItems = jest.mocked(agentSessionsSearchSessions)
+    const linked = { ...CASE_ITEM, id: "item-2", source_id: "agent-session-2" }
+    mockListItems.mockImplementation((data) => {
+      const response =
+        data.cursor == null
+          ? {
+              items: [CASE_ITEM],
+              has_more: true,
+              next_cursor: "page-2",
+            }
+          : { ...EMPTY_PAGE, items: [linked] }
+      return Promise.resolve(response) as unknown as ReturnType<
+        typeof agentSessionsSearchSessions
+      >
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { result } = renderHook(
+      () =>
+        useSessions({
+          filters: DEFAULT_SESSION_FILTERS,
+          ...DEFAULT_SESSION_SORT,
+          autoRefresh: false,
+          initialSelectedId: "agent-session-2",
+        }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2))
+    expect(mockListItems).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: "page-2" })
+    )
+    expect(result.current.selectedId).toBe("agent-session-2")
+  })
+
+  it("drops a linked session the list does not hold", async () => {
+    const mockListItems = jest.mocked(agentSessionsSearchSessions)
+    mockListItems.mockResolvedValue({ ...EMPTY_PAGE, items: [CASE_ITEM] })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { result } = renderHook(
+      () =>
+        useSessions({
+          filters: DEFAULT_SESSION_FILTERS,
+          ...DEFAULT_SESSION_SORT,
+          autoRefresh: false,
+          initialSelectedId: "agent-session-2",
+        }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() => expect(result.current.selectedId).toBeNull())
+    expect(mockListItems).toHaveBeenCalledTimes(1)
+  })
+
   it("shows a clearable case filter", () => {
     const onClearCaseFilter = jest.fn()
 
@@ -360,7 +420,7 @@ describe("Sessions case filtering", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("does not request sessions without the scope or entitlement", () => {
+  it("does not request sessions without the scope", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
@@ -370,15 +430,22 @@ describe("Sessions case filtering", () => {
       { wrapper: createWrapper(queryClient) }
     )
     expect(screen.getByRole("status")).toHaveTextContent(/cannot view/)
+    expect(agentSessionsSearchSessions).not.toHaveBeenCalled()
     unmount()
+  })
 
-    mockUseScopeCheck.mockReturnValue(true)
+  it("lists the case's sessions without case add-ons", async () => {
     mockCaseAddonsEnabled = false
     render(
       <CaseAgentSessionsPanel caseId={CASE_ID} workspaceId="workspace-test" />,
-      { wrapper: createWrapper(queryClient) }
+      { wrapper: createWrapper(new QueryClient()) }
     )
-    expect(screen.getByRole("status")).toHaveTextContent(/Enterprise/)
-    expect(agentSessionsSearchSessions).not.toHaveBeenCalled()
+
+    await waitFor(() =>
+      expect(agentSessionsSearchSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ caseId: CASE_ID })
+      )
+    )
+    expect(screen.queryByText(/Enterprise/)).not.toBeInTheDocument()
   })
 })

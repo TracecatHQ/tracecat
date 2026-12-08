@@ -3131,6 +3131,94 @@
           ]
         }
       }
+    },
+    {
+      "slug": "coralogix-mcp",
+      "docs": "https://coralogix.com/docs/user-guides/mcp-server/setup/",
+      "default_connection_option": "remote-oauth",
+      "connection_options": [
+        {
+          "id": "remote-oauth",
+          "label": "Remote OAuth",
+          "description": "Connect to Coralogix's hosted MCP server and sign in with your Coralogix account via OAuth 2.1. Tools act with that user's Coralogix permissions.",
+          "docs": "https://coralogix.com/docs/user-guides/mcp-server/setup/",
+          "connection_spec": {
+            "server_type": "http",
+            "auth_type": "OAUTH2",
+            "server_uri": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+            "scopes": [],
+            "oauth_authorization_endpoint": null,
+            "oauth_token_endpoint": null,
+            "credentials": [
+              {
+                "key": "CORALOGIX_MCP_ENDPOINT",
+                "label": "Coralogix MCP server URL",
+                "description": "Regional Coralogix MCP endpoint: https://api.<region-domain>/mgmt/api/v1/mcp, e.g. https://api.us1.coralogix.com/mgmt/api/v1/mcp (US1), https://api.us2.coralogix.com/mgmt/api/v1/mcp (US2), https://api.eu1.coralogix.com/mgmt/api/v1/mcp (EU1), https://api.eu2.coralogix.com/mgmt/api/v1/mcp (EU2), https://api.ap1.coralogix.com/mgmt/api/v1/mcp (AP1), https://api.ap2.coralogix.com/mgmt/api/v1/mcp (AP2), or https://api.ap3.coralogix.com/mgmt/api/v1/mcp (AP3).",
+                "required": true,
+                "secret": false,
+                "type": "url",
+                "default_value": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+                "placeholder": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+                "target": "server_uri"
+              }
+            ],
+            "_research": {
+              "confidence": "high",
+              "docker_only": false,
+              "notes": "Coralogix hosts a first-party remote MCP server over streamable HTTP at https://api.<CORALOGIX_DOMAIN>/mgmt/api/v1/mcp in every SaaS region; the public coralogix/mcp-server repo is documentation/examples only. Probing /.well-known/oauth-protected-resource/mgmt/api/v1/mcp returns authorization_servers ['https://api.<region>/mgmt/api/v1/mcp_oauth'] with empty scopes_supported. The authorization server metadata at /mgmt/api/v1/mcp_oauth/.well-known/oauth-authorization-server advertises /authorize, /token, /register (dynamic client registration), PKCE S256, authorization_code and refresh_token grants, token_endpoint_auth_methods_supported ['none'], and empty scopes_supported, so endpoints are discovered per region and left null. Exposes 100+ tools across Core (DataPrime query, schema discovery), Alerts & Cases (read_alerts, search_alert_definitions, read_cases, get_case_events, manage_alerts, manage_cases, manage_alerts_scheduler), APM, Metrics, Dashboards, Parsing, and TCO.",
+              "sources": [
+                "https://coralogix.com/docs/user-guides/mcp-server/setup/",
+                "https://coralogix.com/docs/user-guides/mcp-server/tools/catalog/",
+                "https://github.com/coralogix/mcp-server",
+                "https://api.eu2.coralogix.com/.well-known/oauth-protected-resource/mgmt/api/v1/mcp",
+                "https://api.eu2.coralogix.com/mgmt/api/v1/mcp_oauth/.well-known/oauth-authorization-server"
+              ]
+            }
+          }
+        },
+        {
+          "id": "api-key",
+          "label": "API key",
+          "description": "Connect to Coralogix's hosted MCP server with a Coralogix personal or team API key in the Authorization header.",
+          "docs": "https://coralogix.com/docs/user-guides/mcp-server/setup/",
+          "connection_spec": {
+            "server_type": "http",
+            "auth_type": "CUSTOM",
+            "server_uri": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+            "credentials": [
+              {
+                "key": "CORALOGIX_MCP_ENDPOINT",
+                "label": "Coralogix MCP server URL",
+                "description": "Regional Coralogix MCP endpoint: https://api.<region-domain>/mgmt/api/v1/mcp, e.g. https://api.us1.coralogix.com/mgmt/api/v1/mcp (US1), https://api.us2.coralogix.com/mgmt/api/v1/mcp (US2), https://api.eu1.coralogix.com/mgmt/api/v1/mcp (EU1), https://api.eu2.coralogix.com/mgmt/api/v1/mcp (EU2), https://api.ap1.coralogix.com/mgmt/api/v1/mcp (AP1), https://api.ap2.coralogix.com/mgmt/api/v1/mcp (AP2), or https://api.ap3.coralogix.com/mgmt/api/v1/mcp (AP3).",
+                "required": true,
+                "secret": false,
+                "type": "url",
+                "default_value": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+                "placeholder": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+                "target": "server_uri"
+              },
+              {
+                "key": "Authorization",
+                "label": "Coralogix API key (Authorization header)",
+                "description": "Coralogix personal or team API key sent as 'Bearer <api-key>'. Tools act with the permissions assigned to that API key.",
+                "required": true,
+                "secret": true,
+                "placeholder": "Bearer <api-key>",
+                "target": "http_header"
+              }
+            ],
+            "_research": {
+              "confidence": "high",
+              "docker_only": false,
+              "notes": "Coralogix's MCP setup docs document API-key authentication as the alternative to OAuth 2.1 for non-interactive clients: send Authorization: Bearer <API-KEY> to https://api.<CORALOGIX_DOMAIN>/mgmt/api/v1/mcp. Optional headers supported by the server include mcp-read-only: true and mcp-toolsets.",
+              "sources": [
+                "https://coralogix.com/docs/user-guides/mcp-server/setup/",
+                "https://coralogix.com/docs/user-guides/mcp-server/tools/catalog/"
+              ]
+            }
+          }
+        }
+      ]
     }
   ]
 }

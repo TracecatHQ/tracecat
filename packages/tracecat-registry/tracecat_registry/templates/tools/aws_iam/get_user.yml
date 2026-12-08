@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Get user
+  description: >-
+    Retrieves information about the specified IAM user, including the user's creation date,
+    path, unique ID, and ARN. If you do not specify a user name, IAM determines the user name
+    implicitly based on the Amazon Web Services access key ID used to sign the request to this
+    operation.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/get_user.html
+  namespace: tools.aws_iam
+  name: get_user
+  expects:
+    UserName:
+      type: str | None
+      description: >-
+        The name of the user to get information about. This parameter is optional. If it is not
+        included, it defaults to the user making the request.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_user
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: get_user
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          UserName: ${{ inputs.UserName }}
+  returns: ${{ steps.get_user.result }}

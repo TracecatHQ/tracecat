@@ -220,15 +220,6 @@ async def resolve_agents_config(
             raise TracecatValidationError(
                 f"Subagent preset '{ref.preset}' cannot define its own agents in v1"
             )
-        if not supports_subagent_approvals:
-            tool_policy = await service.resolve_preset_tool_policy(
-                version, use_latest_skill_versions=follow_latest_versions
-            )
-            if has_manual_tool_approvals(tool_policy.tool_approvals):
-                raise TracecatValidationError(
-                    f"Subagent preset '{ref.preset}' uses manual approvals, "
-                    "which are not supported for subagents yet."
-                )
 
         binding = ResolvedAttachedSubagentRef(
             preset=ref.preset,
@@ -240,11 +231,23 @@ async def resolve_agents_config(
             preset_version_id=version.id,
         )
         if include_runtime_config:
-            preset = await service.get_preset(version.preset_id)
+            # resolve_agent_preset_config already resolves the child's tool
+            # policy with the same head-following setting; reuse its
+            # tool_approvals instead of running resolve_preset_tool_policy twice.
             child_config = await service.resolve_agent_preset_config(
                 preset_version_id=version.id,
                 resolve_dependencies_from_heads=follow_latest_versions,
                 include_deleted=True,
+            )
+            if not supports_subagent_approvals and has_manual_tool_approvals(
+                child_config.tool_approvals
+            ):
+                raise TracecatValidationError(
+                    f"Subagent preset '{ref.preset}' uses manual approvals, "
+                    "which are not supported for subagents yet."
+                )
+            preset = (
+                None if ref.description else await service.get_preset(version.preset_id)
             )
             description = (
                 ref.description
@@ -260,6 +263,15 @@ async def resolve_agents_config(
                 )
             )
         else:
+            if not supports_subagent_approvals:
+                tool_policy = await service.resolve_preset_tool_policy(
+                    version, use_latest_skill_versions=follow_latest_versions
+                )
+                if has_manual_tool_approvals(tool_policy.tool_approvals):
+                    raise TracecatValidationError(
+                        f"Subagent preset '{ref.preset}' uses manual approvals, "
+                        "which are not supported for subagents yet."
+                    )
             resolved_subagents.append(ResolvedSubagentResolution(binding=binding))
 
     return ResolvedAgentsConfigResult(subagents=resolved_subagents)

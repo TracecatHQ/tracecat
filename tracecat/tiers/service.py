@@ -13,7 +13,10 @@ from tracecat.authz.controls import require_scope
 from tracecat.db.models import Organization, OrganizationTier, Tier
 from tracecat.service import BaseOrgService, BaseService
 from tracecat.tiers import defaults as tier_defaults
-from tracecat.tiers.access import get_org_tier_and_resolved_tier
+from tracecat.tiers.access import (
+    get_org_tier_and_resolved_tier,
+    invalidate_org_entitlement_cache,
+)
 from tracecat.tiers.enums import ConcurrencyLimitName
 from tracecat.tiers.exceptions import (
     DefaultTierNotConfiguredError,
@@ -85,6 +88,7 @@ class TierService(BaseService):
         org_tier = OrganizationTier(organization_id=org_id, tier_id=default_tier.id)
         self.session.add(org_tier)
         await self.session.commit()
+        invalidate_org_entitlement_cache(org_id)
         await self.session.refresh(org_tier)
 
         # Load the tier relationship

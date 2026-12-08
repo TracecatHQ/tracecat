@@ -457,6 +457,52 @@ class TableRowChangeRead(Schema):
         default=None,
         description="Who made the change, and how. Null if it was not recorded.",
     )
+    overridden_by: ChangeSetRead | None = Field(
+        default=None,
+        description=(
+            "For a change an agent made, or one made via a workflow: the first "
+            "person whose direct change replaced one of its values, meaning "
+            "that change was the next one to that column (a delete replaces "
+            "every column). Null if none."
+        ),
+    )
+    is_override: bool = Field(
+        default=False,
+        description=(
+            "A person's direct change that replaced a value an agent or a workflow set."
+        ),
+    )
+
+
+class TableRowStateRead(Schema):
+    """A table row as it was at a moment, rebuilt from its history."""
+
+    table_id: UUID
+    row_id: UUID
+    as_of: datetime = Field(..., description="The moment the state is for.")
+    deleted: bool = Field(
+        ...,
+        description="The row had been deleted by as_of; row is its last values.",
+    )
+    row: dict[str, Any] = Field(
+        ...,
+        description=(
+            "The row's visible columns. updated_at is the time of the last "
+            "history line applied (the insert, if no update followed). A value "
+            'over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.'
+        ),
+    )
+    inserted_at: datetime = Field(..., description="When the row was inserted.")
+    deleted_at: datetime | None = Field(
+        default=None, description="When the row was deleted, if by as_of."
+    )
+    applied_change_ids: list[UUID] = Field(
+        ...,
+        description=(
+            "The history lines the state was built from, oldest first: the "
+            "insert, then each update and the delete up to as_of."
+        ),
+    )
 
 
 class TableRowHistoryRead(CursorPaginatedResponse[TableRowChangeRead]):

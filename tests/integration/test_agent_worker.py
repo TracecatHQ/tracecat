@@ -35,6 +35,9 @@ from tracecat_ee.agent.workflows.durable import (
 )
 
 from tests.conftest import AGENT_TASK_QUEUE
+from tests.temporal.durable_agent_failure_harness import (
+    mock_prepare_agent_run_activity,
+)
 from tracecat import config
 from tracecat.agent.common.stream_types import ToolCallContent
 from tracecat.agent.error_policy import user_agent_execution_failed
@@ -43,7 +46,10 @@ from tracecat.agent.executor.activity import (
     AgentExecutorResult,
 )
 from tracecat.agent.executor.schemas import ToolExecutionResult
-from tracecat.agent.preset.activities import resolve_agent_config_activity
+from tracecat.agent.preset.activities import (
+    prepare_agent_run_activity,
+    resolve_agent_config_activity,
+)
 from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.activities import (
     CreateSessionInput,
@@ -199,10 +205,30 @@ def agent_worker_factory(
         monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", task_queue)
         monkeypatch.setattr(config, "TRACECAT__EXECUTOR_QUEUE", task_queue)
 
+        registered_names = {
+            getattr(a, "__temporal_activity_definition").name for a in activities
+        }
+        extra_activities: list[Callable[..., Any]] = [resolve_agent_config_activity]
+        if "prepare_agent_run_activity" not in registered_names:
+            load_fn = next(
+                (
+                    a
+                    for a in activities
+                    if getattr(a, "__temporal_activity_definition").name
+                    == "load_session_activity"
+                ),
+                None,
+            )
+            extra_activities.append(
+                prepare_agent_run_activity
+                if custom_activities is None
+                else mock_prepare_agent_run_activity(load_session=load_fn)
+            )
+
         return Worker(
             client=client,
             task_queue=task_queue,
-            activities=[*activities, resolve_agent_config_activity],
+            activities=[*activities, *extra_activities],
             workflows=[DurableAgentWorkflow],
             workflow_runner=new_sandbox_runner(),
             activity_executor=threadpool,

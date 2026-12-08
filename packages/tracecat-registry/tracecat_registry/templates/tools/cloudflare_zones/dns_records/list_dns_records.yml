@@ -1,0 +1,160 @@
+type: action
+definition:
+  title: List DNS records
+  description: >-
+    List, search, sort, and filter a zone's DNS records. Requests with `cursor` or `prev_cursor`
+    use cursor pagination.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/
+  namespace: tools.cloudflare_zones
+  name: list_dns_records
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    zone_id:
+      type: str
+      description: >-
+        Identifier.
+    name:
+      type: str | None
+      description: >-
+        Exact value of the DNS record name. This is a convenience alias for `name.exact`.
+      default: null
+    name_exact:
+      type: str | None
+      description: >-
+        Exact value of the DNS record name. Name filters are case-insensitive.
+      default: null
+    name_contains:
+      type: str | None
+      description: >-
+        Substring of the DNS record name. Name filters are case-insensitive.
+      default: null
+    name_startswith:
+      type: str | None
+      description: >-
+        Prefix of the DNS record name. Name filters are case-insensitive.
+      default: null
+    name_endswith:
+      type: str | None
+      description: >-
+        Suffix of the DNS record name. Name filters are case-insensitive.
+      default: null
+    type:
+      type: str | None
+      description: >-
+        Record type.
+      default: null
+    content:
+      type: str | None
+      description: >-
+        Exact value of the DNS record content. This is a convenience alias for `content.exact`.
+      default: null
+    content_exact:
+      type: str | None
+      description: >-
+        Exact value of the DNS record content. Content filters are case-insensitive.
+      default: null
+    content_contains:
+      type: str | None
+      description: >-
+        Substring of the DNS record content. Content filters are case-insensitive.
+      default: null
+    proxied:
+      type: bool | None
+      description: >-
+        Whether the record is receiving the performance and security benefits of Cloudflare.
+      default: null
+    comment:
+      type: str | None
+      description: >-
+        Exact value of the DNS record comment. This is a convenience alias for `comment.exact`.
+      default: null
+    tag:
+      type: str | None
+      description: >-
+        Condition on the DNS record tag. Parameter values can be of the form `:` to search for
+        an exact `name:value` pair, or just `` to search for records with a specific tag name
+        regardless of its value. This is a convenience shorthand for the more powerful `tag.`
+        parameters.
+      default: null
+    search:
+      type: str | None
+      description: >-
+        Allows searching in multiple properties of a DNS record simultaneously. This parameter
+        is intended for human users, not automation. Its exact behavior is intentionally left
+        unspecified and is subject to change in the future.
+      default: null
+    match:
+      type: str | None
+      description: >-
+        Whether to match all search requirements or at least one (any). If set to `all`, acts
+        like a logical AND between filters. If set to `any`, acts like a logical OR instead.
+      default: null
+    tag_match:
+      type: str | None
+      description: >-
+        Whether to match all tag search requirements or at least one (any). If set to `all`,
+        acts like a logical AND between tag filters. If set to `any`, acts like a logical OR
+        instead.
+      default: null
+    order:
+      type: str | None
+      description: >-
+        Field to order DNS records by. Valid values: `type`, `name`, `content`, `ttl`,
+        `proxied`, `created_on`, `modified_on`.
+      default: null
+    direction:
+      type: str | None
+      description: >-
+        Direction to order DNS records in. Valid values: `asc`, `desc`.
+      default: null
+    cursor:
+      type: str | None
+      description: >-
+        Opaque token for cursor pagination, obtained from `result_info.cursor` of the previous
+        response. An empty value starts cursor pagination. Mutually exclusive with `page` and
+        `prev_cursor`.
+      default: null
+    page:
+      type: int | None
+      description: >-
+        Page number for offset pagination.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        Number of DNS records per page. Maximum 5000000.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones/${{ FN.url_encode(inputs.zone_id) }}/dns_records
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          name: ${{ inputs.name }}
+          name.exact: ${{ inputs.name_exact }}
+          name.contains: ${{ inputs.name_contains }}
+          name.startswith: ${{ inputs.name_startswith }}
+          name.endswith: ${{ inputs.name_endswith }}
+          type: ${{ inputs.type }}
+          content: ${{ inputs.content }}
+          content.exact: ${{ inputs.content_exact }}
+          content.contains: ${{ inputs.content_contains }}
+          proxied: ${{ inputs.proxied }}
+          comment: ${{ inputs.comment }}
+          tag: ${{ inputs.tag }}
+          search: ${{ inputs.search }}
+          match: ${{ inputs.match }}
+          tag_match: ${{ inputs.tag_match }}
+          order: ${{ inputs.order }}
+          direction: ${{ inputs.direction }}
+          cursor: ${{ inputs.cursor }}
+          page: ${{ inputs.page }}
+          per_page: ${{ inputs.per_page }}
+  returns: ${{ steps.request.result }}

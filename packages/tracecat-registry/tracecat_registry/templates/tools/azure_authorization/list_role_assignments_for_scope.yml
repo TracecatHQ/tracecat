@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: List role assignments for scope
+  description: >-
+    List all role assignments that apply to a scope.
+  display_group: Azure Authorization
+  doc_url: https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-scope?view=rest-authorization-2022-04-01
+  namespace: tools.azure_authorization
+  name: list_role_assignments_for_scope
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    scope:
+      type: str
+      description: >-
+        The fully qualified Azure Resource manager identifier of the resource, without a leading
+        slash, e.g. `subscriptions/{subscriptionId}` or
+        `subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}`.
+    filter:
+      type: str | None
+      description: >-
+        The filter to apply on the operation. Use $filter=atScope() to return all role
+        assignments at or above the scope. Use $filter=principalId eq {id} to return all role
+        assignments at, above or below the scope for the specified principal.
+      default: null
+    tenantId:
+      type: str | None
+      description: >-
+        Tenant ID for cross-tenant request.
+      default: null
+    skipToken:
+      type: str | None
+      description: >-
+        The skipToken to apply on the operation. Use $skipToken={skiptoken} to return paged role
+        assignments following the skipToken passed. Only supported on provider level calls.
+      default: null
+    api_version:
+      type: str
+      description: >-
+        API version.
+      default: '2022-04-01'
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/${{ inputs.scope }}/providers/Microsoft.Authorization/roleAssignments
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+          $filter: ${{ inputs.filter }}
+          tenantId: ${{ inputs.tenantId }}
+          $skipToken: ${{ inputs.skipToken }}
+  returns: ${{ steps.request.result }}

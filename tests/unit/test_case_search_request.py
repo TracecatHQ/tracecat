@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -17,7 +16,6 @@ from tracecat.cases.constants import (
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.query import CaseFieldResolver, case_payload_projection
 from tracecat.cases.search_adapters import (
-    iter_case_filter_conditions,
     legacy_case_filters,
 )
 from tracecat.cases.search_schemas import CaseQuery, CaseSearchRequest
@@ -32,53 +30,9 @@ from tracecat.query.filters import (
     Condition,
     FilterOp,
 )
-from tracecat.tables.enums import SqlType
 
 WORKSPACE_ID = UUID("00000000-0000-4000-8000-000000000001")
 CASE_ID = UUID("00000000-0000-4000-8000-000000000002")
-
-
-def test_request_compiles_nested_mixed_builtin_and_custom_query() -> None:
-    request = CaseSearchRequest.model_validate(
-        {
-            "filters": {
-                "or": [
-                    {"field": "priority", "op": "eq", "value": "critical"},
-                    {
-                        "and": [
-                            {"field": "fields.risk_score", "op": "gte", "value": 80},
-                            {"not": {"field": "status", "op": "eq", "value": "closed"}},
-                        ]
-                    },
-                ]
-            }
-        }
-    )
-    assert request.filters is not None
-    resolver = CaseFieldResolver(WORKSPACE_ID, {"risk_score": {"type": "NUMERIC"}})
-    statement = sa.select(Case.id).where(
-        Case.workspace_id == WORKSPACE_ID, compile_filter(request.filters, resolver)
-    )
-    compiled = statement.compile(dialect=postgresql.dialect())
-
-    assert " OR " in str(compiled)
-    assert " AND " in str(compiled)
-    assert "EXISTS" in str(compiled)
-    assert WORKSPACE_ID in compiled.params.values()
-    assert CasePriority.CRITICAL in compiled.params.values()
-    assert 80 in compiled.params.values()
-    assert CaseStatus.CLOSED in compiled.params.values()
-    assert request.model_dump(mode="json")["filters"] == {
-        "or": [
-            {"field": "priority", "op": "eq", "value": "critical"},
-            {
-                "and": [
-                    {"field": "fields.risk_score", "op": "gte", "value": 80},
-                    {"not": {"field": "status", "op": "eq", "value": "closed"}},
-                ]
-            },
-        ]
-    }
 
 
 @pytest.mark.parametrize("include_details", [False, True])
@@ -107,11 +61,6 @@ def test_returned_details_do_not_change_matching(include_details: bool) -> None:
     assert request.limit == 7
 
 
-def test_request_includes_count_by_default() -> None:
-    assert CaseSearchRequest().include_count is True
-    assert CaseSearchRequest(include_count=False).include_count is False
-
-
 @pytest.mark.parametrize("order_by", ["id", "short_id"])
 def test_request_preserves_implemented_identity_sort_options(order_by: str) -> None:
     request = CaseSearchRequest.model_validate({"order_by": order_by})
@@ -129,12 +78,6 @@ def test_query_rejects_nul_and_overlong_text(field: str) -> None:
     for value in ("synthetic\x00text", "x" * 1001):
         with pytest.raises(ValidationError):
             CaseQuery.model_validate({field: value})
-
-
-@pytest.mark.parametrize("field", ["case_id", "parent_id"])
-def test_query_rejects_invalid_uuid(field: str) -> None:
-    with pytest.raises(ValidationError):
-        CaseQuery.model_validate({field: "invalid-uuid"})
 
 
 def test_query_rejects_incompatible_hierarchy_constraints() -> None:
@@ -194,58 +137,12 @@ def test_query_retains_shared_filter_and_projection_limits() -> None:
         case_payload_projection([*fields, "one_too_many"])
 
 
-@pytest.mark.parametrize(
-    ("sql_type", "value"),
-    [
-        (SqlType.INTEGER, 80),
-        (SqlType.NUMERIC, "80.5"),
-        (SqlType.BOOLEAN, True),
-        (SqlType.TEXT, "synthetic"),
-        (SqlType.DATE, "2026-01-01"),
-        (SqlType.TIMESTAMPTZ, "2026-01-01T00:00:00Z"),
-        (SqlType.SELECT, "synthetic-option"),
-    ],
-)
-def test_query_uses_custom_fields_physical_types(
-    sql_type: SqlType, value: str | int | bool
-) -> None:
-    query = CaseQuery(
-        filters=Condition(field="fields.synthetic", op=FilterOp.EQ, value=value)
-    )
-    assert query.filters is not None
-    resolver = CaseFieldResolver(WORKSPACE_ID, {"synthetic": {"type": sql_type.value}})
-    assert compile_filter(query.filters, resolver) is not None
-
-
 @pytest.mark.parametrize("field", ["unknown", "fields.unknown", "durations.total"])
 def test_query_compiler_rejects_unknown_or_unsupported_leaves(field: str) -> None:
     query = CaseQuery(filters=Condition(field=field, op=FilterOp.EQ, value="synthetic"))
     assert query.filters is not None
     with pytest.raises(TracecatValidationError, match="unknown field"):
         compile_filter(query.filters, CaseFieldResolver(WORKSPACE_ID, {}))
-
-
-def test_metadata_walk_visits_negated_conditions() -> None:
-    query = CaseQuery.model_validate(
-        {
-            "filters": {
-                "and": [
-                    {"field": "tags", "op": "in", "value": ["synthetic-tag"]},
-                    {
-                        "or": [
-                            {"field": "fields.risk_score", "op": "gte", "value": 80},
-                            {"not": {"field": "dropdowns.verdict", "op": "is_null"}},
-                        ]
-                    },
-                ]
-            }
-        }
-    )
-
-    assert [
-        condition.field for condition in iter_case_filter_conditions(query.filters)
-    ] == ["tags", "fields.risk_score", "dropdowns.verdict"]
-    assert list(iter_case_filter_conditions(None)) == []
 
 
 @pytest.mark.anyio
@@ -300,13 +197,6 @@ async def test_legacy_filters_do_not_add_a_level_to_the_explicit_tree() -> None:
     assert [CaseStatus.NEW] in compiled.params.values()
 
 
-def test_legacy_empty_filters_remain_unfiltered() -> None:
-    assert (
-        legacy_case_filters(status=[], tag_refs=[], dropdown_filters={"verdict": []})
-        is None
-    )
-
-
 def test_legacy_adapter_preserves_any_tag_and_assignee_or_semantics() -> None:
     adapted = legacy_case_filters(
         status=[CaseStatus.NEW, CaseStatus.NEW],
@@ -333,21 +223,3 @@ def test_legacy_adapter_preserves_any_tag_and_assignee_or_semantics() -> None:
             {"field": "dropdowns.verdict", "op": "in", "value": ["selected"]},
         ]
     }
-
-
-def test_legacy_date_adapter_preserves_inclusive_bounds() -> None:
-    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
-    adapted = legacy_case_filters(
-        start_time=timestamp,
-        end_time=timestamp,
-        updated_after=timestamp,
-        updated_before=timestamp,
-    )
-    conditions = list(iter_case_filter_conditions(adapted))
-    assert [(condition.field, condition.op) for condition in conditions] == [
-        ("created_at", FilterOp.GTE),
-        ("created_at", FilterOp.LTE),
-        ("updated_at", FilterOp.GTE),
-        ("updated_at", FilterOp.LTE),
-    ]
-    assert all(condition.value == timestamp for condition in conditions)

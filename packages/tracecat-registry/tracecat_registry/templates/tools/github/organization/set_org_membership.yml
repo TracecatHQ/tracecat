@@ -1,0 +1,61 @@
+type: action
+definition:
+  title: Set organization membership for a user
+  description: >-
+    Only authenticated organization owners can add a member to the organization or update the
+    member's role. * If the authenticated user is _adding_ a member to the organization, the
+    invited user will receive an email inviting them to the organization. The user's membership
+    status will be `pending` until they accept the invitation. * Authenticated users can
+    _update_ a user's membership by passing the `role` parameter.
+  display_group: GitHub
+  doc_url: https://docs.github.com/en/rest/orgs/members#set-organization-membership-for-a-user
+  namespace: tools.github
+  name: set_org_membership
+  secrets:
+    - type: oauth
+      provider_id: github_app
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: github_app
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: github
+      grant_type: authorization_code
+      optional: true
+  expects:
+    org:
+      type: str
+      description: >-
+        The organization name. The name is not case sensitive.
+    username:
+      type: str
+      description: >-
+        The handle for the GitHub user account.
+    role:
+      type: str
+      description: >-
+        The role to give the user in the organization. Can be one of: * `admin` - The user will
+        become an owner of the organization. * `member` - The user will become a non-owner
+        member of the organization.
+    base_url:
+      type: str | None
+      description: >-
+        GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise
+        Server. If omitted, uses the workspace variable `github.base_url`, then
+        https://api.github.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/orgs/${{ FN.url_encode(inputs.org) }}/memberships/${{ FN.url_encode(inputs.username) }}
+        method: PUT
+        headers:
+          Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
+          Accept: application/vnd.github+json
+          X-GitHub-Api-Version: '2022-11-28'
+        payload:
+          role: ${{ inputs.role }}
+  returns: ${{ steps.request.result }}

@@ -18,6 +18,7 @@ from ipaddress import IPv4Address, IPv4Network, ip_address, ip_network
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, TypedDict, cast
+from unittest.mock import AsyncMock
 
 import orjson
 import pytest
@@ -1447,7 +1448,9 @@ async def _run_stdio_mcp_startup_burst_case(
     assert len(message_requests) == 2, message_requests
     assert "Bash" in message_requests[0].get("tools", [])
     # Web tools execute provider-side, so assert that the agent can select them
-    # without miscounting them as jailed NSTUN flows.
+    # without miscounting them as jailed NSTUN flows. The burst fixture mounts
+    # unprobed stdio MCP servers (unknown tool count), so tool search remains
+    # enabled as a fail-safe and web tools are advertised as deferred tools.
     advertised_tools = json.dumps(message_requests[0].get("messages", []))
     assert "WebFetch" in advertised_tools
     assert "WebSearch" in advertised_tools
@@ -2674,17 +2677,22 @@ async def _run_attached_skills_visible_case(
     async def fake_ensure_cached_skill_dir(
         self: SandboxedAgentExecutor,
         *,
-        service: SkillService,
         manifest_sha256: str,
-        skill_version_id: uuid.UUID,
+        version_files: Sequence[tuple[str, Any]],
+        download_semaphore: asyncio.Semaphore | None = None,
     ) -> Path:
-        del self, service, manifest_sha256, skill_version_id
+        del self, manifest_sha256, version_files, download_semaphore
         return cached_dir
 
     @contextlib.asynccontextmanager
     async def fake_skill_service_context(*, role: Role) -> AsyncIterator[object]:
         del role
-        yield cast(SkillService, object())
+        yield cast(
+            SkillService,
+            SimpleNamespace(
+                get_versions_file_materializations=AsyncMock(return_value={})
+            ),
+        )
 
     async def fake_build_claude_command(self: SandboxedCLITransport) -> list[str]:
         del self
@@ -2739,6 +2747,11 @@ async def _run_attached_skills_visible_case(
         SandboxedAgentExecutor,
         "_create_job_directory",
         fake_create_job_directory,
+    )
+    monkeypatch.setattr(
+        executor_activity,
+        "TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(tmp_path / "skill-cache"),
     )
     monkeypatch.setattr(
         executor_activity.SkillService,

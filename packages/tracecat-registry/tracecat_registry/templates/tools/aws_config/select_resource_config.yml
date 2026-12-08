@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: Select resource config
+  description: >-
+    Accepts a structured query language (SQL) `SELECT` command, performs the corresponding
+    search, and returns resource configurations matching the properties. For more information
+    about query components, see the Query Components section in the Config Developer Guide.
+  display_group: AWS Config
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/config/client/select_resource_config.html
+  namespace: tools.aws_config
+  name: select_resource_config
+  expects:
+    Expression:
+      type: str
+      description: >-
+        The SQL query `SELECT` command.
+    Limit:
+      type: int | None
+      description: >-
+        The maximum number of query results returned on each page.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The `nextToken` string returned in a previous request that you use to request the next
+        page of results in a paginated response.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: select_resource_config
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: config
+        method_name: select_resource_config
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Expression: ${{ inputs.Expression }}
+          Limit: ${{ inputs.Limit }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.select_resource_config.result }}

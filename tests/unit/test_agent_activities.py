@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from opentelemetry import context as otel_context
 from opentelemetry import trace
@@ -83,12 +86,14 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.mcp import plugin_tools, user_client
+from tracecat.agent.mcp.discovery_cache import USER_MCP_DISCOVERY_CACHE
 from tracecat.agent.mcp.plugin_tools import (
     PluginInternalTool,
     PluginToolGroup,
     SessionPluginGrant,
     SessionPluginTools,
 )
+from tracecat.agent.mcp.user_client import UserMCPClient
 from tracecat.agent.metrics import TurnOutcome
 from tracecat.agent.otel_config import AgentOtelConfig, ResolvedAgentOtelConfig
 from tracecat.agent.otel_delivery import OtelDeliveryPool
@@ -112,6 +117,7 @@ from tracecat.agent.session.activities import (
     load_session_activity,
 )
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.stream.feed import SessionFeedEventType
 from tracecat.agent.subagents import (
     ResolvedAgentsConfig,
@@ -769,6 +775,7 @@ class TestBuildToolDefinitionsActivity:
             _configs: list[dict[str, Any]],
             *,
             fail_on_error: bool = False,
+            **_kwargs: Any,
         ) -> dict[str, Any]:
             discover_fail_flags.append(fail_on_error)
             if timed_out:
@@ -831,6 +838,7 @@ class TestBuildToolDefinitionsActivity:
             configs: list[dict[str, Any]],
             *,
             fail_on_error: bool = False,
+            **_kwargs: Any,
         ) -> dict[str, MCPToolDefinition]:
             assert fail_on_error is False
             assert configs[0]["headers"] == {"authorization": "Bearer test-token"}
@@ -1072,7 +1080,10 @@ class TestBuildToolDefinitionsActivity:
         discovered: list[dict[str, Any]] = []
 
         async def mock_discover_user_mcp_tools(
-            configs: list[dict[str, Any]], *, fail_on_error: bool = False
+            configs: list[dict[str, Any]],
+            *,
+            fail_on_error: bool = False,
+            **_kwargs: Any,
         ) -> dict[str, MCPToolDefinition]:
             discovered.extend(configs)
             return _mcp_tools("Private", "search")
@@ -1501,10 +1512,566 @@ class TestBuildToolDefinitionsActivity:
         assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
         assert exc_info.value.non_retryable is True
 
+    @pytest.mark.anyio
+    async def test_build_agent_tool_definitions_compiles_scopes_concurrently_and_preserves_order(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Scopes run concurrently and preserve args.scopes key ordering."""
+        activities = AgentActivities()
+        all_started = asyncio.Event()
+        started_scopes: list[str] = []
+        release_slow = asyncio.Event()
+
+        async def fake_build_scope(
+            scope: BuildAgentScopeToolDefsArgs,
+            *,
+            role: Role,
+            plugin_grant: SessionPluginGrant,
+            **_kwargs: Any,
+        ) -> BuildToolDefsResult:
+            del role, plugin_grant
+            started_scopes.append(scope.scope)
+            if len(started_scopes) == 3:
+                all_started.set()
+            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            if scope.scope == "root":
+                await asyncio.wait_for(release_slow.wait(), timeout=1.0)
+            elif scope.scope == "fast":
+                release_slow.set()
+            return BuildToolDefsResult(
+                tool_definitions={
+                    f"core.{scope.scope}": MCPToolDefinition(
+                        name=f"core.{scope.scope}",
+                        description=scope.scope,
+                        parameters_json_schema={"type": "object"},
+                    )
+                },
+                registry_lock=RegistryLock(origins={}, actions={}),
+            )
+
+        monkeypatch.setattr(
+            agent_activities,
+            "_plugin_grant_or_empty",
+            AsyncMock(return_value=SessionPluginGrant()),
+        )
+        monkeypatch.setattr(
+            activities, "_build_scope_tool_definitions", fake_build_scope
+        )
+
+        result = await activities.build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root", tool_filters=ToolFilters()
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="mid", tool_filters=ToolFilters()
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="fast", tool_filters=ToolFilters()
+                    ),
+                ],
+            )
+        )
+
+        assert list(result.scopes.keys()) == ["root", "mid", "fast"]
+        assert set(result.scopes["root"].tool_definitions) == {"core.root"}
+        assert set(result.scopes["mid"].tool_definitions) == {"core.mid"}
+        assert set(result.scopes["fast"].tool_definitions) == {"core.fast"}
+
+    @pytest.mark.anyio
+    async def test_duplicate_compile_scope_fails_before_compiling_any_scope(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        activities = AgentActivities()
+        build_scope = AsyncMock()
+        monkeypatch.setattr(activities, "_build_scope_tool_definitions", build_scope)
+        duplicate_scope = BuildAgentScopeToolDefsArgs(
+            scope="root",
+            tool_filters=ToolFilters(),
+        )
+
+        with pytest.raises(ApplicationError):
+            await activities.build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[duplicate_scope, duplicate_scope],
+                )
+            )
+
+        build_scope.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_build_agent_tool_definitions_cancels_siblings_on_scope_failure(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """A failing scope cancels sibling scope compilations and propagates the error."""
+        activities = AgentActivities()
+        sibling_started = asyncio.Event()
+        sibling_cancelled = asyncio.Event()
+
+        async def fake_build_scope(
+            scope: BuildAgentScopeToolDefsArgs,
+            *,
+            role: Role,
+            plugin_grant: SessionPluginGrant,
+            **_kwargs: Any,
+        ) -> BuildToolDefsResult:
+            del role, plugin_grant
+            if scope.scope == "root":
+                await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+                raise ApplicationError("scope compile failed", non_retryable=True)
+            sibling_started.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                sibling_cancelled.set()
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(
+            agent_activities,
+            "_plugin_grant_or_empty",
+            AsyncMock(return_value=SessionPluginGrant()),
+        )
+        monkeypatch.setattr(
+            activities, "_build_scope_tool_definitions", fake_build_scope
+        )
+
+        with pytest.raises(ApplicationError, match="scope compile failed"):
+            await activities.build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="root", tool_filters=ToolFilters()
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="slow-child", tool_filters=ToolFilters()
+                        ),
+                    ],
+                )
+            )
+
+        assert sibling_cancelled.is_set()
+
+    @pytest.mark.anyio
+    async def test_build_agent_tool_definitions_deduplicates_http_mcp_across_scopes(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Shared HTTP MCP servers load metadata, secrets, tunnels, and tools once per compile."""
+        from tracecat.integrations import mcp_tunnel
+
+        USER_MCP_DISCOVERY_CACHE.clear()
+        jira_id = uuid.uuid4()
+        slack_id = uuid.uuid4()
+        tunnel_id = str(uuid.uuid4())
+        updated_at = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+        integrations = {
+            jira_id: MagicMock(spec=MCPIntegration, id=jira_id, updated_at=updated_at),
+            slack_id: MagicMock(
+                spec=MCPIntegration, id=slack_id, updated_at=updated_at
+            ),
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": "jira",
+                "url": "https://jira-mcp.example.test/mcp",
+                "id": str(jira_id),
+                "tunnel_id": tunnel_id,
+            },
+            {
+                "type": "http",
+                "name": "slack",
+                "url": "https://slack-mcp.example.test/mcp",
+                "id": str(slack_id),
+            },
+        ]
+        policies = {
+            jira_id: {
+                "getIssue": MCPToolSummary(name="getIssue", requires_approval=True),
+                "deleteIssue": MCPToolSummary(name="deleteIssue", enabled=False),
+                "searchIssues": MCPToolSummary(name="searchIssues"),
+            },
+            slack_id: {
+                "postMessage": MCPToolSummary(name="postMessage"),
+            },
+        }
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies=policies,
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda ids: {
+                i: integrations[i] for i in ids if i in integrations
+            }
+        )
+        preset_service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=lambda row: {"authorization": f"Bearer secret-{row.id}"}
+        )
+        _patch_registry(monkeypatch)
+        resolve_proxy = AsyncMock(return_value="http://token@gateway.internal:8080")
+        monkeypatch.setattr(mcp_tunnel, "resolve_mcp_tunnel_proxy", resolve_proxy)
+
+        remote_calls: list[str] = []
+
+        async def fake_discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            remote_calls.append(server_name)
+            if server_name == "jira":
+                assert config["tunnel_proxy"] == "http://token@gateway.internal:8080"
+                assert config["headers"] == {
+                    "authorization": f"Bearer secret-{jira_id}"
+                }
+                return _mcp_tools("jira", "getIssue", "deleteIssue", "searchIssues")
+            assert config["headers"] == {"authorization": f"Bearer secret-{slack_id}"}
+            return _mcp_tools("slack", "postMessage")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", fake_discover_once
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="triage",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[
+                            cast(
+                                Any,
+                                {
+                                    **refs[0],
+                                    "tools": [{"name": "getIssue"}],
+                                },
+                            )
+                        ],
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="notifier",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                    ),
+                ],
+            )
+        )
+
+        # Loaded, hydrated, tunneled, and discovered once per unique server.
+        preset_service.load_mcp_integrations.assert_awaited_once_with(
+            {jira_id, slack_id}
+        )
+        assert preset_service.resolve_loaded_mcp_integration_secrets.await_count == 2
+        assert resolve_proxy.await_count == 1
+        assert sorted(remote_calls) == ["jira", "slack"]
+
+        # Each scope gets its own filtered definitions and approvals.
+        assert set(result.scopes["root"].tool_definitions) == {
+            "mcp__jira__getIssue",
+            "mcp__jira__searchIssues",
+            "mcp__slack__postMessage",
+        }
+        assert result.scopes["root"].tool_approvals == {"mcp.jira.getIssue": True}
+        assert set(result.scopes["triage"].tool_definitions) == {"mcp__jira__getIssue"}
+        assert result.scopes["triage"].tool_approvals == {"mcp.jira.getIssue": True}
+        assert set(result.scopes["notifier"].tool_definitions) == {
+            "mcp__jira__getIssue",
+            "mcp__jira__searchIssues",
+            "mcp__slack__postMessage",
+        }
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_mcp_discovery_cache_hit_applies_fresh_db_policy_and_misses_on_updated_at(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Warm cache hits skip remote discovery while enforcing fresh DB policies."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        integration_id = uuid.uuid4()
+        t1 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        t2 = t1 + timedelta(seconds=5)
+        current_row = MagicMock(spec=MCPIntegration, id=integration_id, updated_at=t1)
+        current_policies: dict[uuid.UUID, dict[str, MCPToolSummary]] = {
+            integration_id: {
+                "getIssue": MCPToolSummary(name="getIssue", requires_approval=False),
+                "deleteIssue": MCPToolSummary(name="deleteIssue", enabled=True),
+            }
+        }
+        ref: dict[str, Any] = {
+            "type": "http",
+            "name": "jira",
+            "url": "https://jira-mcp.example.test/mcp",
+            "id": str(integration_id),
+        }
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies=current_policies,
+            secrets={"authorization": "Bearer synthetic-token"},
+            refs=[ref],
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda _ids: {integration_id: current_row}
+        )
+        preset_service.mcp_tool_policies = MagicMock(
+            side_effect=lambda _rows: current_policies
+        )
+        _patch_registry(monkeypatch)
+
+        remote_calls = 0
+
+        async def fake_discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal remote_calls
+            remote_calls += 1
+            return _mcp_tools(server_name, "getIssue", "deleteIssue")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", fake_discover_once
+        )
+        args = BuildToolDefsArgs(
+            role=mock_role,
+            tool_filters=ToolFilters(actions=[]),
+            mcp_servers=[cast(Any, dict(ref))],
+        )
+
+        # Cold run populates cache.
+        first = await AgentActivities().build_tool_definitions(args)
+        assert remote_calls == 1
+        assert set(first.tool_definitions) == {
+            "mcp__jira__getIssue",
+            "mcp__jira__deleteIssue",
+        }
+        assert first.tool_approvals is None
+
+        # Change DB policy without changing updated_at -> cache hit, fresh policy applied.
+        current_policies[integration_id] = {
+            "getIssue": MCPToolSummary(name="getIssue", requires_approval=True),
+            "deleteIssue": MCPToolSummary(name="deleteIssue", enabled=False),
+        }
+        second = await AgentActivities().build_tool_definitions(args)
+        assert remote_calls == 1
+        assert set(second.tool_definitions) == {"mcp__jira__getIssue"}
+        assert second.tool_approvals == {"mcp.jira.getIssue": True}
+
+        # Bump integration.updated_at -> cache miss triggers fresh remote discovery.
+        current_row.updated_at = t2
+        third = await AgentActivities().build_tool_definitions(args)
+        assert remote_calls == 2
+        assert set(third.tool_definitions) == {"mcp__jira__getIssue"}
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_multi_scope_discovery_preserves_per_scope_error_policy(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Broken servers fail once per compile and honor each scope's fail_on_error."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        good_id = uuid.uuid4()
+        bad_id = uuid.uuid4()
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            good_id: MagicMock(spec=MCPIntegration, id=good_id, updated_at=now),
+            bad_id: MagicMock(spec=MCPIntegration, id=bad_id, updated_at=now),
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": "good",
+                "url": "https://good.example.test/mcp",
+                "id": str(good_id),
+            },
+            {
+                "type": "http",
+                "name": "bad",
+                "url": "https://bad.example.test/mcp",
+                "id": str(bad_id),
+            },
+        ]
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda ids: {
+                i: integrations[i] for i in ids if i in integrations
+            }
+        )
+        _patch_registry(monkeypatch)
+
+        bad_calls = 0
+
+        async def fake_discover_once(
+            self: UserMCPClient, server_name: str, config: dict[str, Any]
+        ) -> dict[str, MCPToolDefinition]:
+            nonlocal bad_calls
+            if server_name == "bad":
+                bad_calls += 1
+                await asyncio.sleep(0.01)
+                request = httpx.Request("POST", config["url"])
+                response = httpx.Response(401, request=request)
+                raise httpx.HTTPStatusError(
+                    "Unauthorized", request=request, response=response
+                )
+            return _mcp_tools("good", "ping")
+
+        monkeypatch.setattr(
+            UserMCPClient, "_discover_server_tools_once", fake_discover_once
+        )
+
+        # Non-strict scopes skip the broken server once and keep the healthy one.
+        non_strict = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="child",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(r)) for r in refs],
+                        fail_on_mcp_discovery_error=False,
+                    ),
+                ],
+            )
+        )
+        assert bad_calls == 1
+        assert set(non_strict.scopes["root"].tool_definitions) == {"mcp__good__ping"}
+        assert set(non_strict.scopes["child"].tool_definitions) == {"mcp__good__ping"}
+
+        # Strict child scope fails with typed error while broken error stays uncached.
+        with pytest.raises(ApplicationError) as exc_info:
+            await AgentActivities().build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="root",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(refs[1]))],
+                            fail_on_mcp_discovery_error=False,
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="child",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(refs[1]))],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                    ],
+                )
+            )
+        assert bad_calls == 2
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.kind is RuntimeErrorKind.AGENT_MCP_AUTH_FAILED
+        USER_MCP_DISCOVERY_CACHE.clear()
+
+    @pytest.mark.anyio
+    async def test_multi_scope_credential_hydration_runs_concurrently_for_distinct_integrations(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Distinct integrations across scopes resolve credentials concurrently."""
+        USER_MCP_DISCOVERY_CACHE.clear()
+        ids = [uuid.uuid4() for _ in range(3)]
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        integrations = {
+            iid: MagicMock(spec=MCPIntegration, id=iid, updated_at=now) for iid in ids
+        }
+        refs: list[dict[str, Any]] = [
+            {
+                "type": "http",
+                "name": f"srv_{idx}",
+                "url": f"https://srv-{idx}.example.test/mcp",
+                "id": str(iid),
+            }
+            for idx, iid in enumerate(ids)
+        ]
+        all_started = asyncio.Event()
+        started_ids: set[uuid.UUID] = set()
+
+        async def barrier_secrets(row: MCPIntegration) -> dict[str, str]:
+            started_ids.add(row.id)
+            if len(started_ids) == 3:
+                all_started.set()
+            # Would time out if credential resolutions ran sequentially.
+            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            return {"authorization": f"Bearer {row.id}"}
+
+        preset_service = _patch_preset_service(
+            monkeypatch,
+            policies={},
+            refs=refs,
+        )
+        preset_service.load_mcp_integrations = AsyncMock(
+            side_effect=lambda req: {
+                i: integrations[i] for i in req if i in integrations
+            }
+        )
+        preset_service.resolve_loaded_mcp_integration_secrets = AsyncMock(
+            side_effect=barrier_secrets
+        )
+        _patch_registry(monkeypatch)
+        monkeypatch.setattr(
+            user_client,
+            "discover_user_mcp_tools",
+            AsyncMock(
+                side_effect=lambda cfgs, **_kw: _mcp_tools(cfgs[0]["name"], "ping")
+            ),
+        )
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope=f"scope_{idx}",
+                        tool_filters=ToolFilters(actions=[]),
+                        mcp_servers=[cast(Any, dict(refs[idx]))],
+                    )
+                    for idx in range(3)
+                ],
+            )
+        )
+
+        preset_service.load_mcp_integrations.assert_awaited_once_with(set(ids))
+        assert preset_service.resolve_loaded_mcp_integration_secrets.await_count == 3
+        assert len(result.scopes) == 3
+        USER_MCP_DISCOVERY_CACHE.clear()
+
 
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:
     service = AsyncMock()
+    service.prepare_auto_title = AsyncMock(return_value=None)
     with patch(
         "tracecat.agent.session.activities.AgentSessionService.with_session",
         return_value=_service_ctx(service),
@@ -1922,13 +2489,15 @@ class TestCreateSessionActivity:
             session_service.session.commit.assert_not_awaited()
 
     @pytest.mark.anyio
-    async def test_uses_existing_session_when_required(
+    @pytest.mark.parametrize("exists", [True, False])
+    async def test_require_existing_session(
         self,
         session_service: AsyncMock,
         mock_role: Role,
         mock_session_id: uuid.UUID,
+        exists: bool,
     ):
-        """Test that require_existing reuses a pre-existing session."""
+        """require_existing reuses an existing session and rejects unknown ones."""
         input = CreateSessionInput(
             role=mock_role,
             session_id=mock_session_id,
@@ -1936,11 +2505,22 @@ class TestCreateSessionActivity:
             entity_type=AgentSessionEntity.WORKFLOW,
             entity_id=uuid.uuid4(),
         )
-        session_service.get_session.return_value = _agent_session()
+        session_service.get_session.return_value = _agent_session() if exists else None
 
-        result = await create_session_activity(input)
+        if exists:
+            result = await create_session_activity(input)
+            assert result.success is True
+        else:
+            with pytest.raises(ApplicationError) as exc_info:
+                await create_session_activity(input)
+            classification = extract_error_classification(exc_info.value)
+            assert classification is not None
+            assert classification.owner is RuntimeErrorOwner.USER
+            assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+            assert exc_info.value.message == "Agent configuration is invalid"
+            assert str(mock_session_id) not in str(exc_info.value)
+            assert exc_info.value.non_retryable is True
 
-        assert result.success is True
         session_service.get_session.assert_awaited_once_with(mock_session_id)
         session_service.get_or_create_session.assert_not_called()
 
@@ -1990,36 +2570,6 @@ class TestCreateSessionActivity:
             push.assert_not_awaited()
 
     @pytest.mark.anyio
-    async def test_fails_when_required_session_is_missing(
-        self,
-        session_service: AsyncMock,
-        mock_role: Role,
-        mock_session_id: uuid.UUID,
-    ):
-        """Test that require_existing rejects unknown sessions."""
-        input = CreateSessionInput(
-            role=mock_role,
-            session_id=mock_session_id,
-            require_existing=True,
-            entity_type=AgentSessionEntity.WORKFLOW,
-            entity_id=uuid.uuid4(),
-        )
-        session_service.get_session.return_value = None
-
-        with pytest.raises(ApplicationError) as exc_info:
-            await create_session_activity(input)
-
-        classification = extract_error_classification(exc_info.value)
-        assert classification is not None
-        assert classification.owner is RuntimeErrorOwner.USER
-        assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
-        assert exc_info.value.message == "Agent configuration is invalid"
-        assert str(mock_session_id) not in str(exc_info.value)
-        assert exc_info.value.non_retryable is True
-        session_service.get_session.assert_awaited_once_with(mock_session_id)
-        session_service.get_or_create_session.assert_not_called()
-
-    @pytest.mark.anyio
     async def test_refuses_a_channel_envelope_into_an_existing_session(
         self,
         session_service: AsyncMock,
@@ -2052,107 +2602,154 @@ class TestCreateSessionActivity:
         assert exc_info.value.non_retryable is True
 
     @pytest.mark.anyio
-    @pytest.mark.parametrize("created", [True, False])
-    async def test_auto_titles_only_new_session_with_initial_prompt(
+    @pytest.mark.parametrize(
+        ("entity_type", "created", "should_title"),
+        [
+            (AgentSessionEntity.EXTERNAL_CHANNEL, True, True),
+            (AgentSessionEntity.EXTERNAL_CHANNEL, False, False),
+            (AgentSessionEntity.WORKFLOW, True, False),
+        ],
+    )
+    async def test_auto_titles_only_new_non_workflow_session_after_releasing_db(
         self,
-        session_service: AsyncMock,
         mock_role: Role,
         mock_session_id: uuid.UUID,
+        entity_type: AgentSessionEntity,
         created: bool,
+        should_title: bool,
     ):
-        """An initial prompt auto-titles new sessions but not existing ones."""
+        """New non-workflow sessions resolve auto-title and release DB before LLM."""
         input = CreateSessionInput(
             role=mock_role,
             session_id=mock_session_id,
-            entity_type=AgentSessionEntity.WORKFLOW,
+            title="Webhook Triage Workflow"
+            if entity_type is AgentSessionEntity.WORKFLOW
+            else "New Chat",
+            entity_type=entity_type,
             entity_id=uuid.uuid4(),
             initial_user_prompt="Investigate login failures",
         )
-        mock_agent_session = _agent_session()
-        session_service.get_or_create_session.return_value = (
-            mock_agent_session,
-            created,
+        mock_agent_session = _agent_session(
+            title=input.title, entity_type=entity_type.value
         )
-        session_service.auto_title_session_on_first_prompt = AsyncMock()
+        events: list[str] = []
+        plan = MagicMock()
+        service = AsyncMock()
+        service.get_or_create_session.return_value = (mock_agent_session, created)
 
-        result = await create_session_activity(input)
+        async def fake_prepare(*args: object, **kwargs: object) -> object:
+            del args, kwargs
+            events.append("prepare_auto_title")
+            return plan
+
+        service.prepare_auto_title = AsyncMock(side_effect=fake_prepare)
+
+        @asynccontextmanager
+        async def tracked_with_session(*, role: Role) -> AsyncIterator[AsyncMock]:
+            del role
+            events.append("db_open")
+            try:
+                yield service
+            finally:
+                events.append("db_close")
+
+        async def fake_complete(received_plan: object) -> str:
+            assert received_plan is plan
+            events.append("complete_auto_title")
+            return "Investigate login failures"
+
+        stream = MagicMock()
+        stream.clear_buffer = AsyncMock()
+        with (
+            patch(
+                "tracecat.agent.session.activities.AgentSessionService.with_session",
+                tracked_with_session,
+            ),
+            patch(
+                "tracecat.agent.session.activities.complete_auto_title",
+                AsyncMock(side_effect=fake_complete),
+            ) as complete_mock,
+            patch(
+                "tracecat.agent.session.activities.AgentStream.new",
+                AsyncMock(return_value=stream),
+            ),
+            patch(
+                "tracecat.agent.session.activities.is_channel_linked",
+                AsyncMock(return_value=False),
+            ),
+        ):
+            result = await create_session_activity(input)
 
         assert result.success is True
-        if created:
-            session_service.auto_title_session_on_first_prompt.assert_awaited_once_with(
+        if should_title:
+            service.prepare_auto_title.assert_awaited_once_with(
                 mock_agent_session,
                 "Investigate login failures",
                 expected_title=mock_agent_session.title,
             )
+            complete_mock.assert_awaited_once_with(plan)
+            assert events == [
+                "db_open",
+                "prepare_auto_title",
+                "db_close",
+                "complete_auto_title",
+            ]
         else:
-            session_service.auto_title_session_on_first_prompt.assert_not_awaited()
+            service.prepare_auto_title.assert_not_awaited()
+            complete_mock.assert_not_awaited()
 
 
 class TestLoadSessionActivity:
     """Tests for load_session_activity."""
 
     @pytest.mark.anyio
-    async def test_returns_not_found_for_missing_session(
+    @pytest.mark.parametrize(
+        ("stored", "expected_found", "expected_sdk_id", "expected_resume"),
+        [
+            (None, False, None, False),
+            ({}, True, None, False),
+            (
+                {
+                    "agents_binding": {"subagents": []},
+                    "sdk_session_id": "sdk-session-123",
+                },
+                True,
+                "sdk-session-123",
+                True,
+            ),
+        ],
+    )
+    async def test_loads_session_states(
         self,
         session_service: AsyncMock,
         mock_role: Role,
         mock_session_id: uuid.UUID,
+        stored: dict[str, Any] | None,
+        expected_found: bool,
+        expected_sdk_id: str | None,
+        expected_resume: bool,
     ):
-        """Test that loading a non-existent session returns found=False."""
-        session_service.get_session.return_value = None
+        session_service.get_session.return_value = (
+            None if stored is None else _agent_session(**stored)
+        )
 
         result = await load_session_activity(
             LoadSessionInput(role=mock_role, session_id=mock_session_id)
         )
 
         assert isinstance(result, LoadSessionResult)
-        assert result.found is False
-
-    @pytest.mark.anyio
-    async def test_loads_session_without_history(
-        self,
-        session_service: AsyncMock,
-        mock_role: Role,
-        mock_session_id: uuid.UUID,
-    ):
-        """Test loading a session that has no history."""
-        session_service.get_session.return_value = _agent_session()
-
-        result = await load_session_activity(
-            LoadSessionInput(role=mock_role, session_id=mock_session_id)
-        )
-
-        assert result.found is True
-        assert result.sdk_session_id is None
-        assert result.sdk_session_data is None
-        assert result.is_fork is False
-        assert result.agents_binding is None
-        assert result.has_resume_state is False
-
-    @pytest.mark.anyio
-    async def test_loads_session_with_history(
-        self,
-        session_service: AsyncMock,
-        mock_role: Role,
-        mock_session_id: uuid.UUID,
-    ):
-        """Test loading a session with existing history."""
-        agents_binding = ResolvedAgentsConfig.model_validate({"subagents": []})
-        session_service.get_session.return_value = _agent_session(
-            agents_binding=agents_binding.model_dump(mode="json"),
-            sdk_session_id="sdk-session-123",
-        )
-
-        result = await load_session_activity(
-            LoadSessionInput(role=mock_role, session_id=mock_session_id)
-        )
-
-        assert result.found is True
-        assert result.sdk_session_id == "sdk-session-123"
-        assert result.sdk_session_data is None
-        assert result.is_fork is False
-        assert result.agents_binding == agents_binding
-        assert result.has_resume_state is True
+        assert result.found is expected_found
+        if expected_found:
+            assert result.sdk_session_id == expected_sdk_id
+            assert result.sdk_session_data is None
+            assert result.is_fork is False
+            assert result.has_resume_state is expected_resume
+            if stored and "agents_binding" in stored:
+                assert result.agents_binding == ResolvedAgentsConfig.model_validate(
+                    stored["agents_binding"]
+                )
+            else:
+                assert result.agents_binding is None
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("source_sdk_id", ["source-sdk-session", None])
@@ -3704,7 +4301,6 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         mock_executor = SandboxedAgentExecutor(input=executor_input)
         manifest_sha256 = "manifest-sha"
-        skill_version_id = uuid.uuid4()
         version_files = [
             (
                 "skill-a/SKILL.md",
@@ -3734,8 +4330,6 @@ class TestSandboxedAgentExecutorSkillCaching:
                 ),
             ),
         ]
-        mock_service = AsyncMock()
-        mock_service.get_version_file_materialization.return_value = version_files
 
         started_two_downloads = asyncio.Event()
         release_downloads = asyncio.Event()
@@ -3777,9 +4371,8 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         task = asyncio.create_task(
             mock_executor._ensure_cached_skill_dir(
-                service=mock_service,
                 manifest_sha256=manifest_sha256,
-                skill_version_id=skill_version_id,
+                version_files=version_files,
             )
         )
         await asyncio.wait_for(started_two_downloads.wait(), timeout=1)
@@ -3803,9 +4396,7 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         mock_executor = SandboxedAgentExecutor(input=executor_input)
         manifest_sha256 = "manifest-sha"
-        skill_version_id = uuid.uuid4()
-        mock_service = AsyncMock()
-        mock_service.get_version_file_materialization.return_value = [
+        version_files = [
             (
                 "skill-a/SKILL.md",
                 MagicMock(
@@ -3845,9 +4436,8 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         cache_dir = await asyncio.wait_for(
             mock_executor._ensure_cached_skill_dir(
-                service=mock_service,
                 manifest_sha256=manifest_sha256,
-                skill_version_id=skill_version_id,
+                version_files=version_files,
             ),
             timeout=1,
         )
@@ -4163,3 +4753,368 @@ async def test_resource_tools_backfill_scopes_of_legacy_roles(
     build.assert_awaited_once_with(
         [binding], workspace_id=legacy.workspace_id, scopes=backfilled
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "entity_type",
+    [
+        AgentSessionEntity.WORKFLOW,
+        AgentSessionEntity.CASE,
+        AgentSessionEntity.AGENT_PRESET_BUILDER,
+    ],
+)
+async def test_load_artifact_working_set_skips_db_for_non_workspace_chat_entity(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    entity_type: AgentSessionEntity,
+) -> None:
+    """Non-WORKSPACE_CHAT turns must not open a DB session to load artifacts."""
+    with_session = MagicMock(side_effect=AssertionError("DB session must not open"))
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.AgentSessionService.with_session",
+        with_session,
+    )
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(update={"entity_type": entity_type})
+    )
+
+    assert await executor._load_artifact_working_set() is None
+    with_session.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_load_artifact_working_set_falls_back_to_db_when_entity_type_is_none(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy payloads without entity_type still check AgentSession in the DB."""
+    service = SimpleNamespace(
+        session=object(),
+        get_session=AsyncMock(
+            return_value=SimpleNamespace(entity_type=AgentSessionEntity.WORKSPACE_CHAT)
+        ),
+        list_artifacts=MagicMock(return_value=[]),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.AgentSessionService.with_session",
+        _async_ctx(service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.is_workspace_chat_entitled",
+        AsyncMock(return_value=True),
+    )
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(update={"entity_type": None})
+    )
+
+    result = await executor._load_artifact_working_set()
+
+    assert result is not None
+    assert result.artifacts == ()
+    service.get_session.assert_awaited_once_with(executor_input.session_id)
+
+
+@pytest.mark.anyio
+async def test_stage_resolved_skills_batches_db_lookups_and_stages_concurrently(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Cold skill staging batches DB materialization once and downloads/copies in parallel."""
+    cache_root = tmp_path / "cache"
+    skills_dir = tmp_path / "staged"
+    skills_dir.mkdir()
+
+    shared_sha = "c" * 64
+    skill_a = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-a",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="a" * 64,
+    )
+    skill_b = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-b",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="b" * 64,
+    )
+    skill_c1 = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-c1",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256=shared_sha,
+    )
+    skill_c2 = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-c2",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256=shared_sha,
+    )
+    skills = [skill_a, skill_b, skill_c1, skill_c2]
+
+    batch_calls: list[list[uuid.UUID]] = []
+
+    @asynccontextmanager
+    async def fake_skill_service(*, role: Role) -> AsyncIterator[Any]:
+        del role
+
+        class _Svc:
+            async def get_versions_file_materializations(
+                self, version_ids: list[uuid.UUID]
+            ) -> dict[uuid.UUID, list[tuple[str, Any]]]:
+                batch_calls.append(list(version_ids))
+                return {
+                    vid: [
+                        (
+                            "SKILL.md",
+                            SimpleNamespace(
+                                key=f"k-{vid}",
+                                bucket="skills",
+                                sha256="deadbeef",
+                                size_bytes=32,
+                            ),
+                        )
+                    ]
+                    for vid in version_ids
+                }
+
+        yield _Svc()
+
+    downloads_started = asyncio.Event()
+    in_flight_downloads = 0
+    max_in_flight_downloads = 0
+    downloaded_keys: list[str] = []
+
+    async def fake_download(
+        *,
+        key: str,
+        bucket: str,
+        output_path: Path,
+        expected_sha256: str | None = None,
+        max_bytes: int | None = None,
+    ) -> int:
+        del bucket, expected_sha256, max_bytes
+        nonlocal in_flight_downloads, max_in_flight_downloads
+        in_flight_downloads += 1
+        max_in_flight_downloads = max(max_in_flight_downloads, in_flight_downloads)
+        downloaded_keys.append(key)
+        if in_flight_downloads >= 3:
+            downloads_started.set()
+        await asyncio.wait_for(downloads_started.wait(), timeout=1.0)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(f"content:{key}")
+        in_flight_downloads -= 1
+        return 12
+
+    copy_barrier = threading.Barrier(2, timeout=2.0)
+    copy_lock = threading.Lock()
+    entered_copy = 0
+    real_copytree = shutil.copytree
+
+    def concurrent_copytree(src: Path, dst: Path, **kwargs: Any) -> Any:
+        nonlocal entered_copy
+        with copy_lock:
+            entered_copy += 1
+            should_sync = entered_copy <= 2
+        if should_sync:
+            copy_barrier.wait()
+        return real_copytree(src, dst, **kwargs)
+
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(cache_root),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.SkillService.with_session",
+        fake_skill_service,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.blob.download_file_to_path",
+        fake_download,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.shutil.copytree",
+        concurrent_copytree,
+    )
+
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(
+            update={"config": replace(executor_input.config, resolved_skills=skills)}
+        )
+    )
+    await executor._stage_resolved_skills(skills_dir)
+
+    assert len(batch_calls) == 1
+    assert batch_calls[0] == [
+        skill_a.skill_version_id,
+        skill_b.skill_version_id,
+        skill_c1.skill_version_id,
+    ]
+    assert max_in_flight_downloads == 3
+    assert len(downloaded_keys) == 3
+    assert (skills_dir / "skill-a" / "SKILL.md").read_text() == (
+        f"content:k-{skill_a.skill_version_id}"
+    )
+    assert (skills_dir / "skill-b" / "SKILL.md").read_text() == (
+        f"content:k-{skill_b.skill_version_id}"
+    )
+    assert (skills_dir / "skill-c1" / "SKILL.md").read_text() == (
+        f"content:k-{skill_c1.skill_version_id}"
+    )
+    assert (skills_dir / "skill-c2" / "SKILL.md").read_text() == (
+        f"content:k-{skill_c1.skill_version_id}"
+    )
+
+
+@pytest.mark.anyio
+async def test_stage_resolved_skills_warm_cache_skips_db_session(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """When all resolved skills are already cached on disk, no DB session opens."""
+    cache_root = tmp_path / "cache"
+    skills_dir = tmp_path / "staged"
+    skills_dir.mkdir()
+
+    skills = [
+        ResolvedSkillRef(
+            skill_id=uuid.uuid4(),
+            skill_name=f"warm-{idx}",
+            skill_version_id=uuid.uuid4(),
+            manifest_sha256=f"{idx:064x}",
+        )
+        for idx in range(3)
+    ]
+    for skill in skills:
+        cached = cache_root / skill.manifest_sha256
+        cached.mkdir(parents=True)
+        (cached / "SKILL.md").write_text(f"# {skill.skill_name}")
+
+    with_session = MagicMock(side_effect=AssertionError("DB session must not open"))
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(cache_root),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.SkillService.with_session",
+        with_session,
+    )
+
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(
+            update={"config": replace(executor_input.config, resolved_skills=skills)}
+        )
+    )
+    await executor._stage_resolved_skills(skills_dir)
+
+    with_session.assert_not_called()
+    for skill in skills:
+        assert (skills_dir / skill.skill_name / "SKILL.md").read_text() == (
+            f"# {skill.skill_name}"
+        )
+
+
+@pytest.mark.anyio
+async def test_stage_resolved_skills_cleans_temp_dirs_when_sibling_download_fails(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Cancelling a sibling skill download cleans up its .tmp-* cache directory."""
+    cache_root = tmp_path / "cache"
+    skills_dir = tmp_path / "staged"
+    skills_dir.mkdir()
+
+    failing_skill = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-fail",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="f" * 64,
+    )
+    sibling_skill = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-sibling",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="e" * 64,
+    )
+
+    @asynccontextmanager
+    async def fake_skill_service(*, role: Role) -> AsyncIterator[Any]:
+        del role
+
+        class _Svc:
+            async def get_versions_file_materializations(
+                self, version_ids: list[uuid.UUID]
+            ) -> dict[uuid.UUID, list[tuple[str, Any]]]:
+                return {
+                    vid: [
+                        (
+                            "SKILL.md",
+                            SimpleNamespace(
+                                key=f"k-{vid}",
+                                bucket="skills",
+                                sha256="deadbeef",
+                                size_bytes=32,
+                            ),
+                        )
+                    ]
+                    for vid in version_ids
+                }
+
+        yield _Svc()
+
+    sibling_started = asyncio.Event()
+    sibling_cancelled = asyncio.Event()
+
+    async def fake_download(
+        *,
+        key: str,
+        bucket: str,
+        output_path: Path,
+        expected_sha256: str | None = None,
+        max_bytes: int | None = None,
+    ) -> int:
+        del bucket, expected_sha256, max_bytes
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if key == f"k-{failing_skill.skill_version_id}":
+            await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+            raise RuntimeError("blob download failed")
+        output_path.write_text("partial")
+        sibling_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            sibling_cancelled.set()
+        return 7
+
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(cache_root),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.SkillService.with_session",
+        fake_skill_service,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.blob.download_file_to_path",
+        fake_download,
+    )
+
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(
+            update={
+                "config": replace(
+                    executor_input.config,
+                    resolved_skills=[failing_skill, sibling_skill],
+                )
+            }
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="blob download failed"):
+        await executor._stage_resolved_skills(skills_dir)
+
+    assert sibling_cancelled.is_set()
+    assert list(cache_root.glob(".tmp-*")) == []

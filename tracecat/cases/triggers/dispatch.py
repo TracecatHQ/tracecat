@@ -10,8 +10,10 @@ its outcome, after every start for it has been accepted.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 from pydantic import ValidationError
@@ -1070,19 +1072,27 @@ class CaseTriggerOutboxDispatcher:
         dsl: DSLInput | None = None
         registry_lock: RegistryLock | None = None
         trigger_defaults: dict[str, Any] = {}
+        start_guard: AbstractAsyncContextManager[None] = nullcontext()
+        record_agent_run: Callable[[], Awaitable[None]] | None = None
         if trigger.response_action_id is not None:
-            # A registry action: runs as a one-step workflow
+            # A registry action or an agent: runs as a one-step workflow
             response_actions = ResponseActionsService(session, role=role)
             try:
                 target = await response_actions.build_run_target(
                     await response_actions.get_response_action(
                         trigger.response_action_id
-                    )
+                    ),
+                    case_id=case.id,
                 )
             except (TracecatNotFoundError, TracecatValidationError):
                 log.warning("Comment response action missing or invalid")
                 return False
             dsl, registry_lock = target.dsl, target.registry_lock
+            # A start that fails must not leave the agent's session behind
+            start_guard = response_actions.starting(target)
+            record_agent_run = partial(
+                response_actions.record_agent_run, target, trigger.wf_exec_id
+            )
         else:
             defn = await WorkflowDefinitionsService(
                 session, role=role
@@ -1106,20 +1116,21 @@ class CaseTriggerOutboxDispatcher:
                 session, role=role
             ).workflow_trigger_defaults(trigger.workflow_id)
         try:
-            await service.create_workflow_execution_wait_for_start(
-                dsl=dsl,
-                wf_id=WorkflowUUID.new(trigger.workflow_id),
-                wf_exec_id=trigger.wf_exec_id,
-                payload={
-                    **trigger_defaults,
-                    **build_comment_workflow_payload(
-                        case=case, event=event, trigger=trigger
-                    ),
-                },
-                trigger_type=TriggerType.CASE,
-                registry_lock=registry_lock,
-                trigger_chain=trigger.trigger_chain[:TRIGGER_CHAIN_MAX_LENGTH],
-            )
+            async with start_guard:
+                await service.create_workflow_execution_wait_for_start(
+                    dsl=dsl,
+                    wf_id=WorkflowUUID.new(trigger.workflow_id),
+                    wf_exec_id=trigger.wf_exec_id,
+                    payload={
+                        **trigger_defaults,
+                        **build_comment_workflow_payload(
+                            case=case, event=event, trigger=trigger
+                        ),
+                    },
+                    trigger_type=TriggerType.CASE,
+                    registry_lock=registry_lock,
+                    trigger_chain=trigger.trigger_chain[:TRIGGER_CHAIN_MAX_LENGTH],
+                )
         except WorkflowAlreadyStartedError:
             # The ID may be held by a tombstone from an earlier attempt that
             # lost its commit, rather than by the run itself.
@@ -1132,4 +1143,6 @@ class CaseTriggerOutboxDispatcher:
                 error=redact_sensitive_text(str(e)),
             )
             return False
+        if record_agent_run is not None:
+            await record_agent_run()
         return True

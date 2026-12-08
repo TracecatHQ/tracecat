@@ -1,0 +1,73 @@
+type: action
+definition:
+  title: List key rotations
+  description: >-
+    Returns information about the key materials associated with the specified KMS key. You can
+    use the optional `IncludeKeyMaterial` parameter to control which key materials are included
+    in the response.
+  display_group: AWS KMS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/kms/client/list_key_rotations.html
+  namespace: tools.aws_kms
+  name: list_key_rotations
+  expects:
+    KeyId:
+      type: str
+      description: >-
+        Gets the key rotations for the specified KMS key. Specify the key ID or key ARN of the
+        KMS key. For example: Key ID: `1234abcd-12ab-34cd-56ef-1234567890ab` Key ARN:
+        `arn:aws:kms:us-east-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab` To get the
+        key ID and key ARN for a KMS key, use ListKeys or DescribeKey.
+    IncludeKeyMaterial:
+      type: str | None
+      description: >-
+        Use this optional parameter to control which key materials associated with this key are
+        listed in the response. The default value of this parameter is `ROTATIONS_ONLY`. If you
+        omit this parameter, KMS returns information on the key materials created by automatic
+        or on-demand key rotation. Valid values: `ALL_KEY_MATERIAL`, `ROTATIONS_ONLY`.
+      default: null
+    Limit:
+      type: int | None
+      description: >-
+        Use this parameter to specify the maximum number of items to return. When this value is
+        present, KMS does not return more than the specified number of items, but it might
+        return fewer. This value is optional.
+      default: null
+    Marker:
+      type: str | None
+      description: >-
+        Use this parameter in a subsequent request after you receive a response with truncated
+        results. Set it to the value of `NextMarker` from the truncated response you just
+        received.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_key_rotations
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: kms
+        method_name: list_key_rotations
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          KeyId: ${{ inputs.KeyId }}
+          IncludeKeyMaterial: ${{ inputs.IncludeKeyMaterial }}
+          Limit: ${{ inputs.Limit }}
+          Marker: ${{ inputs.Marker }}
+  returns: ${{ steps.list_key_rotations.result }}

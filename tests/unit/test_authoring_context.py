@@ -15,14 +15,19 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 from tracecat.agent.authoring_context import (
     ActionRequirementPayload,
     build_enabled_models,
     build_example_from_schema,
     evaluate_configuration,
+    has_credential_alternative,
+    list_unconfigured_actions,
     optional_secret_names,
 )
+from tracecat.integrations.enums import OAuthGrantType
+from tracecat.integrations.schemas import ProviderKey
 
 
 class TestBuildExampleFromSchema:
@@ -408,3 +413,154 @@ class TestAuthoringContextRouteCallerScoping:
             "secret_hints": role.scopes,
             "enabled_models": role.scopes,
         }
+
+
+class TestListUnconfiguredActions:
+    """``list_unconfigured_actions`` names actions missing required credentials."""
+
+    async def test_lists_only_actions_missing_required_credentials(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        role = SimpleNamespace(scopes=frozenset({"secret:read"}))
+        entries = [
+            (SimpleNamespace(namespace="core", name="http_request"), "tracecat"),
+            (SimpleNamespace(namespace="tools.acme", name="ready"), "tracecat"),
+            (SimpleNamespace(namespace="tools.acme", name="missing"), "tracecat"),
+            (SimpleNamespace(namespace="tools.acme", name="oauth_only"), "tracecat"),
+        ]
+        oauth_grant = RegistryOAuthSecret(
+            provider_id="acme", grant_type="client_credentials", optional=True
+        )
+        inherited_cert = RegistrySecret(name="ca_cert", keys=["CERT"], optional=True)
+        secrets_by_action = {
+            "core.http_request": [],
+            "tools.acme.ready": [RegistrySecret(name="acme", keys=["TOKEN"])],
+            "tools.acme.missing": [RegistrySecret(name="other", keys=["TOKEN"])],
+            "tools.acme.oauth_only": [oauth_grant, inherited_cert],
+        }
+        own_secrets_by_action = {
+            **secrets_by_action,
+            "tools.acme.oauth_only": [oauth_grant],
+        }
+
+        class _RegistryService:
+            async def list_actions_from_index(self) -> list[Any]:
+                return entries
+
+            async def get_actions_from_index(
+                self, action_names: list[str]
+            ) -> dict[str, Any]:
+                return {
+                    name: SimpleNamespace(
+                        manifest=SimpleNamespace(
+                            actions={
+                                name: SimpleNamespace(
+                                    secrets=own_secrets_by_action[name]
+                                )
+                            }
+                        )
+                    )
+                    for name in action_names
+                }
+
+            @staticmethod
+            def aggregate_secrets_from_manifest(
+                manifest: Any, action_name: str
+            ) -> list[Any]:
+                return secrets_by_action[action_name]
+
+        async def _secret_inventory(*_args: Any, **_kwargs: Any):
+            return {"acme": {"TOKEN"}, "ca_cert": {"CERT"}}
+
+        async def _oauth_inventory(*_args: Any, **_kwargs: Any):
+            return set()
+
+        monkeypatch.setattr(
+            "tracecat.agent.authoring_context.RegistryActionsService",
+            SimpleNamespace(
+                with_session=lambda role, session=None: _AsyncContext(
+                    _RegistryService()
+                ),
+                aggregate_secrets_from_manifest=_RegistryService.aggregate_secrets_from_manifest,
+            ),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.authoring_context.load_secret_inventory",
+            _secret_inventory,
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.authoring_context.load_oauth_inventory",
+            _oauth_inventory,
+        )
+
+        assert await list_unconfigured_actions(role=role) == [  # ty: ignore[invalid-argument-type]
+            "tools.acme.missing",
+            "tools.acme.oauth_only",
+        ]
+
+
+class TestHasCredentialAlternative:
+    """Actions offering only optional OAuth grants need one credential set up."""
+
+    _GRANTS: list[ActionRequirementPayload] = [
+        {
+            "type": "oauth",
+            "name": "acme_oauth",
+            "provider_id": "acme",
+            "grant_type": "authorization_code",
+            "optional": True,
+        },
+        {
+            "type": "oauth",
+            "name": "acme_oauth",
+            "provider_id": "acme",
+            "grant_type": "client_credentials",
+            "optional": True,
+        },
+        {
+            "type": "secret",
+            "name": "acme_service_account",
+            "required_keys": ["ACME_KEY"],
+            "optional_keys": [],
+            "optional": True,
+        },
+    ]
+
+    def test_none_set_up(self) -> None:
+        assert not has_credential_alternative(self._GRANTS, {}, set())
+
+    def test_connected_grant(self) -> None:
+        connected = {
+            ProviderKey(id="acme", grant_type=OAuthGrantType.CLIENT_CREDENTIALS)
+        }
+        assert has_credential_alternative(self._GRANTS, {}, connected)
+
+    def test_alternative_secret(self) -> None:
+        inventory = {"acme_service_account": {"ACME_KEY"}}
+        assert has_credential_alternative(self._GRANTS, inventory, set())
+
+    def test_secret_missing_required_key(self) -> None:
+        inventory = {"acme_service_account": {"OTHER"}}
+        assert not has_credential_alternative(self._GRANTS, inventory, set())
+
+    def test_actions_without_optional_only_grants_pass(self) -> None:
+        optional_secret: list[ActionRequirementPayload] = [
+            {
+                "type": "secret",
+                "name": "mtls",
+                "required_keys": ["CERT"],
+                "optional_keys": [],
+                "optional": True,
+            }
+        ]
+        assert has_credential_alternative(optional_secret, {}, set())
+        required_grant: list[ActionRequirementPayload] = [
+            {
+                "type": "oauth",
+                "name": "acme_oauth",
+                "provider_id": "acme",
+                "grant_type": "authorization_code",
+                "optional": False,
+            }
+        ]
+        assert has_credential_alternative(required_grant, {}, set())

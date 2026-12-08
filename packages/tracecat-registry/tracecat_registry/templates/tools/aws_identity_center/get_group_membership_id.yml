@@ -1,0 +1,56 @@
+type: action
+definition:
+  title: Get group membership id
+  description: >-
+    Retrieves the `MembershipId` in an identity store. If you have administrator access to a
+    member account, you can use this API from the member account.
+  display_group: AWS IAM Identity Center
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/identitystore/client/get_group_membership_id.html
+  namespace: tools.aws_identity_center
+  name: get_group_membership_id
+  expects:
+    IdentityStoreId:
+      type: str
+      description: >-
+        The globally unique identifier for the identity store.
+    GroupId:
+      type: str
+      description: >-
+        The identifier for a group in the identity store.
+    MemberId:
+      type: dict[str, Any]
+      description: >-
+        An object that contains the identifier of a group member. Setting the `UserID` field to
+        the specific identifier for a user indicates that the user is a member of the group.
+        Fields: `UserId`.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_group_membership_id
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: identitystore
+        method_name: get_group_membership_id
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          IdentityStoreId: ${{ inputs.IdentityStoreId }}
+          GroupId: ${{ inputs.GroupId }}
+          MemberId: ${{ inputs.MemberId }}
+  returns: ${{ steps.get_group_membership_id.result }}

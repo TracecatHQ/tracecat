@@ -73,3 +73,6 @@ class DurableAgentWorkflowPatch(StrEnum):
     DENY_APPROVED_ACTIONS_OUTSIDE_POLICY = (
         "durable-agent-deny-unlisted-approved-actions-v1"
     )
+    # Reused once; safe only because no environment ever ran #4507 (2be33abcf).
+    # The mist pin must move past this PR before any mist release or staging deploy.
+    BATCH_PREP_ACTIVITIES = "durable-agent-batch-prep-activities-v1"

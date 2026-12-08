@@ -1,0 +1,89 @@
+type: action
+definition:
+  title: List entities for policy
+  description: >-
+    Lists all IAM users, groups, and roles that the specified managed policy is attached to. You
+    can use the optional `EntityFilter` parameter to limit the results to a particular type of
+    entity (users, groups, or roles).
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/list_entities_for_policy.html
+  namespace: tools.aws_iam
+  name: list_entities_for_policy
+  expects:
+    PolicyArn:
+      type: str
+      description: >-
+        The Amazon Resource Name (ARN) of the IAM policy for which you want the versions. For
+        more information about ARNs, see Amazon Resource Names (ARNs) in the Amazon Web Services
+        General Reference.
+    EntityFilter:
+      type: str | None
+      description: >-
+        The entity type to use for filtering the results. For example, when `EntityFilter` is
+        `Role`, only the roles that are attached to the specified policy are returned. This
+        parameter is optional. Valid values: `User`, `Role`, `Group`, `LocalManagedPolicy`,
+        `AWSManagedPolicy`.
+      default: null
+    PathPrefix:
+      type: str | None
+      description: >-
+        The path prefix for filtering the results. This parameter is optional. If it is not
+        included, it defaults to a slash (/), listing all entities.
+      default: null
+    PolicyUsageFilter:
+      type: str | None
+      description: >-
+        The policy usage method to use for filtering the results. To list only permissions
+        policies, set `PolicyUsageFilter` to `PermissionsPolicy`. To list only the policies used
+        to set permissions boundaries, set the value to `PermissionsBoundary`. Valid values:
+        `PermissionsPolicy`, `PermissionsBoundary`.
+      default: null
+    Marker:
+      type: str | None
+      description: >-
+        Use this parameter only when paginating results and only after you receive a response
+        indicating that the results are truncated. Set it to the value of the `Marker` element
+        in the response that you received to indicate where the next call should start.
+      default: null
+    MaxItems:
+      type: int | None
+      description: >-
+        Use this only when paginating results to indicate the maximum number of items you want
+        in the response. If additional items exist beyond the maximum you specify, the
+        `IsTruncated` response element is `true`. If you do not include this parameter, the
+        number of items defaults to 100.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_entities_for_policy
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: list_entities_for_policy
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          PolicyArn: ${{ inputs.PolicyArn }}
+          EntityFilter: ${{ inputs.EntityFilter }}
+          PathPrefix: ${{ inputs.PathPrefix }}
+          PolicyUsageFilter: ${{ inputs.PolicyUsageFilter }}
+          Marker: ${{ inputs.Marker }}
+          MaxItems: ${{ inputs.MaxItems }}
+  returns: ${{ steps.list_entities_for_policy.result }}

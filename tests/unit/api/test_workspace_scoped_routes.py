@@ -28,6 +28,7 @@ WORKSPACE_ROUTE_PREFIXES = [
     "/forms",
     "/integrations",
     "/mcp-integrations",
+    "/overrides",
     "/providers",
     "/schedules",
     "/secrets",

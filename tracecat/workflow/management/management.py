@@ -12,11 +12,13 @@ import yaml
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from temporalio import activity
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.audit.logger import AuditEventDetails, audit_log
+from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.case_types.references import ensure_workflows_not_referenced
 from tracecat.cases.event_schemas import (
@@ -33,7 +35,6 @@ from tracecat.db.models import (
     CaseTrigger,
     Form,
     ResponseAction,
-    Schedule,
     Webhook,
     Workflow,
     WorkflowDefinition,
@@ -102,6 +103,13 @@ from tracecat.workflow.actions.schemas import (
     validate_control_flows,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.schemas import (
+    WorkflowCreatedEvent,
+    WorkflowDeletedEvent,
+    WorkflowPublishedEvent,
+)
+from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.types import DRAFT_SECTIONS
 from tracecat.workflow.executions.enums import ExecutionType, TriggerType
 from tracecat.workflow.executions.rerun import (
     WorkflowRerunPlan,
@@ -116,6 +124,7 @@ from tracecat.workflow.management.layout import (
     WorkflowActionLayoutInput,
     auto_generate_layout,
 )
+from tracecat.workflow.management.queries import build_workflow_listing_stmt
 from tracecat.workflow.management.schemas import (
     ExternalWorkflowDefinition,
     GetErrorHandlerWorkflowIDActivityInputs,
@@ -170,6 +179,10 @@ class WorkflowsManagementService(BaseWorkspaceService):
 
     service_name = "workflows"
 
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
+
     def _workflow_update_audit_details(
         self, workflow_id: WorkflowID, params: WorkflowUpdate
     ) -> AuditEventDetails:
@@ -190,59 +203,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
             "error_handler": dsl.error_handler,
         }
 
-    @staticmethod
-    def _build_schedule_summary_subqueries() -> tuple[sa.Subquery, sa.Subquery]:
-        """Build schedule summary subqueries for list endpoints."""
-        schedule_count_subq = (
-            select(
-                Schedule.workflow_id.label("workflow_id"),
-                sa.func.count(Schedule.id).label("online_schedule_count"),
-            )
-            .where(Schedule.status == "online")
-            .group_by(Schedule.workflow_id)
-            .subquery()
-        )
-
-        ranked_schedule_subq = select(
-            Schedule.workflow_id.label("workflow_id"),
-            Schedule.cron.label("schedule_cron"),
-            Schedule.every.label("schedule_every"),
-            sa.func.row_number()
-            .over(
-                partition_by=Schedule.workflow_id,
-                order_by=(
-                    sa.case((Schedule.status == "online", 0), else_=1).asc(),
-                    Schedule.updated_at.desc(),
-                    Schedule.id.desc(),
-                ),
-            )
-            .label("row_num"),
-        ).subquery()
-
-        schedule_preview_subq = (
-            select(
-                ranked_schedule_subq.c.workflow_id,
-                ranked_schedule_subq.c.schedule_cron,
-                ranked_schedule_subq.c.schedule_every,
-            )
-            .where(ranked_schedule_subq.c.row_num == 1)
-            .subquery()
-        )
-
-        return schedule_count_subq, schedule_preview_subq
-
-    @staticmethod
-    def _build_webhook_summary_subquery() -> sa.Subquery:
-        """Build webhook summary subquery for list endpoints."""
-        return (
-            select(
-                Webhook.workflow_id.label("workflow_id"),
-                sa.func.bool_or(Webhook.status == "online").label("webhook_active"),
-            )
-            .group_by(Webhook.workflow_id)
-            .subquery()
-        )
-
     async def list_all_workflows(
         self, *, tags: list[str] | None = None, reverse: bool = False
     ) -> list[
@@ -261,66 +221,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             List of tuples containing workflow, latest definition metadata,
             and trigger summary metadata.
         """
-        # Subquery to get the latest definition for each workflow
-        latest_defn_subq = (
-            select(
-                WorkflowDefinition.workflow_id,
-                sa.func.max(WorkflowDefinition.version).label("latest_version"),
-            )
-            .group_by(sa.cast(WorkflowDefinition.workflow_id, sa.UUID))
-            .subquery()
-        )
-
-        schedule_count_subq, schedule_preview_subq = (
-            self._build_schedule_summary_subqueries()
-        )
-        webhook_summary_subq = self._build_webhook_summary_subquery()
-
-        # Main query selecting workflow with trigger summary and latest definition
-        stmt = (
-            select(
-                Workflow,
-                WorkflowDefinition.id,
-                WorkflowDefinition.version,
-                WorkflowDefinition.created_at,
-                webhook_summary_subq.c.webhook_active,
-                CaseTrigger.event_types.label("case_trigger_event_types"),
-                schedule_count_subq.c.online_schedule_count,
-                schedule_preview_subq.c.schedule_cron,
-                schedule_preview_subq.c.schedule_every,
-            )
-            .where(Workflow.workspace_id == self.workspace_id)
-            .outerjoin(
-                latest_defn_subq,
-                sa.cast(Workflow.id, sa.UUID) == latest_defn_subq.c.workflow_id,
-            )
-            .outerjoin(
-                WorkflowDefinition,
-                and_(
-                    WorkflowDefinition.workflow_id == Workflow.id,
-                    WorkflowDefinition.version == latest_defn_subq.c.latest_version,
-                ),
-            )
-            .outerjoin(
-                CaseTrigger,
-                and_(
-                    sa.cast(Workflow.id, sa.UUID) == CaseTrigger.workflow_id,
-                    CaseTrigger.status == "online",
-                ),
-            )
-            .outerjoin(
-                webhook_summary_subq,
-                sa.cast(Workflow.id, sa.UUID) == webhook_summary_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_count_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_count_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_preview_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_preview_subq.c.workflow_id,
-            )
-        )
+        stmt = build_workflow_listing_stmt(self.workspace_id)
 
         if reverse:
             stmt = stmt.order_by(
@@ -339,7 +240,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             stmt = (
                 stmt.join(
                     WorkflowTagLink,
-                    sa.cast(Workflow.id, sa.UUID) == WorkflowTagLink.workflow_id,
+                    Workflow.id == WorkflowTagLink.workflow_id,
                 )
                 .join(
                     WorkflowTag,
@@ -351,9 +252,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 # Ensure we get distinct workflows when multiple tags match
                 .distinct()
             )
-
-        # Add eager loading for tags since they're accessed in the router
-        stmt = stmt.options(selectinload(Workflow.tags))
 
         results = await self.session.execute(stmt)
         res = []
@@ -411,66 +309,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             and trigger summary metadata.
         """
 
-        # Subquery to get the latest definition for each workflow
-        latest_defn_subq = (
-            select(
-                WorkflowDefinition.workflow_id,
-                sa.func.max(WorkflowDefinition.version).label("latest_version"),
-            )
-            .group_by(sa.cast(WorkflowDefinition.workflow_id, sa.UUID))
-            .subquery()
-        )
-
-        schedule_count_subq, schedule_preview_subq = (
-            self._build_schedule_summary_subqueries()
-        )
-        webhook_summary_subq = self._build_webhook_summary_subquery()
-
-        # Main query selecting workflow with trigger summary and latest definition
-        stmt = (
-            select(
-                Workflow,
-                WorkflowDefinition.id,
-                WorkflowDefinition.version,
-                WorkflowDefinition.created_at.label("defn_created_at"),
-                webhook_summary_subq.c.webhook_active,
-                CaseTrigger.event_types.label("case_trigger_event_types"),
-                schedule_count_subq.c.online_schedule_count,
-                schedule_preview_subq.c.schedule_cron,
-                schedule_preview_subq.c.schedule_every,
-            )
-            .where(Workflow.workspace_id == self.workspace_id)
-            .outerjoin(
-                latest_defn_subq,
-                sa.cast(Workflow.id, sa.UUID) == latest_defn_subq.c.workflow_id,
-            )
-            .outerjoin(
-                WorkflowDefinition,
-                and_(
-                    WorkflowDefinition.workflow_id == Workflow.id,
-                    WorkflowDefinition.version == latest_defn_subq.c.latest_version,
-                ),
-            )
-            .outerjoin(
-                CaseTrigger,
-                and_(
-                    sa.cast(Workflow.id, sa.UUID) == CaseTrigger.workflow_id,
-                    CaseTrigger.status == "online",
-                ),
-            )
-            .outerjoin(
-                webhook_summary_subq,
-                sa.cast(Workflow.id, sa.UUID) == webhook_summary_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_count_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_count_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_preview_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_preview_subq.c.workflow_id,
-            )
-        )
+        stmt = build_workflow_listing_stmt(self.workspace_id)
 
         if status is not None:
             stmt = stmt.where(Workflow.status == status)
@@ -489,7 +328,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             stmt = (
                 stmt.join(
                     WorkflowTagLink,
-                    sa.cast(Workflow.id, sa.UUID) == WorkflowTagLink.workflow_id,
+                    Workflow.id == WorkflowTagLink.workflow_id,
                 )
                 .join(
                     WorkflowTag,
@@ -558,9 +397,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
 
         # Fetch limit + 1 to determine if there are more items
         stmt = stmt.limit(params.limit + 1)
-
-        # Add eager loading for tags since they're accessed in the router
-        stmt = stmt.options(selectinload(Workflow.tags))
 
         results = await self.session.execute(stmt)
         raw_items = list(results.all())
@@ -840,13 +676,13 @@ class WorkflowsManagementService(BaseWorkspaceService):
             set_fields["object"] = normalized_graph.model_dump(
                 by_alias=True, mode="json"
             )
-        if "expects" in set_fields:
-            workflow.expects_order = expects_key_order(set_fields["expects"])
-
-        for key, value in set_fields.items():
-            # Safe because params has been validated
-            setattr(workflow, key, value)
-        self.session.add(workflow)
+        async with self.events.recording_update(workflow_uuid):
+            if "expects" in set_fields:
+                workflow.expects_order = expects_key_order(set_fields["expects"])
+            for key, value in set_fields.items():
+                # Safe because params has been validated
+                setattr(workflow, key, value)
+            self.session.add(workflow)
         await self.session.commit()
         await self.session.refresh(workflow)
         return workflow
@@ -982,6 +818,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         )
 
         await self._record_task_workflows_cleared(workflow_uuid)
+        await self.events.add_event(
+            workflow_uuid, WorkflowDeletedEvent(title=workflow.title)
+        )
         # Now delete the workflow (cascade will handle database schedule cleanup)
         await self.session.delete(workflow)
         await self.session.commit()
@@ -1027,6 +866,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         case_trigger.workflow = workflow
         self.session.add(case_trigger)
         workflow.case_trigger = case_trigger
+        await self.events.add_event(
+            WorkflowUUID.new(workflow.id), WorkflowCreatedEvent()
+        )
 
         await self.session.commit()
         await self.session.refresh(workflow)
@@ -1194,6 +1036,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         workflow.version = defn.version
         self.session.add(workflow)
         self.session.add(defn)
+        await self.events.add_event(
+            WorkflowUUID.new(workflow.id), WorkflowPublishedEvent(version=defn.version)
+        )
         await self.session.commit()
         await self.session.refresh(workflow)
         await self.session.refresh(defn)
@@ -1560,22 +1405,25 @@ class WorkflowsManagementService(BaseWorkspaceService):
             )
 
         dsl = DSLInput.model_validate(definition.content)
-        for field, value in self._workflow_fields_from_dsl(dsl).items():
-            setattr(workflow, field, value)
-        workflow.alias = definition.alias
-        workflow.version = definition.version
-        workflow.registry_lock = definition.registry_lock
-        workflow.graph_version += 1
+        async with self.events.recording_update(
+            WorkflowUUID.new(workflow.id), DRAFT_SECTIONS
+        ):
+            for field, value in self._workflow_fields_from_dsl(dsl).items():
+                setattr(workflow, field, value)
+            workflow.alias = definition.alias
+            workflow.version = definition.version
+            workflow.registry_lock = definition.registry_lock
+            workflow.graph_version += 1
 
-        await self.session.execute(
-            sa.delete(Action).where(
-                Action.workspace_id == self.workspace_id,
-                Action.workflow_id == workflow.id,
+            await self.session.execute(
+                sa.delete(Action).where(
+                    Action.workspace_id == self.workspace_id,
+                    Action.workflow_id == workflow.id,
+                )
             )
-        )
-        await self.create_actions_from_dsl(dsl, workflow.id)
-        await self.session.flush()
-        await self.session.refresh(workflow, ["actions"])
+            await self.create_actions_from_dsl(dsl, workflow.id)
+            await self.session.flush()
+            await self.session.refresh(workflow, ["actions"])
 
         layout = auto_generate_layout(
             [
@@ -1805,6 +1653,8 @@ class WorkflowsManagementService(BaseWorkspaceService):
             trigger_position=trigger_position,
             viewport=viewport,
             action_positions=action_positions,
+            # One commit, so the import is one change set.
+            commit=False,
         )
         if external_defn.case_trigger is not None and (
             external_defn.case_trigger.is_configured()
@@ -1828,16 +1678,19 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 self.session.add(workflow)
                 await self.session.flush()
 
+            workflow_uuid = WorkflowUUID.new(workflow.id)
             case_trigger_service = CaseTriggersService(self.session, role=self.role)
-            await case_trigger_service.upsert_case_trigger(
-                WorkflowUUID.new(workflow.id),
-                external_defn.case_trigger,
-                create_missing_tags=True,
-                commit=False,
-            )
-            await self.session.commit()
-            # Keep server-generated fields loaded for response serialization.
-            await self.session.refresh(workflow)
+            # Setting up a new workflow is part of creating it, not an update.
+            async with self.events.recording_update(workflow_uuid, frozenset()):
+                await case_trigger_service.upsert_case_trigger(
+                    workflow_uuid,
+                    external_defn.case_trigger,
+                    create_missing_tags=True,
+                    commit=False,
+                )
+        await self.session.commit()
+        # Keep server-generated fields loaded for response serialization.
+        await self.session.refresh(workflow)
         return workflow
 
     @require_scope("workflow:create")
@@ -1912,6 +1765,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         # Create actions from DSL (actions have workflow_id set, relationship managed by FK)
         await self.create_actions_from_dsl(dsl, workflow.id, action_positions)
 
+        await self.events.add_event(
+            WorkflowUUID.new(workflow.id), WorkflowCreatedEvent()
+        )
         # Commit the transaction
         if commit:
             await self.session.commit()

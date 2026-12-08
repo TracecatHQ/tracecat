@@ -13,6 +13,7 @@ from tracecat.agent.backends.schemas import (
     WorkflowApprovalSubmission,
     WorkflowCancelRequest,
 )
+from tracecat.agent.control.enums import CommandState
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.types import AgentConfig
@@ -43,6 +44,15 @@ class SessionTurnActiveError(TracecatConflictError):
     def __init__(self, run_id: UUID) -> None:
         super().__init__("This chat already has an active turn")
         self.run_id = run_id
+
+
+class SteerAlreadyDeliveredError(TracecatConflictError):
+    """A steer request ID was already admitted to an earlier turn."""
+
+    def __init__(self, turn_id: UUID, state: CommandState) -> None:
+        super().__init__("Steer request was already delivered")
+        self.turn_id = turn_id
+        self.state = state
 
 
 # How a turn's workflow ID stands: free, taken by the turn, or claimed by recovery.
@@ -188,6 +198,10 @@ class SessionTurnContext:
     hop_count: int | None = None
     # The trigger that sent the prompt, set on the turn as TracecatTriggerId.
     trigger_id: UUID | None = None
+    # Client steer ID when starting a fallback turn; checked under the session
+    # lock against AgentSessionCommand so a concurrent steer delivery never
+    # executes a second time as a new turn.
+    steer_request_id: str | None = None
 
 
 @runtime_checkable

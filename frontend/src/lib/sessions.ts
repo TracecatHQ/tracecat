@@ -20,13 +20,26 @@ import {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
-/** Return a valid case UUID from Sessions URL state, or no filter. */
-export function parseSessionsCaseId(value: string | null): string | null {
+/** Return a valid UUID from Sessions URL state, or nothing. */
+function parseSessionsUuid(value: string | null): string | null {
   if (!value) {
     return null
   }
-  const caseId = value.trim()
-  return UUID_PATTERN.test(caseId) ? caseId : null
+  const id = value.trim()
+  return UUID_PATTERN.test(id) ? id : null
+}
+
+/** Return a valid case UUID from Sessions URL state, or no filter. */
+export function parseSessionsCaseId(value: string | null): string | null {
+  return parseSessionsUuid(value)
+}
+
+/** URL parameter of the Sessions page that opens one session. */
+export const SESSIONS_SESSION_PARAM = "session"
+
+/** Return the session the Sessions URL opens, or none. */
+export function parseSessionsSessionId(value: string | null): string | null {
+  return parseSessionsUuid(value)
 }
 
 /** Remove only the case filter from a Sessions URL, preserving other state. */

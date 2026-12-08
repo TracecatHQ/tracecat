@@ -5,6 +5,7 @@ import {
   MousePointerClickIcon,
   PlusIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   WorkflowIcon,
   ZapIcon,
 } from "lucide-react"
@@ -464,14 +465,22 @@ function TargetRow({
       ? `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this target online.`
       : undefined
   const Icon = isAgent ? MousePointerClickIcon : WorkflowIcon
+  const cannotStart = binding.health === "cannot_start"
+  const healthReason = binding.health_reason ?? "This target can't start."
 
   async function setOnline(online: boolean) {
     try {
-      await updateBinding.mutateAsync({
+      const updated = await updateBinding.mutateAsync({
         triggerId: trigger.id,
         bindingId: binding.id,
         requestBody: { status: online ? "online" : "offline" },
       })
+      if (online && updated?.health === "cannot_start") {
+        toast({
+          title: "Target is online, but can't start",
+          description: updated.health_reason ?? "This target can't start.",
+        })
+      }
     } catch (error) {
       toast({
         title: online
@@ -517,6 +526,18 @@ function TargetRow({
             title={binding.instruction}
           >
             {binding.instruction}
+          </p>
+        ) : null}
+        {cannotStart ? (
+          <p
+            role="status"
+            className="mt-1 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-500"
+          >
+            <TriangleAlertIcon
+              className="size-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{healthReason}</span>
           </p>
         ) : null}
       </div>

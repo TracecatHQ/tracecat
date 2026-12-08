@@ -2,8 +2,10 @@ from collections.abc import Sequence
 
 from sqlalchemy import column, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.types import clamp_agent_timeout_seconds
+from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.db.models import Action, Workflow
 from tracecat.dsl.enums import PlatformAction
@@ -20,6 +22,8 @@ from tracecat.workflow.actions.schemas import (
     ActionPositionUpdate,
     ActionUpdate,
 )
+from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.types import DRAFT_SECTIONS
 from tracecat.workspace_sync.enums import SyncResourceType
 
 
@@ -27,6 +31,10 @@ class WorkflowActionService(BaseWorkspaceService):
     """Service for managing actions."""
 
     service_name = "workflow_actions"
+
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
 
     async def list_actions(self, workflow_id: WorkflowID) -> Sequence[Action]:
         statement = select(Action).where(
@@ -131,7 +139,8 @@ class WorkflowActionService(BaseWorkspaceService):
             position_y=params.position_y,
             upstream_edges=params.upstream_edges,
         )
-        self.session.add(action)
+        async with self.events.recording_update(workflow_id, DRAFT_SECTIONS):
+            self.session.add(action)
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -154,9 +163,11 @@ class WorkflowActionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "An action can only be locked to a run of its own workflow."
                 )
-        for field, value in set_fields.items():
-            setattr(action, field, value)
-        self.session.add(action)
+        workflow_id = WorkflowUUID.new(action.workflow_id)
+        async with self.events.recording_update(workflow_id, DRAFT_SECTIONS):
+            for field, value in set_fields.items():
+                setattr(action, field, value)
+            self.session.add(action)
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -212,7 +223,6 @@ class WorkflowActionService(BaseWorkspaceService):
             )
             .values(upstream_edges=filtered_edges)
         )
-        await self.session.execute(update_stmt)
 
         # Delete the action
         delete_stmt = delete(Action).where(
@@ -220,8 +230,11 @@ class WorkflowActionService(BaseWorkspaceService):
             Action.workflow_id == workflow_id,
             Action.id == action.id,
         )
-        await self.session.execute(delete_stmt)
-
+        async with self.events.recording_update(
+            WorkflowUUID.new(workflow_id), DRAFT_SECTIONS
+        ):
+            await self.session.execute(update_stmt)
+            await self.session.execute(delete_stmt)
         await self.session.commit()
 
     @require_scope("workflow:update")

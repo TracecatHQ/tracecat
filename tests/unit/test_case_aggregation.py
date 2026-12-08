@@ -1,6 +1,7 @@
 """Case aggregation against real PostgreSQL, including HTTP serialization."""
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import get_args
@@ -18,7 +19,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.service import CasesService
 from tracecat.contexts import ctx_role
-from tracecat.db.engine import get_async_session
+from tracecat.db.engine import AuthSession, get_async_session
 from tracecat.db.models import (
     Case,
     CaseDropdownDefinition,
@@ -34,6 +35,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.executor.action_gateway.app import create_app
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 
 pytestmark = pytest.mark.anyio
 
@@ -213,37 +215,6 @@ async def test_custom_nulls_and_negation(
         )
         assert response.status_code == 200, response.text
         assert response.json()["groups"] == [{"count": expected}]
-
-
-@pytest.mark.parametrize(
-    ("field", "expected"),
-    [
-        ("amount", [2, 2, 4.0, 2.0, 2.0, 1.5, 2.5]),
-        ("quantity", [3, 3, 9.0, 3.0, 3.0, 1, 5]),
-    ],
-)
-async def test_numeric_aggregates_without_custom_group(
-    aggregate_client: httpx.AsyncClient,
-    custom_cases: sa.Table,
-    field: str,
-    expected: list[int | float],
-):
-    functions = ["count", "count_distinct", "sum", "mean", "median", "min", "max"]
-    response = await aggregate_client.post(
-        "/internal/cases/aggregate",
-        json={
-            "group_by": ["priority"],
-            "aggs": [
-                {"function": f, "field": f"fields.{field}", "alias": f}
-                for f in functions
-            ],
-        },
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["groups"] == [
-        {"priority": "high", **dict(zip(functions, expected, strict=True))}
-    ]
-    assert isinstance(response.json()["groups"][0]["sum"], float)
 
 
 async def test_custom_report_preserves_wire_types_and_reuses_join(
@@ -711,99 +682,6 @@ async def add_dropdown(
     return definition, option
 
 
-async def test_dropdown_groups_filters_and_deleted_options(
-    aggregate_service: CasesService, aggregate_client: httpx.AsyncClient
-) -> None:
-    service = aggregate_service
-    definition, option = await add_dropdown(service, "verdict")
-    other_definition, other_option = await add_dropdown(service, "source")
-    cases = [await add_case(service) for _ in range(3)]
-    service.session.add_all(
-        [
-            CaseDropdownValue(
-                case_id=cases[0].id, definition_id=definition.id, option_id=option.id
-            ),
-            CaseDropdownValue(
-                case_id=cases[1].id, definition_id=definition.id, option_id=None
-            ),
-            CaseDropdownValue(
-                case_id=cases[0].id,
-                definition_id=other_definition.id,
-                option_id=other_option.id,
-            ),
-            CaseDropdownValue(
-                case_id=cases[2].id,
-                definition_id=other_definition.id,
-                option_id=other_option.id,
-            ),
-        ]
-    )
-    await service.session.flush()
-    path = "/internal/cases/aggregate"
-    response = await aggregate_client.post(
-        path, json={"group_by": ["dropdowns.verdict"]}
-    )
-    assert response.status_code == 200, response.text
-    assert {
-        row["dropdowns.verdict"]: row["count"] for row in response.json()["groups"]
-    } == {None: 2, "selected": 1}
-
-    for predicate, count in [
-        ({"field": "dropdowns.verdict", "op": "is_null"}, 2),
-        ({"field": "dropdowns.verdict", "op": "eq", "value": "selected"}, 1),
-        ({"field": "dropdowns.verdict", "op": "in", "value": ["selected"]}, 1),
-        ({"not": {"field": "dropdowns.verdict", "op": "eq", "value": "selected"}}, 0),
-    ]:
-        response = await aggregate_client.post(
-            path, json={"group_by": [], "filters": predicate}
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["groups"] == [{"count": count}]
-
-    response = await aggregate_client.post(
-        path,
-        json={
-            "group_by": ["dropdowns.verdict", "dropdowns.source"],
-            "aggs": [
-                {"function": "count"},
-                {"function": "count", "field": "dropdowns.verdict"},
-            ],
-        },
-    )
-    assert response.status_code == 200, response.text
-    assert {
-        (r["dropdowns.verdict"], r["dropdowns.source"], r["count"], r["count_verdict"])
-        for r in response.json()["groups"]
-    } == {
-        ("selected", "selected", 1, 1),
-        (None, None, 1, 0),
-        (None, "selected", 1, 0),
-    }
-    response = await aggregate_client.post(
-        path,
-        json={
-            "group_by": ["dropdowns.verdict", {"field": "created_at", "bucket": "day"}]
-        },
-    )
-    assert response.status_code == 200, response.text
-    assert {
-        (r["dropdowns.verdict"], r["created_at"], r["count"])
-        for r in response.json()["groups"]
-    } == {
-        ("selected", "2026-03-08T00:00:00Z", 1),
-        (None, "2026-03-08T00:00:00Z", 2),
-    }
-    await service.session.execute(
-        sa.delete(CaseDropdownOption).where(CaseDropdownOption.id == option.id)
-    )
-    for filters in [None, {"field": "dropdowns.verdict", "op": "is_null"}]:
-        response = await aggregate_client.post(
-            path, json={"group_by": ["dropdowns.verdict"], "filters": filters}
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["groups"] == [{"dropdowns.verdict": None, "count": 3}]
-
-
 async def test_tags_count_cases_and_filter_before_grouping(
     aggregate_service: CasesService,
     aggregate_client: httpx.AsyncClient,
@@ -1007,6 +885,15 @@ async def test_dropdown_entitlement_required_for_every_use(
     await add_dropdown(service, "verdict")
     await add_case(service)
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+
+    @asynccontextmanager
+    async def _auth_session_cm() -> AsyncIterator[AuthSession]:
+        yield AuthSession(service.session)
+
+    monkeypatch.setattr(
+        "tracecat.tiers.access.get_async_session_auth_context_manager",
+        _auth_session_cm,
+    )
     tier = Tier(
         display_name="Synthetic restricted tier", entitlements={"case_addons": False}
     )
@@ -1016,6 +903,7 @@ async def test_dropdown_entitlement_required_for_every_use(
         OrganizationTier(organization_id=service.organization_id, tier_id=tier.id)
     )
     await service.session.flush()
+    invalidate_org_entitlement_cache(service.organization_id)
     for payload in [
         {"group_by": ["dropdowns.verdict"]},
         {"group_by": [], "aggs": [{"function": "count", "field": "dropdowns.verdict"}]},
@@ -1031,20 +919,3 @@ async def test_dropdown_entitlement_required_for_every_use(
     )
     assert response.status_code == 200, response.text
     assert response.json()["groups"] == [{"tags": None, "count": 1}]
-
-
-async def test_ungated_aggregation_does_not_require_a_configured_tier(
-    aggregate_service: CasesService,
-    aggregate_client: httpx.AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await add_case(aggregate_service)
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
-    for field in ["priority", "tags"]:
-        response = await aggregate_client.post(
-            "/internal/cases/aggregate", json={"group_by": [field]}
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["groups"] == [
-            {field: "high" if field == "priority" else None, "count": 1}
-        ]

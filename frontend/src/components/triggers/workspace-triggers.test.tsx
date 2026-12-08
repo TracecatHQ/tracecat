@@ -306,6 +306,34 @@ describe("WorkspaceTriggers", () => {
     expect(row).toHaveTextContent("Offline")
   })
 
+  it("shows a warning count when a trigger has targets that can't start", async () => {
+    const brokenTrigger: TriggerRead = {
+      ...TRIGGER,
+      bindings: [
+        {
+          ...TRIGGER.bindings[0],
+          health: "cannot_start",
+          health_reason:
+            "This workflow has not been published yet. Publish it before events can start it.",
+        },
+        {
+          ...TRIGGER.bindings[1],
+          health: "cannot_start",
+          health_reason: "The agent preset was deleted.",
+        },
+      ],
+    }
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [brokenTrigger, SCHEDULE_TRIGGER],
+      has_more: false,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("2 can't start")).toBeInTheDocument()
+    expect(screen.queryByText("1 can't start")).not.toBeInTheDocument()
+  })
+
   it("explains what a trigger is when there are none", async () => {
     jest
       .mocked(triggersListTriggers)
@@ -1048,6 +1076,32 @@ describe("TriggerDetail", () => {
     expect(
       screen.getByText(/Leave raw message delivery off/)
     ).toBeInTheDocument()
+  })
+
+  it("shows a warning on target rows that can't start", async () => {
+    const reason =
+      "This workflow has not been published yet. Publish it before events can start it."
+    const brokenTrigger: TriggerRead = {
+      ...TRIGGER,
+      bindings: [
+        {
+          ...TRIGGER.bindings[0],
+          health: "cannot_start",
+          health_reason: reason,
+        },
+        {
+          ...TRIGGER.bindings[1],
+          health: "ok",
+          health_reason: null,
+        },
+      ],
+    }
+    jest.mocked(triggersGetTrigger).mockResolvedValue(brokenTrigger)
+
+    renderWithClient(<TriggerDetail triggerId="trigger-1" />)
+
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.getAllByRole("status")).toHaveLength(1)
   })
 
   it("pins the source to a bucket and clears the pin", async () => {
@@ -1875,6 +1929,56 @@ describe("AddTargetDialog", () => {
         },
       },
     })
+  })
+
+  it("warns when selecting and binding an unpublished workflow", async () => {
+    const user = userEvent.setup()
+    scopes = { ...scopes, "workflow:read": true, "workflow:execute": true }
+    workflows = [
+      { id: "wf_draft123", title: "Draft intake", version: null },
+      { id: "wf_pub456", title: "Published intake", version: 2 },
+    ]
+    const reason =
+      "This workflow has not been published yet. Publish it before events can start it."
+    jest.mocked(triggersCreateTriggerBinding).mockResolvedValue({
+      id: "binding-new",
+      trigger_id: "trigger-1",
+      target_type: "workflow",
+      target_id: "11111111-1111-1111-1111-111111111111",
+      target_name: "Draft intake",
+      instruction: null,
+      status: "online",
+      health: "cannot_start",
+      health_reason: reason,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+    })
+    const onOpenChange = jest.fn()
+
+    renderWithClient(
+      <AddTargetDialog
+        workspaceId="workspace-1"
+        trigger={TRIGGER}
+        open
+        onOpenChange={onOpenChange}
+      />
+    )
+
+    expect(screen.getByText("Unpublished")).toBeInTheDocument()
+    await user.click(screen.getByText("Draft intake"))
+    expect(
+      screen.getByText(/This workflow has not been published yet/i)
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Add target" }))
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({
+        title: "Target added, but can't start yet",
+        description: reason,
+      })
+    )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })
 

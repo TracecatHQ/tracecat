@@ -47,6 +47,7 @@ from tracecat.cases.agent_sessions.service import (
     CaseAgentSessionInteractionService,
 )
 from tracecat.cases.attachments import CaseAttachmentService
+from tracecat.cases.change_lines import created_lines
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownValueInput,
 )
@@ -840,6 +841,9 @@ class CasesService(BaseWorkspaceService):
             await self.events.create_event(
                 case=case,
                 event=CreatedEvent(snapshot=snapshot),
+                # A line per value the creator set, so a later change to one
+                # finds the line it supersedes.
+                extra_lines=created_lines(snapshot, (params.fields or {}).keys()),
             )
             if pinned is not None and type_tasks:
                 await self._record_case_type_tasks_created(case, pinned, type_tasks)
@@ -2780,6 +2784,14 @@ class CaseCommentsService(BaseWorkspaceService):
                 alias=None,
                 action_response_action_id=response_action.id,
                 action_name=response_action.action_name,
+            )
+        if response_action.agent_preset_id is not None:
+            return CommentRunTarget(
+                id=response_action.id,
+                title=response_action.title or "Agent",
+                alias=None,
+                action_response_action_id=response_action.id,
+                action_name=None,
             )
         workflow = response_action.workflow
         if workflow is None:

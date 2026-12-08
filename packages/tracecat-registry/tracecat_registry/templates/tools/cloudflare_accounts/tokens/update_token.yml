@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Update token
+  description: >-
+    Update an existing token.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/update/
+  namespace: tools.cloudflare_accounts
+  name: update_token
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    token_id:
+      type: str
+      description: >-
+        Token identifier tag.
+    payload:
+      # Generic: Cloudflare rejects explicit nulls on optional body fields, and a literal
+      # payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Documented fields for PUT
+        /accounts/{account_id}/tokens/{token_id}: `condition`, `expires_on`, `name`,
+        `not_before`, `policies`, `status`. Set `status` to `disabled` to disable the token
+        without deleting it.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/tokens/${{ FN.url_encode(inputs.token_id) }}
+        method: PUT
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

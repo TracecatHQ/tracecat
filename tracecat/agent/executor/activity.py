@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import shutil
 import tempfile
 import uuid
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
@@ -128,9 +129,15 @@ from tracecat.agent.skill.builtin.staging import (
     stage_platform_skill_plugin,
 )
 from tracecat.agent.skill.service import SkillService
+from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
+from tracecat.concurrency import (
+    gather_or_cancel,
+    get_blocking_io_executor,
+    run_blocking_rejoin_on_cancel,
+)
 from tracecat.config import (
     TRACECAT__AGENT_SKILL_CACHE_DIR,
     TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS,
@@ -159,6 +166,10 @@ from .schemas import (
     DeniedToolCall,
     ToolExecutionResult,
 )
+
+if TYPE_CHECKING:
+    from tracecat.db.models import SkillBlob
+
 
 BROKER_TASK_CANCEL_TIMEOUT_SECONDS = 5.0
 GRACEFUL_CANCEL_TIMEOUT_SECONDS = 30.0
@@ -1230,6 +1241,10 @@ class SandboxedAgentExecutor:
         if (
             self.input.role.organization_id is None
             or self.input.role.workspace_id is None
+            or (
+                self.input.entity_type is not None
+                and self.input.entity_type != AgentSessionEntity.WORKSPACE_CHAT
+            )
         ):
             return None
 
@@ -1258,8 +1273,7 @@ class SandboxedAgentExecutor:
     async def _stage_resolved_skills(self, skills_dir: Path) -> None:
         """Stage workspace skills independently of the platform plugin."""
 
-        config = cast(Any, self.input.config)
-        resolved_skills = config.resolved_skills or []
+        resolved_skills = self.input.config.resolved_skills or []
         if not resolved_skills:
             return
         duplicate_names = sorted(
@@ -1274,19 +1288,57 @@ class SandboxedAgentExecutor:
                 f"Resolved preset contains duplicate skill names: {duplicate_names}"
             )
 
-        async with SkillService.with_session(role=self.input.role) as service:
-            for resolved_skill in resolved_skills:
-                cached_dir = await self._ensure_cached_skill_dir(
-                    service=service,
-                    manifest_sha256=resolved_skill.manifest_sha256,
-                    skill_version_id=resolved_skill.skill_version_id,
+        cache_root = Path(TRACECAT__AGENT_SKILL_CACHE_DIR)
+        skills_by_sha: dict[str, list[ResolvedSkillRef]] = {}
+        for resolved_skill in resolved_skills:
+            skills_by_sha.setdefault(resolved_skill.manifest_sha256, []).append(
+                resolved_skill
+            )
+
+        cached_dirs: dict[str, Path] = {}
+        uncached_version_ids: list[uuid.UUID] = []
+        for sha, group in skills_by_sha.items():
+            cache_dir = cache_root / sha
+            if cache_dir.exists():
+                cached_dirs[sha] = cache_dir
+            else:
+                uncached_version_ids.append(group[0].skill_version_id)
+
+        materializations: dict[uuid.UUID, list[tuple[str, SkillBlob]]] = {}
+        if uncached_version_ids:
+            async with SkillService.with_session(role=self.input.role) as service:
+                materializations = await service.get_versions_file_materializations(
+                    uncached_version_ids
                 )
-                await asyncio.to_thread(
+
+        download_semaphore = asyncio.Semaphore(
+            max(1, TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS)
+        )
+        io_executor = get_blocking_io_executor()
+
+        async def _copy_skill(cached_dir: Path, skill: ResolvedSkillRef) -> None:
+            await run_blocking_rejoin_on_cancel(
+                functools.partial(
                     shutil.copytree,
                     cached_dir,
-                    skills_dir / resolved_skill.skill_name,
+                    skills_dir / skill.skill_name,
                     dirs_exist_ok=True,
+                ),
+                executor=io_executor,
+            )
+
+        async def _stage_sha(sha: str, group: list[ResolvedSkillRef]) -> None:
+            if (cached_dir := cached_dirs.get(sha)) is None:
+                cached_dir = await self._ensure_cached_skill_dir(
+                    manifest_sha256=sha,
+                    version_files=materializations.get(group[0].skill_version_id, ()),
+                    download_semaphore=download_semaphore,
                 )
+            await gather_or_cancel(*(_copy_skill(cached_dir, skill) for skill in group))
+
+        await gather_or_cancel(
+            *(_stage_sha(sha, group) for sha, group in skills_by_sha.items())
+        )
 
     async def _stage_builtin_skills(self, job_dir: Path) -> Path | None:
         """Return the platform plugin for this run's skills, outside workspace skills.
@@ -1319,9 +1371,9 @@ class SandboxedAgentExecutor:
     async def _ensure_cached_skill_dir(
         self,
         *,
-        service: SkillService,
         manifest_sha256: str,
-        skill_version_id: uuid.UUID,
+        version_files: Sequence[tuple[str, SkillBlob]],
+        download_semaphore: asyncio.Semaphore | None = None,
     ) -> Path:
         """Populate the worker-local extracted skill cache if needed."""
 
@@ -1334,25 +1386,23 @@ class SandboxedAgentExecutor:
         temp_dir = cache_root / f".tmp-{manifest_sha256}-{uuid.uuid4().hex}"
         temp_dir.mkdir(parents=True, exist_ok=True)
         try:
-            version_files = await service.get_version_file_materialization(
-                skill_version_id
-            )
             if not version_files:
                 try:
                     temp_dir.rename(cache_dir)
                 except FileExistsError:
                     shutil.rmtree(temp_dir, ignore_errors=True)
                 return cache_dir
-            max_concurrent_downloads = max(
-                1,
-                min(
-                    len(version_files),
-                    TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS,
-                ),
+            semaphore = download_semaphore or asyncio.Semaphore(
+                max(
+                    1,
+                    min(
+                        len(version_files),
+                        TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS,
+                    ),
+                )
             )
-            semaphore = asyncio.Semaphore(max_concurrent_downloads)
 
-            async def download_version_file(path: str, blob_row: Any) -> None:
+            async def download_version_file(path: str, blob_row: SkillBlob) -> None:
                 async with semaphore:
                     await blob.download_file_to_path(
                         key=blob_row.key,
@@ -1362,14 +1412,17 @@ class SandboxedAgentExecutor:
                         max_bytes=blob_row.size_bytes,
                     )
 
-            async with asyncio.TaskGroup() as task_group:
-                for path, blob_row in version_files:
-                    task_group.create_task(download_version_file(path, blob_row))
+            await gather_or_cancel(
+                *(
+                    download_version_file(path, blob_row)
+                    for path, blob_row in version_files
+                )
+            )
             try:
                 temp_dir.rename(cache_dir)
             except FileExistsError:
                 shutil.rmtree(temp_dir, ignore_errors=True)
-        except Exception:
+        except BaseException:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
         return cache_dir

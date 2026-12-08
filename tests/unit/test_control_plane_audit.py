@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ from tracecat.workflow.case_triggers.schemas import (
     CaseTriggerUpdate,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.graph.service import WorkflowGraphService
 from tracecat.workflow.management import draft as workflow_management_draft
@@ -219,10 +221,17 @@ def _assert_wire_event(
 
 
 async def _workflow_update(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
+    )
     workflow_id = WorkflowUUID.new_uuid4()
     session = _session()
     session.execute.return_value = SimpleNamespace(
-        scalar_one=MagicMock(return_value=SimpleNamespace(id=workflow_id))
+        scalar_one=MagicMock(
+            return_value=SimpleNamespace(id=workflow_id, status="offline")
+        )
     )
     service = WorkflowsManagementService(cast(Any, session), role=role)
     await service.update_workflow(workflow_id, WorkflowUpdate(status="online"))
@@ -256,6 +265,11 @@ def _edit_source() -> SimpleNamespace:
 
 
 async def _workflow_edit(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
+    )
     source = _edit_source()
     original = build_workflow_edit_document(cast(Any, source))
     updated = original.model_copy(

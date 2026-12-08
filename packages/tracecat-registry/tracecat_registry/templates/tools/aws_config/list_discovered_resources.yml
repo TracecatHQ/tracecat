@@ -1,0 +1,82 @@
+type: action
+definition:
+  title: List discovered resources
+  description: >-
+    Returns a list of resource resource identifiers for the specified resource types for the
+    resources of that type. A resource identifier includes the resource type, ID, and (if
+    available) the custom resource name.
+  display_group: AWS Config
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/config/client/list_discovered_resources.html
+  namespace: tools.aws_config
+  name: list_discovered_resources
+  expects:
+    resourceType:
+      type: str
+      description: >-
+        The type of resources that you want Config to list in the response.
+    resourceIds:
+      type: list[str] | None
+      description: >-
+        The IDs of only those resources that you want Config to list in the response. If you do
+        not specify this parameter, Config lists all resources of the specified type that it has
+        discovered. You can list a minimum of 1 resourceID and a maximum of 20 resourceIds.
+      default: null
+    resourceName:
+      type: str | None
+      description: >-
+        The custom name of only those resources that you want Config to list in the response. If
+        you do not specify this parameter, Config lists all resources of the specified type that
+        it has discovered.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        The maximum number of resource identifiers returned on each page. The default is 100.
+        You cannot specify a number greater than 100.
+      default: null
+    includeDeletedResources:
+      type: bool | None
+      description: >-
+        Specifies whether Config includes deleted resources in the results. By default, deleted
+        resources are not included.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The `nextToken` string returned on a previous page that you use to get the next page of
+        results in a paginated response.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_discovered_resources
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: config
+        method_name: list_discovered_resources
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          resourceType: ${{ inputs.resourceType }}
+          resourceIds: ${{ inputs.resourceIds }}
+          resourceName: ${{ inputs.resourceName }}
+          limit: ${{ inputs.limit }}
+          includeDeletedResources: ${{ inputs.includeDeletedResources }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_discovered_resources.result }}

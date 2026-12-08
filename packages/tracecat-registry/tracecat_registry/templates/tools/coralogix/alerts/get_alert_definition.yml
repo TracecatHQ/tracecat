@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Get alert definition
+  description: Return the details of a single alert definition by ID. Calls GET /mgmt/openapi/5/alerts/alerts/v3/{id}.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/alert-definitions-service/get-alert-definition-by-id/
+  namespace: tools.coralogix
+  name: get_alert_definition
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    id:
+      type: str
+      description: Alert definition ID (UUID).
+    include_access_permissions:
+      type: bool | None
+      description: When true, populate the response's access field with the caller's access decision and raw access policy.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/alerts/v3/${{ FN.url_encode(inputs.id) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      params:
+        include_access_permissions: ${{ inputs.include_access_permissions }}
+  returns: ${{ steps.request.result }}

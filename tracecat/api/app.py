@@ -173,6 +173,7 @@ from tracecat.cases.tag_definitions.router import (
 )
 from tracecat.cases.tags.router import router as case_tags_router
 from tracecat.cases.versions.router import router as case_versions_router
+from tracecat.change_sets.router import router as overrides_router
 from tracecat.contexts import ctx_role
 from tracecat.db.dependencies import AsyncDBSessionBypass
 from tracecat.db.engine import (
@@ -285,6 +286,7 @@ from tracecat.variables.router import router as variables_router
 from tracecat.vcs.router import org_router as vcs_router
 from tracecat.webhooks.router import router as webhook_router
 from tracecat.workflow.actions.router import router as workflow_actions_router
+from tracecat.workflow.events.router import router as workflow_events_router
 from tracecat.workflow.executions.router import (
     router as workflow_executions_router,
 )
@@ -867,6 +869,7 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(mcp_personal_access_tokens_router)
     app.include_router(mcp_access_router)
     _include_workspace_scoped_router(app, workflow_management_router)
+    _include_workspace_scoped_router(app, workflow_events_router)
     _include_workspace_scoped_router(app, workflow_executions_workflow_router)
     _include_workspace_scoped_router(app, workflow_graph_router)
     _include_workspace_scoped_router(app, workflow_executions_router)
@@ -923,6 +926,7 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(org_secrets_router)
     app.include_router(org_secret_stores_router)
     _include_workspace_scoped_router(app, tables_router)
+    _include_workspace_scoped_router(app, overrides_router)
     _include_workspace_scoped_router(app, table_folders_router)
     _include_workspace_scoped_router(app, forms_router)
     _include_workspace_scoped_router(app, event_sources_router)

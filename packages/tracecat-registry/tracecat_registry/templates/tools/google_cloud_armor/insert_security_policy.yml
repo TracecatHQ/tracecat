@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: Insert security policy
+  description: >-
+    Creates a new policy in the specified project using the data included in the request.
+  display_group: Google Cloud Armor
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/insert
+  namespace: tools.google_cloud_armor
+  name: insert_security_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `SecurityPolicy` request body. Only the fields you include are sent.
+        Documented fields include: `name` (required), `description`, `type`, `rules`,
+        `adaptiveProtectionConfig`, `advancedOptionsConfig`, `ddosProtectionConfig`,
+        `recaptchaOptionsConfig`, `userDefinedFields`.
+    requestId:
+      type: str | None
+      description: >-
+        An optional request ID to identify requests. Specify a unique request ID so that if you
+        must retry your request, the server will know to ignore the request if it has already
+        been completed. The request ID must be a valid UUID with the exception that zero UUID is
+        not supported (00000000-0000-0000-0000-000000000000).
+      default: null
+    validateOnly:
+      type: bool | None
+      description: >-
+        If true, the request will not be committed.
+      default: null
+  steps:
+    - ref: insert_security_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: securityPolicies
+        method_name: insert
+        params:
+          project: ${{ inputs.project }}
+          body: ${{ inputs.body }}
+          requestId: ${{ inputs.requestId }}
+          validateOnly: ${{ inputs.validateOnly }}
+  returns: ${{ steps.insert_security_policy.result }}

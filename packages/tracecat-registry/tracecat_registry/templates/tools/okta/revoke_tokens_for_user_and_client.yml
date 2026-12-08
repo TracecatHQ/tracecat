@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Revoke all refresh tokens for a user and client
+  description: >-
+    Revokes all refresh tokens issued for the specified user and client.
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/useroauth/#tag/UserOAuth/operation/revokeTokensForUserAndClient
+  namespace: tools.okta
+  name: revoke_tokens_for_user_and_client
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    userId:
+      type: str
+      description: >-
+        ID of an existing Okta user.
+    clientId:
+      type: str
+      description: >-
+        `client_id` of the app.
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/clients/${{ FN.url_encode(inputs.clientId) }}/tokens
+        method: DELETE
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+  returns: ${{ steps.request.result }}

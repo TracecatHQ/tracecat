@@ -2185,7 +2185,7 @@ export const $AgentControlRequest = {
 
 export const $AgentControlStatus = {
   type: "string",
-  enum: ["accepted", "rejected", "withdrawn", "too_late"],
+  enum: ["accepted", "rejected", "started", "withdrawn", "too_late"],
 } as const
 
 export const $AgentControlType = {
@@ -7146,12 +7146,24 @@ export const $AgentSteerControl = {
       minLength: 1,
       title: "Text",
     },
+    page_context: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChatPageContext",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The page the chat is docked on. Used only when no turn is running and this steer starts a new turn; ignored when steering a running turn.",
+    },
   },
   type: "object",
   required: ["type", "id", "text"],
   title: "AgentSteerControl",
   description:
-    "A message for the running turn to take into account before it answers.",
+    "A message for the running turn, or to start a new turn if none runs.",
 } as const
 
 export const $AgentSubagentsConfig_Input = {
@@ -7880,6 +7892,25 @@ export const $AssigneeChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -8138,6 +8169,25 @@ export const $AttachmentCreatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -8226,6 +8276,25 @@ export const $AttachmentDeletedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -11595,6 +11664,25 @@ export const $CaseDeletedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["snapshot", "created_at", "actor"],
@@ -14906,6 +14994,85 @@ export const $CaseSnapshot = {
       title: "Case Number",
       description: "Null when the case is created: it is numbered later.",
     },
+    status: {
+      $ref: "#/components/schemas/CaseStatus",
+    },
+    priority: {
+      $ref: "#/components/schemas/CasePriority",
+    },
+    severity: {
+      $ref: "#/components/schemas/CaseSeverity",
+    },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    assignee_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee Id",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+    },
+    case_type_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Type Version Id",
+    },
+    payload: {
+      title: "Payload",
+      description: "The payload, or a truncation stub if too large.",
+    },
+    fields: {
+      additionalProperties: true,
+      type: "object",
+      title: "Fields",
+    },
+    tags: {
+      items: {
+        $ref: "#/components/schemas/CaseSnapshotTag",
+      },
+      type: "array",
+      title: "Tags",
+    },
+    dropdowns: {
+      additionalProperties: {
+        $ref: "#/components/schemas/CaseSnapshotDropdown",
+      },
+      type: "object",
+      title: "Dropdowns",
+      description: "Each dropdown's value, by definition ID.",
+    },
     summary: {
       type: "string",
       title: "Summary",
@@ -14913,6 +15080,81 @@ export const $CaseSnapshot = {
     description: {
       type: "string",
       title: "Description",
+    },
+  },
+  type: "object",
+  required: ["id", "status", "priority", "severity", "summary", "description"],
+  title: "CaseSnapshot",
+  description: `A case's state at one moment, as a case created or deleted event records it.
+
+Tags and dropdowns are identified by ID, the same IDs the \`\`tag:<tag_id>\`\`
+and \`\`dropdown:<definition_id>\`\` change lines use, so a snapshot still
+matches its lines after a tag or definition is renamed. Each also keeps
+its ref at the time, for display.`,
+} as const
+
+export const $CaseSnapshotDropdown = {
+  properties: {
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    option_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Option Id",
+    },
+  },
+  type: "object",
+  required: ["ref"],
+  title: "CaseSnapshotDropdown",
+  description:
+    "A dropdown's value on a case, with the definition's ref at the time.",
+} as const
+
+export const $CaseSnapshotTag = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+  },
+  type: "object",
+  required: ["id", "ref"],
+  title: "CaseSnapshotTag",
+  description:
+    "A tag on a case: its ID, which never changes, and its ref at the time.",
+} as const
+
+export const $CaseState = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    case_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Number",
+      description: "Null when the case is created: it is numbered later.",
     },
     status: {
       $ref: "#/components/schemas/CaseStatus",
@@ -14993,60 +15235,104 @@ export const $CaseSnapshot = {
       title: "Dropdowns",
       description: "Each dropdown's value, by definition ID.",
     },
-  },
-  type: "object",
-  required: ["id", "summary", "description", "status", "priority", "severity"],
-  title: "CaseSnapshot",
-  description: `A case's state at one moment, as a case created or deleted event records it.
-
-Tags and dropdowns are identified by ID, the same IDs the \`\`tag:<tag_id>\`\`
-and \`\`dropdown:<definition_id>\`\` change lines use, so a snapshot still
-matches its lines after a tag or definition is renamed. Each also keeps
-its ref at the time, for display.`,
-} as const
-
-export const $CaseSnapshotDropdown = {
-  properties: {
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-    option_id: {
+    summary: {
       anyOf: [
         {
           type: "string",
         },
         {
+          $ref: "#/components/schemas/TruncatedValue",
+        },
+      ],
+      title: "Summary",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          $ref: "#/components/schemas/TruncatedValue",
+        },
+      ],
+      title: "Description",
+    },
+  },
+  type: "object",
+  required: ["id", "status", "priority", "severity", "summary", "description"],
+  title: "CaseState",
+  description: `A case rebuilt from its change lines: a \`\`CaseSnapshot\`\` at a past moment.
+
+The same values, except that a summary or description over 64 KB was
+stored as a truncation stub, so it reads as one here. Each tag and
+dropdown has the ref recorded when it was last set (by the creation
+snapshot or its last change line).`,
+} as const
+
+export const $CaseStateRead = {
+  properties: {
+    case_id: {
+      type: "string",
+      format: "uuid",
+      title: "Case Id",
+    },
+    as_of: {
+      type: "string",
+      format: "date-time",
+      title: "As Of",
+      description: "The moment the state is for.",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description:
+        "The case had been deleted by as_of; case is its last state.",
+    },
+    case: {
+      $ref: "#/components/schemas/CaseState",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
           type: "null",
         },
       ],
-      title: "Option Id",
+      title: "Created At",
+      description:
+        "When the case was created. Null for a deleted case created before change lines were recorded.",
+    },
+    deleted_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Deleted At",
+      description: "When the case was deleted, if by as_of.",
+    },
+    applied_change_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "Applied Change Ids",
+      description:
+        "The change lines the state was built from, oldest first: the creation snapshot then each later line of a field in it up to as_of, or for a deleted case the deletion's last state.",
     },
   },
   type: "object",
-  required: ["ref"],
-  title: "CaseSnapshotDropdown",
-  description:
-    "A dropdown's value on a case, with the definition's ref at the time.",
-} as const
-
-export const $CaseSnapshotTag = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-  },
-  type: "object",
-  required: ["id", "ref"],
-  title: "CaseSnapshotTag",
-  description:
-    "A tag on a case: its ID, which never changes, and its ref at the time.",
+  required: ["case_id", "as_of", "deleted", "case", "applied_change_ids"],
+  title: "CaseStateRead",
+  description: "A case as it was at a moment, rebuilt from its change lines.",
 } as const
 
 export const $CaseStatus = {
@@ -15266,6 +15552,19 @@ export const $CaseTableRowRead = {
       type: "boolean",
       title: "Is Row Available",
       default: true,
+    },
+    related_case_count: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Related Case Count",
+      description:
+        "Other cases in the workspace linked to the same row. Set when listing one case's linked rows; None elsewhere.",
     },
     created_at: {
       type: "string",
@@ -17653,6 +17952,25 @@ export const $CaseViewedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["created_at", "actor"],
@@ -19098,6 +19416,25 @@ export const $ClosedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -19273,6 +19610,25 @@ export const $CommentCreatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "created_at", "actor"],
@@ -19362,6 +19718,25 @@ export const $CommentDeletedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -19440,6 +19815,25 @@ export const $CommentReplyCreatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -19530,6 +19924,25 @@ export const $CommentReplyDeletedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -19609,6 +20022,25 @@ export const $CommentReplyUpdatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "created_at", "actor"],
@@ -19681,6 +20113,25 @@ export const $CommentUpdatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -19976,6 +20427,25 @@ export const $CreatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -22980,6 +23450,25 @@ export const $DescriptionChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["created_at", "actor"],
@@ -23181,6 +23670,25 @@ export const $DropdownValueChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -23275,6 +23783,25 @@ export const $DurationChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -24990,6 +25517,25 @@ export const $FieldChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -34463,6 +35009,230 @@ export const $OutputType = {
   ],
 } as const
 
+export const $OverriddenChangeRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "The replaced change line.",
+    },
+    old: {
+      title: "Old",
+      description:
+        "The value before it, in the same shape as value. Null when there was none, for example when it created the case or inserted the row.",
+    },
+    value: {
+      title: "Value",
+      description:
+        "The value it set: the field's value for a case, or the values of the overridden columns for a table row. Null if it cleared it.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made it, and how.",
+    },
+  },
+  type: "object",
+  required: ["id", "created_at", "actor"],
+  title: "OverriddenChangeRead",
+  description:
+    "The change an override replaced, made by an agent or via a workflow.",
+} as const
+
+export const $OverrideKind = {
+  type: "string",
+  enum: ["case", "table_row"],
+  title: "OverrideKind",
+  description: "What a person overrode.",
+} as const
+
+export const $OverrideListRead = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/OverrideRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    users: {
+      items: {
+        $ref: "#/components/schemas/UserRead",
+      },
+      type: "array",
+      title: "Users",
+      description: "The people the page's actors name, by user ID.",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "OverrideListRead",
+  description: "A page of overrides, newest first, with the people they name.",
+} as const
+
+export const $OverrideRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "The person's change line.",
+    },
+    kind: {
+      $ref: "#/components/schemas/OverrideKind",
+    },
+    case_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Id",
+      description: "For a case.",
+    },
+    field_key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Field Key",
+      description:
+        "For a case, the field: status, severity, field:<ref>, tag:<tag_id> and so on (the keys of case change lines).",
+    },
+    table_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Table Id",
+      description: "For a table row.",
+    },
+    row_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Row Id",
+      description: "For a table row.",
+    },
+    columns: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Columns",
+      description:
+        "For a table row, the columns the person changed (for a delete, every column) whose previous change was the replaced one.",
+    },
+    old: {
+      title: "Old",
+      description:
+        "Value before the person's change: the field's value, or for a table row the changed columns (the whole row for a delete).",
+    },
+    new: {
+      title: "New",
+      description:
+        "Value after it: the field's value, or for a table row the changed columns (null for a delete).",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the person changed it.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "The person who changed it.",
+    },
+    overridden: {
+      $ref: "#/components/schemas/OverriddenChangeRead",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "created_at", "actor", "overridden"],
+  title: "OverrideRead",
+  description:
+    "A person's direct change that replaced a value an agent or a workflow set.",
+} as const
+
 export const $PackageRegistryRequirement = {
   properties: {
     origin: {
@@ -35258,6 +36028,25 @@ export const $ParentChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["created_at", "actor"],
@@ -35350,6 +36139,25 @@ export const $PayloadChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -36119,6 +36927,25 @@ export const $PriorityChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -37356,6 +38183,24 @@ export const $RegistryActionReadMinimal = {
   description: "API minimal read model for a registered action.",
 } as const
 
+export const $RegistryActionReadinessRead = {
+  properties: {
+    unconfigured_actions: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unconfigured Actions",
+      description:
+        "Actions missing a required workspace secret, secret key, or connected OAuth integration",
+    },
+  },
+  type: "object",
+  title: "RegistryActionReadinessRead",
+  description:
+    "Registry actions whose required credentials a workspace has not set up.",
+} as const
+
 export const $RegistryActionTemplateImpl = {
   properties: {
     type: {
@@ -38046,6 +38891,25 @@ export const $ReopenedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -38388,6 +39252,35 @@ export const $ResponseActionCall = {
       title: "Action Name",
       description: "Registry action to run, for example `core.http_request`.",
     },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description:
+        "Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description: "What the agent is asked to do. Required with `agent`.",
+    },
     args: {
       anyOf: [
         {
@@ -38405,7 +39298,7 @@ export const $ResponseActionCall = {
   type: "object",
   title: "ResponseActionCall",
   description:
-    "A workflow or registry action to call, and the arguments to call it with.",
+    "A workflow, registry action or agent to call, and what to call it with.",
 } as const
 
 export const $ResponseActionCallRead = {
@@ -38455,6 +39348,52 @@ export const $ResponseActionCallRead = {
       ],
       title: "Action Name",
     },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description: "Slug of the agent. Null when the agent was deleted.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+    },
+    agent_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Name",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+    },
     args: {
       anyOf: [
         {
@@ -38470,6 +39409,49 @@ export const $ResponseActionCallRead = {
   },
   type: "object",
   title: "ResponseActionCallRead",
+} as const
+
+export const $ResponseActionCheckRunCreate = {
+  properties: {
+    inputs: {
+      anyOf: [
+        {},
+        {
+          type: "null",
+        },
+      ],
+      title: "Inputs",
+    },
+    case_task_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Task Id",
+      description:
+        "Case task that started this run; the run is listed under it.",
+    },
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description:
+        "Completed run of this response action to check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`, and is listed under the case task the run was started from. Leave out to check a run before it starts, with `inputs`.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionCheckRunCreate",
 } as const
 
 export const $ResponseActionClassification = {
@@ -38552,6 +39534,36 @@ export const $ResponseActionCreate = {
       title: "Action Name",
       description:
         "Registry action name, for example `tools.slack.post_message`.",
+    },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description:
+        "Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description:
+        "What the agent is asked to do. Required with `agent`. It may read the inputs the task or comment runs it with from `TRIGGER`, for example `${{ TRIGGER.host }}`.",
     },
     args: {
       anyOf: [
@@ -38660,7 +39672,7 @@ export const $ResponseActionCreate = {
         },
       ],
       description:
-        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.",
     },
     check: {
       anyOf: [
@@ -38672,18 +39684,18 @@ export const $ResponseActionCreate = {
         },
       ],
       description:
-        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.",
+        "The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run.",
     },
   },
   type: "object",
   title: "ResponseActionCreate",
   description:
-    "Add a workflow or a registry action to the workspace's response actions.",
+    "Add a workflow, a registry action or an agent to the workspace's response actions.",
 } as const
 
 export const $ResponseActionKind = {
   type: "string",
-  enum: ["workflow", "action"],
+  enum: ["workflow", "action", "agent"],
   title: "ResponseActionKind",
   description: "What a response action runs.",
 } as const
@@ -38792,8 +39804,56 @@ export const $ResponseActionRead = {
     available: {
       type: "boolean",
       title: "Available",
-      description: "False when the action is no longer in the registry.",
+      description:
+        "False when the action is no longer in the registry, or the agent was deleted.",
       default: true,
+    },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description: "Slug of the agent. Null unless it runs an agent.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+    },
+    agent_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Name",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description: "What the agent is asked to do.",
     },
     args: {
       anyOf: [
@@ -38846,7 +39906,7 @@ export const $ResponseActionRead = {
         },
       ],
       description:
-        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
     },
     check: {
       anyOf: [
@@ -38858,12 +39918,12 @@ export const $ResponseActionRead = {
         },
       ],
       description:
-        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.",
+        "The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Null when it has none.",
     },
     revertible: {
       type: "boolean",
       title: "Revertible",
-      description: "Whether it has a revert workflow or action.",
+      description: "Whether it has a revert workflow, action or agent.",
       default: false,
     },
     task_count: {
@@ -38887,7 +39947,7 @@ export const $ResponseActionRead = {
   required: ["id", "ref", "kind", "title", "created_at", "updated_at"],
   title: "ResponseActionRead",
   description:
-    "A workflow or registry action that case tasks and comment commands may run.",
+    "A workflow, registry action or agent that case tasks and comment commands may run.",
 } as const
 
 export const $ResponseActionRevertRunCreate = {
@@ -38896,7 +39956,7 @@ export const $ResponseActionRevertRunCreate = {
       type: "string",
       title: "Wf Exec Id",
       description:
-        "Completed run to revert. It must be a run of a response action that has a revert workflow or action.",
+        "Completed run to revert. It must be a run of a response action that has a revert.",
     },
   },
   type: "object",
@@ -38997,6 +40057,36 @@ export const $ResponseActionUpdate = {
       ],
       title: "Args",
     },
+    agent: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent",
+      description:
+        "Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals. Applies to a response action that runs an agent.",
+    },
+    prompt: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prompt",
+      description:
+        "What the agent is asked to do. Applies to a response action that runs an agent.",
+    },
     icon: {
       anyOf: [
         {
@@ -39047,7 +40137,7 @@ export const $ResponseActionUpdate = {
         },
       ],
       description:
-        "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
     },
     check: {
       anyOf: [
@@ -39059,7 +40149,7 @@ export const $ResponseActionUpdate = {
         },
       ],
       description:
-        "The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.",
+        "The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Replaces the current one as a whole. Null removes it.",
     },
   },
   type: "object",
@@ -40095,6 +41185,82 @@ export const $RunContext = {
     "This is the runtime context model for a workflow run. Passed into activities.",
 } as const
 
+export const $RunStartedActivity = {
+  properties: {
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+    type: {
+      type: "string",
+      const: "run_started",
+      title: "Type",
+      default: "run_started",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The workflow execution ID.",
+    },
+    status: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "RUNNING",
+            "COMPLETED",
+            "FAILED",
+            "CANCELED",
+            "TERMINATED",
+            "CONTINUED_AS_NEW",
+            "TIMED_OUT",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+      description: "The current status of the run.",
+    },
+    trigger_type: {
+      $ref: "#/components/schemas/TriggerType",
+      description: "How the run was started.",
+    },
+    close_time: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Close Time",
+      description: "When the run finished, if it has.",
+    },
+  },
+  type: "object",
+  required: ["created_at", "wf_exec_id", "trigger_type"],
+  title: "RunStartedActivity",
+  description:
+    "A run read from Temporal. Its actor is the user who started it, else Tracecat.",
+} as const
+
 export const $RunUsage = {
   properties: {
     requests: {
@@ -40121,6 +41287,42 @@ export const $RunUsage = {
   type: "object",
   title: "RunUsage",
   description: "LLM usage associated with an agent run.",
+} as const
+
+export const $RunViewedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "run_viewed",
+      title: "Type",
+      default: "run_viewed",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The workflow execution that was viewed.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["wf_exec_id", "created_at"],
+  title: "RunViewedActivity",
 } as const
 
 export const $RuntimeErrorKind = {
@@ -44174,6 +45376,25 @@ export const $SeverityChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -46136,6 +47357,25 @@ export const $StatusChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -46272,6 +47512,25 @@ export const $SubCasesAddedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["sub_cases", "created_at", "actor"],
@@ -46329,6 +47588,25 @@ export const $SubCasesRemovedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -47479,6 +48757,25 @@ export const $TableRowChangeRead = {
       ],
       description: "Who made the change, and how. Null if it was not recorded.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For a change an agent made, or one made via a workflow: the first person whose direct change replaced one of its values, meaning that change was the next one to that column (a delete replaces every column). Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["id", "operation", "created_at"],
@@ -47678,6 +48975,25 @@ export const $TableRowLinkedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["table_id", "row_id", "created_at", "actor"],
@@ -47708,6 +49024,79 @@ export const $TableRowRead = {
   required: ["id", "created_at", "updated_at"],
   title: "TableRowRead",
   description: "Read model for a table row.",
+} as const
+
+export const $TableRowStateRead = {
+  properties: {
+    table_id: {
+      type: "string",
+      format: "uuid",
+      title: "Table Id",
+    },
+    row_id: {
+      type: "string",
+      format: "uuid",
+      title: "Row Id",
+    },
+    as_of: {
+      type: "string",
+      format: "date-time",
+      title: "As Of",
+      description: "The moment the state is for.",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description: "The row had been deleted by as_of; row is its last values.",
+    },
+    row: {
+      additionalProperties: true,
+      type: "object",
+      title: "Row",
+      description: `The row's visible columns. updated_at is the time of the last history line applied (the insert, if no update followed). A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.`,
+    },
+    inserted_at: {
+      type: "string",
+      format: "date-time",
+      title: "Inserted At",
+      description: "When the row was inserted.",
+    },
+    deleted_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Deleted At",
+      description: "When the row was deleted, if by as_of.",
+    },
+    applied_change_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "Applied Change Ids",
+      description:
+        "The history lines the state was built from, oldest first: the insert, then each update and the delete up to as_of.",
+    },
+  },
+  type: "object",
+  required: [
+    "table_id",
+    "row_id",
+    "as_of",
+    "deleted",
+    "row",
+    "inserted_at",
+    "applied_change_ids",
+  ],
+  title: "TableRowStateRead",
+  description: "A table row as it was at a moment, rebuilt from its history.",
 } as const
 
 export const $TableRowUnlinkedEventRead = {
@@ -47774,6 +49163,25 @@ export const $TableRowUnlinkedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -48535,6 +49943,25 @@ export const $TagAddedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["tag_id", "tag_ref", "tag_name", "created_at", "actor"],
@@ -48677,6 +50104,25 @@ export const $TagRemovedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["tag_id", "tag_ref", "tag_name", "created_at", "actor"],
@@ -48794,6 +50240,25 @@ export const $TaskAssigneeChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["task_id", "title", "old", "new", "created_at", "actor"],
@@ -48853,6 +50318,25 @@ export const $TaskCreatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -48921,6 +50405,25 @@ export const $TaskDeletedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["task_id", "created_at", "actor"],
@@ -48986,6 +50489,25 @@ export const $TaskPriorityChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -49123,6 +50645,25 @@ export const $TaskStatusChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["task_id", "title", "old", "new", "created_at", "actor"],
@@ -49192,6 +50733,25 @@ export const $TaskUpdatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -49291,6 +50851,25 @@ export const $TaskWorkflowChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -50498,6 +52077,13 @@ export const $TriggerBindingCreate = {
   title: "TriggerBindingCreate",
 } as const
 
+export const $TriggerBindingHealth = {
+  type: "string",
+  enum: ["ok", "cannot_start"],
+  title: "TriggerBindingHealth",
+  description: "Whether a binding's target can start when an event arrives.",
+} as const
+
 export const $TriggerBindingRead = {
   properties: {
     id: {
@@ -50537,6 +52123,25 @@ export const $TriggerBindingRead = {
     },
     status: {
       $ref: "#/components/schemas/TriggerStatus",
+    },
+    health: {
+      $ref: "#/components/schemas/TriggerBindingHealth",
+      description:
+        "Whether the target can start when an event arrives (`ok` or `cannot_start`).",
+      default: "ok",
+    },
+    health_reason: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Health Reason",
+      description:
+        "Plain-language explanation when `health` is `cannot_start`; null when `ok`.",
     },
     created_at: {
       type: "string",
@@ -52097,6 +53702,25 @@ export const $UpdatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["field", "old", "new", "created_at", "actor"],
@@ -53367,6 +54991,25 @@ export const $VerdictChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -54531,6 +56174,116 @@ export const $WebhookWaitFailureDetail = {
   description: "Public metadata for a user-owned workflow failure.",
 } as const
 
+export const $WorkflowActivityPage = {
+  properties: {
+    items: {
+      items: {
+        oneOf: [
+          {
+            $ref: "#/components/schemas/WorkflowCreatedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowUpdatedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowPublishedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowDeletedActivity",
+          },
+          {
+            $ref: "#/components/schemas/RunViewedActivity",
+          },
+          {
+            $ref: "#/components/schemas/RunStartedActivity",
+          },
+        ],
+        discriminator: {
+          propertyName: "type",
+          mapping: {
+            run_started: "#/components/schemas/RunStartedActivity",
+            run_viewed: "#/components/schemas/RunViewedActivity",
+            workflow_created: "#/components/schemas/WorkflowCreatedActivity",
+            workflow_deleted: "#/components/schemas/WorkflowDeletedActivity",
+            workflow_published:
+              "#/components/schemas/WorkflowPublishedActivity",
+            workflow_updated: "#/components/schemas/WorkflowUpdatedActivity",
+          },
+        },
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    users: {
+      items: {
+        $ref: "#/components/schemas/UserRead",
+      },
+      type: "array",
+      title: "Users",
+      description: "The people this page's actors name, by user ID.",
+    },
+    since: {
+      type: "string",
+      format: "date-time",
+      title: "Since",
+      description: "Start of the activity window.",
+    },
+  },
+  type: "object",
+  required: ["items", "users", "since"],
+  title: "WorkflowActivityPage",
+  description:
+    "A page of workflow activity in the window, newest first, with its people.",
+} as const
+
 export const $WorkflowAlias = {
   properties: {
     component_id: {
@@ -54669,6 +56422,79 @@ export const $WorkflowCommitResponse = {
   title: "WorkflowCommitResponse",
 } as const
 
+export const $WorkflowCreatedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_created",
+      title: "Type",
+      default: "workflow_created",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["created_at"],
+  title: "WorkflowCreatedActivity",
+} as const
+
+export const $WorkflowDefinitionChange = {
+  properties: {
+    actions_added: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Actions Added",
+      description: "Refs of the actions added.",
+    },
+    actions_removed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Actions Removed",
+      description: "Refs of the actions removed.",
+    },
+    actions_edited: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Actions Edited",
+      description: "Refs of the actions edited.",
+    },
+    settings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Settings",
+      description:
+        "Other definition settings that changed: entrypoint, expects, returns or config.",
+    },
+  },
+  type: "object",
+  title: "WorkflowDefinitionChange",
+  description:
+    "What changed in the draft definition, by action ref. Values are not kept.",
+} as const
+
 export const $WorkflowDefinitionRead = {
   properties: {
     id: {
@@ -54763,6 +56589,42 @@ export const $WorkflowDefinitionReadMinimal = {
   type: "object",
   required: ["id", "version", "created_at"],
   title: "WorkflowDefinitionReadMinimal",
+} as const
+
+export const $WorkflowDeletedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_deleted",
+      title: "Type",
+      default: "workflow_deleted",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "The workflow's title when deleted.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["title", "created_at"],
+  title: "WorkflowDeletedActivity",
 } as const
 
 export const $WorkflowDirectoryItem = {
@@ -55513,6 +57375,20 @@ export const $WorkflowExecutionCollectionPageRequest = {
       title: "Event Id",
       description: "Temporal history event ID",
     },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+      description:
+        "Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.",
+    },
     field: {
       $ref: "#/components/schemas/WorkflowExecutionObjectField",
       default: "action_result",
@@ -55663,6 +57539,11 @@ export const $WorkflowExecutionCreateResponse = {
     },
     payload: {
       title: "Payload",
+    },
+    agent_session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Agent Session Id",
     },
   },
   type: "object",
@@ -56064,6 +57945,20 @@ export const $WorkflowExecutionObjectRequest = {
       minimum: 1,
       title: "Event Id",
       description: "Temporal history event ID",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+      description:
+        "Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.",
     },
     field: {
       $ref: "#/components/schemas/WorkflowExecutionObjectField",
@@ -56796,6 +58691,42 @@ export const $WorkflowMoveToFolder = {
   title: "WorkflowMoveToFolder",
 } as const
 
+export const $WorkflowPublishedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_published",
+      title: "Type",
+      default: "workflow_published",
+    },
+    version: {
+      type: "integer",
+      title: "Version",
+      description: "The published definition version.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["version", "created_at"],
+  title: "WorkflowPublishedActivity",
+} as const
+
 export const $WorkflowRead = {
   properties: {
     id: {
@@ -57483,6 +59414,27 @@ export const $WorkflowRunReadMinimal = {
         "Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a check.",
       default: false,
     },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description:
+        "The response action this is a run, a revert or a check of. Start a check of a checkable run on it.",
+    },
+    checkable: {
+      type: "boolean",
+      title: "Checkable",
+      description:
+        "Whether the run can be checked: it completed, its response action has a check, and it is not itself a revert or a check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`.",
+      default: false,
+    },
     reverted_by_wf_exec_id: {
       anyOf: [
         {
@@ -57524,6 +59476,53 @@ export const $WorkflowRunReadMinimal = {
       type: "boolean",
       title: "Check",
       description: "Whether the run checks a run of a response action.",
+      default: false,
+    },
+    agent_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Name",
+      description:
+        "Name of the agent the run ran, when a response action ran, reverted or checked with an agent.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+      description: "ID of the agent the run ran.",
+    },
+    agent_session_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Session Id",
+      description:
+        "The session the agent ran in. Null until the agent starts. The session holds the agent's messages, tool calls and approval requests.",
+    },
+    awaiting_approval: {
+      type: "boolean",
+      title: "Awaiting Approval",
+      description:
+        "Whether the agent waits for a tool call to be approved in its session.",
       default: false,
     },
   },
@@ -57894,6 +59893,73 @@ export const $WorkflowSchedule = {
   title: "WorkflowSchedule",
 } as const
 
+export const $WorkflowScheduleChange = {
+  properties: {
+    schedule_id: {
+      type: "string",
+      format: "uuid",
+      title: "Schedule Id",
+      description: "The schedule.",
+    },
+    old: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Old",
+      description:
+        "Its changed settings before, or every setting of a removed schedule. Null when it was added.",
+    },
+    new: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "New",
+      description:
+        "Its changed settings after, or every setting of an added schedule. Null when it was removed.",
+    },
+  },
+  type: "object",
+  required: ["schedule_id"],
+  title: "WorkflowScheduleChange",
+  description: "One schedule added, removed or changed.",
+} as const
+
+export const $WorkflowSettingsChange = {
+  properties: {
+    old: {
+      additionalProperties: true,
+      type: "object",
+      title: "Old",
+      description: "Each changed setting before.",
+    },
+    new: {
+      additionalProperties: true,
+      type: "object",
+      title: "New",
+      description: "Each changed setting after.",
+    },
+  },
+  type: "object",
+  required: ["old", "new"],
+  title: "WorkflowSettingsChange",
+  description: `The settings that changed, each before and after.
+
+Settings are keyed by name; the values are whatever JSON the setting
+holds, which is why these are plain dictionaries.`,
+} as const
+
 export const $WorkflowSummary = {
   properties: {
     id: {
@@ -58186,6 +60252,80 @@ export const $WorkflowUpdate = {
   },
   type: "object",
   title: "WorkflowUpdate",
+} as const
+
+export const $WorkflowUpdatedActivity = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow_updated",
+      title: "Type",
+      default: "workflow_updated",
+    },
+    metadata: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowSettingsChange",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Changed settings: title, description, status, alias, error_handler, icon_url or version.",
+    },
+    definition: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowDefinitionChange",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Changes to the draft definition.",
+    },
+    schedules: {
+      items: {
+        $ref: "#/components/schemas/WorkflowScheduleChange",
+      },
+      type: "array",
+      title: "Schedules",
+      description: "Schedules added, removed or changed.",
+    },
+    case_trigger: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowSettingsChange",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Changed case trigger settings: status, event_types or tag_filters.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who did it, and how. Null for an event with no change set.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+  },
+  type: "object",
+  required: ["created_at"],
+  title: "WorkflowUpdatedActivity",
 } as const
 
 export const $WorkspaceAgentModelAccessRead = {

@@ -27,13 +27,30 @@ export type DialogPanelSize = keyof typeof DIALOG_PANEL_HEIGHTS
 const DialogPanelContext = React.createContext(false)
 
 /**
- * Props that make a Dialog dismissable only through its top-right close button.
- * Blocks backdrop clicks, outside focus, and Escape.
+ * Whether an Escape belongs to a code editor's Find or diagnostics panel, which
+ * closes on it. Radix sees the key first, so a surface holding an editor must
+ * `preventDefault` on it or it closes along with the panel.
+ */
+export function isCodeEditorPanelEscape(event: KeyboardEvent): boolean {
+  return (
+    event.target instanceof Element &&
+    event.target.closest(".cm-panel") !== null
+  )
+}
+
+/**
+ * Props that keep a Dialog open on backdrop clicks and outside focus, so a
+ * stray click cannot drop its state. It still closes through its top-right
+ * close button and Escape.
  */
 export const nonDismissableDialogProps = {
   onPointerDownOutside: (event: Event) => event.preventDefault(),
   onInteractOutside: (event: Event) => event.preventDefault(),
-  onEscapeKeyDown: (event: KeyboardEvent) => event.preventDefault(),
+  onEscapeKeyDown: (event: KeyboardEvent) => {
+    if (isCodeEditorPanelEscape(event)) {
+      event.preventDefault()
+    }
+  },
 } as const
 
 const DialogTrigger = DialogPrimitive.Trigger

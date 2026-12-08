@@ -1,0 +1,69 @@
+type: action
+definition:
+  title: Start query
+  description: >-
+    Starts a CloudTrail Lake query. Use the `QueryStatement` parameter to provide your SQL
+    query, enclosed in single quotation marks.
+  display_group: AWS CloudTrail
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/cloudtrail/client/start_query.html
+  namespace: tools.aws_cloudtrail
+  name: start_query
+  expects:
+    QueryStatement:
+      type: str | None
+      description: >-
+        The SQL code of your query.
+      default: null
+    DeliveryS3Uri:
+      type: str | None
+      description: >-
+        The URI for the S3 bucket where CloudTrail delivers the query results.
+      default: null
+    QueryAlias:
+      type: str | None
+      description: >-
+        The alias that identifies a query template.
+      default: null
+    QueryParameters:
+      type: list[str] | None
+      description: >-
+        The query parameters for the specified `QueryAlias`.
+      default: null
+    EventDataStoreOwnerAccountId:
+      type: str | None
+      description: >-
+        The account ID of the event data store owner.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: start_query
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: cloudtrail
+        method_name: start_query
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          QueryStatement: ${{ inputs.QueryStatement }}
+          DeliveryS3Uri: ${{ inputs.DeliveryS3Uri }}
+          QueryAlias: ${{ inputs.QueryAlias }}
+          QueryParameters: ${{ inputs.QueryParameters }}
+          EventDataStoreOwnerAccountId: ${{ inputs.EventDataStoreOwnerAccountId }}
+  returns: ${{ steps.start_query.result }}

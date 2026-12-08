@@ -15,12 +15,14 @@ from tracecat.registry.fields import get_components_for_union_type, type_drop_nu
 __all__ = ["ExpectedField", "create_expectation_model"]
 
 type_grammar = r"""
-?type: primitive_type
-     | list_type
-     | dict_type
-     | union_type
-     | enum_type
-     | reference_type
+?type: union_type
+     | atom_type
+
+?atom_type: primitive_type
+          | list_type
+          | dict_type
+          | enum_type
+          | reference_type
 
 primitive_type: INTEGER
      | STRING
@@ -44,7 +46,7 @@ NULL: "None"
 
 list_type: "list" "[" type "]"
 dict_type: "dict" ("[" type "," type "]")?
-union_type: type ("|" type)+
+union_type: atom_type ("|" atom_type)+
 enum_type: "enum" "[" STRING_LITERAL ("," STRING_LITERAL)* "]"
 reference_type: "$" CNAME
 
@@ -55,7 +57,7 @@ CNAME: /[a-zA-Z_]\w*/
 """
 
 # Create a Lark parser
-type_parser = Lark(type_grammar, start="type")
+type_parser = Lark(type_grammar, start="type", parser="lalr")
 
 TYPE_MAPPING = {
     "int": int,

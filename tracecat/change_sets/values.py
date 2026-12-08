@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any, Literal, TypedDict
 
 import orjson
 from pydantic_core import to_jsonable_python
+
+from tracecat.change_sets.types import ChangedValues
 
 MAX_VALUE_BYTES = 64 * 1024
 """Values whose JSON encoding is larger than this are stored as a stub."""
@@ -77,6 +79,30 @@ def json_equal(a: Any, b: Any) -> bool:
         elif x != y:
             return False
     return True
+
+
+def changed_values(
+    old: Mapping[str, Any], new: Mapping[str, Any]
+) -> ChangedValues | None:
+    """The keys whose values differ as JSON, before and after; None if none do.
+
+    A key on one side only reads as None on the other.
+
+    Args:
+        old: Each key's value before.
+        new: Each key's value after.
+    """
+    keys = [
+        key
+        for key in dict.fromkeys([*old, *new])
+        if not json_equal(old.get(key), new.get(key))
+    ]
+    if not keys:
+        return None
+    return ChangedValues(
+        old={key: old.get(key) for key in keys},
+        new={key: new.get(key) for key in keys},
+    )
 
 
 def _dict_pairs(

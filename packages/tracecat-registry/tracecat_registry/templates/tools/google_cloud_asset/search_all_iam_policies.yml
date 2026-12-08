@@ -1,0 +1,71 @@
+type: action
+definition:
+  title: Search all IAM policies
+  description: >-
+    Searches all IAM policies within the specified scope, such as a project, folder, or
+    organization. The caller must be granted the `cloudasset.assets.searchAllIamPolicies`
+    permission on the desired scope, otherwise the request will be rejected.
+  display_group: Google Cloud Asset Inventory
+  doc_url: https://cloud.google.com/asset-inventory/docs/reference/rest/v1/TopLevel/searchAllIamPolicies
+  namespace: tools.google_cloud_asset
+  name: search_all_iam_policies
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    scope:
+      type: str
+      description: >-
+        Required. A scope can be a project, a folder, or an organization. The search is limited
+        to the IAM policies within the `scope`.
+    assetTypes:
+      type: list[str] | None
+      description: >-
+        Optional. A list of asset types that the IAM policies are attached to. If empty, it will
+        search the IAM policies that are attached to all the asset types supported by search
+        APIs Regular expressions are also supported.
+      default: null
+    orderBy:
+      type: str | None
+      description: >-
+        Optional. A comma-separated list of fields specifying the sorting order of the results.
+        The default order is ascending.
+      default: null
+    pageSize:
+      type: int | None
+      description: >-
+        Optional. The page size for search result pagination. Page size is capped at 500 even if
+        a larger value is given.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        Optional. If present, retrieve the next batch of results from the preceding call to this
+        method. `page_token` must be the value of `next_page_token` from the previous response.
+      default: null
+    query:
+      type: str | None
+      description: >-
+        Optional. The query statement. See how to construct a query for more information.
+      default: null
+  steps:
+    - ref: search_all_iam_policies
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudasset
+        version: v1
+        resource: v1
+        method_name: searchAllIamPolicies
+        params:
+          scope: ${{ inputs.scope }}
+          assetTypes: ${{ inputs.assetTypes }}
+          orderBy: ${{ inputs.orderBy }}
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+          query: ${{ inputs.query }}
+  returns: ${{ steps.search_all_iam_policies.result }}

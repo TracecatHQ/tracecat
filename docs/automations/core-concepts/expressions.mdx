@@ -28,7 +28,7 @@ The workflow-level `environment` field takes a literal string. An action-level `
 
 ### `RUN`
 
-The run a response action's revert inputs read. `RUN.inputs` is the trigger payload that run started with and `RUN.result` is what it returned. Only [revert inputs](/automations/cases/response-actions#set-a-revert) accept `RUN`.
+The finished run that a response action's revert or check reads. `RUN.result` is what that run returned, and it is empty in a check that runs before the run. Only [revert inputs](/automations/cases/response-actions#set-a-revert) and [check inputs](/automations/cases/response-actions#set-a-check) accept `RUN`; they read the trigger payload of the run from `TRIGGER`.
 
 ### `TRIGGER`
 

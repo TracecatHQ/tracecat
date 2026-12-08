@@ -69,6 +69,7 @@ from tracecat.triggers.start import (
     build_agent_message,
     live_presets,
     published_workflows,
+    record_trigger_start,
     start_agent_target,
     start_workflow_target,
     trigger_exec_id,
@@ -170,6 +171,11 @@ async def start_webhook_targets(
     runs: list[WebhookTargetRun] = []
     errors: dict[int, list[str]] = {}
     for (event, target), result in zip(starts, results, strict=True):
+        target_type = (
+            TriggerTargetType.WORKFLOW
+            if isinstance(target, WorkflowTarget)
+            else TriggerTargetType.AGENT
+        )
         if isinstance(result, BaseException):
             if not isinstance(result, Exception):
                 raise result
@@ -189,6 +195,7 @@ async def start_webhook_targets(
             status = "dropped"
         else:
             status = "started"
+        record_trigger_start(target_type, status)
         runs.append(_run_entry(event, target, status))
 
     async with get_async_session_bypass_rls_context_manager() as session:

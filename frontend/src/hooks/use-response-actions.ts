@@ -30,6 +30,9 @@ import {
 const RESPONSE_ACTIONS_PAGE_SIZE = 50
 const RESPONSE_ACTIONS_PICKER_PAGE_SIZE = 200
 
+/** Query parameter naming the response action open in the editor drawer. */
+export const RESPONSE_ACTION_EDIT_PARAM = "edit"
+
 /** Query key prefix shared by every response action query in a workspace. */
 export function responseActionsQueryKey(workspaceId: string) {
   return ["response-actions", workspaceId] as const
@@ -168,6 +171,19 @@ export function useResponseActionMutations(workspaceId: string) {
       }),
     onSuccess: invalidate,
   })
+  const updateResponseActionAgent = useMutation<
+    ResponseActionRead,
+    ApiError,
+    { responseActionId: string; agent: string; prompt: string }
+  >({
+    mutationFn: async ({ responseActionId, agent, prompt }) =>
+      await responseActionsUpdateResponseAction({
+        workspaceId,
+        responseActionId,
+        requestBody: { agent, prompt },
+      }),
+    onSuccess: invalidate,
+  })
   const updateResponseActionCall = useMutation<
     ResponseActionRead,
     ApiError,
@@ -241,6 +257,7 @@ export function useResponseActionMutations(workspaceId: string) {
   return {
     createResponseAction,
     updateResponseActionArgs,
+    updateResponseActionAgent,
     updateResponseActionCall,
     updateResponseActionDetails,
     updateResponseActionIcon,
@@ -267,19 +284,34 @@ export function useRunResponseAction(workspaceId: string) {
   })
 }
 
-/** Start the check of a run of a response action on behalf of a case task. */
+/**
+ * What a check of a response action is started from: a case task, before a
+ * run, or a completed run, whose inputs and result the check reads.
+ */
+export type ResponseActionCheckRunTarget = { responseActionId: string } & (
+  | { caseTaskId: string }
+  | { wfExecId: string }
+)
+
+/**
+ * Start the check of a run of a response action, before the run on behalf of
+ * a case task, or after it from the completed run.
+ */
 export function useCheckResponseActionRun(workspaceId: string) {
   const queryClient = useQueryClient()
   return useMutation<
     WorkflowExecutionCreateResponse,
     ApiError,
-    { responseActionId: string; caseTaskId: string }
+    ResponseActionCheckRunTarget
   >({
-    mutationFn: async ({ responseActionId, caseTaskId }) =>
+    mutationFn: async ({ responseActionId, ...of }) =>
       await responseActionsCreateResponseActionCheckRun({
         workspaceId,
         responseActionId,
-        requestBody: { case_task_id: caseTaskId },
+        requestBody:
+          "wfExecId" in of
+            ? { wf_exec_id: of.wfExecId }
+            : { case_task_id: of.caseTaskId },
       }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),

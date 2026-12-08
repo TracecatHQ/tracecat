@@ -67,7 +67,7 @@ function ExecutionDetails({ executionId }: { executionId: string }) {
     string | undefined
   >()
   const { execution, executionIsLoading, executionError } =
-    useCompactWorkflowExecution(executionId)
+    useCompactWorkflowExecution(executionId, { trackView: true })
   const [rerunOpen, setRerunOpen] = useState(false)
   const [rerunFromRef, setRerunFromRef] = useState<string | null>(null)
   const router = useRouter()

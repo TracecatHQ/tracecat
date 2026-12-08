@@ -211,9 +211,17 @@ async def test_case_changes_write_old_and_new_values(
     )
 
     lines = await _lines(session, case_id)
-    [created] = [line for line in lines if line[0] == "case_created"]
-    snapshot = created[3]
-    assert created[1:3] == ("case", None)
+    created = [line for line in lines if line[0] == "case_created"]
+    [snapshot] = [new for _, key, old, new in created if key == "case" and old is None]
+    # Besides the snapshot, a line per value the creator set: not the
+    # payload or status, and not the verdict or assignee it left empty.
+    assert [line[1:] for line in created if line[1] != "case"] == [
+        ("description", None, "First draft"),
+        ("field:hostname", None, "web-1"),
+        ("priority", None, "low"),
+        ("severity", None, "low"),
+        ("summary", None, "Phishing"),
+    ]
     assert snapshot["summary"] == "Phishing"
     assert snapshot["payload"] == {"ips": ["10.0.0.1"], "user": "alice"}
     assert snapshot["fields"] == {"hostname": "web-1"}
@@ -237,6 +245,7 @@ async def test_case_changes_write_old_and_new_values(
         {"ips": ["10.0.0.1", "10.0.0.2"], "user": "bob"},
     ) in lines
     assert [line for line in lines if line[1] == "description"] == [
+        ("case_created", "description", None, "First draft"),
         ("description_changed", "description", "First draft", "Second draft"),
         ("description_changed", "description", "Second draft", "First draft"),
     ]
