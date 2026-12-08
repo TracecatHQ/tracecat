@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import signal
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
@@ -28,9 +27,6 @@ from tracecat.runtime.errors import (
 )
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.temporal.errors import iter_error_chain
-
-if TYPE_CHECKING:
-    from tracecat.agent.catalog.model_lookup import ModelContextWindowTooSmallError
 
 # Exit codes (``128 + signal``) that mean the jailed agent runtime hit one of
 # its nsjail rlimits. SIGABRT is included here, unlike the core sandbox: the
@@ -58,26 +54,13 @@ class AgentRuntimeFailure:
 
 def invalid_agent_configuration(
     error: BaseException | None = None,
+    *,
+    message: str = "Agent configuration is invalid",
 ) -> RuntimeErrorClassification:
     """Classify deterministic caller-owned agent configuration failures."""
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
-        message="Agent configuration is invalid",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
-        cause=error,
-    )
-
-
-def agent_model_context_window_too_small(
-    error: ModelContextWindowTooSmallError,
-) -> RuntimeErrorClassification:
-    """Classify an agent whose model's catalog window is below its runtime's minimum.
-
-    The message names the model, its window and the minimum, all catalog facts.
-    """
-    return RuntimeErrorClassification.user(
-        kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
-        message=str(error),
+        message=message,
         retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
     )
