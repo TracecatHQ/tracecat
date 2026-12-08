@@ -11,6 +11,7 @@ import pytest
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
     MCPServerConfig,
+    MCPServerToolSummary,
     MCPStdioServerConfig,
     SandboxAgentConfig,
 )
@@ -167,21 +168,20 @@ class TestToolSearchPolicy:
         assert count_stdio_mcp_tools(None) == 0
 
     def test_stdio_server_with_many_disabled_tools_keeps_tool_search_on(self) -> None:
+        tools: list[MCPServerToolSummary] = [
+            MCPServerToolSummary(name="enabled_tool", enabled=True, status="available"),
+            *(
+                MCPServerToolSummary(
+                    name=f"disabled_tool_{i}", enabled=False, status="available"
+                )
+                for i in range(149)
+            ),
+        ]
         stdio_server: MCPStdioServerConfig = {
             "type": "stdio",
             "name": "large-stdio",
             "command": "uvx",
-            "tools": [
-                {"name": "enabled_tool", "enabled": True, "status": "available"},
-                *[
-                    {
-                        "name": f"disabled_tool_{i}",
-                        "enabled": False,
-                        "status": "available",
-                    }
-                    for i in range(149)
-                ],
-            ],
+            "tools": tools,
         }
 
         counted = count_stdio_mcp_tools([stdio_server])

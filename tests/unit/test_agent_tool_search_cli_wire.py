@@ -475,6 +475,9 @@ async def test_bundled_cli_tool_search_followup_stays_within_provider_cap(
 
     total_mcp_tools = 125
     always_load_indices = set(range(ALWAYS_LOAD_MAX_TOOLS))  # 80 eager, 45 deferred
+    expected_always_load = {
+        f"mcp__tracecat__core__cases__tool_{idx}" for idx in always_load_indices
+    }
     expected_discovered = {
         f"mcp__tracecat__core__cases__tool_{idx}"
         for idx in range(ALWAYS_LOAD_MAX_TOOLS, total_mcp_tools)
@@ -496,14 +499,19 @@ async def test_bundled_cli_tool_search_followup_stays_within_provider_cap(
         )
         assert len(requests) >= 2, "expected turn-1 ToolSearch and turn-2 follow-up"
         turn_one, turn_two = requests[0], requests[1]
-        assert len(turn_one.get("tools", [])) <= PROVIDER_MAX_TOOLS_PER_REQUEST
+        turn_one_count = len(turn_one.get("tools", []))
+        assert turn_one_count <= PROVIDER_MAX_TOOLS_PER_REQUEST
         # Real CLI expands the 45 discovered tools on top of 80 alwaysLoad + built-ins (>128).
-        assert len(turn_two.get("tools", [])) > PROVIDER_MAX_TOOLS_PER_REQUEST
+        raw_turn_two_count = len(turn_two.get("tools", []))
+        assert raw_turn_two_count > PROVIDER_MAX_TOOLS_PER_REQUEST
+        expected_discovered_slots = PROVIDER_MAX_TOOLS_PER_REQUEST - turn_one_count
 
         turn_two_req = cast(AnthropicMessagesRequest, turn_two)
 
-        # Responses API path (OpenAI): capped at 128, exposes all 45 discovered tools,
-        # keeps ToolSearch, and rewrites tool_reference blocks to readable text.
+        # Responses API path (OpenAI): capped at 128, preserves ALL 80 eager
+        # alwaysLoad tools (never lost from keyword ToolSearch), fills remaining
+        # slots with newly discovered tools, keeps ToolSearch, and rewrites
+        # tool_reference blocks to readable text.
         responses_translated = (
             LiteLLMAnthropicToResponsesAPIAdapter().translate_request(turn_two_req)
         )
@@ -511,7 +519,8 @@ async def test_bundled_cli_tool_search_followup_stays_within_provider_cap(
         assert len(responses_tools) == PROVIDER_MAX_TOOLS_PER_REQUEST
         responses_names = {tool["name"] for tool in responses_tools}
         assert "ToolSearch" in responses_names
-        assert expected_discovered <= responses_names
+        assert expected_always_load <= responses_names
+        assert len(responses_names & expected_discovered) == expected_discovered_slots
         outputs = [
             item["output"]
             for item in responses_translated["input"]
@@ -522,8 +531,8 @@ async def test_bundled_cli_tool_search_followup_stays_within_provider_cap(
             for out in outputs
         )
 
-        # Chat Completions path (Azure/Gemini/Mistral): capped at 128, exposes all 45
-        # discovered tools, keeps ToolSearch, and strips defer_loading.
+        # Chat Completions path (Azure/Gemini/Mistral): capped at 128 with same
+        # invariants, and strips defer_loading.
         chat_translated, _ = (
             LiteLLMAnthropicMessagesAdapter().translate_anthropic_to_openai(
                 turn_two_req, custom_llm_provider="azure_openai"
@@ -533,9 +542,18 @@ async def test_bundled_cli_tool_search_followup_stays_within_provider_cap(
         assert len(chat_tools) == PROVIDER_MAX_TOOLS_PER_REQUEST
         chat_names = {tool["function"]["name"] for tool in chat_tools}
         assert "ToolSearch" in chat_names
-        assert expected_discovered <= chat_names
+        assert expected_always_load <= chat_names
+        assert len(chat_names & expected_discovered) == expected_discovered_slots
         for tool in chat_tools:
             assert "defer_loading" not in tool["function"].get("parameters", {})
+
+        # Uncapped Chat Completions provider (managed vLLM): preserves all tools.
+        vllm_translated, _ = (
+            LiteLLMAnthropicMessagesAdapter().translate_anthropic_to_openai(
+                turn_two_req, custom_llm_provider="hosted_vllm"
+            )
+        )
+        assert len(vllm_translated.get("tools") or []) == raw_turn_two_count
     finally:
         api_server.shutdown()
         mcp_server.should_exit = True

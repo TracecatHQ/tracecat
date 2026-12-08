@@ -244,7 +244,7 @@ def test_responses_adapter_sanitizes_unsafe_tool_reference_names(
     assert outputs[0]["output"] == "Loaded tool\nLoaded tool"
 
 
-def test_responses_adapter_caps_tools_keeping_builtins_recent_search_and_eager_order(
+def test_responses_adapter_caps_tools_preserving_eager_tools_and_recent_deferred(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_litellm_for_test(monkeypatch)
@@ -305,17 +305,19 @@ def test_responses_adapter_caps_tools_keeping_builtins_recent_search_and_eager_o
     assert len(translated_tools) == PROVIDER_MAX_TOOLS_PER_REQUEST
     kept_names = [tool["name"] for tool in translated_tools]
 
-    # Built-ins and all 55 newly discovered tools must survive.
+    # Built-ins and ALL 80 eager alwaysLoad tools must survive so no eager tool
+    # vanishes from keyword ToolSearch.
     for name in ("ToolSearch", "Bash", "StructuredOutput"):
         assert name in kept_names
-    for idx in range(55):
-        assert f"mcp__tracecat__core__found_{idx}" in kept_names
-
-    # Remaining 70 slots go to the first 70 eager alwaysLoad tools; trailing 10 evicted.
-    for idx in range(70):
+    for idx in range(80):
         assert f"mcp__tracecat__core__always_{idx}" in kept_names
-    for idx in range(70, 80):
-        assert f"mcp__tracecat__core__always_{idx}" not in kept_names
+
+    # Remaining 45 slots go to the top 45 discovered deferred tools; trailing 10
+    # deferred tools rotate out (and remain discoverable via ToolSearch).
+    for idx in range(45):
+        assert f"mcp__tracecat__core__found_{idx}" in kept_names
+    for idx in range(45, 55):
+        assert f"mcp__tracecat__core__found_{idx}" not in kept_names
 
     # Original relative order is preserved and caller's tools list is untouched.
     original_names = [tool["name"] for tool in all_tools]
@@ -323,7 +325,7 @@ def test_responses_adapter_caps_tools_keeping_builtins_recent_search_and_eager_o
     assert len(all_tools) == 138
 
 
-def test_tool_cap_prefers_newer_searches_active_tool_uses_and_pins_tool_choice(
+def test_tool_cap_rotates_deferred_window_by_recency_and_pins_tool_choice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_litellm_for_test(monkeypatch)
@@ -334,14 +336,14 @@ def test_tool_cap_prefers_newer_searches_active_tool_uses_and_pins_tool_choice(
     ]
     old_discovered = [
         _make_tool(f"mcp__tracecat__core__old_{idx}", deferred=True)
-        for idx in range(80)
+        for idx in range(40)
     ]
     new_discovered = [
         _make_tool(f"mcp__tracecat__core__new_{idx}", deferred=True)
-        for idx in range(50)
+        for idx in range(25)
     ]
     all_tools = [*builtins, *always_load, *old_discovered, *new_discovered]
-    assert len(all_tools) == 212
+    assert len(all_tools) == 147
 
     request = cast(
         AnthropicMessagesRequest,
@@ -351,10 +353,10 @@ def test_tool_cap_prefers_newer_searches_active_tool_uses_and_pins_tool_choice(
             "tools": all_tools,
             "tool_choice": {
                 "type": "tool",
-                "name": "mcp__tracecat__core__always_79",
+                "name": "mcp__tracecat__core__old_39",
             },
             "messages": [
-                # Turn 1: older ToolSearch returning 80 tools
+                # Turn 1: older ToolSearch returning 40 deferred tools
                 {
                     "role": "user",
                     "content": [
@@ -366,30 +368,24 @@ def test_tool_cap_prefers_newer_searches_active_tool_uses_and_pins_tool_choice(
                                     "type": "tool_reference",
                                     "tool_name": f"mcp__tracecat__core__old_{idx}",
                                 }
-                                for idx in range(80)
+                                for idx in range(40)
                             ],
                         }
                     ],
                 },
-                # Turn 2: active tool call to one alwaysLoad tool and one late old tool
+                # Turn 2: active tool call to one late old deferred tool
                 {
                     "role": "assistant",
                     "content": [
                         {
                             "type": "tool_use",
                             "id": "call_active_1",
-                            "name": "mcp__tracecat__core__always_75",
+                            "name": "mcp__tracecat__core__old_35",
                             "input": {},
-                        },
-                        {
-                            "type": "tool_use",
-                            "id": "call_active_2",
-                            "name": "mcp__tracecat__core__old_79",
-                            "input": {},
-                        },
+                        }
                     ],
                 },
-                # Turn 3: newest ToolSearch returning 50 tools
+                # Turn 3: newest ToolSearch returning 25 deferred tools
                 {
                     "role": "user",
                     "content": [
@@ -401,7 +397,7 @@ def test_tool_cap_prefers_newer_searches_active_tool_uses_and_pins_tool_choice(
                                     "type": "tool_reference",
                                     "tool_name": f"mcp__tracecat__core__new_{idx}",
                                 }
-                                for idx in range(50)
+                                for idx in range(25)
                             ],
                         }
                     ],
@@ -415,23 +411,20 @@ def test_tool_cap_prefers_newer_searches_active_tool_uses_and_pins_tool_choice(
     kept_names = {tool["name"] for tool in translated["tools"]}
 
     assert len(translated["tools"]) == PROVIDER_MAX_TOOLS_PER_REQUEST
-    # Pinned by tool_choice
-    assert "mcp__tracecat__core__always_79" in kept_names
-    # Built-ins
+    # Pinned deferred tool via tool_choice survives
+    assert "mcp__tracecat__core__old_39" in kept_names
+    # Built-ins and ALL 80 eager alwaysLoad tools survive (1 + 2 + 80 = 83)
     assert {"ToolSearch", "Read"} <= kept_names
-    # All 50 newest search matches
-    assert all(f"mcp__tracecat__core__new_{idx}" in kept_names for idx in range(50))
-    # Recently invoked tools from Turn 2 beat older uncalled search results
-    assert "mcp__tracecat__core__always_75" in kept_names
-    assert "mcp__tracecat__core__old_79" in kept_names
-    # Earlier uncalled search results fill remaining 73 slots (old_0..old_72); tail evicted
+    assert all(f"mcp__tracecat__core__always_{idx}" in kept_names for idx in range(80))
+    # Remaining 45 deferred slots: all 25 newest matches + active old_35 + top 19 old_0..18
+    assert all(f"mcp__tracecat__core__new_{idx}" in kept_names for idx in range(25))
+    assert "mcp__tracecat__core__old_35" in kept_names
     assert "mcp__tracecat__core__old_0" in kept_names
-    assert "mcp__tracecat__core__old_72" in kept_names
-    assert "mcp__tracecat__core__old_73" not in kept_names
-    assert "mcp__tracecat__core__always_0" not in kept_names
+    assert "mcp__tracecat__core__old_18" in kept_names
+    assert "mcp__tracecat__core__old_19" not in kept_names
 
 
-def test_chat_completions_caps_tools_strips_defer_loading_and_skips_bedrock(
+def test_chat_completions_caps_only_capped_providers_and_exempts_vllm_and_bedrock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_litellm_for_test(monkeypatch)
@@ -481,15 +474,30 @@ def test_chat_completions_caps_tools_strips_defer_loading_and_skips_bedrock(
     assert len(azure_tools) == PROVIDER_MAX_TOOLS_PER_REQUEST
     azure_names = {tool["function"]["name"] for tool in azure_tools}
     assert "ToolSearch" in azure_names
-    assert all(f"mcp__tracecat__core__found_{idx}" in azure_names for idx in range(60))
+    assert all(f"mcp__tracecat__core__always_{idx}" in azure_names for idx in range(80))
+    assert all(f"mcp__tracecat__core__found_{idx}" in azure_names for idx in range(47))
+    assert "mcp__tracecat__core__found_47" not in azure_names
     for tool in azure_tools:
         assert "defer_loading" not in tool["function"].get("parameters", {})
 
-    # Bedrock Converse has no 128-tool cap and disables ToolSearch; do not drop tools.
-    translated_bedrock, _ = adapter.translate_anthropic_to_openai(
-        request, custom_llm_provider="bedrock"
+    # Managed vLLM, Ollama, Bedrock, and Claude-on-OpenRouter have no 128-tool cap.
+    for uncapped_provider in ("hosted_vllm", "ollama_chat", "bedrock"):
+        translated_uncapped, _ = adapter.translate_anthropic_to_openai(
+            request, custom_llm_provider=uncapped_provider
+        )
+        uncapped_tools = translated_uncapped.get("tools") or []
+        assert len(uncapped_tools) == len(all_tools)
+        for tool in uncapped_tools:
+            assert "defer_loading" not in tool["function"].get("parameters", {})
+
+    claude_openrouter_req = cast(
+        AnthropicMessagesRequest,
+        {**request, "model": "openrouter/anthropic/claude-sonnet-4-5"},
     )
-    assert len(translated_bedrock.get("tools") or []) == len(all_tools)
+    translated_claude_or, _ = adapter.translate_anthropic_to_openai(
+        claude_openrouter_req, custom_llm_provider="openrouter"
+    )
+    assert len(translated_claude_or.get("tools") or []) == len(all_tools)
 
 
 def test_oversized_single_tool_search_still_stays_within_cap(

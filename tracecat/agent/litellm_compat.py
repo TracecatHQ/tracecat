@@ -37,6 +37,8 @@ from litellm.types.llms.anthropic import (
 )
 from litellm.types.llms.openai import ChatCompletionRequest
 
+from tracecat.agent.tool_search import is_claude_model_family
+
 logger = logging.getLogger(__name__)
 
 OPENAI_MAX_TOOL_CALL_ID_LENGTH = 40
@@ -44,7 +46,22 @@ PROVIDER_MAX_TOOLS_PER_REQUEST = 128
 _TOOL_ID_HASH_LENGTH = 8
 _TOOL_ID_PREFIX_LENGTH = OPENAI_MAX_TOOL_CALL_ID_LENGTH - _TOOL_ID_HASH_LENGTH - 1
 _SAFE_TOOL_REFERENCE_NAME_RE = re.compile(r"\A[A-Za-z0-9_.:/-]{1,128}\Z")
-_UNCAPPED_TOOL_PROVIDERS = frozenset({"anthropic", "bedrock", "bedrock_converse"})
+# Providers whose OpenAI-format endpoints enforce a hard 128-tool cap per
+# request. Self-hosted/uncapped providers (hosted_vllm, ollama_chat, bedrock,
+# anthropic, litellm_proxy) are intentionally omitted so their tools are never
+# needlessly dropped.
+_CAPPED_TOOL_PROVIDERS = frozenset(
+    {
+        "openai",
+        "azure",
+        "azure_openai",
+        "azure_ai",
+        "gemini",
+        "mistral",
+        "vertex_ai",
+        "openrouter",
+    }
+)
 _PATCHED_ATTR = "_tracecat_litellm_compat_patched"
 
 
@@ -174,6 +191,20 @@ def _iter_recent_message_tool_names(messages: Sequence[Any]) -> list[str]:
     return ordered
 
 
+def _provider_enforces_tool_cap(
+    *,
+    model: str,
+    custom_llm_provider: str | None,
+) -> bool:
+    """Return whether the target provider enforces a 128-tool request cap."""
+    provider = (
+        custom_llm_provider or (model.split("/", 1)[0] if "/" in model else "")
+    ).lower()
+    if provider not in _CAPPED_TOOL_PROVIDERS:
+        return False
+    return not is_claude_model_family(provider, model)
+
+
 def _cap_tools_for_provider(
     request: AnthropicMessagesRequest,
     *,
@@ -183,19 +214,31 @@ def _cap_tools_for_provider(
     """Enforce the provider's per-request tool cap after ToolSearch expansion.
 
     The bundled Claude Code CLI accumulates discovered deferred tools across
-    turns without evicting earlier matches or ``alwaysLoad`` definitions.
-    OpenAI, Azure OpenAI, Gemini, and Mistral reject requests with more than
-    128 tools. When a translated request exceeds ``max_tools``, keep:
+    turns without evicting earlier matches. OpenAI, Azure OpenAI, Gemini, and
+    Mistral reject requests with more than 128 tools, whereas self-hosted
+    providers (such as ``hosted_vllm`` and ``ollama_chat``) and Bedrock have no
+    128-tool cap.
+
+    When a capped provider's translated request exceeds ``max_tools``, keep:
     1. Any tool pinned by ``tool_choice``.
     2. Built-in / non-MCP tools (including ``ToolSearch`` and ``StructuredOutput``).
-    3. Tools most recently discovered (``tool_reference``) or called (``tool_use``).
-    4. Eager (non-deferred) tools in their original order.
+    3. Eager (non-deferred / ``alwaysLoad``) tools. Bundled CLI ``2.1.283``
+       excludes eager tools from its deferred search pool, so evicting them
+       would make them unreachable by keyword ``ToolSearch``; keeping them
+       ahead of deferred tools also stabilizes the prompt-cache prefix.
+    4. Deferred tools most recently discovered (``tool_reference``) or called
+       (``tool_use``), which remain re-discoverable via ``ToolSearch`` if
+       evicted later.
     5. Any remaining tools in original order.
 
     Surviving tools are emitted in their original relative order to preserve
     prompt-cache prefix stability.
     """
-    if custom_llm_provider in _UNCAPPED_TOOL_PROVIDERS:
+    model = str(request.get("model") or "")
+    if not _provider_enforces_tool_cap(
+        model=model,
+        custom_llm_provider=custom_llm_provider,
+    ):
         return request
     tools = request.get("tools")
     if not isinstance(tools, list) or len(tools) <= max_tools:
@@ -214,8 +257,12 @@ def _cap_tools_for_provider(
         if len(kept_indices) < max_tools:
             kept_indices.add(idx)
 
-    def _keep_name(name: str) -> None:
+    def _keep_name(name: str, *, only_eager: bool = False) -> None:
         for idx in name_to_indices.get(name, ()):
+            if only_eager and (
+                isinstance(tools[idx], dict) and tools[idx].get("defer_loading") is True
+            ):
+                continue
             _keep_index(idx)
 
     # 1. Explicit tool_choice target must never be evicted.
@@ -233,21 +280,31 @@ def _cap_tools_for_provider(
         if not (isinstance(name, str) and name.startswith("mcp__")):
             _keep_index(idx)
 
-    # 3. Recently discovered (tool_reference) and recently called (tool_use) tools.
     messages = request.get("messages")
-    if isinstance(messages, list) and len(kept_indices) < max_tools:
-        for name in _iter_recent_message_tool_names(messages):
-            _keep_name(name)
+    recent_names = (
+        _iter_recent_message_tool_names(messages) if isinstance(messages, list) else []
+    )
+
+    # 3. Eager (non-deferred / alwaysLoad) tools — prioritized before deferred
+    # tools because the CLI excludes eager tools from keyword ToolSearch.
+    if len(kept_indices) < max_tools:
+        for name in recent_names:
+            _keep_name(name, only_eager=True)
             if len(kept_indices) >= max_tools:
                 break
-
-    # 4. Eager (non-deferred / alwaysLoad) tools in original selection order.
     if len(kept_indices) < max_tools:
         for idx, tool in enumerate(tools):
             if not (isinstance(tool, dict) and tool.get("defer_loading") is True):
                 _keep_index(idx)
                 if len(kept_indices) >= max_tools:
                     break
+
+    # 4. Recently discovered (tool_reference) and called (tool_use) deferred tools.
+    if len(kept_indices) < max_tools:
+        for name in recent_names:
+            _keep_name(name)
+            if len(kept_indices) >= max_tools:
+                break
 
     # 5. Any remaining tools in original order.
     if len(kept_indices) < max_tools:
@@ -385,7 +442,12 @@ def apply_patch() -> None:
             self: LiteLLMAnthropicToResponsesAPIAdapter,
             anthropic_request: AnthropicMessagesRequest,
         ) -> dict[str, Any]:
-            capped_request = _cap_tools_for_provider(anthropic_request)
+            # Responses API adapter only handles OpenAI / Azure OpenAI routes,
+            # both of which enforce the 128-tool cap.
+            capped_request = _cap_tools_for_provider(
+                anthropic_request,
+                custom_llm_provider="openai",
+            )
             return original_translate_responses_request(self, capped_request)
 
         setattr(patched_translate_responses_request, _PATCHED_ATTR, True)
