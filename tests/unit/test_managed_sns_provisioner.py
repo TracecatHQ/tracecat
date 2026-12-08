@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import orjson
 import pytest
@@ -47,6 +48,7 @@ from tracecat.triggers.managed_sns.client import (
     SnsSubscription,
 )
 from tracecat.triggers.managed_sns.policy import (
+    MANAGED_SNS_DELIVERY_POLICY,
     build_managed_topic_policy,
     is_managed_topic_arn,
     managed_topic_name,
@@ -60,9 +62,12 @@ from tracecat.triggers.managed_sns.reconciler import (
 from tracecat.triggers.managed_sns.service import ManagedSnsProvisioner
 from tracecat.triggers.schemas import (
     AwsSnsManagedSourceConfig,
+    AwsSnsManagedSourceConfigRead,
     AwsSnsSourceConfig,
     EventSourceCreate,
     EventSourceUpdate,
+    ObjectStorageTriggerConfig,
+    TriggerCreate,
 )
 from tracecat.triggers.service import TriggersService, read_event_source
 from tracecat.triggers.types import event_source_endpoint_url
@@ -402,6 +407,28 @@ async def test_create_refused_at_workspace_cap_including_deleting_rows(
     assert (await new_source("bucket-three")).provisioning_status == PENDING
 
 
+async def test_managed_read_hides_endpoint_url_and_exposes_read_only_topic_arn(
+    service: TriggersService, new_source: NewSource
+) -> None:
+    source = await new_source()
+    assert source.provisioning_status == PENDING
+    read = read_event_source(source, service.role)
+    assert read.endpoint_url is None
+    assert isinstance(read.config, AwsSnsManagedSourceConfigRead)
+    assert read.config.topic_arn is None
+
+    # Object storage triggers can bind while provisioning is pending.
+    trigger = await service.create_trigger(
+        TriggerCreate(
+            name="On upload",
+            config=ObjectStorageTriggerConfig(
+                kind=TriggerKind.OBJECT_STORAGE, source_id=source.id, key_prefix="logs/"
+            ),
+        )
+    )
+    assert trigger.kind == TriggerKind.OBJECT_STORAGE.value
+
+
 async def test_edit_keeps_topic_and_subscription_and_forbids_region_change(
     service: TriggersService,
     session: AsyncSession,
@@ -475,6 +502,66 @@ async def test_edit_keeps_topic_and_subscription_and_forbids_region_change(
 
 
 # ----- Provisioning -----
+
+
+async def test_provision_happy_path_topic_policy_tags_and_subscription(
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+) -> None:
+    source = await new_source()
+    await provisioner.provision_source(source.id)
+
+    row = await _row(session, source.id)
+    assert row is not None
+    topic_arn = (
+        f"arn:aws:sns:us-east-1:{PLATFORM_ACCOUNT}:{TOPIC_PREFIX}{source.id.hex}"
+    )
+    assert row.provisioning_status == READY
+    assert row.provisioning_error is None
+    assert row.config["topic_arn"] == topic_arn
+    # Subscribe's ARN is not proof of confirmation: the row stays pending.
+    assert row.subscription_status == SubscriptionStatus.PENDING.value
+    assert row.subscription_ref is None
+
+    topic = fake.topics[topic_arn]
+    assert topic.tags == (
+        ("tracecat:managed", "true"),
+        ("tracecat:source_id", str(source.id)),
+        ("tracecat:workspace_id", str(source.workspace_id)),
+    )
+    assert orjson.loads(topic.policy or "{}") == {
+        "Version": "2012-10-17",
+        "Id": "tracecat-managed-sns-policy",
+        "Statement": [
+            {
+                "Sid": "AllowConfiguredS3BucketPublish",
+                "Effect": "Allow",
+                "Principal": {"Service": "s3.amazonaws.com"},
+                "Action": "sns:Publish",
+                "Resource": topic_arn,
+                "Condition": {
+                    "ArnEquals": {"aws:SourceArn": "arn:aws:s3:::customer-logs"},
+                    "StringEquals": {"aws:SourceAccount": CUSTOMER_ACCOUNT},
+                },
+            }
+        ],
+    }
+    endpoint = event_source_endpoint_url(
+        EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
+    )
+    assert [(s.protocol, s.endpoint) for s in topic.subscriptions] == [
+        ("https", endpoint)
+    ]
+    subscribe_kwargs = [kw for name, kw in fake.calls if name == "Subscribe"]
+    assert [kw["delivery_policy"] for kw in subscribe_kwargs] == [
+        MANAGED_SNS_DELIVERY_POLICY
+    ]
+
+    # A retry while the subscription is still pending sends no second Subscribe.
+    await provisioner.provision_source(source.id)
+    assert fake.count("Subscribe") == 1
 
 
 @pytest.mark.parametrize(
@@ -811,6 +898,57 @@ async def _set_subscription(
     await session.commit()
 
 
+@pytest.mark.parametrize("listed_confirmed", [False, True])
+async def test_repair_does_not_overwrite_a_confirmation_that_lands_meanwhile(
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+    listed_confirmed: bool,
+) -> None:
+    """Both repair writes (mark pending, sync a listed confirmation) are
+    compare-and-set against the row the worker loaded."""
+    source = await new_source()
+    await provisioner.provision_source(source.id)
+    await _set_subscription(session, source.id, "arn:aws:sns:old-subscription")
+    row = await _row(session, source.id)
+    assert row is not None
+    listed = fake.topics[row.config["topic_arn"]].subscriptions
+    listed.clear()
+    if listed_confirmed:
+        endpoint = event_source_endpoint_url(
+            EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
+        )
+        listed.append(
+            SnsSubscription(
+                subscription_arn="arn:aws:sns:stale-listing",
+                protocol="https",
+                endpoint=endpoint,
+            )
+        )
+
+    async def _confirm() -> None:
+        # The API's ConfirmSubscription handler lands after the worker loaded
+        # the row but before it marks the subscription pending. The worker's
+        # loaded row must stay stale, so the write skips the identity map.
+        await session.execute(
+            update(EventSource)
+            .where(EventSource.id == source.id)
+            .values(
+                subscription_status=SubscriptionStatus.CONFIRMED.value,
+                subscription_ref="arn:aws:sns:fast-confirmed",
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+    fake.on_list = _confirm
+    await provisioner.reconcile_ready_source(source.id)
+    row = await _row(session, source.id)
+    assert row is not None
+    assert row.subscription_status == SubscriptionStatus.CONFIRMED.value
+    assert row.subscription_ref == "arn:aws:sns:fast-confirmed"
+
+
 async def test_converge_page_out_of_time_resumes_after_the_last_finished_source(
     session: AsyncSession,
     fake: FakeManagedSnsClient,
@@ -1085,6 +1223,57 @@ async def test_confirm_subscription_signs_and_authenticates_unsubscribe_for_mana
     )
     assert captured["signature_version"] is UNSIGNED
     assert captured["kwargs"] == {"TopicArn": topic.arn, "Token": "tok"}
+
+
+# ----- Secrets never logged -----
+
+
+async def test_logs_and_errors_never_contain_the_endpoint_token(
+    service: TriggersService,
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+) -> None:
+    source = await new_source()
+    fake.fail_next["Subscribe"] = _error(
+        "Subscribe", "AuthorizationError", retryable=False
+    )
+    logged: list[str] = []
+
+    def _capture(msg: str, **kwargs: Any) -> None:
+        logged.append(f"{msg} {kwargs}")
+
+    with (
+        patch.object(managed_sns_service.logger, "info", side_effect=_capture),
+        patch.object(managed_sns_service.logger, "warning", side_effect=_capture),
+        patch.object(managed_sns_service.logger, "error", side_effect=_capture),
+    ):
+        await provisioner.provision_source(source.id)
+        row = await _row(session, source.id)
+        assert row is not None
+        assert source.endpoint_token not in (row.provisioning_error or "")
+        await service.delete_event_source(source.id)
+        await provisioner.teardown_source(source.id)
+
+    assert any(e.startswith("Managed SNS provisioning failed") for e in logged)
+    assert any(e.startswith("Tore down managed SNS event source") for e in logged)
+    for entry in logged:
+        assert source.endpoint_token not in entry
+        assert "/ingest/sns/" not in entry
+
+    raw = ClientError(
+        {
+            "Error": {
+                "Code": "InvalidParameter",
+                "Message": f"Invalid endpoint {PUBLIC_API_URL}/ingest/sns/super-secret-token",
+            }
+        },
+        "Subscribe",
+    )
+    wrapped = managed_sns_client._wrap_client_error("Subscribe", raw)
+    assert (wrapped.code, wrapped.retryable) == ("InvalidParameter", False)
+    assert "super-secret-token" not in str(wrapped)
 
 
 # ----- The real aioboto3 client -----
