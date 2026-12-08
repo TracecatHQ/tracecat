@@ -821,8 +821,19 @@ class TestAgentPresetService:
         updated = await agent_preset_service.update_preset(
             preset, AgentPresetUpdate(description="Still runs on its model.")
         )
+        # Editors resend the unchanged model with every save.
+        renamed = await agent_preset_service.update_preset(
+            preset,
+            AgentPresetUpdate(
+                name="Renamed on its model",
+                catalog_id=catalog.id,
+                model_provider=catalog.model_provider,
+                model_name=catalog.model_name,
+            ),
+        )
 
         assert updated.description == "Still runs on its model."
+        assert renamed.name == "Renamed on its model"
 
     async def test_build_version_read_includes_catalog_id(
         self,
