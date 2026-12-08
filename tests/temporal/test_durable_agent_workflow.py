@@ -365,6 +365,7 @@ def create_activities_with_mock_executor(
     session_messages: list[ChatMessage] | None = None,
     done_inputs: list[EmitSessionDoneInputs] | None = None,
     done_call_order: list[str] | None = None,
+    load_session_activity: Callable[..., Any] | None = None,
 ) -> Sequence[Callable[..., Any]]:
     """Create a full activity list with mocked agent executor.
 
@@ -372,13 +373,14 @@ def create_activities_with_mock_executor(
         response_callback: Function for mock run_agent_activity.
         tool_exec_callback: Optional function for mock execute_action_activity.
         tool_definitions: Optional tool definitions for build_agent_tool_definitions.
+        load_session_activity: Optional replacement for the mock load_session_activity.
 
     Returns:
         List of activities including mocked activities and approval manager activities.
     """
     activities: list[Callable[..., Any]] = [
         create_mock_create_session_activity(),
-        create_mock_load_session_activity(),
+        load_session_activity or create_mock_load_session_activity(),
         create_mock_load_session_messages_activity(
             captured_inputs=message_load_inputs,
             messages=session_messages,
@@ -642,6 +644,57 @@ async def test_agent_workflow_simple_execution(
         assert result.message_history == session_messages
 
     assert [input.session_id for input in message_load_inputs] == [mock_session_id]
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_agent_workflow_retries_transient_session_load_failure(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    agent_workflow_args: AgentWorkflowArgs,
+    mock_session_id: uuid.UUID,
+) -> None:
+    """A transient preparation failure is retried instead of failing the turn."""
+    queue = f"test-agent-queue-{mock_session_id}"
+    load_attempts: list[int] = []
+
+    @activity.defn(name="load_session_activity")
+    async def flaky_load_session_activity(
+        input: LoadSessionInput,
+    ) -> LoadSessionResult:
+        del input
+        attempt = activity.info().attempt
+        load_attempts.append(attempt)
+        if attempt == 1:
+            raise ConnectionError("transient database failure")
+        return LoadSessionResult(found=False)
+
+    def mock_executor(
+        call_count: int, input: AgentExecutorInput
+    ) -> AgentExecutorResult:
+        return AgentExecutorResult(success=True, approval_requested=False)
+
+    activities = create_activities_with_mock_executor(
+        mock_executor, load_session_activity=flaky_load_session_activity
+    )
+
+    async with agent_worker_factory(
+        temporal_client, task_queue=queue, custom_activities=activities
+    ):
+        wf_handle = await temporal_client.start_workflow(
+            DurableAgentWorkflow.run,
+            agent_workflow_args,
+            id=AgentWorkflowID(mock_session_id),
+            task_queue=queue,
+            retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+            execution_timeout=timedelta(seconds=30),
+        )
+
+        result = await wf_handle.result()
+        assert result.session_id == mock_session_id
+
+    assert load_attempts == [1, 2]
 
 
 @pytest.mark.anyio
