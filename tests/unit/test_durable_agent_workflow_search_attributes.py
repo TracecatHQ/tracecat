@@ -342,7 +342,7 @@ async def test_run_skips_search_attribute_upsert_without_patch_marker() -> None:
         ((DurableAgentWorkflowPatch.FINALIZE_TURN,),),
     ]
     upsert_mock.assert_not_called()
-    run_mock.assert_awaited_once_with(workflow_args, cfg, resolve_agents_per_turn=False)
+    run_mock.assert_awaited_once_with(workflow_args, cfg)
     finalize_turn_mock.assert_not_awaited()
     emit_terminal_done_mock.assert_awaited_once_with(None)
     assert result == expected_output
@@ -1456,16 +1456,11 @@ async def test_run_gates_single_prep_activity_on_batch_prep_patch(
             workflow_args,
             legacy_cfg,
             prep_result=prep_result,
-            resolve_agents_per_turn=False,
         )
     else:
         prepare_mock.assert_not_awaited()
         build_config_mock.assert_awaited_once_with(workflow_args)
-        run_mock.assert_awaited_once_with(
-            workflow_args,
-            legacy_cfg,
-            resolve_agents_per_turn=False,
-        )
+        run_mock.assert_awaited_once_with(workflow_args, legacy_cfg)
 
 
 @pytest.mark.anyio

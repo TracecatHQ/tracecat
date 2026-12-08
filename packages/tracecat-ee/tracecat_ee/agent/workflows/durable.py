@@ -1083,13 +1083,14 @@ class DurableAgentWorkflow:
                     prompt_length=len(args.agent_args.user_prompt),
                 )
 
-            resolve_agents_per_turn = _use_per_turn_agent_bindings()
-            if not resolve_agents_per_turn and workflow.patched(
-                DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
-            ):
+            if workflow.patched(DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES):
                 # Record the binding-preservation patch alongside batched prep so
                 # histories carry the active binding contract while skipping the
-                # separate legacy prep activities.
+                # separate legacy prep activities. Keep _use_per_turn_agent_bindings()
+                # inside _run_with_agent_executor() (after _build_config) so replays
+                # of activated RESOLVE_AGENTS_PER_TURN histories with a remote
+                # root/gateway config activity still encounter that patch in its
+                # original workflow task.
                 workflow.patched(
                     DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
                 )
@@ -1100,17 +1101,12 @@ class DurableAgentWorkflow:
                     args,
                     cfg,
                     prep_result=prep_result,
-                    resolve_agents_per_turn=False,
                 )
 
             cfg = await self._build_config(args)
             # Success needs no write: last_error was already cleared at turn
             # start, and last_error is the only persisted run-outcome signal.
-            return await self._run_with_agent_executor(
-                args,
-                cfg,
-                resolve_agents_per_turn=resolve_agents_per_turn,
-            )
+            return await self._run_with_agent_executor(args, cfg)
         except ActivityError as e:
             if is_cancelled_exception(e):
                 raise
@@ -1489,7 +1485,6 @@ class DurableAgentWorkflow:
         cfg: AgentConfig,
         *,
         prep_result: PrepareAgentRunResult | None = None,
-        resolve_agents_per_turn: bool = False,
     ) -> AgentOutput:
         """Run the agent through the executor activity.
 
@@ -1520,9 +1515,7 @@ class DurableAgentWorkflow:
             load_result = prep_result.session
             agents_result = prep_result.agents
         else:
-            resolve_agents_per_turn = (
-                resolve_agents_per_turn or _use_per_turn_agent_bindings()
-            )
+            resolve_agents_per_turn = _use_per_turn_agent_bindings()
             if resolve_agents_per_turn:
                 # Each workflow is a new turn. The resolution activity result in
                 # this workflow's history freezes its configuration, including

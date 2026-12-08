@@ -1671,15 +1671,24 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
     ]
 
     compatibility_gate = durable_workflow_module._use_per_turn_agent_bindings
+    orig_patched = temporal_workflow.patched
     if not legacy:
-        # Simulate the activation release after compatibility workers are live.
-        # The compatibility release must also replay these activated histories.
+        # Simulate a pre-BATCH_PREP_ACTIVITIES activation worker recording
+        # RESOLVE_AGENTS_PER_TURN inside _run_with_agent_executor(). The
+        # compatibility release must replay these activated histories cleanly.
+        monkeypatch.setattr(
+            temporal_workflow,
+            "patched",
+            lambda patch_id: (
+                False
+                if patch_id == DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
+                else orig_patched(patch_id)
+            ),
+        )
         monkeypatch.setattr(
             durable_workflow_module,
             "_use_per_turn_agent_bindings",
-            lambda: temporal_workflow.patched(
-                DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN
-            ),
+            lambda: orig_patched(DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN),
         )
 
     async with agent_worker_factory(
@@ -1697,6 +1706,7 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
             await asyncio.wait_for(approval_done.wait(), timeout=10)
             suspended_history = await handle.fetch_history()
             with monkeypatch.context() as rollback:
+                rollback.setattr(temporal_workflow, "patched", orig_patched)
                 rollback.setattr(
                     durable_workflow_module,
                     "_use_per_turn_agent_bindings",
@@ -1732,6 +1742,7 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
             assert DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN not in patch_ids
         # Restore the actual compatibility release before replaying either
         # compatibility or activation history (including approval continuation).
+        monkeypatch.setattr(temporal_workflow, "patched", orig_patched)
         monkeypatch.setattr(
             durable_workflow_module, "_use_per_turn_agent_bindings", compatibility_gate
         )
@@ -4154,3 +4165,103 @@ async def test_agent_workflow_batch_prep_retries_unregistered_activity_across_ro
     remote_prep, local_prep, _ = _prep_event_summary(history)
     assert "prepare_agent_run_activity" in remote_prep
     assert local_prep == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_agent_workflow_replays_activated_per_turn_history_after_remote_gateway_config(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Activated RESOLVE_AGENTS_PER_TURN history with a remote root gateway activity in WFT 1 replays cleanly."""
+    session_id = uuid.uuid4()
+    queue = f"test-agent-per-turn-gw-replay-{session_id}"
+    catalog_id = uuid.uuid4()
+    captured: list[AgentExecutorInput] = []
+
+    @activity.defn(name="resolve_custom_model_provider_config_activity")
+    async def resolve_gateway(
+        role: Role | dict[str, object],
+        catalog_id: uuid.UUID | None = None,
+        use_workspace_credentials: bool = False,
+        model_provider: str = "custom-model-provider",
+    ) -> CustomModelProviderConfigResult:
+        del role, catalog_id, use_workspace_credentials, model_provider
+        return CustomModelProviderConfigResult(
+            base_url="https://gateway.example.com/v1",
+            passthrough=True,
+            model_name="resolved-gateway-model",
+        )
+
+    def mock_executor(
+        call_count: int, input: AgentExecutorInput
+    ) -> AgentExecutorResult:
+        del call_count
+        captured.append(input)
+        return AgentExecutorResult(success=True, output={"ok": True})
+
+    activities = [
+        *create_activities_with_mock_executor(mock_executor),
+        resolve_gateway,
+    ]
+    workflow_args = AgentWorkflowArgs(
+        role=svc_role,
+        agent_args=RunAgentArgs(
+            session_id=session_id,
+            user_prompt="Replay per-turn after remote gateway",
+            config=AgentConfig(
+                model_name="custom",
+                model_provider="custom-model-provider",
+                catalog_id=catalog_id,
+                actions=[],
+            ),
+        ),
+        entity_type=AgentSessionEntity.WORKFLOW,
+        entity_id=uuid.uuid4(),
+    )
+
+    orig_patched = temporal_workflow.patched
+    compatibility_gate = durable_workflow_module._use_per_turn_agent_bindings
+    with monkeypatch.context() as patch_ctx:
+        # Record a history like origin/main with RESOLVE_AGENTS_PER_TURN active:
+        # WFT 1 schedules remote resolve_custom_model_provider_config_activity,
+        # and WFT 2 records RESOLVE_AGENTS_PER_TURN inside _run_with_agent_executor().
+        patch_ctx.setattr(
+            temporal_workflow,
+            "patched",
+            lambda patch_id: (
+                False
+                if patch_id == DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
+                else orig_patched(patch_id)
+            ),
+        )
+        patch_ctx.setattr(
+            durable_workflow_module,
+            "_use_per_turn_agent_bindings",
+            lambda: orig_patched(DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN),
+        )
+        async with agent_worker_factory(
+            temporal_client, task_queue=queue, custom_activities=activities
+        ):
+            handle = await temporal_client.start_workflow(
+                DurableAgentWorkflow.run,
+                workflow_args,
+                id=AgentWorkflowID(session_id),
+                task_queue=queue,
+                retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                execution_timeout=timedelta(seconds=30),
+            )
+            result = await handle.result()
+            assert result.output == {"ok": True}
+            history = await handle.fetch_history()
+
+    patch_ids = await recorded_patch_ids(temporal_client, history)
+    assert DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN in patch_ids
+    assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES not in patch_ids
+    assert captured[0].config.base_url == "https://gateway.example.com/v1"
+
+    # Replay on the unmodified current workflow code (compatibility_gate + orig_patched).
+    assert durable_workflow_module._use_per_turn_agent_bindings is compatibility_gate
+    await replay_durable_agent_workflow_history(temporal_client, history)
