@@ -8,7 +8,7 @@ description: "Reference for the Tracecat Salesforce integration: registered acti
 
 Action ID: `tools.salesforce.delete_record`
 
-Deletes a record based on the specified object and record ID. For example, delete an OauthToken record to revoke a user's connected-app token.
+Deletes a record based on the specified object and record ID. OauthToken records can't be deleted; use `revoke_token` with the record's DeleteToken instead.
 
 Reference: [https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_retrieve_delete.htm](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_retrieve_delete.htm)
 
@@ -146,7 +146,7 @@ Default: `null`.
 
 Action ID: `tools.salesforce.get_sobject_blob`
 
-Gets the specified blob field from an individual record and returns it as binary data. For example, download an event log file's CSV with sObject `EventLogFile` and blobField `LogFile`.
+Gets the specified blob field from an individual record and returns it as binary data. The response `data` is base64-encoded so binary files such as PDFs are not corrupted. For example, download an event log file's CSV with sObject `EventLogFile` and blobField `LogFile`.
 
 Reference: [https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_blob_retrieve.htm](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_blob_retrieve.htm)
 
@@ -329,6 +329,30 @@ Optional secrets:
 <ParamField path="userId" type="string" required>
 
 The ID of the user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable.
+
+Default: `null`.
+
+</ParamField>
+
+## Revoke token
+
+Action ID: `tools.salesforce.revoke_token`
+
+Revokes a connected app's OAuth token. Pass the `DeleteToken` of an OauthToken record (query `SELECT Id, AppName, UserId, DeleteToken FROM OauthToken`), or an access or refresh token.
+
+Reference: [https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_oauthtoken.htm](https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_oauthtoken.htm)
+
+### Input fields
+
+<ParamField path="token" type="string" required>
+
+The token to revoke, such as an OauthToken record's DeleteToken.
 
 </ParamField>
 

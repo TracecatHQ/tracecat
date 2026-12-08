@@ -1,7 +1,7 @@
 type: action
 definition:
   title: Delete record
-  description: "Deletes a record based on the specified object and record ID. For example, delete an OauthToken record to revoke a user's connected-app token."
+  description: "Deletes a record based on the specified object and record ID. OauthToken records can't be deleted; use `revoke_token` with the record's DeleteToken instead."
   display_group: Salesforce
   doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_retrieve_delete.htm
   namespace: tools.salesforce
