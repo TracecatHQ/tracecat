@@ -21,9 +21,11 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    query_selected_model_facts,
     require_context_window,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.types import ModelSelection
 from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
@@ -889,11 +891,10 @@ class AgentPresetService(BaseWorkspaceService):
         The runtime is chosen per session, so this checks the smallest runtime
         minimum; each runtime checks its own when a run starts.
         """
-        facts = await AgentCatalogService(self.session).get_selected_model_facts(
+        [facts] = await query_selected_model_facts(
+            self.session,
             org_id=self.organization_id,
-            catalog_id=catalog_id,
-            model_provider=model_provider,
-            model_name=model_name,
+            selections=[ModelSelection(catalog_id, model_provider, model_name)],
         )
         require_context_window(
             model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS

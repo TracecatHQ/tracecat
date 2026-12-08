@@ -23,6 +23,10 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog.bundled import get_retired_platform_models
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
+from tracecat.agent.catalog.model_lookup import (
+    selected_model_row,
+    visible_to_organization,
+)
 from tracecat.agent.catalog.pricing import parse_token_rates
 from tracecat.agent.catalog.pricing_service import (
     CUSTOMER_RATES_SCOPE,
@@ -34,10 +38,10 @@ from tracecat.agent.catalog.schemas import (
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     AgentCatalogTokenRates,
-    CatalogModelFacts,
     ModelKey,
     ModelLifecycle,
     ModelReplacement,
+    ModelSelection,
 )
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
@@ -84,31 +88,6 @@ class PlatformCatalogEntry:
     model_provider: str
     model_name: str
     metadata: dict[str, Any] = field(default_factory=dict)
-
-
-def _visible_to_organization(org_id: UUID) -> sa.ColumnElement[bool]:
-    """Match platform rows and rows owned by ``org_id``."""
-    return sa.or_(
-        AgentCatalog.organization_id == org_id,
-        AgentCatalog.organization_id.is_(None),
-    )
-
-
-type SelectedModel = tuple[UUID | None, str, str]
-"""An agent's model as its catalog ID, provider, and name."""
-
-
-def _selected_model_row(
-    catalog_id: UUID | None, model_provider: str, model_name: str
-) -> sa.ColumnElement[bool]:
-    """Match a selection's catalog row, else the platform row for its model."""
-    if catalog_id is not None:
-        return AgentCatalog.id == catalog_id
-    return and_(
-        AgentCatalog.organization_id.is_(None),
-        AgentCatalog.model_provider == model_provider,
-        AgentCatalog.model_name == model_name,
-    )
 
 
 def _safe_hostname(base_url: str | None) -> str | None:
@@ -195,66 +174,12 @@ class AgentCatalogService(BaseService):
             TracecatNotFoundError: No matching row.
         """
         stmt = select(AgentCatalog).where(
-            and_(AgentCatalog.id == catalog_id, _visible_to_organization(org_id))
+            and_(AgentCatalog.id == catalog_id, visible_to_organization(org_id))
         )
         row = (await self.session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise TracecatNotFoundError(f"Catalog entry {catalog_id} not found")
         return row
-
-    async def get_selected_model_facts(
-        self,
-        *,
-        org_id: UUID,
-        catalog_id: UUID | None,
-        model_provider: str,
-        model_name: str,
-    ) -> CatalogModelFacts:
-        """Return the facts of the selection's row visible to ``org_id``."""
-        selection = (catalog_id, model_provider, model_name)
-        facts = await self.get_selected_models_facts(
-            org_id=org_id, selections=[selection]
-        )
-        return facts[selection]
-
-    async def get_selected_models_facts(
-        self, *, org_id: UUID, selections: Sequence[SelectedModel]
-    ) -> dict[SelectedModel, CatalogModelFacts]:
-        """Return each selection's facts from one query over rows visible to ``org_id``."""
-        unique_selections = list(dict.fromkeys(selections))
-        if not unique_selections:
-            return {}
-        rows = await self.session.execute(
-            select(
-                AgentCatalog.id,
-                AgentCatalog.organization_id,
-                AgentCatalog.model_provider,
-                AgentCatalog.model_name,
-                AgentCatalog.model_metadata,
-            ).where(
-                sa.or_(
-                    *(
-                        _selected_model_row(*selection)
-                        for selection in unique_selections
-                    )
-                ),
-                _visible_to_organization(org_id),
-            )
-        )
-        metadata_by_id: dict[UUID, dict[str, Any] | None] = {}
-        platform_metadata_by_model: dict[tuple[str, str], dict[str, Any] | None] = {}
-        for row_id, organization_id, provider, name, metadata in rows.tuples():
-            metadata_by_id[row_id] = metadata
-            if organization_id is None:
-                platform_metadata_by_model[(provider, name)] = metadata
-        return {
-            selection: CatalogModelFacts.from_metadata(
-                metadata_by_id.get(selection[0])
-                if selection[0] is not None
-                else platform_metadata_by_model.get((selection[1], selection[2]))
-            )
-            for selection in unique_selections
-        }
 
     async def is_catalog_id_enabled(
         self,
@@ -276,7 +201,7 @@ class AgentCatalogService(BaseService):
             exists().where(
                 AgentCatalog.id == catalog_id,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                _visible_to_organization(org_id),
+                visible_to_organization(org_id),
             )
         )
         return bool(await self.session.scalar(stmt))
@@ -307,7 +232,7 @@ class AgentCatalogService(BaseService):
             .where(
                 AgentCatalog.id.in_(catalog_ids),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                _visible_to_organization(org_id),
+                visible_to_organization(org_id),
             )
             .order_by(AgentCatalog.id.asc())
         )
@@ -359,7 +284,7 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_name,
                 ).in_(models),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                _visible_to_organization(org_id),
+                visible_to_organization(org_id),
             )
             .order_by(
                 AgentCatalog.model_provider.asc(),
@@ -457,7 +382,7 @@ class AgentCatalogService(BaseService):
                 AgentCatalog.model_provider == model_provider,
                 AgentCatalog.model_name == model_name,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                _visible_to_organization(org_id),
+                visible_to_organization(org_id),
             )
             # Org-owned rows win over platform rows (NULL org). ``id`` is the
             # tiebreaker so the choice is stable across calls/replays.
@@ -592,7 +517,11 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_provider,
                     AgentCatalog.model_name,
                     AgentCatalog.model_metadata,
-                ).where(_selected_model_row(catalog_id, model_provider, model_name))
+                ).where(
+                    selected_model_row(
+                        ModelSelection(catalog_id, model_provider, model_name)
+                    )
+                )
             )
         ).one_or_none()
         if row is None:
@@ -621,7 +550,7 @@ class AgentCatalogService(BaseService):
         """List catalog entries with filtering and cursor pagination."""
         conditions: list[Any] = []
         if org_id is not None:
-            conditions.append(_visible_to_organization(org_id))
+            conditions.append(visible_to_organization(org_id))
         return await self._list_catalog(
             conditions=conditions,
             provider_filter=provider_filter,

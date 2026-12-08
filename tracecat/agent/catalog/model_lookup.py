@@ -1,12 +1,16 @@
 """Catalog facts of the models agents select, and the context-window minimum they must meet."""
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
-from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.catalog.types import CatalogModelFacts
+import sqlalchemy as sa
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.agent.catalog.types import CatalogModelFacts, ModelKey, ModelSelection
 from tracecat.db.engine import get_async_session_tenant_context_manager
+from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import TracecatValidationError
 
 MIN_AGENT_CONTEXT_WINDOW_TOKENS = 64_000
@@ -59,18 +63,77 @@ def require_context_window(
         )
 
 
+def visible_to_organization(org_id: UUID) -> sa.ColumnElement[bool]:
+    """Match platform rows and rows owned by ``org_id``."""
+    return sa.or_(
+        AgentCatalog.organization_id == org_id,
+        AgentCatalog.organization_id.is_(None),
+    )
+
+
+def selected_model_row(selection: CatalogModelSelection) -> sa.ColumnElement[bool]:
+    """Match a selection's catalog row, else the platform row for its model."""
+    if selection.catalog_id is not None:
+        return AgentCatalog.id == selection.catalog_id
+    return sa.and_(
+        AgentCatalog.organization_id.is_(None),
+        AgentCatalog.model_provider == selection.model_provider,
+        AgentCatalog.model_name == selection.model_name,
+    )
+
+
+async def query_selected_model_facts(
+    session: AsyncSession,
+    *,
+    org_id: UUID,
+    selections: Sequence[CatalogModelSelection],
+) -> list[CatalogModelFacts]:
+    """Return each selection's facts, in order, from one query over rows visible to ``org_id``."""
+    keys = [
+        ModelSelection(
+            selection.catalog_id, selection.model_provider, selection.model_name
+        )
+        for selection in selections
+    ]
+    if not keys:
+        return []
+    rows = await session.execute(
+        select(
+            AgentCatalog.id,
+            AgentCatalog.organization_id,
+            AgentCatalog.model_provider,
+            AgentCatalog.model_name,
+            AgentCatalog.model_metadata,
+        ).where(
+            sa.or_(*(selected_model_row(key) for key in dict.fromkeys(keys))),
+            visible_to_organization(org_id),
+        )
+    )
+    metadata_by_id: dict[UUID, dict[str, Any] | None] = {}
+    platform_metadata_by_model: dict[ModelKey, dict[str, Any] | None] = {}
+    for row_id, organization_id, provider, name, metadata in rows.tuples():
+        metadata_by_id[row_id] = metadata
+        if organization_id is None:
+            platform_metadata_by_model[ModelKey(provider, name)] = metadata
+    return [
+        CatalogModelFacts.from_metadata(
+            metadata_by_id.get(key.catalog_id)
+            if key.catalog_id is not None
+            else platform_metadata_by_model.get(
+                ModelKey(key.model_provider, key.model_name)
+            )
+        )
+        for key in keys
+    ]
+
+
 async def load_selected_model_facts(
     organization_id: UUID, selections: Sequence[CatalogModelSelection]
 ) -> list[CatalogModelFacts]:
     """Return each selection's catalog facts, in the order given, from one query."""
-    keys = [
-        (selection.catalog_id, selection.model_provider, selection.model_name)
-        for selection in selections
-    ]
     async with get_async_session_tenant_context_manager(
         organization_id=organization_id
     ) as session:
-        facts = await AgentCatalogService(session).get_selected_models_facts(
-            org_id=organization_id, selections=keys
+        return await query_selected_model_facts(
+            session, org_id=organization_id, selections=selections
         )
-    return [facts[key] for key in keys]
