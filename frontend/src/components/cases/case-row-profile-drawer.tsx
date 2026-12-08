@@ -1,6 +1,12 @@
 "use client"
 
-import { ChevronDown, ChevronUp, Layers, Table2 } from "lucide-react"
+import {
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  LayoutListIcon,
+  Table2,
+} from "lucide-react"
 import {
   type ReactNode,
   useCallback,
@@ -28,8 +34,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useCaseRowsPagination } from "@/hooks/pagination/use-case-rows-pagination"
+
+type ProfileTab = "entity" | "related-cases"
+
+/** Matches the action panel's tabs in the workflow builder. */
+const PROFILE_TAB_TRIGGER_CLASS =
+  "flex h-full min-w-24 items-center justify-center rounded-none py-0 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
 
 /** The linked row a profile shows; `rowId: null` picks the table's first. */
 export interface CaseRowProfileTarget {
@@ -214,6 +228,8 @@ function CaseRowProfileDrawerContent({
   // Stepping past a page's edge lands on the first row of the next page or
   // the last row of the previous one.
   const [pendingEdge, setPendingEdge] = useState<"first" | "last" | null>(null)
+  // Kept while stepping rows, so ↑/↓ compares the same view of each row.
+  const [tab, setTab] = useState<ProfileTab>("entity")
   // A row missing from the current page is looked for from the first page,
   // once per target.
   const [rescannedKey, setRescannedKey] = useState<string | null>(null)
@@ -288,15 +304,27 @@ function CaseRowProfileDrawerContent({
     return () => window.removeEventListener("keydown", handleArrowKey)
   }, [handleArrowKey])
 
+  const isLoadingRow =
+    rowsPending ||
+    isSearching ||
+    pendingEdge !== null ||
+    (target.rowId === null && rows.length > 0)
+
   // A row clicked in the grid leaves focus there, where the arrow keys are the
-  // grid's; move it here so they step through the profile instead.
+  // grid's; move it here so they step through the profile instead. Focus also
+  // comes back here when the loading state unmounts a focused tab, so Escape
+  // still reaches the drawer.
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const focused = document.activeElement
-    if (focused instanceof Element && focused.closest(".ag-root-wrapper")) {
+    if (
+      focused === null ||
+      focused === document.body ||
+      focused.closest(".ag-root-wrapper")
+    ) {
       rootRef.current?.focus({ preventScroll: true })
     }
-  }, [focusKey])
+  }, [focusKey, isLoadingRow])
 
   const relatedCount = row?.related_case_count ?? null
   const isRowAvailable = row
@@ -308,12 +336,7 @@ function CaseRowProfileDrawerContent({
   )
 
   let body: ReactNode
-  if (
-    rowsPending ||
-    isSearching ||
-    pendingEdge !== null ||
-    (target.rowId === null && rows.length > 0)
-  ) {
+  if (isLoadingRow) {
     body = (
       <div className="space-y-3 p-5">
         <Skeleton className="h-6 w-1/2 rounded" />
@@ -331,7 +354,7 @@ function CaseRowProfileDrawerContent({
   } else {
     body = (
       <>
-        <div className="flex items-center gap-3 border-b px-5 py-4">
+        <div className="flex items-center gap-3 px-5 pb-3 pt-4">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-muted/40 text-muted-foreground">
             <Table2 className="size-4" />
           </div>
@@ -352,45 +375,73 @@ function CaseRowProfileDrawerContent({
             </p>
           </div>
         </div>
-        <ProfileSection title="Details">
-          {isRowAvailable ? (
-            <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-muted/30">
-              {columns.map((column) => (
-                <ProfileField key={column.id} label={column.name}>
-                  <ProfileValue value={row.row_data?.[column.name]} />
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value as ProfileTab)}
+        >
+          <TabsList className="h-8 w-full justify-start rounded-none bg-transparent p-0 px-2">
+            <TabsTrigger value="entity" className={PROFILE_TAB_TRIGGER_CLASS}>
+              <LayoutListIcon className="mr-2 size-4" />
+              <span>Entity</span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="related-cases"
+              className={PROFILE_TAB_TRIGGER_CLASS}
+            >
+              <Layers className="mr-2 size-4" />
+              <span>Related cases</span>
+              {relatedCount !== null && (
+                <span className="ml-1.5 tabular-nums text-muted-foreground">
+                  {relatedCount}
+                </span>
+              )}
+            </TabsTrigger>
+          </TabsList>
+          <Separator />
+          <TabsContent value="entity" className="mt-0">
+            <ProfileSection title="Details">
+              {isRowAvailable ? (
+                <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-muted/30">
+                  {columns.map((column) => (
+                    <ProfileField key={column.id} label={column.name}>
+                      <ProfileValue value={row.row_data?.[column.name]} />
+                    </ProfileField>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  The source row was deleted from the table.
+                </p>
+              )}
+            </ProfileSection>
+            <ProfileSection title="Metadata">
+              <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-muted/30">
+                <ProfileField label="Related cases">
+                  <span className="tabular-nums">{relatedCount ?? "—"}</span>
                 </ProfileField>
-              ))}
+                <ProfileField label="Linked">
+                  {formatTimestamp(row.created_at)}
+                </ProfileField>
+                <ProfileField label="Row ID">
+                  <span className="break-all font-mono text-xs">
+                    {row.row_id}
+                  </span>
+                </ProfileField>
+              </div>
+            </ProfileSection>
+          </TabsContent>
+          <TabsContent value="related-cases" className="mt-0 px-5 py-4">
+            <div className="rounded-lg border border-border/60 p-1">
+              <CaseRelatedCasesList
+                key={`${target.tableId}:${row.row_id}`}
+                tableId={target.tableId}
+                rowId={row.row_id}
+                caseId={caseId}
+                workspaceId={workspaceId}
+              />
             </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              The source row was deleted from the table.
-            </p>
-          )}
-        </ProfileSection>
-        <ProfileSection title="Metadata">
-          <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-muted/30">
-            <ProfileField label="Related cases">
-              <span className="tabular-nums">{relatedCount ?? "—"}</span>
-            </ProfileField>
-            <ProfileField label="Linked">
-              {formatTimestamp(row.created_at)}
-            </ProfileField>
-            <ProfileField label="Row ID">
-              <span className="break-all font-mono text-xs">{row.row_id}</span>
-            </ProfileField>
-          </div>
-        </ProfileSection>
-        <ProfileSection title="Related cases">
-          <div className="rounded-lg border border-border/60 p-1">
-            <CaseRelatedCasesList
-              key={`${target.tableId}:${row.row_id}`}
-              tableId={target.tableId}
-              rowId={row.row_id}
-              caseId={caseId}
-              workspaceId={workspaceId}
-            />
-          </div>
-        </ProfileSection>
+          </TabsContent>
+        </Tabs>
       </>
     )
   }

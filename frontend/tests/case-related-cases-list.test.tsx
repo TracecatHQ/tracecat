@@ -74,6 +74,19 @@ describe("CaseRelatedCasesList", () => {
     } as unknown as ReturnType<typeof useLinkedCases>)
     jest.spyOn(window, "open").mockImplementation(() => null)
     jest.mocked(useMediaQuery).mockReturnValue(true)
+    // jsdom lays everything out at 0x0, which the card's hideWhenDetached
+    // reads as a row scrolled out of view.
+    jest
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue(
+        DOMRect.fromRect({ x: 16, y: 16, width: 320, height: 36 })
+      )
+    jest
+      .spyOn(document.documentElement, "clientWidth", "get")
+      .mockReturnValue(1280)
+    jest
+      .spyOn(document.documentElement, "clientHeight", "get")
+      .mockReturnValue(800)
   })
 
   afterEach(() => {
@@ -95,6 +108,38 @@ describe("CaseRelatedCasesList", () => {
       rowId: "row-1",
       excludeCaseId: "case-1",
     })
+  })
+
+  it("loads every page of related cases instead of offering Load more", () => {
+    const fetchNextPage = jest.fn()
+    jest.mocked(useLinkedCases).mockReturnValue({
+      linkedCases: [relatedCase],
+      linkedCasesIsLoading: false,
+      linkedCasesError: null,
+      hasNextPage: true,
+      isFetchingNextPage: false,
+      fetchNextPage,
+    } as unknown as ReturnType<typeof useLinkedCases>)
+    renderList()
+
+    expect(fetchNextPage).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull()
+  })
+
+  it("stops paging when a page fails to load", () => {
+    const fetchNextPage = jest.fn()
+    jest.mocked(useLinkedCases).mockReturnValue({
+      linkedCases: [relatedCase],
+      linkedCasesIsLoading: false,
+      linkedCasesError: new Error("failed"),
+      hasNextPage: true,
+      isFetchingNextPage: false,
+      fetchNextPage,
+    } as unknown as ReturnType<typeof useLinkedCases>)
+    renderList()
+
+    expect(fetchNextPage).not.toHaveBeenCalled()
+    expect(screen.getByText("Failed to load related cases.")).toBeVisible()
   })
 
   it("pins a case's card on click, with a link that opens it in a new tab", async () => {

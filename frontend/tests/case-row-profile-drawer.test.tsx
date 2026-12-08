@@ -172,7 +172,8 @@ describe("CaseRowProfileDrawer", () => {
     expect(mockUseCaseRowsPagination).not.toHaveBeenCalled()
   })
 
-  it("shows the row's name, related case count, values and cases", () => {
+  it("shows the row's name, related case count, values and cases", async () => {
+    const user = userEvent.setup()
     renderDrawer({ tableId: "table-1", rowId: "r1" })
 
     expect(
@@ -181,11 +182,43 @@ describe("CaseRowProfileDrawer", () => {
     expect(screen.getByText("2 related cases")).toBeInTheDocument()
     expect(screen.getByText("hostname")).toBeInTheDocument()
     expect(screen.getByText(/"edge"/)).toBeInTheDocument()
+    expect(screen.getByText("1 of 2")).toBeInTheDocument()
+    expect(screen.queryByTestId("related-cases")).toBeNull()
+
+    await user.click(screen.getByRole("tab", { name: /Related cases\s*2/ }))
+
     expect(screen.getByTestId("related-cases")).toHaveAttribute(
       "data-row-id",
       "r1"
     )
-    expect(screen.getByText("1 of 2")).toBeInTheDocument()
+    expect(screen.queryByText("hostname")).toBeNull()
+  })
+
+  it("takes focus back when loading a row unmounts a focused tab", () => {
+    const { rerender } = renderDrawer({ tableId: "table-1", rowId: "r1" })
+    screen.getByRole("tab", { name: /Entity/ }).focus()
+
+    setRows(ROWS, true)
+    rerender()
+
+    expect(document.activeElement).toHaveAttribute("data-drawer-autofocus")
+  })
+
+  it("keeps the chosen tab while stepping to another row", async () => {
+    const user = userEvent.setup()
+    const { rerender } = renderDrawer({ tableId: "table-1", rowId: "r1" })
+
+    await user.click(screen.getByRole("tab", { name: /Related cases/ }))
+    rerender({ tableId: "table-1", rowId: "r2" })
+
+    expect(screen.getByRole("tab", { name: /Related cases/ })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    expect(screen.getByTestId("related-cases")).toHaveAttribute(
+      "data-row-id",
+      "r2"
+    )
   })
 
   it("steps through rows with the buttons and arrow keys", async () => {
