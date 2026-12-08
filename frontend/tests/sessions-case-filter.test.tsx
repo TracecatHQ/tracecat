@@ -222,6 +222,66 @@ describe("Sessions case filtering", () => {
     })
   })
 
+  it("loads more pages until the linked session shows up", async () => {
+    const mockListItems = jest.mocked(agentSessionsSearchSessions)
+    const linked = { ...CASE_ITEM, id: "item-2", source_id: "agent-session-2" }
+    mockListItems.mockImplementation((data) => {
+      const response =
+        data.cursor == null
+          ? {
+              items: [CASE_ITEM],
+              has_more: true,
+              next_cursor: "page-2",
+            }
+          : { ...EMPTY_PAGE, items: [linked] }
+      return Promise.resolve(response) as unknown as ReturnType<
+        typeof agentSessionsSearchSessions
+      >
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { result } = renderHook(
+      () =>
+        useSessions({
+          filters: DEFAULT_SESSION_FILTERS,
+          ...DEFAULT_SESSION_SORT,
+          autoRefresh: false,
+          initialSelectedId: "agent-session-2",
+        }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2))
+    expect(mockListItems).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: "page-2" })
+    )
+    expect(result.current.selectedId).toBe("agent-session-2")
+  })
+
+  it("drops a linked session the list does not hold", async () => {
+    const mockListItems = jest.mocked(agentSessionsSearchSessions)
+    mockListItems.mockResolvedValue({ ...EMPTY_PAGE, items: [CASE_ITEM] })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { result } = renderHook(
+      () =>
+        useSessions({
+          filters: DEFAULT_SESSION_FILTERS,
+          ...DEFAULT_SESSION_SORT,
+          autoRefresh: false,
+          initialSelectedId: "agent-session-2",
+        }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() => expect(result.current.selectedId).toBeNull())
+    expect(mockListItems).toHaveBeenCalledTimes(1)
+  })
+
   it("shows a clearable case filter", () => {
     const onClearCaseFilter = jest.fn()
 

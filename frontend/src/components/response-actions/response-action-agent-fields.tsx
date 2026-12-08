@@ -1,6 +1,8 @@
 "use client"
 
 import { MousePointerClickIcon } from "lucide-react"
+import type { KeyboardEvent } from "react"
+import { $ResponseActionCall } from "@/client"
 import { ExpressionTextArea } from "@/components/editor/expression-input"
 import { Label } from "@/components/ui/label"
 import {
@@ -18,7 +20,20 @@ export const RUN_PROMPT_PLACEHOLDER =
   "Isolate host ${{ TRIGGER.host_id }} and report what you did."
 
 /** Longest prompt the API accepts. */
-export const RESPONSE_ACTION_PROMPT_MAX_LENGTH = 20000
+export const RESPONSE_ACTION_PROMPT_MAX_LENGTH =
+  $ResponseActionCall.properties.prompt.anyOf[0].maxLength
+
+/**
+ * Submit a form on Cmd+Enter or Ctrl+Enter.
+ *
+ * A plain Enter adds a line to the prompt, so it cannot save the form.
+ */
+export function submitOnModEnter(event: KeyboardEvent<HTMLFormElement>): void {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault()
+    event.currentTarget.requestSubmit()
+  }
+}
 
 /** An agent a response action runs: the agent's slug and what it is asked to do. */
 export interface ResponseActionAgentValue {

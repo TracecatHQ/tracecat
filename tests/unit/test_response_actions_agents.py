@@ -15,6 +15,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tests.unit.test_response_actions_revert import _Execution, _Executions
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
@@ -480,4 +481,23 @@ async def test_unknown_response_action_has_no_agent_sessions(
     service: ResponseActionsService,
 ) -> None:
     wf_exec_id = generate_exec_id(WorkflowUUID.new(uuid.uuid4()))
+    assert await service.agent_run_sessions([wf_exec_id]) == {}
+
+
+async def test_agent_step_of_a_deleted_workflow_is_not_an_agent_run(
+    service: ResponseActionsService,
+) -> None:
+    """A workflow files the sessions of its agent steps under its own ID."""
+    workflow_id = WorkflowUUID.new(uuid.uuid4())
+    wf_exec_id = generate_exec_id(workflow_id)
+    service.session.add(
+        AgentSession(
+            workspace_id=service.workspace_id,
+            title="Triage",
+            entity_type=AgentSessionEntity.WORKFLOW.value,
+            entity_id=workflow_id,
+            source_wf_exec_id=wf_exec_id,
+        )
+    )
+    await service.session.flush()
     assert await service.agent_run_sessions([wf_exec_id]) == {}

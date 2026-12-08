@@ -1,12 +1,13 @@
 "use client"
 
-import { useState } from "react"
+import { type FormEvent, useState } from "react"
 import type { ApiError, ResponseActionRead } from "@/client"
 import {
   parseResponseActionAgent,
   ResponseActionAgentFields,
   type ResponseActionAgentValue,
   RUN_PROMPT_PLACEHOLDER,
+  submitOnModEnter,
 } from "@/components/response-actions/response-action-agent-fields"
 import { Button } from "@/components/ui/button"
 import {
@@ -21,6 +22,8 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useResponseActionMutations } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
+
+const FORM_ID = "response-action-agent-form"
 
 /** Props for {@link ResponseActionAgentDialog}. */
 export interface ResponseActionAgentDialogProps {
@@ -42,7 +45,8 @@ export function ResponseActionAgentDialog({
   })
   const [error, setError] = useState<string | null>(null)
 
-  function handleSave() {
+  function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     let parsed: ResponseActionAgentValue
     try {
       parsed = parseResponseActionAgent(value)
@@ -88,7 +92,12 @@ export function ResponseActionAgentDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <div className="space-y-4">
+          <form
+            id={FORM_ID}
+            className="space-y-4"
+            onSubmit={handleSave}
+            onKeyDown={submitOnModEnter}
+          >
             <ResponseActionAgentFields
               value={value}
               onChange={setValue}
@@ -97,13 +106,14 @@ export function ResponseActionAgentDialog({
               idPrefix="response-action-agent"
             />
             {error ? <p className="text-xs text-destructive">{error}</p> : null}
-          </div>
+          </form>
         </DialogBody>
         <DialogFooter>
           <Button
             size="sm"
+            type="submit"
+            form={FORM_ID}
             disabled={updateResponseActionAgent.isPending}
-            onClick={handleSave}
           >
             Save
           </Button>

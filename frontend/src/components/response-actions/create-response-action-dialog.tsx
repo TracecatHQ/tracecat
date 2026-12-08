@@ -10,7 +10,7 @@ import {
   ZapIcon,
 } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useMemo, useState } from "react"
+import { type FormEvent, useMemo, useState } from "react"
 import type { ApiError, ResponseActionCreate } from "@/client"
 import { getIcon } from "@/components/icons"
 import {
@@ -18,6 +18,7 @@ import {
   ResponseActionAgentFields,
   type ResponseActionAgentValue,
   RUN_PROMPT_PLACEHOLDER,
+  submitOnModEnter,
 } from "@/components/response-actions/response-action-agent-fields"
 import { Button } from "@/components/ui/button"
 import {
@@ -88,6 +89,8 @@ const KIND_STEPS: Record<CandidateKind, KindStep> = {
 
 /** Cap on rendered rows; the registry holds thousands of actions. */
 const MAX_VISIBLE_CANDIDATES = 50
+
+const AGENT_FORM_ID = "create-response-action-agent-form"
 
 interface Candidate {
   key: string
@@ -202,7 +205,8 @@ export function CreateResponseActionDialog({
     setAgentError(null)
   }
 
-  function handleAddAgent() {
+  function handleAddAgent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     let request: ResponseActionAgentValue
     try {
       request = parseResponseActionAgent(agent)
@@ -281,7 +285,12 @@ export function CreateResponseActionDialog({
         ) : null}
         {kind === "agent" ? (
           <DialogBody>
-            <div className="space-y-4">
+            <form
+              id={AGENT_FORM_ID}
+              className="space-y-4"
+              onSubmit={handleAddAgent}
+              onKeyDown={submitOnModEnter}
+            >
               <ResponseActionAgentFields
                 value={agent}
                 onChange={(value) => {
@@ -294,7 +303,7 @@ export function CreateResponseActionDialog({
               {agentError ? (
                 <p className="text-xs text-destructive">{agentError}</p>
               ) : null}
-            </div>
+            </form>
           </DialogBody>
         ) : null}
         {kind === "workflow" || kind === "action" ? (
@@ -366,8 +375,9 @@ export function CreateResponseActionDialog({
             {kind === "agent" ? (
               <Button
                 size="sm"
+                type="submit"
+                form={AGENT_FORM_ID}
                 disabled={createResponseAction.isPending}
-                onClick={handleAddAgent}
               >
                 Add
               </Button>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { type FormEvent, useState } from "react"
 import { stringify } from "yaml"
 import type {
   ApiError,
@@ -13,6 +13,7 @@ import {
   parseResponseActionAgent,
   ResponseActionAgentFields,
   type ResponseActionAgentValue,
+  submitOnModEnter,
 } from "@/components/response-actions/response-action-agent-fields"
 import { parseResponseActionInputs } from "@/components/response-actions/response-action-inputs-dialog"
 import { Button } from "@/components/ui/button"
@@ -81,6 +82,8 @@ function targetKindOf(call: ResponseActionCallRead | null | undefined) {
   return "none"
 }
 
+const FORM_ID = "response-action-call-form"
+
 /** Props for {@link ResponseActionCallDialog}. */
 export interface ResponseActionCallDialogProps {
   /** The response action being edited. */
@@ -130,7 +133,8 @@ export function ResponseActionCallDialog({
     return { action_name: name, args }
   }
 
-  function handleSave() {
+  function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     let call: ResponseActionCall | null
     try {
       call = buildCall()
@@ -170,7 +174,12 @@ export function ResponseActionCallDialog({
           <DialogDescription>{copy.description}</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <div className="space-y-4">
+          <form
+            id={FORM_ID}
+            className="space-y-4"
+            onSubmit={handleSave}
+            onKeyDown={submitOnModEnter}
+          >
             <div className="space-y-2">
               <Label htmlFor="response-action-call-kind" className="text-xs">
                 Runs
@@ -270,13 +279,14 @@ export function ResponseActionCallDialog({
               </div>
             ) : null}
             {error ? <p className="text-xs text-destructive">{error}</p> : null}
-          </div>
+          </form>
         </DialogBody>
         <DialogFooter>
           <Button
             size="sm"
+            type="submit"
+            form={FORM_ID}
             disabled={updateResponseActionCall.isPending}
-            onClick={handleSave}
           >
             Save
           </Button>

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -1068,6 +1068,15 @@ class ResponseActionsService(BaseWorkspaceService):
                 awaiting_approval,
                 AgentSession.agent_preset_id,
                 AgentPreset.name,
+            )
+            # A workflow's agent steps file their sessions under the workflow,
+            # so a run of a deleted workflow is not mistaken for an agent run
+            .join(
+                ResponseAction,
+                and_(
+                    ResponseAction.id == AgentSession.entity_id,
+                    ResponseAction.workspace_id == self.workspace_id,
+                ),
             )
             .outerjoin(AgentPreset, AgentPreset.id == AgentSession.agent_preset_id)
             .where(
