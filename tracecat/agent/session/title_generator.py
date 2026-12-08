@@ -111,8 +111,8 @@ async def generate_session_title_with_target(
 ) -> str | None:
     """Generate a sanitized session title using a pre-resolved LLM target.
 
-    Does not touch the database; callers should release any DB session before
-    awaiting this call.
+    Holds no database session during the provider call; callers should release
+    theirs first. Passthrough usage is then recorded in a short session of its own.
     """
     prompt = user_prompt.strip()
     if not prompt:
