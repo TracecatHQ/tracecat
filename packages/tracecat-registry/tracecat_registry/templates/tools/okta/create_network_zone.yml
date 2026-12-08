@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Create network zone
+  description: "Creates a Network Zone. For an IP Network Zone, you must define either `gateways` or `proxies`. For a Dynamic Network Zone, you must define at least one of `asns`, `locations`, or `proxyType`. Set `usage` to `BLOCKLIST` to create a blocklist zone."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/networkzone/#tag/NetworkZone/operation/createNetworkZone
+  namespace: tools.okta
+  name: create_network_zone
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    payload:
+      # Generic: Okta's NetworkZone body is a union discriminated by `type` (`IP`, `DYNAMIC`, `DYNAMIC_V2`), each with a different field set.
+      type: dict[str, Any]
+      description: "API-native NetworkZone object. Common fields: `type` (`IP`, `DYNAMIC` or `DYNAMIC_V2`), `name`, `usage` (`POLICY` or `BLOCKLIST`), `status`. IP zones take `gateways` and `proxies` (lists of `{type: CIDR|RANGE, value}`); dynamic zones take `asns`, `locations` and `proxyType`. Example blocklist: `{type: IP, name: Blocked IPs, usage: BLOCKLIST, gateways: [{type: CIDR, value: 198.51.100.0/24}]}`."
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Defaults to the `okta.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.okta.base_url }}/api/v1/zones
+        method: POST
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+          Content-Type: application/json
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

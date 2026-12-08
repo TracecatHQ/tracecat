@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: List network zones
+  description: "Lists all Network Zones with pagination. A subset of zones can be returned that match a supported filter expression or query. Requires the `okta.networkZones.read` scope for OAuth tokens."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/networkzone/#tag/NetworkZone/operation/listNetworkZones
+  namespace: tools.okta
+  name: list_network_zones
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    after:
+      type: str | None
+      description: "Specifies the pagination cursor for the next page of Network Zones"
+      default: null
+    limit:
+      type: int | None
+      description: "Specifies the number of results for a page"
+      default: null
+    filter:
+      type: str | None
+      description: "Filters zones by usage, ID, or system expression. For example, `usage eq \"BLOCKLIST\"`."
+      default: null
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Defaults to the `okta.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.okta.base_url }}/api/v1/zones
+        method: GET
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+        params:
+          after: ${{ inputs.after }}
+          limit: ${{ inputs.limit }}
+          filter: ${{ inputs.filter }}
+  returns: ${{ steps.request.result }}

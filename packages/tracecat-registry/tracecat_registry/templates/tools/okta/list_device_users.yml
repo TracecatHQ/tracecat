@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: List device users
+  description: "Lists all Users for a device by `deviceId`."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/device/#tag/Device/operation/listDeviceUsers
+  namespace: tools.okta
+  name: list_device_users
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    deviceId:
+      type: str
+      description: "`id` of the device"
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Defaults to the `okta.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.okta.base_url }}/api/v1/devices/${{ FN.url_encode(inputs.deviceId) }}/users
+        method: GET
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,66 @@
+type: action
+definition:
+  title: List policies
+  description: "Lists all policies with the specified type."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/policy/#tag/Policy/operation/listPolicies
+  namespace: tools.okta
+  name: list_policies
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    type:
+      type: str
+      description: "Specifies the type of policy to return, for example `ACCESS_POLICY`, `OKTA_SIGN_ON`, `PASSWORD`, `MFA_ENROLL`, `ENTITY_RISK` or `SESSION_VIOLATION_DETECTION`."
+    status:
+      type: str | None
+      description: "Refines the query by the `status` of the policy - `ACTIVE` or `INACTIVE`"
+      default: null
+    q:
+      type: str | None
+      description: "Refines the query by policy name prefix (startWith method) passed in as `q=string`"
+      default: null
+    expand:
+      type: str | None
+      description: "Expands the response with additional details."
+      default: null
+    sortBy:
+      type: str | None
+      description: "Refines the query by sorting on the policy `name` in ascending order"
+      default: null
+    limit:
+      type: str | None
+      description: "Defines the number of policies returned"
+      default: null
+    resourceId:
+      type: str | None
+      description: "Reference to the associated authorization server"
+      default: null
+    after:
+      type: str | None
+      description: "End page cursor for pagination"
+      default: null
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Defaults to the `okta.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.okta.base_url }}/api/v1/policies
+        method: GET
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+        params:
+          type: ${{ inputs.type }}
+          status: ${{ inputs.status }}
+          q: ${{ inputs.q }}
+          expand: ${{ inputs.expand }}
+          sortBy: ${{ inputs.sortBy }}
+          limit: ${{ inputs.limit }}
+          resourceId: ${{ inputs.resourceId }}
+          after: ${{ inputs.after }}
+  returns: ${{ steps.request.result }}
