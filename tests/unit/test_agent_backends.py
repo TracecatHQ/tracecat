@@ -1194,6 +1194,7 @@ async def test_steer_control_starts_a_turn_when_no_turn_is_running(
         page_context=page_context,
         author_id=user.user_id,
         origin=UserMessageOrigin.TRACECAT,
+        steer_request_id=str(request.id),
     )
     assert receipt == AgentControlReceipt(
         id=request.id,

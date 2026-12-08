@@ -45,12 +45,14 @@ from tracecat.agent.backends.types import (
     SessionTurnActiveError,
     SessionTurnContext,
     SessionWorkflowContext,
+    SteerAlreadyDeliveredError,
     TurnAlreadyStarted,
     TurnResult,
     TurnStartState,
     WithdrawResult,
 )
 from tracecat.agent.cancellation import signal_turn_cancel
+from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.mcp.stdio_probe_types import StdioMCPProbeResult
 from tracecat.agent.mcp.stdio_runner import (
     StdioMCPCallUnsupportedError,
@@ -63,7 +65,7 @@ from tracecat.agent.stream.feed import SessionFeedEventType, publish_session_eve
 from tracecat.concurrency import rejoin_future_on_cancel
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
-from tracecat.db.models import AgentSession
+from tracecat.db.models import AgentSession, AgentSessionCommand
 from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.logger import logger
@@ -337,6 +339,28 @@ class AgentBackend[InputT, OutputT](ABC):
                 raise TracecatConflictError("This chat already has an active turn")
             if session.curr_run_id is not None:
                 raise SessionTurnActiveError(session.curr_run_id)
+        if context.steer_request_id is not None and not reissue:
+            # Under the session row lock (and after any prior turn released it),
+            # a steer already admitted by an earlier turn is guaranteed visible.
+            delivered = (
+                await context.db.execute(
+                    select(
+                        AgentSessionCommand.turn_id,
+                        AgentSessionCommand.state,
+                    ).where(
+                        AgentSessionCommand.root_session_id == session.id,
+                        AgentSessionCommand.session_id == session.id,
+                        AgentSessionCommand.workspace_id == context.role.workspace_id,
+                        AgentSessionCommand.request_id == context.steer_request_id,
+                        AgentSessionCommand.type == CommandType.STEER,
+                    )
+                )
+            ).one_or_none()
+            if delivered is not None and delivered.turn_id is not None:
+                await context.db.rollback()
+                raise SteerAlreadyDeliveredError(
+                    delivered.turn_id, CommandState(delivered.state)
+                )
         # Once admitted, finish the ownership decision before releasing the
         # request's DB session. Cancellation must not interrupt a commit that
         # PostgreSQL may already have accepted, or skip dispatch/cleanup after it.

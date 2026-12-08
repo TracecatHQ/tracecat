@@ -70,6 +70,7 @@ from tracecat.agent.backends.types import (
     SessionTurnActiveError,
     SessionTurnContext,
     SessionWorkflowContext,
+    SteerAlreadyDeliveredError,
     TurnAlreadyStarted,
 )
 from tracecat.agent.channels.messages import ChannelMessage
@@ -263,11 +264,15 @@ _SHARED_WHEN_OWNERLESS = frozenset(
 )
 
 
+class SubagentSessionReadOnlyError(ValueError):
+    """A direct turn or steer targeted a spawned subagent session."""
+
+
 def _require_parent_session(agent_session: AgentSession) -> None:
     # Only the parent's runtime executes a spawned child; a direct turn would
     # target a harness binding it does not own.
     if agent_session.spawned_by_session_id is not None:
-        raise ValueError(
+        raise SubagentSessionReadOnlyError(
             "Subagent sessions are read-only; message the parent session instead"
         )
 
@@ -2513,6 +2518,7 @@ class AgentSessionService(BaseWorkspaceService):
         trigger_id: uuid.UUID | None = None,
         from_session_id: uuid.UUID | None = None,
         hop_count: int | None = None,
+        steer_request_id: str | None = None,
     ) -> None:
         """Build the turn's config and start it as ``run_id`` on a validated session.
 
@@ -2570,6 +2576,7 @@ class AgentSessionService(BaseWorkspaceService):
                     trigger_id=trigger_id,
                     from_session_id=from_session_id,
                     hop_count=hop_count,
+                    steer_request_id=steer_request_id,
                 )
             )
 
@@ -2946,6 +2953,7 @@ class AgentSessionService(BaseWorkspaceService):
         trigger_id: uuid.UUID | None = None,
         from_session_id: uuid.UUID | None = None,
         hop_count: int | None = None,
+        steer_request_id: str | None = None,
     ) -> RunStarted:
         """Start a turn for the message, recording ``author_id`` as its author.
 
@@ -3002,6 +3010,7 @@ class AgentSessionService(BaseWorkspaceService):
                     trigger_id=trigger_id,
                     from_session_id=from_session_id,
                     hop_count=hop_count,
+                    steer_request_id=steer_request_id,
                 )
                 return RunStarted(run_id=run_id)
             except TurnAlreadyStarted:
@@ -3819,6 +3828,7 @@ class AgentSessionService(BaseWorkspaceService):
             await self.session.execute(
                 select(AgentSessionCommand.turn_id, AgentSessionCommand.state).where(
                     AgentSessionCommand.root_session_id == session_id,
+                    AgentSessionCommand.session_id == session_id,
                     AgentSessionCommand.workspace_id == self.workspace_id,
                     AgentSessionCommand.request_id == request_id,
                     AgentSessionCommand.type == CommandType.STEER,
@@ -3888,6 +3898,20 @@ class AgentSessionService(BaseWorkspaceService):
                     page_context=request.page_context,
                     author_id=author_id,
                     origin=UserMessageOrigin.TRACECAT,
+                    steer_request_id=request_id,
+                )
+            except SteerAlreadyDeliveredError as e:
+                status: AgentControlStatus = (
+                    "rejected" if e.state is CommandState.REJECTED else "accepted"
+                )
+                return (
+                    AgentControlReceipt(
+                        id=request.id,
+                        type=request.type,
+                        run_id=e.turn_id,
+                        status=status,
+                    ),
+                    None,
                 )
             except SessionTurnActiveError as e:
                 if closing_run_id is not None and e.run_id == closing_run_id:
@@ -3923,6 +3947,7 @@ class AgentSessionService(BaseWorkspaceService):
             session_id, "steer"
         )
         _require_parent_session(agent_session)
+        entity_type = AgentSessionEntity(agent_session.entity_type)
 
         for _ in range(_MESSAGE_ADMISSION_TRIES):
             # Checked before any refusal or fallback: a retry of a steer a turn
@@ -3938,7 +3963,16 @@ class AgentSessionService(BaseWorkspaceService):
                     run_id=delivered_run_id,
                     status=delivered_status,
                 )
-            admission = await self._read_message_admission(agent_session)
+            # A steer is new user input whether it joins a running turn or
+            # starts a new one, so it requires the backend entitlement.
+            # Pending-approval refusal applies only when starting a new turn
+            # (inside `start_message`), so approval-paused turns stay steerable.
+            missing_entitlement = await missing_backend_entitlement(
+                self.session,
+                self.organization_id,
+                agent_session.backend_id,
+                entity_type=entity_type,
+            )
             # End the read transaction before any Temporal call.
             await self.session.commit()
 
@@ -3953,7 +3987,10 @@ class AgentSessionService(BaseWorkspaceService):
                     run_id=message_run.run_id,
                     status="started",
                 )
-            admission.raise_if_refused()
+            if missing_entitlement is not None:
+                raise session_backend_not_entitled(
+                    missing_entitlement, entity_type=entity_type
+                )
             # Re-read curr_run_id in case the previous turn released the
             # session, and commit before awaiting Temporal.
             await self._reload_current_run(agent_session)

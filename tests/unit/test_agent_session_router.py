@@ -62,6 +62,7 @@ from tracecat.agent.session.schemas import (
 from tracecat.agent.session.service import (
     AgentSessionService,
     SessionAwaitingApprovalsError,
+    SubagentSessionReadOnlyError,
 )
 from tracecat.agent.session.types import (
     AgentSessionEntity,
@@ -2100,6 +2101,11 @@ def test_control_session_dispatches_each_type_to_the_service(
             "Pending approvals",
         ),
         (
+            SubagentSessionReadOnlyError("Subagent sessions are read-only"),
+            400,
+            "Subagent sessions are read-only",
+        ),
+        (
             AgentProviderCredentialsNotFoundError("Configure provider credentials"),
             409,
             "Configure provider credentials",
@@ -2139,14 +2145,21 @@ async def test_control_session_maps_control_outcomes(
 
 
 @pytest.mark.anyio
-async def test_control_session_does_not_map_pydantic_validation_error_to_400() -> None:
+@pytest.mark.parametrize("error_kind", ["pydantic", "value_error"])
+async def test_control_session_does_not_map_internal_value_errors_to_400(
+    error_kind: str,
+) -> None:
     agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
-    try:
-        AgentSteerControl.model_validate({"type": "steer"})
-    except ValidationError as validation_error:
-        internal_error = validation_error
+    internal_error: Exception
+    if error_kind == "pydantic":
+        try:
+            AgentSteerControl.model_validate({"type": "steer"})
+        except ValidationError as validation_error:
+            internal_error = validation_error
+        else:
+            raise AssertionError("Expected ValidationError")
     else:
-        raise AssertionError("Expected ValidationError")
+        internal_error = ValueError("Internal config resolution fault")
     fake_svc = SimpleNamespace(
         session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=agent_session),
@@ -2164,7 +2177,7 @@ async def test_control_session_does_not_map_pydantic_validation_error_to_400() -
         ),
     ):
         raw_control_session = cast(Any, control_session).__wrapped__
-        with pytest.raises(ValidationError):
+        with pytest.raises(type(internal_error)):
             await raw_control_session(
                 session_id=agent_session.id,
                 request=AgentSteerControl(type="steer", id=uuid.uuid4(), text="Stop"),
