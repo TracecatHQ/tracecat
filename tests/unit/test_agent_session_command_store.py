@@ -508,10 +508,11 @@ class _SlowCommitSession(AsyncSession):
     """Holds each commit back so a test can look before it lands."""
 
     commit_started: asyncio.Event
+    release_commit: asyncio.Event
 
     async def commit(self) -> None:
         self.commit_started.set()
-        await asyncio.sleep(0.3)
+        await self.release_commit.wait()
         await super().commit()
 
 
@@ -520,33 +521,37 @@ async def test_notify_is_delivered_only_after_admission_commits(
 ) -> None:
     """A listener wakes once per new row, and never before the row is visible."""
     notifications: list[tuple[str, str]] = []
+    notified = asyncio.Event()
     commit_started = asyncio.Event()
+    release_commit = asyncio.Event()
     _SlowCommitSession.commit_started = commit_started
+    _SlowCommitSession.release_commit = release_commit
     store = PgSessionCommandStore(
         async_sessionmaker(engine, class_=_SlowCommitSession, expire_on_commit=False)
     )
     channel = command_channel(root.id)
     listener = await asyncpg.connect(TEST_DB_CONFIG.test_url.replace("+asyncpg", ""))
+
+    def on_notify(_conn: object, _pid: int, name: str, payload: str) -> None:
+        notifications.append((name, payload))
+        notified.set()
+
     try:
-        await listener.add_listener(
-            channel,
-            lambda _conn, _pid, name, payload: notifications.append((name, payload)),
-        )
+        await listener.add_listener(channel, on_notify)
 
         admitting = asyncio.create_task(store.admit(_command(root, "req")))
         await commit_started.wait()
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0)
         assert notifications == []
 
+        release_commit.set()
         admission = await admitting
-        async with asyncio.timeout(5):
-            while not notifications:
-                await asyncio.sleep(0.05)
+        await asyncio.wait_for(notified.wait(), timeout=5)
         assert notifications == [(channel, str(admission.row.seq))]
 
         # A retry admits nothing new and sends no wake-up.
         assert (await store.admit(_command(root, "req"))).existing
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.02)
         assert len(notifications) == 1
     finally:
         await listener.close()

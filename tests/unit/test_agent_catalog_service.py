@@ -132,16 +132,25 @@ async def _provider_model_names(
 
 
 @pytest.mark.anyio
-async def test_get_catalog_entry_not_found(
+async def test_get_catalog_entry_returns_platform_row_and_404_when_missing(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
+    """Platform rows (org_id NULL) are visible via org lookup; unknown IDs raise."""
     service = AgentCatalogService(session=session)
     with pytest.raises(TracecatNotFoundError):
         await service.get_catalog_entry(
-            org_id=svc_organization.id,
-            catalog_id=uuid.uuid4(),
+            org_id=svc_organization.id, catalog_id=uuid.uuid4()
         )
+
+    platform_row = _catalog(None, "openai", "gpt-4o")
+    session.add(platform_row)
+    await session.commit()
+    fetched = await service.get_catalog_entry(
+        org_id=svc_organization.id, catalog_id=platform_row.id
+    )
+    assert fetched.id == platform_row.id
+    assert fetched.organization_id is None
 
 
 @pytest.mark.anyio
@@ -196,24 +205,10 @@ async def test_list_platform_catalog_excludes_org_rows(
 
 
 @pytest.mark.anyio
-async def test_upsert_catalog_entry_platform_row(session: AsyncSession) -> None:
-    service = AgentCatalogService(session=session)
-    result = await service.upsert_catalog_entry(
-        org_id=None,
-        custom_provider_id=None,
-        model_provider="openai",
-        model_name="gpt-4.1",
-        metadata={"tier": "platform"},
-    )
-
-    assert result.id is not None
-    assert result.organization_id is None
-    assert result.custom_provider_id is None
-    assert result.model_name == "gpt-4.1"
-
-
-@pytest.mark.anyio
-async def test_upsert_catalog_entry_refreshes_metadata(session: AsyncSession) -> None:
+async def test_upsert_catalog_entry_platform_refresh_and_custom_provider(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
     service = AgentCatalogService(session=session)
     first = await service.upsert_catalog_entry(
         org_id=None,
@@ -222,6 +217,11 @@ async def test_upsert_catalog_entry_refreshes_metadata(session: AsyncSession) ->
         model_name="gpt-4o",
         metadata={"max_input_tokens": 128_000},
     )
+    assert (
+        first.id is not None
+        and first.organization_id is None
+        and first.custom_provider_id is None
+    )
     second = await service.upsert_catalog_entry(
         org_id=None,
         custom_provider_id=None,
@@ -229,138 +229,69 @@ async def test_upsert_catalog_entry_refreshes_metadata(session: AsyncSession) ->
         model_name="gpt-4o",
         metadata={"max_input_tokens": 200_000, "mode": "chat"},
     )
-
     assert first.id == second.id
-    assert second.model_metadata == {
-        "max_input_tokens": 200_000,
-        "mode": "chat",
-    }
+    assert second.model_metadata == {"max_input_tokens": 200_000, "mode": "chat"}
 
-
-@pytest.mark.anyio
-async def test_upsert_catalog_entry_with_custom_provider(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
     provider = await _custom_provider(session, svc_organization.id, "Custom Provider")
-
-    result = await service.upsert_catalog_entry(
+    custom = await service.upsert_catalog_entry(
         org_id=svc_organization.id,
         custom_provider_id=provider.id,
         model_provider="custom-model-provider",
         model_name="custom-model",
     )
-
-    assert result.id is not None
-    assert result.custom_provider_id == provider.id
-    assert result.organization_id == svc_organization.id
+    assert custom.id is not None
+    assert custom.custom_provider_id == provider.id
+    assert custom.organization_id == svc_organization.id
 
 
 @pytest.mark.anyio
-async def test_upsert_discovered_models_inserts_rows(
+async def test_upsert_discovered_models_lifecycle(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
     service = AgentCatalogService(session=session)
     provider = await _custom_provider(session, svc_organization.id)
 
-    count = await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=provider.id,
-        model_provider="custom-model-provider",
-        models=[
-            {"id": "model-a", "context_window": 8192},
-            {"id": "model-b", "context_window": 16384},
-        ],
+    assert (
+        await service.upsert_discovered_models(
+            org_id=svc_organization.id,
+            custom_provider_id=provider.id,
+            model_provider="custom-model-provider",
+            models=[
+                {"id": "model-a", "context_window": 8192},
+                {"id": "model-b", "context_window": 16384},
+                {"id": "model-c"},
+            ],
+        )
+        == 3
     )
+    assert await _provider_model_names(session, provider.id) == {
+        "model-a",
+        "model-b",
+        "model-c",
+    }
 
-    model_names = await _provider_model_names(session, provider.id)
-
-    assert count == 2
-    assert model_names == {"model-a", "model-b"}
-
-
-@pytest.mark.anyio
-async def test_upsert_discovered_models_removes_stale_models(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    provider = await _custom_provider(session, svc_organization.id)
-
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=provider.id,
-        model_provider="custom-model-provider",
-        models=[
-            {"id": "model-a"},
-            {"id": "model-b"},
-            {"id": "model-c"},
-        ],
+    assert (
+        await service.upsert_discovered_models(
+            org_id=svc_organization.id,
+            custom_provider_id=provider.id,
+            model_provider="custom-model-provider",
+            models=[{"id": "model-b"}, {"id": "model-d"}],
+        )
+        == 2
     )
+    assert await _provider_model_names(session, provider.id) == {"model-b", "model-d"}
 
-    count = await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=provider.id,
-        model_provider="custom-model-provider",
-        models=[
-            {"id": "model-b"},
-            {"id": "model-d"},
-        ],
+    assert (
+        await service.upsert_discovered_models(
+            org_id=svc_organization.id,
+            custom_provider_id=provider.id,
+            model_provider="custom-model-provider",
+            models=[],
+        )
+        == 0
     )
-
-    model_names = await _provider_model_names(session, provider.id)
-
-    assert count == 2
-    assert model_names == {"model-b", "model-d"}
-
-
-@pytest.mark.anyio
-async def test_upsert_discovered_models_clears_catalog_when_empty(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    provider = await _custom_provider(session, svc_organization.id)
-
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=provider.id,
-        model_provider="custom-model-provider",
-        models=[{"id": "model-a"}, {"id": "model-b"}],
-    )
-
-    count = await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=provider.id,
-        model_provider="custom-model-provider",
-        models=[],
-    )
-
-    model_names = await _provider_model_names(session, provider.id)
-
-    assert count == 0
-    assert model_names == set()
-
-
-@pytest.mark.anyio
-async def test_get_catalog_entry_returns_platform_row(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    """Platform rows (org_id NULL) are visible via the caller's org lookup."""
-    service = AgentCatalogService(session=session)
-    platform_row = _catalog(None, "openai", "gpt-4o")
-    session.add(platform_row)
-    await session.commit()
-
-    fetched = await service.get_catalog_entry(
-        org_id=svc_organization.id,
-        catalog_id=platform_row.id,
-    )
-    assert fetched.id == platform_row.id
-    assert fetched.organization_id is None
+    assert await _provider_model_names(session, provider.id) == set()
 
 
 @pytest.mark.anyio
@@ -383,87 +314,15 @@ async def test_get_catalog_entry_rejects_other_org(
 
 
 @pytest.mark.anyio
-async def test_create_catalog_entry_persists_metadata(
+async def test_org_catalog_entry_crud_lifecycle(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
+    org_id = svc_organization.id
     service = AgentCatalogService(session=session)
-    with _acting_as(svc_organization.id):
+    with _acting_as(org_id):
         row = await service.create_catalog_entry(
-            org_id=svc_organization.id,
-            model_provider="bedrock",
-            model_name="claude-sonnet-4",
-            metadata={
-                "inference_profile_id": "us.anthropic.claude-sonnet-4",
-                "max_input_tokens": 200_000,
-            },
-        )
-
-    assert row.organization_id == svc_organization.id
-    assert row.custom_provider_id is None
-    assert row.model_metadata == {
-        "inference_profile_id": "us.anthropic.claude-sonnet-4",
-        "max_input_tokens": 200_000,
-    }
-
-
-@pytest.mark.anyio
-async def test_create_catalog_entry_rejects_duplicate(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    with _acting_as(svc_organization.id):
-        await service.create_catalog_entry(
-            org_id=svc_organization.id,
-            model_provider="azure_openai",
-            model_name="gpt-4o-deploy",
-            metadata={"deployment_name": "gpt-4o"},
-        )
-        with pytest.raises(TracecatValidationError):
-            await service.create_catalog_entry(
-                org_id=svc_organization.id,
-                model_provider="azure_openai",
-                model_name="gpt-4o-deploy",
-                metadata={"deployment_name": "gpt-4o"},
-            )
-
-
-@pytest.mark.anyio
-async def test_update_catalog_entry_replaces_metadata(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    with _acting_as(svc_organization.id):
-        row = await service.create_catalog_entry(
-            org_id=svc_organization.id,
-            model_provider="vertex_ai",
-            model_name="gemini-2-flash",
-            metadata={"vertex_model": "gemini-2.5-flash"},
-        )
-        updated = await service.update_catalog_entry(
-            row,
-            org_id=svc_organization.id,
-            expected_provider="vertex_ai",
-            metadata={"vertex_model": "gemini-3-pro", "max_input_tokens": 1_000_000},
-        )
-
-    assert updated.model_metadata == {
-        "vertex_model": "gemini-3-pro",
-        "max_input_tokens": 1_000_000,
-    }
-
-
-@pytest.mark.anyio
-async def test_update_catalog_entry_preserves_unspecified_metadata(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    with _acting_as(svc_organization.id):
-        row = await service.create_catalog_entry(
-            org_id=svc_organization.id,
+            org_id=org_id,
             model_provider="azure_openai",
             model_name="gpt-4o-deploy",
             metadata={
@@ -472,44 +331,51 @@ async def test_update_catalog_entry_preserves_unspecified_metadata(
                 "max_input_tokens": 128_000,
             },
         )
+        assert row.organization_id == org_id and row.custom_provider_id is None
+
+        # Duplicate creation rejected
+        with pytest.raises(TracecatValidationError):
+            await service.create_catalog_entry(
+                org_id=org_id,
+                model_provider="azure_openai",
+                model_name="gpt-4o-deploy",
+                metadata={"deployment_name": "gpt-4o"},
+            )
+        await session.refresh(row)
+
+        # Partial update merges while preserving unspecified metadata keys
         updated = await service.update_catalog_entry(
             row,
-            org_id=svc_organization.id,
+            org_id=org_id,
             expected_provider="azure_openai",
             metadata={"deployment_name": "gpt-4o-updated"},
         )
+        assert updated.model_metadata == {
+            "deployment_name": "gpt-4o-updated",
+            "display_name": "Customer GPT-4o",
+            "max_input_tokens": 128_000,
+        }
 
-    assert updated.model_metadata == {
-        "deployment_name": "gpt-4o-updated",
-        "display_name": "Customer GPT-4o",
-        "max_input_tokens": 128_000,
-    }
-
-
-@pytest.mark.anyio
-async def test_update_catalog_entry_rejects_provider_mismatch(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    with _acting_as(svc_organization.id):
-        row = await service.create_catalog_entry(
-            org_id=svc_organization.id,
-            model_provider="bedrock",
-            model_name="mismatch-model",
-            metadata={"model_id": "anthropic.claude-legacy"},
-        )
+        # Provider mismatch rejected
         with pytest.raises(TracecatValidationError):
             await service.update_catalog_entry(
-                row,
-                org_id=svc_organization.id,
-                expected_provider="azure_openai",
-                metadata={"deployment_name": "nope"},
+                updated,
+                org_id=org_id,
+                expected_provider="bedrock",
+                metadata={"model_id": "nope"},
             )
+
+        # Delete removes row
+        row_id = updated.id
+        await service.delete_catalog_entry(updated, org_id=org_id)
+
+    assert (
+        await session.execute(select(AgentCatalog).where(AgentCatalog.id == row_id))
+    ).scalar_one_or_none() is None
 
 
 @pytest.mark.anyio
-async def test_update_catalog_entry_rejects_platform_row(
+async def test_update_and_delete_catalog_entry_reject_platform_row(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
@@ -526,40 +392,6 @@ async def test_update_catalog_entry_rejects_platform_row(
                 expected_provider="openai",
                 metadata={},
             )
-
-
-@pytest.mark.anyio
-async def test_delete_catalog_entry_removes_row(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    with _acting_as(svc_organization.id):
-        row = await service.create_catalog_entry(
-            org_id=svc_organization.id,
-            model_provider="azure_ai",
-            model_name="to-delete",
-            metadata={"azure_ai_model_name": "claude-4"},
-        )
-        row_id = row.id
-        await service.delete_catalog_entry(row, org_id=svc_organization.id)
-
-    assert (
-        await session.execute(select(AgentCatalog).where(AgentCatalog.id == row_id))
-    ).scalar_one_or_none() is None
-
-
-@pytest.mark.anyio
-async def test_delete_catalog_entry_rejects_platform_row(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    platform_row = _catalog(None, "openai", "gpt-platform-delete")
-    session.add(platform_row)
-    await session.commit()
-
-    with _acting_as(svc_organization.id):
         with pytest.raises(TracecatNotFoundError):
             await service.delete_catalog_entry(
                 platform_row,
@@ -570,151 +402,75 @@ async def test_delete_catalog_entry_rejects_platform_row(
 # --- BedrockCatalogUpdate validator ---
 
 
-def test_bedrock_update_use_converse_only_requires_no_ref() -> None:
-    """use_converse-only patch is valid; model ref unchanged in DB."""
+def test_bedrock_update_validator() -> None:
     update = BedrockCatalogUpdate(model_provider="bedrock", use_converse=True)
     assert update.use_converse is True
-    assert update.inference_profile_id is None
-    assert update.model_id is None
+    assert update.inference_profile_id is None and update.model_id is None
 
-
-def test_bedrock_update_rejects_both_refs_set() -> None:
     with pytest.raises(ValueError, match="at most one"):
         BedrockCatalogUpdate(
             model_provider="bedrock",
             inference_profile_id="us.anthropic.claude-3-haiku",
             model_id="anthropic.claude-3-haiku-20240307-v1:0",
         )
-
-
-def test_bedrock_update_rejects_both_refs_explicitly_null() -> None:
-    """Explicitly sending null for both refs must be rejected."""
     with pytest.raises(ValueError, match="At least one"):
         BedrockCatalogUpdate(
-            model_provider="bedrock",
-            inference_profile_id=None,
-            model_id=None,
+            model_provider="bedrock", inference_profile_id=None, model_id=None
         )
 
 
 @pytest.mark.anyio
-async def test_resolve_catalog_id_by_model_returns_org_row(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    row = _catalog(svc_organization.id)
-    session.add(row)
-    await session.flush()
-    session.add(_enable(org_id=svc_organization.id, catalog_id=row.id))
-    await session.commit()
-
-    resolved = await service.resolve_catalog_id_by_model(
-        org_id=svc_organization.id,
-        model_provider="anthropic",
-        model_name="claude-opus-4-8",
-    )
-
-    assert resolved == row.id
-
-
-@pytest.mark.anyio
-async def test_resolve_catalog_id_by_model_prefers_org_over_platform(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    platform_row = _catalog(None)
-    org_row = _catalog(svc_organization.id)
-    session.add_all([platform_row, org_row])
-    await session.flush()
-    # Both enabled at org level; the org-owned row wins.
-    session.add_all(
-        [
-            _enable(org_id=svc_organization.id, catalog_id=platform_row.id),
-            _enable(org_id=svc_organization.id, catalog_id=org_row.id),
-        ]
-    )
-    await session.commit()
-
-    resolved = await service.resolve_catalog_id_by_model(
-        org_id=svc_organization.id,
-        model_provider="anthropic",
-        model_name="claude-opus-4-8",
-    )
-
-    assert resolved == org_row.id
-
-
-@pytest.mark.anyio
-async def test_resolve_catalog_id_by_model_falls_back_to_platform(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    platform_row = _catalog(None, "openai", "gpt-4.1")
-    session.add(platform_row)
-    await session.flush()
-    session.add(_enable(org_id=svc_organization.id, catalog_id=platform_row.id))
-    await session.commit()
-
-    resolved = await service.resolve_catalog_id_by_model(
-        org_id=svc_organization.id,
-        model_provider="openai",
-        model_name="gpt-4.1",
-    )
-
-    assert resolved == platform_row.id
-
-
-@pytest.mark.anyio
-async def test_resolve_catalog_id_by_model_skips_disabled_row(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    """An org row that exists but is not enabled is not selected."""
-    service = AgentCatalogService(session=session)
-    row = _catalog(svc_organization.id)
-    session.add(row)
-    await session.commit()  # no AgentModelAccess row -> not enabled
-
-    resolved = await service.resolve_catalog_id_by_model(
-        org_id=svc_organization.id,
-        model_provider="anthropic",
-        model_name="claude-opus-4-8",
-    )
-
-    assert resolved is None
-
-
-@pytest.mark.anyio
-async def test_resolve_catalog_id_by_model_prefers_enabled_platform_over_disabled_org(
+async def test_resolve_catalog_id_by_model_precedence_and_enabled_filtering(
     session: AsyncSession,
     svc_organization: Organization,
     svc_workspace,
 ) -> None:
-    """When the org row is disabled but a platform row is enabled, pick platform.
-
-    This is the runtime-rejection case: rewriting to the disabled org row would
-    make get_catalog_credentials raise even though an enabled model exists.
-    """
+    """Enabled org row beats platform; disabled org row falls back to enabled platform."""
     service = AgentCatalogService(session=session)
-    org_row = _catalog(svc_organization.id)
-    platform_row = _catalog(None)
-    session.add_all([org_row, platform_row])
+    platform_a = _catalog(None, "anthropic", "claude-opus-4-8")
+    org_a = _catalog(svc_organization.id, "anthropic", "claude-opus-4-8")
+    platform_b = _catalog(None, "openai", "gpt-4.1")
+    disabled_org = _catalog(svc_organization.id, "openai", "gpt-4.1")
+    disabled_only = _catalog(svc_organization.id, "mistral", "mistral-large")
+    session.add_all([platform_a, org_a, platform_b, disabled_org, disabled_only])
     await session.flush()
-    # Only the platform row is enabled (org level); org row is NOT enabled.
-    session.add(_enable(org_id=svc_organization.id, catalog_id=platform_row.id))
+    session.add_all(
+        [
+            _enable(org_id=svc_organization.id, catalog_id=platform_a.id),
+            _enable(org_id=svc_organization.id, catalog_id=org_a.id),
+            _enable(org_id=svc_organization.id, catalog_id=platform_b.id),
+        ]
+    )
     await session.commit()
 
-    resolved = await service.resolve_catalog_id_by_model(
-        org_id=svc_organization.id,
-        model_provider="anthropic",
-        model_name="claude-opus-4-8",
-        workspace_id=svc_workspace.id,
+    # Both enabled -> org row wins over platform row.
+    assert (
+        await service.resolve_catalog_id_by_model(
+            org_id=svc_organization.id,
+            model_provider="anthropic",
+            model_name="claude-opus-4-8",
+        )
+        == org_a.id
     )
-
-    assert resolved == platform_row.id
+    # Disabled org row + enabled platform row -> picks enabled platform row.
+    assert (
+        await service.resolve_catalog_id_by_model(
+            org_id=svc_organization.id,
+            model_provider="openai",
+            model_name="gpt-4.1",
+            workspace_id=svc_workspace.id,
+        )
+        == platform_b.id
+    )
+    # Disabled-only row -> None.
+    assert (
+        await service.resolve_catalog_id_by_model(
+            org_id=svc_organization.id,
+            model_provider="mistral",
+            model_name="mistral-large",
+        )
+        is None
+    )
 
 
 @pytest.mark.anyio
@@ -943,40 +699,15 @@ async def test_enabled_catalog_models_returns_visible_enabled_subset(
         catalog_ids=catalog_ids,
     )
 
-    assert set(enabled_models) == {enabled_org_row.id, enabled_platform_row.id}
+    assert enabled_models == {
+        enabled_org_row.id: ModelKey("batch-provider", "enabled-org-model"),
+        enabled_platform_row.id: ModelKey("batch-provider", "enabled-platform-model"),
+    }
     for catalog_id in catalog_ids:
         assert (catalog_id in enabled_models) is await service.is_catalog_id_enabled(
             org_id=svc_organization.id,
             catalog_id=catalog_id,
         )
-
-
-@pytest.mark.anyio
-async def test_enabled_catalog_models_returns_batch_model_identities(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    service = AgentCatalogService(session=session)
-    enabled_row = _catalog(svc_organization.id, "batch-provider", "enabled-model")
-    disabled_row = _catalog(svc_organization.id, "batch-provider", "disabled-model")
-    session.add_all([enabled_row, disabled_row])
-    await session.flush()
-    session.add(
-        _enable(
-            org_id=svc_organization.id,
-            catalog_id=enabled_row.id,
-        )
-    )
-    await session.commit()
-
-    enabled_models = await service.enabled_catalog_models(
-        org_id=svc_organization.id,
-        catalog_ids={enabled_row.id, disabled_row.id, uuid.uuid4()},
-    )
-
-    assert enabled_models == {
-        enabled_row.id: ModelKey("batch-provider", "enabled-model")
-    }
 
 
 def _bedrock_subscription(status: BedrockSubscriptionStatus) -> BedrockSubscription:
@@ -1165,7 +896,7 @@ def _auto_migrate(
 
 
 @pytest.mark.anyio
-async def test_resolve_model_replacement_moves_retired_model_to_enabled_replacement(
+async def test_resolve_model_replacement_moves_retired_model_and_trusts_row_identity(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
@@ -1179,31 +910,43 @@ async def test_resolve_model_replacement_moves_retired_model_to_enabled_replacem
     session.add(_auto_migrate(svc_organization.id))
     await session.commit()
     service = AgentCatalogService(session=session)
+    role = _user_role(svc_organization.id)
 
-    resolved = await service.resolve_model_replacement(
-        role=_user_role(svc_organization.id),
-        model_provider="openai",
-        model_name="gpt-5.1-codex-max",
-        catalog_id=retired.id,
+    expected = ModelReplacement(
+        model_provider="openai", model_name="gpt-5.6-sol", catalog_id=replacement.id
     )
-    legacy = await service.resolve_model_replacement(
-        role=_user_role(svc_organization.id),
+    assert (
+        await service.resolve_model_replacement(
+            role=role,
+            model_provider="openai",
+            model_name="gpt-5.1-codex-max",
+            catalog_id=retired.id,
+        )
+        == expected
+    )
+    # Caller fields disagree with the row the catalog_id names.
+    assert (
+        await service.resolve_model_replacement(
+            role=role,
+            model_provider="anthropic",
+            model_name="stale-name",
+            catalog_id=retired.id,
+        )
+        == expected
+    )
+    # Configs without a catalog row keep resolving credentials by provider.
+    assert await service.resolve_model_replacement(
+        role=role,
         model_provider="openai",
         model_name="gpt-5.1-codex-max",
         catalog_id=None,
-    )
-
-    assert resolved == ModelReplacement(
-        model_provider="openai", model_name="gpt-5.6-sol", catalog_id=replacement.id
-    )
-    # Configs without a catalog row keep resolving credentials by provider.
-    assert legacy == ModelReplacement(
+    ) == ModelReplacement(
         model_provider="openai", model_name="gpt-5.6-sol", catalog_id=None
     )
 
 
 @pytest.mark.anyio
-async def test_resolve_model_replacement_leaves_current_and_deprecated_models(
+async def test_resolve_model_replacement_leaves_non_retired_and_org_rows(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
@@ -1218,41 +961,37 @@ async def test_resolve_model_replacement_leaves_current_and_deprecated_models(
             }
         },
     )
-    session.add_all([deprecated, _catalog(None, "anthropic", "claude-sonnet-5-5")])
-    await session.commit()
-    service = AgentCatalogService(session=session)
-
-    for model_name in ("claude-sonnet-4-5", "claude-sonnet-5-5", "not-in-catalog"):
-        assert (
-            await service.resolve_model_replacement(
-                role=_user_role(svc_organization.id),
-                model_provider="anthropic",
-                model_name=model_name,
-                catalog_id=None,
-            )
-            is None
-        )
-
-
-@pytest.mark.anyio
-async def test_resolve_model_replacement_ignores_org_rows_lifecycle(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
     org_row = _catalog(
         svc_organization.id,
         "openai",
         "gpt-5.1-codex-max",
         metadata=_retired(None),
     )
-    session.add(org_row)
+    session.add_all(
+        [deprecated, _catalog(None, "anthropic", "claude-sonnet-5-5"), org_row]
+    )
     await session.commit()
     service = AgentCatalogService(session=session)
+    service.logger = MagicMock()
+    role = _user_role(svc_organization.id)
 
+    for model_name in ("claude-sonnet-4-5", "claude-sonnet-5-5", "not-in-catalog"):
+        assert (
+            await service.resolve_model_replacement(
+                role=role,
+                model_provider="anthropic",
+                model_name=model_name,
+                catalog_id=None,
+            )
+            is None
+        )
+    assert service.logger.warning.call_args.args[0] == (
+        "Model claude-sonnet-4-5 is deprecated and retires on 2999-01-01"
+    )
     for catalog_id in (org_row.id, None):
         assert (
             await service.resolve_model_replacement(
-                role=_user_role(svc_organization.id),
+                role=role,
                 model_provider="openai",
                 model_name="gpt-5.1-codex-max",
                 catalog_id=catalog_id,
@@ -1323,142 +1062,65 @@ async def test_resolve_model_replacement_requires_org_opt_in(
 
 
 @pytest.mark.anyio
-async def test_resolve_model_replacement_uses_retired_list_when_no_row_exists(
+async def test_resolve_model_replacement_uses_bundled_retired_list(
     session: AsyncSession,
     svc_organization: Organization,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Bundled retirement map resolves stale/missing rows and overrides kept rows."""
     retired_key = ModelKey("openai", "gpt-5.1-codex-max")
     monkeypatch.setattr(
         "tracecat.agent.catalog.service.get_retired_platform_models",
         lambda: {
             retired_key: ModelLifecycle(
-                retires_on=date(2000, 1, 1), replacement="gpt-5.6-sol"
-            )
-        },
-    )
-    replacement = _catalog(None, "openai", "gpt-5.6-sol")
-    session.add(replacement)
-    await session.flush()
-    session.add(_enable(org_id=svc_organization.id, catalog_id=replacement.id))
-    session.add(_auto_migrate(svc_organization.id))
-    await session.commit()
-    service = AgentCatalogService(session=session)
-
-    # A catalog_id synced or copied from a deployment that still has the row.
-    stale = await service.resolve_model_replacement(
-        role=_user_role(svc_organization.id),
-        model_provider="openai",
-        model_name="gpt-5.1-codex-max",
-        catalog_id=uuid.uuid4(),
-    )
-    nulled = await service.resolve_model_replacement(
-        role=_user_role(svc_organization.id),
-        model_provider="openai",
-        model_name="gpt-5.1-codex-max",
-        catalog_id=None,
-    )
-
-    assert stale == ModelReplacement(
-        model_provider="openai", model_name="gpt-5.6-sol", catalog_id=replacement.id
-    )
-    assert nulled == ModelReplacement(
-        model_provider="openai", model_name="gpt-5.6-sol", catalog_id=None
-    )
-
-
-@pytest.mark.anyio
-async def test_resolve_model_replacement_trusts_the_catalog_row_identity(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    retired = _catalog(
-        None, "openai", "gpt-5.1-codex-max", metadata=_retired("gpt-5.6-sol")
-    )
-    replacement = _catalog(None, "openai", "gpt-5.6-sol")
-    session.add_all([retired, replacement])
-    await session.flush()
-    session.add(_enable(org_id=svc_organization.id, catalog_id=replacement.id))
-    session.add(_auto_migrate(svc_organization.id))
-    await session.commit()
-
-    # Caller fields disagree with the row the catalog_id names.
-    resolved = await AgentCatalogService(session=session).resolve_model_replacement(
-        role=_user_role(svc_organization.id),
-        model_provider="anthropic",
-        model_name="stale-name",
-        catalog_id=retired.id,
-    )
-
-    assert resolved == ModelReplacement(
-        model_provider="openai", model_name="gpt-5.6-sol", catalog_id=replacement.id
-    )
-
-
-@pytest.mark.anyio
-async def test_resolve_model_replacement_prefers_bundled_retirement_for_kept_rows(
-    session: AsyncSession,
-    svc_organization: Organization,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # A row kept for a reference still names its first, now retired, successor.
-    kept = _catalog(
-        None, "openai", "gpt-5.1-codex-max", metadata=_retired("gpt-5.6-sol")
-    )
-    successor = _catalog(None, "openai", "gpt-6-sol")
-    session.add_all([kept, successor])
-    await session.flush()
-    session.add(_enable(org_id=svc_organization.id, catalog_id=successor.id))
-    session.add(_auto_migrate(svc_organization.id))
-    await session.commit()
-    monkeypatch.setattr(
-        "tracecat.agent.catalog.service.get_retired_platform_models",
-        lambda: {
-            ModelKey("openai", "gpt-5.1-codex-max"): ModelLifecycle(
                 retires_on=date(2000, 1, 1), replacement="gpt-6-sol"
             )
         },
     )
-
-    resolved = await AgentCatalogService(session=session).resolve_model_replacement(
-        role=_user_role(svc_organization.id),
-        model_provider="openai",
-        model_name="gpt-5.1-codex-max",
-        catalog_id=kept.id,
-    )
-
-    assert resolved == ModelReplacement(
-        model_provider="openai", model_name="gpt-6-sol", catalog_id=successor.id
-    )
-
-
-@pytest.mark.anyio
-async def test_resolve_model_replacement_warns_on_deprecated_model(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    deprecated = _catalog(
-        None,
-        "anthropic",
-        "claude-sonnet-4-5",
-        metadata={"lifecycle": {"retires_on": "2999-01-01"}},
-    )
-    session.add(deprecated)
+    successor = _catalog(None, "openai", "gpt-6-sol")
+    session.add(successor)
+    await session.flush()
+    session.add(_enable(org_id=svc_organization.id, catalog_id=successor.id))
+    session.add(_auto_migrate(svc_organization.id))
     await session.commit()
     service = AgentCatalogService(session=session)
-    service.logger = MagicMock()
+    role = _user_role(svc_organization.id)
 
-    resolved = await service.resolve_model_replacement(
-        role=_user_role(svc_organization.id),
-        model_provider="anthropic",
-        model_name="claude-sonnet-4-5",
-        catalog_id=deprecated.id,
+    expected = ModelReplacement(
+        model_provider="openai", model_name="gpt-6-sol", catalog_id=successor.id
+    )
+    assert (
+        await service.resolve_model_replacement(
+            role=role,
+            model_provider="openai",
+            model_name="gpt-5.1-codex-max",
+            catalog_id=uuid.uuid4(),
+        )
+        == expected
+    )
+    assert await service.resolve_model_replacement(
+        role=role,
+        model_provider="openai",
+        model_name="gpt-5.1-codex-max",
+        catalog_id=None,
+    ) == ModelReplacement(
+        model_provider="openai", model_name="gpt-6-sol", catalog_id=None
     )
 
-    assert resolved is None
-    service.logger.warning.assert_called_once()
-    assert service.logger.warning.call_args.args[0] == (
-        "Model claude-sonnet-4-5 is deprecated and retires on 2999-01-01"
+    # A kept row pointing at an older successor still resolves to the bundled successor.
+    kept = _catalog(
+        None, "openai", "gpt-5.1-codex-max", metadata=_retired("gpt-5.6-sol")
+    )
+    session.add(kept)
+    await session.commit()
+    assert (
+        await service.resolve_model_replacement(
+            role=role,
+            model_provider="openai",
+            model_name="gpt-5.1-codex-max",
+            catalog_id=kept.id,
+        )
+        == expected
     )
 
 

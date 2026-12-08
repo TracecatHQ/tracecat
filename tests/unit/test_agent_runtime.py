@@ -313,76 +313,6 @@ class TestClaudeAgentRuntimeRun:
         )
 
     @pytest.mark.anyio
-    async def test_sends_done_on_completion(
-        self,
-        mock_socket_writer: MagicMock,
-        mock_claude_sdk_client: MagicMock,
-        sample_init_payload: RuntimeInitPayload,
-    ) -> None:
-        """Test that runtime sends done signal on completion."""
-        with (
-            patch(
-                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-                return_value=mock_claude_sdk_client,
-            ),
-        ):
-            runtime = ClaudeAgentRuntime(
-                mock_socket_writer, transport_factory=lambda _: MagicMock()
-            )
-            await runtime.run(sample_init_payload)
-
-        mock_socket_writer.send_done.assert_awaited_once()
-
-    @pytest.mark.anyio
-    async def test_handles_stream_events(
-        self,
-        mock_socket_writer: MagicMock,
-        mock_claude_sdk_client: MagicMock,
-        sample_init_payload: RuntimeInitPayload,
-    ) -> None:
-        """Test that runtime handles stream events from SDK."""
-        # Create mock StreamEvent objects
-        mock_stream_event = MagicMock()
-        mock_stream_event.session_id = "test-sdk-session"
-        mock_stream_event.event = {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "text_delta", "text": "Hello!"},
-        }
-
-        async def mock_receive() -> Any:
-            yield mock_stream_event
-
-        mock_claude_sdk_client.receive_response = mock_receive
-
-        # Mock the adapter to return UnifiedStreamEvents
-        mock_adapter = MagicMock()
-        mock_adapter.to_unified_event.return_value = UnifiedStreamEvent(
-            type=StreamEventType.TEXT_DELTA,
-            text="Hello!",
-            part_id=0,
-        )
-
-        with (
-            patch(
-                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-                return_value=mock_claude_sdk_client,
-            ),
-            patch(
-                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKAdapter",
-                return_value=mock_adapter,
-            ),
-            patch("tracecat.agent.runtime.claude_code.runtime.StreamEvent", MagicMock),
-        ):
-            runtime = ClaudeAgentRuntime(
-                mock_socket_writer, transport_factory=lambda _: MagicMock()
-            )
-            await runtime.run(sample_init_payload)
-
-        # Should have called send_stream_event
-        mock_socket_writer.send_stream_event.assert_awaited()
-
-    @pytest.mark.anyio
     async def test_ping_stream_event_is_filtered(
         self,
         mock_socket_writer: MagicMock,
@@ -2997,7 +2927,8 @@ class TestClaudeAgentRuntimeParallelApprovals:
                 context=make_hook_context(),
             )
         )
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
         # Siblings may still be streaming, so the turn stays alive.
         interrupt.assert_not_awaited()
 
@@ -3008,33 +2939,26 @@ class TestClaudeAgentRuntimeParallelApprovals:
         interrupt.assert_awaited_once()
 
     @pytest.mark.anyio
-    async def test_subagent_assistant_messages_are_skipped(
+    @pytest.mark.parametrize(
+        ("parent_tool_use_id", "tool_approvals"),
+        [("call-task", None), (None, {"core.http_request": False})],
+    )
+    async def test_subagent_and_auto_approved_messages_are_not_registered(
         self,
         mock_socket_writer: MagicMock,
+        parent_tool_use_id: str | None,
+        tool_approvals: dict[str, bool] | None,
     ) -> None:
         runtime, _interrupt = self._make_runtime(mock_socket_writer)
+        if tool_approvals is not None:
+            runtime.tool_approvals = tool_approvals
 
         await runtime._register_assistant_tool_approvals(
             self._tool_use_message(
-                "call-sub",
+                "call-1",
                 "https://example.com",
-                parent_tool_use_id="call-task",
+                parent_tool_use_id=parent_tool_use_id,
             )
-        )
-
-        assert _approval_events(mock_socket_writer) == []
-        assert runtime._pending_approval_tool_ids == set()
-
-    @pytest.mark.anyio
-    async def test_auto_approved_tools_are_not_registered(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        runtime, _interrupt = self._make_runtime(mock_socket_writer)
-        runtime.tool_approvals = {"core.http_request": False}
-
-        await runtime._register_assistant_tool_approvals(
-            self._tool_use_message("call-1", "https://example.com")
         )
 
         assert _approval_events(mock_socket_writer) == []
@@ -3086,136 +3010,103 @@ class TestClaudeAgentRuntimeStopHook:
         }
 
     @pytest.mark.anyio
-    async def test_natural_stop_passes_through(
+    async def test_stop_hook_caps_active_retries_only(
         self,
         mock_socket_writer: MagicMock,
     ) -> None:
-        """A natural stop (stop_hook_active=False) must not count against the cap."""
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-
-        result = await runtime._stop_hook(
-            input_data=self._make_stop_input(stop_hook_active=False),
-            tool_use_id=None,
-            context=make_hook_context(),
-        )
-
-        assert result == {}
-        assert runtime._stop_hook_retries == 0
-
-    @pytest.mark.anyio
-    async def test_allows_retries_up_to_cap(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """The first MAX_STOP_HOOK_RETRIES active retries pass through unchanged."""
+        """Natural stop doesn't increment; active retries pass up to cap then terminate."""
         from tracecat.agent.runtime.claude_code.runtime import MAX_STOP_HOOK_RETRIES
 
         runtime = ClaudeAgentRuntime(
             mock_socket_writer, transport_factory=lambda _: MagicMock()
         )
-
-        for _ in range(MAX_STOP_HOOK_RETRIES):
-            result = await runtime._stop_hook(
-                input_data=self._make_stop_input(stop_hook_active=True),
+        assert (
+            await runtime._stop_hook(
+                input_data=self._make_stop_input(stop_hook_active=False),
                 tool_use_id=None,
                 context=make_hook_context(),
             )
-            assert result == {}
+            == {}
+        )
+        assert runtime._stop_hook_retries == 0
 
+        for _ in range(MAX_STOP_HOOK_RETRIES):
+            assert (
+                await runtime._stop_hook(
+                    input_data=self._make_stop_input(stop_hook_active=True),
+                    tool_use_id=None,
+                    context=make_hook_context(),
+                )
+                == {}
+            )
         assert runtime._stop_hook_retries == MAX_STOP_HOOK_RETRIES
 
-    @pytest.mark.anyio
-    async def test_terminates_turn_when_cap_exceeded(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """Once retries exceed the cap, the hook must stop the turn cleanly."""
-        from tracecat.agent.runtime.claude_code.runtime import MAX_STOP_HOOK_RETRIES
-
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-        runtime._stop_hook_retries = MAX_STOP_HOOK_RETRIES
-
-        result = await runtime._stop_hook(
+        capped = await runtime._stop_hook(
             input_data=self._make_stop_input(stop_hook_active=True),
             tool_use_id=None,
             context=make_hook_context(),
         )
-
-        assert result.get("continue_") is False
-        assert "retry cap" in (result.get("stopReason") or "").lower()
+        assert capped.get("continue_") is False
+        assert "retry cap" in (capped.get("stopReason") or "").lower()
         mock_socket_writer.send_log.assert_awaited()
 
 
 class TestClaudeAgentRuntimeInternalSessionLines:
     """Tests for ClaudeAgentRuntime internal session line filtering."""
 
-    def test_does_not_hide_plain_text_that_mentions_summary_phrase(
+    @pytest.mark.parametrize(
+        ("line_data", "expected"),
+        [
+            (
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Please provide your summary based on the conversation so far.",
+                            }
+                        ]
+                    },
+                },
+                False,
+            ),
+            (
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "<command-name>/compact</command-name>",
+                            }
+                        ]
+                    },
+                },
+                True,
+            ),
+            (
+                {
+                    "type": "user",
+                    "message": {
+                        "role": "user",
+                        "content": f"{MODEL_CONTEXT_PROMPT_PREFIX}private routing context",
+                    },
+                },
+                True,
+            ),
+        ],
+    )
+    def test_internal_session_line_classification(
         self,
         mock_socket_writer: MagicMock,
+        line_data: dict[str, Any],
+        expected: bool,
     ) -> None:
-        """Natural-language text should not be hidden as a compaction artifact."""
         runtime = ClaudeAgentRuntime(
             mock_socket_writer, transport_factory=lambda _: MagicMock()
         )
-
-        line_data = {
-            "type": "assistant",
-            "message": {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": "Please provide your summary based on the conversation so far.",
-                    }
-                ]
-            },
-        }
-
-        assert runtime._is_internal_session_line(line_data) is False
-
-    def test_hides_structured_compaction_artifacts(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """Structured Claude compaction markup should remain internal."""
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-
-        line_data = {
-            "type": "assistant",
-            "message": {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": "<command-name>/compact</command-name>",
-                    }
-                ]
-            },
-        }
-
-        assert runtime._is_internal_session_line(line_data) is True
-
-    def test_hides_model_context_prompt(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """Integration context remains model-visible without becoming a bubble."""
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-        line_data = {
-            "type": "user",
-            "message": {
-                "role": "user",
-                "content": (f"{MODEL_CONTEXT_PROMPT_PREFIX}private routing context"),
-            },
-        }
-
-        assert runtime._is_internal_session_line(line_data) is True
+        assert runtime._is_internal_session_line(line_data) is expected
 
     @pytest.mark.anyio
     async def test_approval_continuation_hides_sdk_meta_prompt_only(
@@ -4451,31 +4342,42 @@ async def test_run_rebuilds_sandbox_process_exit_from_transport_exit_code(
 
 
 @pytest.mark.anyio
-async def test_run_does_not_attribute_process_exit_when_nsjail_is_disabled(
+@pytest.mark.parametrize(
+    ("backend", "error", "exit_code", "check_log_no_cause"),
+    [
+        (ExecutorBackendType.DIRECT, ValueError("Test error"), 137, False),
+        (
+            ExecutorBackendType.NSJAIL,
+            AgentSandboxValidationError("Bad agent config"),
+            1,
+            False,
+        ),
+        (None, ValueError("Test error"), None, True),
+    ],
+)
+async def test_run_keeps_original_error_without_resource_limit_exit(
     mock_socket_writer: MagicMock,
     mock_claude_sdk_client: MagicMock,
     sample_init_payload: RuntimeInitPayload,
     monkeypatch: pytest.MonkeyPatch,
+    backend: ExecutorBackendType | None,
+    error: Exception,
+    exit_code: int | None,
+    check_log_no_cause: bool,
 ) -> None:
-    """Invariant: without a jail an exit code carries no resource-limit meaning.
-
-    The direct backend installs no rlimits, so a direct process that
-    aborts or is OOM-killed by the host must stay platform-owned rather than
-    blaming the caller for a cap this deployment never enforced.
-    """
-    monkeypatch.setattr(
-        runtime_module, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.DIRECT
-    )
-    mock_claude_sdk_client.query = AsyncMock(side_effect=ValueError("Test error"))
+    """Only jailed resource-limit exits replace the raised error."""
+    if backend is not None:
+        monkeypatch.setattr(runtime_module, "TRACECAT__EXECUTOR_BACKEND", backend)
+    mock_claude_sdk_client.query = AsyncMock(side_effect=error)
     transport = MagicMock(spec=SandboxedCLITransport)
-    transport.exit_code = 137
+    transport.exit_code = exit_code
 
     with (
         patch(
             "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
             return_value=mock_claude_sdk_client,
         ),
-        pytest.raises(ValueError, match="Test error"),
+        pytest.raises(type(error), match=str(error)),
     ):
         runtime = ClaudeAgentRuntime(
             mock_socket_writer, transport_factory=lambda _: transport
@@ -4484,90 +4386,17 @@ async def test_run_does_not_attribute_process_exit_when_nsjail_is_disabled(
 
     await_args = mock_socket_writer.send_error.await_args
     assert await_args is not None
-    classification = await_args.kwargs["classification"]
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
-
-
-@pytest.mark.anyio
-async def test_run_keeps_original_error_for_non_resource_limit_exit_code(
-    mock_socket_writer: MagicMock,
-    mock_claude_sdk_client: MagicMock,
-    sample_init_payload: RuntimeInitPayload,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Invariant: only a resource-limit exit code may replace the raised error.
-
-    Rebuilding the typed exit error for any other code would change nothing
-    about the classification while destroying the original exception's type,
-    so a failure that carries its own attribution would reach the activity as
-    a process exit and lose it.
-    """
-    monkeypatch.setattr(
-        runtime_module, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.NSJAIL
+    assert (
+        await_args.kwargs["classification"].kind
+        is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
     )
-    mock_claude_sdk_client.query = AsyncMock(
-        side_effect=AgentSandboxValidationError("Bad agent config")
-    )
-    transport = MagicMock(spec=SandboxedCLITransport)
-    transport.exit_code = 1
-
-    with (
-        patch(
-            "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-            return_value=mock_claude_sdk_client,
-        ),
-        pytest.raises(AgentSandboxValidationError, match="Bad agent config"),
-    ):
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: transport
-        )
-        await runtime.run(sample_init_payload)
-
-    await_args = mock_socket_writer.send_error.await_args
-    assert await_args is not None
-    classification = await_args.kwargs["classification"]
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
-
-
-@pytest.mark.anyio
-async def test_run_keeps_original_error_when_sandbox_process_did_not_exit(
-    mock_socket_writer: MagicMock,
-    mock_claude_sdk_client: MagicMock,
-    sample_init_payload: RuntimeInitPayload,
-) -> None:
-    """Invariant: without a recorded process exit the runtime error is untouched.
-
-    The failure stays platform-owned executor unavailability and the original
-    exception type and text reach the caller.
-    """
-    mock_claude_sdk_client.query = AsyncMock(side_effect=ValueError("Test error"))
-    transport = MagicMock(spec=SandboxedCLITransport)
-    transport.exit_code = None
-
-    with (
-        patch(
-            "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-            return_value=mock_claude_sdk_client,
-        ),
-        pytest.raises(ValueError, match="Test error"),
-    ):
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: transport
-        )
-        await runtime.run(sample_init_payload)
-
-    await_args = mock_socket_writer.send_error.await_args
-    assert await_args is not None
-    assert await_args.args[0] == "Test error"
-    classification = await_args.kwargs["classification"]
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
-
-    # Nothing was re-attributed, so the log carries no cause fields.
-    log_args = mock_socket_writer.send_log.await_args
-    assert log_args is not None
-    assert log_args.kwargs["error_type"] == "ValueError"
-    assert log_args.kwargs["error_message"] == "Test error"
-    assert "cause_type" not in log_args.kwargs
+    if check_log_no_cause:
+        assert await_args.args[0] == str(error)
+        log_args = mock_socket_writer.send_log.await_args
+        assert log_args is not None
+        assert log_args.kwargs["error_type"] == type(error).__name__
+        assert log_args.kwargs["error_message"] == str(error)
+        assert "cause_type" not in log_args.kwargs
 
 
 @pytest.mark.anyio

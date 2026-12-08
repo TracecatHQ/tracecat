@@ -547,7 +547,8 @@ async def test_drain_lets_pending_deliveries_finish() -> None:
     async with _pool(_released(release, captured)) as pool:
         assert _export(pool, uuid.uuid4())
         draining = asyncio.create_task(pool.drain())
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
         assert not draining.done()
         release.set()
         await draining

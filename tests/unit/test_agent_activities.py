@@ -2489,13 +2489,15 @@ class TestCreateSessionActivity:
             session_service.session.commit.assert_not_awaited()
 
     @pytest.mark.anyio
-    async def test_uses_existing_session_when_required(
+    @pytest.mark.parametrize("exists", [True, False])
+    async def test_require_existing_session(
         self,
         session_service: AsyncMock,
         mock_role: Role,
         mock_session_id: uuid.UUID,
+        exists: bool,
     ):
-        """Test that require_existing reuses a pre-existing session."""
+        """require_existing reuses an existing session and rejects unknown ones."""
         input = CreateSessionInput(
             role=mock_role,
             session_id=mock_session_id,
@@ -2503,11 +2505,22 @@ class TestCreateSessionActivity:
             entity_type=AgentSessionEntity.WORKFLOW,
             entity_id=uuid.uuid4(),
         )
-        session_service.get_session.return_value = _agent_session()
+        session_service.get_session.return_value = _agent_session() if exists else None
 
-        result = await create_session_activity(input)
+        if exists:
+            result = await create_session_activity(input)
+            assert result.success is True
+        else:
+            with pytest.raises(ApplicationError) as exc_info:
+                await create_session_activity(input)
+            classification = extract_error_classification(exc_info.value)
+            assert classification is not None
+            assert classification.owner is RuntimeErrorOwner.USER
+            assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+            assert exc_info.value.message == "Agent configuration is invalid"
+            assert str(mock_session_id) not in str(exc_info.value)
+            assert exc_info.value.non_retryable is True
 
-        assert result.success is True
         session_service.get_session.assert_awaited_once_with(mock_session_id)
         session_service.get_or_create_session.assert_not_called()
 
@@ -2557,36 +2570,6 @@ class TestCreateSessionActivity:
             push.assert_not_awaited()
 
     @pytest.mark.anyio
-    async def test_fails_when_required_session_is_missing(
-        self,
-        session_service: AsyncMock,
-        mock_role: Role,
-        mock_session_id: uuid.UUID,
-    ):
-        """Test that require_existing rejects unknown sessions."""
-        input = CreateSessionInput(
-            role=mock_role,
-            session_id=mock_session_id,
-            require_existing=True,
-            entity_type=AgentSessionEntity.WORKFLOW,
-            entity_id=uuid.uuid4(),
-        )
-        session_service.get_session.return_value = None
-
-        with pytest.raises(ApplicationError) as exc_info:
-            await create_session_activity(input)
-
-        classification = extract_error_classification(exc_info.value)
-        assert classification is not None
-        assert classification.owner is RuntimeErrorOwner.USER
-        assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
-        assert exc_info.value.message == "Agent configuration is invalid"
-        assert str(mock_session_id) not in str(exc_info.value)
-        assert exc_info.value.non_retryable is True
-        session_service.get_session.assert_awaited_once_with(mock_session_id)
-        session_service.get_or_create_session.assert_not_called()
-
-    @pytest.mark.anyio
     async def test_refuses_a_channel_envelope_into_an_existing_session(
         self,
         session_service: AsyncMock,
@@ -2619,23 +2602,35 @@ class TestCreateSessionActivity:
         assert exc_info.value.non_retryable is True
 
     @pytest.mark.anyio
-    @pytest.mark.parametrize("created", [True, False])
+    @pytest.mark.parametrize(
+        ("entity_type", "created", "should_title"),
+        [
+            (AgentSessionEntity.EXTERNAL_CHANNEL, True, True),
+            (AgentSessionEntity.EXTERNAL_CHANNEL, False, False),
+            (AgentSessionEntity.WORKFLOW, True, False),
+        ],
+    )
     async def test_auto_titles_only_new_non_workflow_session_after_releasing_db(
         self,
         mock_role: Role,
         mock_session_id: uuid.UUID,
+        entity_type: AgentSessionEntity,
         created: bool,
+        should_title: bool,
     ):
         """New non-workflow sessions resolve auto-title and release DB before LLM."""
         input = CreateSessionInput(
             role=mock_role,
             session_id=mock_session_id,
-            entity_type=AgentSessionEntity.EXTERNAL_CHANNEL,
+            title="Webhook Triage Workflow"
+            if entity_type is AgentSessionEntity.WORKFLOW
+            else "New Chat",
+            entity_type=entity_type,
             entity_id=uuid.uuid4(),
             initial_user_prompt="Investigate login failures",
         )
         mock_agent_session = _agent_session(
-            entity_type=AgentSessionEntity.EXTERNAL_CHANNEL.value
+            title=input.title, entity_type=entity_type.value
         )
         events: list[str] = []
         plan = MagicMock()
@@ -2686,7 +2681,7 @@ class TestCreateSessionActivity:
             result = await create_session_activity(input)
 
         assert result.success is True
-        if created:
+        if should_title:
             service.prepare_auto_title.assert_awaited_once_with(
                 mock_agent_session,
                 "Investigate login failures",
@@ -2703,119 +2698,58 @@ class TestCreateSessionActivity:
             service.prepare_auto_title.assert_not_awaited()
             complete_mock.assert_not_awaited()
 
-    @pytest.mark.anyio
-    async def test_skips_auto_title_for_workflow_sessions(
-        self,
-        session_service: AsyncMock,
-        mock_role: Role,
-        mock_session_id: uuid.UUID,
-    ):
-        """Automated workflow sessions keep the workflow title and skip LLM titling."""
-        input = CreateSessionInput(
-            role=mock_role,
-            session_id=mock_session_id,
-            title="Webhook Triage Workflow",
-            entity_type=AgentSessionEntity.WORKFLOW,
-            entity_id=uuid.uuid4(),
-            initial_user_prompt="Investigate login failures",
-        )
-        mock_agent_session = _agent_session(
-            title="Webhook Triage Workflow",
-            entity_type=AgentSessionEntity.WORKFLOW.value,
-        )
-        session_service.get_or_create_session.return_value = (
-            mock_agent_session,
-            True,
-        )
-        stream = MagicMock()
-        stream.clear_buffer = AsyncMock()
-
-        with (
-            patch(
-                "tracecat.agent.session.activities.complete_auto_title",
-                AsyncMock(),
-            ) as complete_mock,
-            patch(
-                "tracecat.agent.session.activities.AgentStream.new",
-                AsyncMock(return_value=stream),
-            ),
-            patch(
-                "tracecat.agent.session.activities.is_channel_linked",
-                AsyncMock(return_value=False),
-            ),
-        ):
-            result = await create_session_activity(input)
-
-        assert result.success is True
-        session_service.prepare_auto_title.assert_not_awaited()
-        complete_mock.assert_not_awaited()
-
 
 class TestLoadSessionActivity:
     """Tests for load_session_activity."""
 
     @pytest.mark.anyio
-    async def test_returns_not_found_for_missing_session(
+    @pytest.mark.parametrize(
+        ("stored", "expected_found", "expected_sdk_id", "expected_resume"),
+        [
+            (None, False, None, False),
+            ({}, True, None, False),
+            (
+                {
+                    "agents_binding": {"subagents": []},
+                    "sdk_session_id": "sdk-session-123",
+                },
+                True,
+                "sdk-session-123",
+                True,
+            ),
+        ],
+    )
+    async def test_loads_session_states(
         self,
         session_service: AsyncMock,
         mock_role: Role,
         mock_session_id: uuid.UUID,
+        stored: dict[str, Any] | None,
+        expected_found: bool,
+        expected_sdk_id: str | None,
+        expected_resume: bool,
     ):
-        """Test that loading a non-existent session returns found=False."""
-        session_service.get_session.return_value = None
+        session_service.get_session.return_value = (
+            None if stored is None else _agent_session(**stored)
+        )
 
         result = await load_session_activity(
             LoadSessionInput(role=mock_role, session_id=mock_session_id)
         )
 
         assert isinstance(result, LoadSessionResult)
-        assert result.found is False
-
-    @pytest.mark.anyio
-    async def test_loads_session_without_history(
-        self,
-        session_service: AsyncMock,
-        mock_role: Role,
-        mock_session_id: uuid.UUID,
-    ):
-        """Test loading a session that has no history."""
-        session_service.get_session.return_value = _agent_session()
-
-        result = await load_session_activity(
-            LoadSessionInput(role=mock_role, session_id=mock_session_id)
-        )
-
-        assert result.found is True
-        assert result.sdk_session_id is None
-        assert result.sdk_session_data is None
-        assert result.is_fork is False
-        assert result.agents_binding is None
-        assert result.has_resume_state is False
-
-    @pytest.mark.anyio
-    async def test_loads_session_with_history(
-        self,
-        session_service: AsyncMock,
-        mock_role: Role,
-        mock_session_id: uuid.UUID,
-    ):
-        """Test loading a session with existing history."""
-        agents_binding = ResolvedAgentsConfig.model_validate({"subagents": []})
-        session_service.get_session.return_value = _agent_session(
-            agents_binding=agents_binding.model_dump(mode="json"),
-            sdk_session_id="sdk-session-123",
-        )
-
-        result = await load_session_activity(
-            LoadSessionInput(role=mock_role, session_id=mock_session_id)
-        )
-
-        assert result.found is True
-        assert result.sdk_session_id == "sdk-session-123"
-        assert result.sdk_session_data is None
-        assert result.is_fork is False
-        assert result.agents_binding == agents_binding
-        assert result.has_resume_state is True
+        assert result.found is expected_found
+        if expected_found:
+            assert result.sdk_session_id == expected_sdk_id
+            assert result.sdk_session_data is None
+            assert result.is_fork is False
+            assert result.has_resume_state is expected_resume
+            if stored and "agents_binding" in stored:
+                assert result.agents_binding == ResolvedAgentsConfig.model_validate(
+                    stored["agents_binding"]
+                )
+            else:
+                assert result.agents_binding is None
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("source_sdk_id", ["source-sdk-session", None])

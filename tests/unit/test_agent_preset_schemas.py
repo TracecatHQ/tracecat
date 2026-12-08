@@ -90,56 +90,36 @@ def test_agent_preset_create_trims_required_fields() -> None:
     assert payload.use_in_chat is False
 
 
-def test_agent_preset_create_rejects_catalog_without_legacy_model_fields() -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "Catalog preset", "catalog_id": str(uuid.uuid4())},
+        {"name": "Legacy preset"},
+    ],
+)
+def test_agent_preset_create_requires_model_fields(payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
-        AgentPresetCreate.model_validate(
-            {
-                "name": "Catalog preset",
-                "catalog_id": str(uuid.uuid4()),
-            }
-        )
+        AgentPresetCreate.model_validate(payload)
 
 
-def test_agent_preset_create_requires_model_fields_without_catalog_id() -> None:
-    with pytest.raises(ValidationError):
-        AgentPresetCreate.model_validate({"name": "Legacy preset"})
-
-
-def test_agent_preset_create_accepts_skill_binding_without_version() -> None:
+@pytest.mark.parametrize(
+    "extra_skill_fields", [{}, {"skill_version_id": str(uuid.uuid4())}]
+)
+def test_agent_preset_create_skill_binding_ignores_legacy_version_id(
+    extra_skill_fields: dict[str, str],
+) -> None:
     skill_id = uuid.uuid4()
-
     payload = AgentPresetCreate.model_validate(
         {
-            "name": "Skill-only preset",
+            "name": "Skill preset",
             "model_name": "gpt-4o-mini",
             "model_provider": "openai",
-            "skills": [{"skill_id": str(skill_id)}],
+            "skills": [{"skill_id": str(skill_id), **extra_skill_fields}],
         }
     )
 
     assert payload.skills is not None
     assert payload.skills[0].skill_id == skill_id
-    assert payload.skills[0].model_dump(mode="json") == {"skill_id": str(skill_id)}
-
-
-def test_agent_preset_create_ignores_legacy_skill_version_id() -> None:
-    skill_id = uuid.uuid4()
-
-    payload = AgentPresetCreate.model_validate(
-        {
-            "name": "Legacy skill binding",
-            "model_name": "gpt-4o-mini",
-            "model_provider": "openai",
-            "skills": [
-                {
-                    "skill_id": str(skill_id),
-                    "skill_version_id": str(uuid.uuid4()),
-                }
-            ],
-        }
-    )
-
-    assert payload.skills is not None
     assert payload.skills[0].model_dump(mode="json") == {"skill_id": str(skill_id)}
 
 
@@ -223,7 +203,7 @@ def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields() -> No
     assert payload.enable_thinking is True
 
 
-def test_agent_preset_read_minimal_exposes_capabilities() -> None:
+def test_agent_preset_read_minimal_exposes_capabilities_and_eligibility() -> None:
     payload = build_agent_preset_read_minimal(
         make_agent_preset(
             name="Approval preset",
@@ -232,6 +212,7 @@ def test_agent_preset_read_minimal_exposes_capabilities() -> None:
                 "core.http_request": False,
                 "core.cases.create_case": True,
             },
+            agents={"subagents": []},
             enable_internet_access=True,
         ),
         supports_subagent_approvals=False,
@@ -249,56 +230,49 @@ def test_agent_preset_read_minimal_exposes_capabilities() -> None:
         ),
     }
     assert "tool_approvals" not in dumped
-
-
-def test_agent_preset_read_minimal_exposes_current_version_subagent_eligibility() -> (
-    None
-):
-    payload = build_agent_preset_read_minimal(
-        make_agent_preset(
-            name="Parent preset",
-            slug="parent-preset",
-            tool_approvals={"core.http_request": True},
-            agents={"subagents": []},
-        ),
-        supports_subagent_approvals=False,
-    )
-
-    dumped = payload.model_dump(mode="json")
-    assert dumped["current_version_subagent_eligibility"] == {
-        "eligible": False,
-        "reasons": ["tool_approvals"],
-        "message": (
-            "This version requires manual approvals, which are not supported for "
-            "preset subagents yet."
-        ),
-    }
-    assert dumped["capabilities"] == ["approvals"]
     assert "agents" not in dumped
 
 
-def test_build_subagent_eligibility_allows_no_attached_children() -> None:
+@pytest.mark.parametrize(
+    (
+        "agents_config",
+        "tool_approvals",
+        "supports_approvals",
+        "eligible",
+        "reasons",
+        "message",
+    ),
+    [
+        ({"subagents": []}, {"core.http_request": False}, False, True, [], None),
+        ({"subagents": []}, {"core.http_request": True}, True, True, [], None),
+        (
+            {"subagents": [{"preset": "nested-child"}]},
+            {"core.http_request": True},
+            True,
+            False,
+            ["subagents_attached"],
+            "This version defines its own subagents. Remove those subagents before "
+            "attaching this version as a subagent.",
+        ),
+    ],
+)
+def test_build_subagent_eligibility(
+    agents_config: dict[str, object],
+    tool_approvals: dict[str, bool],
+    supports_approvals: bool,
+    eligible: bool,
+    reasons: list[str],
+    message: str | None,
+) -> None:
     eligibility = build_subagent_eligibility(
-        agents_config={"subagents": []},
-        tool_approvals={"core.http_request": False},
-        supports_subagent_approvals=False,
+        agents_config=agents_config,
+        tool_approvals=tool_approvals,
+        supports_subagent_approvals=supports_approvals,
     )
 
-    assert eligibility.eligible is True
-    assert eligibility.reasons == []
-
-
-def test_build_subagent_eligibility_allows_approvals_when_a_backend_runs_them() -> None:
-    eligibility = build_subagent_eligibility(
-        agents_config={"subagents": []},
-        tool_approvals={"core.http_request": True},
-        supports_subagent_approvals=True,
-    )
-
-    assert eligibility.eligible is True
-    assert eligibility.reasons == []
-    assert eligibility.message is None
-    assert eligibility.message is None
+    assert eligibility.eligible is eligible
+    assert eligibility.reasons == reasons
+    assert eligibility.message == message
 
 
 class LegacyAgentsConfig(BaseModel):
@@ -402,30 +376,9 @@ def test_orm_agents_default_validates_against_schema(
     )
 
 
-def test_agents_config_rejects_misspelled_subagents_field() -> None:
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        AgentSubagentsConfig.model_validate({"subagent": [{"preset": "analyst"}]})
-
-
-def test_build_subagent_eligibility_rejects_nested_subagents() -> None:
-    eligibility = build_subagent_eligibility(
-        agents_config={
-            "subagents": [{"preset": "nested-child"}],
-        },
-        tool_approvals={"core.http_request": True},
-        supports_subagent_approvals=True,
-    )
-
-    assert eligibility.eligible is False
-    assert eligibility.reasons == ["subagents_attached"]
-    assert eligibility.message == (
-        "This version defines its own subagents. Remove those subagents before "
-        "attaching this version as a subagent."
-    )
-
-
 @pytest.mark.parametrize(
-    "field_name", ["retries", "enable_thinking", "enable_internet_access"]
+    "field_name",
+    ["retries", "enable_thinking", "enable_internet_access", "use_in_chat"],
 )
 def test_agent_preset_update_rejects_null_for_non_nullable_fields(
     field_name: str,

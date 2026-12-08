@@ -767,52 +767,77 @@ _OPUS_CONFIG = AgentConfig(
 
 
 @pytest.mark.anyio
-async def test_with_preset_config_sets_registry_and_env_context(role: Role) -> None:
-    service = _service_with_preset(
-        role,
-        _OPUS_CONFIG,
-        workspace_credentials={"ANTHROPIC_API_KEY": "workspace-key"},
-        runtime_credentials={"ANTHROPIC_API_KEY": "org-key"},
-    )
-
-    assert registry_secrets.get_or_default("ANTHROPIC_API_KEY") is None
-    assert secrets_manager.get("ANTHROPIC_API_KEY") is None
-
-    async with service.with_preset_config(preset_id=uuid.uuid4()):
-        assert registry_secrets.get("ANTHROPIC_API_KEY") == "workspace-key"
-        assert secrets_manager.get("ANTHROPIC_API_KEY") == "workspace-key"
-
-    assert registry_secrets.get_or_default("ANTHROPIC_API_KEY") is None
-    assert secrets_manager.get("ANTHROPIC_API_KEY") is None
-    cast(AsyncMock, service.get_runtime_provider_credentials).assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_with_preset_config_catalog_falls_back_to_workspace_credentials(
-    role: Role,
-) -> None:
-    catalog_id = uuid.uuid4()
-    service = _service_with_preset(
-        role,
-        AgentConfig(
-            model_name="legacy-claude",
-            model_provider="anthropic",
-            catalog_id=catalog_id,
+@pytest.mark.parametrize(
+    (
+        "config",
+        "workspace_creds",
+        "runtime_creds",
+        "catalog_creds",
+        "expected_key",
+        "expect_runtime_call",
+    ),
+    [
+        (
+            _OPUS_CONFIG,
+            {"ANTHROPIC_API_KEY": "workspace-key"},
+            {"ANTHROPIC_API_KEY": "org-key"},
+            None,
+            "workspace-key",
+            False,
         ),
-        workspace_credentials={"ANTHROPIC_API_KEY": "workspace-key"},
-        runtime_credentials={"ANTHROPIC_API_KEY": "org-key"},
+        (
+            AgentConfig(
+                model_name="legacy-claude",
+                model_provider="anthropic",
+                catalog_id=uuid.uuid4(),
+            ),
+            {"ANTHROPIC_API_KEY": "workspace-key"},
+            {"ANTHROPIC_API_KEY": "org-key"},
+            None,
+            "workspace-key",
+            False,
+        ),
+        (_OPUS_CONFIG, None, {"ANTHROPIC_API_KEY": "org-key"}, None, "org-key", True),
+    ],
+)
+async def test_with_preset_config_credential_resolution_fallback(
+    role: Role,
+    config: AgentConfig,
+    workspace_creds: dict[str, str] | None,
+    runtime_creds: dict[str, str] | None,
+    catalog_creds: dict[str, str] | None,
+    expected_key: str,
+    expect_runtime_call: bool,
+) -> None:
+    service = _service_with_preset(
+        role,
+        config,
+        workspace_credentials=workspace_creds,
+        runtime_credentials=runtime_creds,
     )
-    service.get_catalog_credentials = AsyncMock(return_value=None)
+    if config.catalog_id is not None:
+        service.get_catalog_credentials = AsyncMock(return_value=catalog_creds)
 
-    async with service.with_preset_config(preset_id=uuid.uuid4()) as config:
-        assert config.catalog_id is None
-        assert config.model_name == "legacy-claude"
-        assert config.model_provider == "anthropic"
-        assert registry_secrets.get("ANTHROPIC_API_KEY") == "workspace-key"
-        assert secrets_manager.get("ANTHROPIC_API_KEY") == "workspace-key"
+    assert registry_secrets.get_or_default("ANTHROPIC_API_KEY") is None
+    assert secrets_manager.get("ANTHROPIC_API_KEY") is None
 
-    service.get_catalog_credentials.assert_awaited_once_with(catalog_id)
-    cast(AsyncMock, service.get_runtime_provider_credentials).assert_not_awaited()
+    async with service.with_preset_config(preset_id=uuid.uuid4()) as resolved:
+        assert resolved.catalog_id is None
+        assert registry_secrets.get("ANTHROPIC_API_KEY") == expected_key
+        assert secrets_manager.get("ANTHROPIC_API_KEY") == expected_key
+
+    assert registry_secrets.get_or_default("ANTHROPIC_API_KEY") is None
+    assert secrets_manager.get("ANTHROPIC_API_KEY") is None
+    if expect_runtime_call:
+        cast(
+            AsyncMock, service.get_runtime_provider_credentials
+        ).assert_awaited_once_with("anthropic")
+    else:
+        cast(AsyncMock, service.get_runtime_provider_credentials).assert_not_awaited()
+    if config.catalog_id is not None:
+        cast(AsyncMock, service.get_catalog_credentials).assert_awaited_once_with(
+            config.catalog_id
+        )
 
 
 @pytest.mark.anyio
@@ -821,10 +846,7 @@ async def test_with_preset_config_without_credentials_raises_credentials_error(
 ) -> None:
     """Missing provider credentials get their own error so chat can show it."""
     service = _service_with_preset(
-        role,
-        _OPUS_CONFIG,
-        workspace_credentials=None,
-        runtime_credentials=None,
+        role, _OPUS_CONFIG, workspace_credentials=None, runtime_credentials=None
     )
 
     with pytest.raises(
@@ -833,26 +855,6 @@ async def test_with_preset_config_without_credentials_raises_credentials_error(
     ):
         async with service.with_preset_config(preset_id=uuid.uuid4()):
             pass
-
-
-@pytest.mark.anyio
-async def test_with_preset_config_legacy_path_falls_back_to_org_credentials(
-    role: Role,
-) -> None:
-    service = _service_with_preset(
-        role,
-        _OPUS_CONFIG,
-        workspace_credentials=None,
-        runtime_credentials={"ANTHROPIC_API_KEY": "org-key"},
-    )
-
-    async with service.with_preset_config(preset_id=uuid.uuid4()):
-        assert registry_secrets.get("ANTHROPIC_API_KEY") == "org-key"
-        assert secrets_manager.get("ANTHROPIC_API_KEY") == "org-key"
-
-    cast(AsyncMock, service.get_runtime_provider_credentials).assert_awaited_once_with(
-        "anthropic"
-    )
 
 
 @pytest.mark.anyio
