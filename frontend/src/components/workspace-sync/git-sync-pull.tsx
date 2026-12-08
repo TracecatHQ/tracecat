@@ -436,49 +436,62 @@ export function GitSyncPullTab({
         )}
       </div>
 
-      <GitSyncActionBar label="Pull actions">
-        <span className="text-xs text-muted-foreground">From</span>
-        <GitSyncCommitPicker
-          commits={commits}
-          commitSha={effectivePullSha}
-          isLoading={commitsIsLoading}
-          hasError={Boolean(commitsError)}
-          disabled={pullWorkflowsIsPending}
-          side="top"
-          className="w-[26rem] max-w-full"
-          onSelectCommit={setSelectedCommitSha}
-        />
-        <span className="flex-1" />
-        <GitSyncSchedulesToggle
-          direction="pull"
-          include={syncSchedules}
-          disabled={pullWorkflowsIsPending}
-          onIncludeChange={setSyncSchedules}
-        />
-        {(showPreview || pullResult) && (
-          <GitSyncPreviewButton
-            hasPreview
-            isLoading={isPreviewing}
-            disabled={
-              pullWorkflowsIsPending || commitsIsLoading || !effectivePullSha
-            }
-            onPreview={() => void handlePreviewPull()}
+      <GitSyncActionBar
+        label="Pull actions"
+        toolbar={
+          <GitSyncSchedulesToggle
+            direction="pull"
+            include={syncSchedules}
+            disabled={pullWorkflowsIsPending}
+            onIncludeChange={setSyncSchedules}
           />
-        )}
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => setConfirmOpen(true)}
-          disabled={pullWorkflowsIsPending || !canApplyPull}
-          className="shrink-0 gap-1.5"
-        >
-          {isApplying ? (
-            <Loader2Icon className="size-4 animate-spin" />
-          ) : (
-            <ArrowDownIcon className="size-4" />
-          )}
-          {getPullButtonLabel({ isApplying, workspaceName })}
-        </Button>
+        }
+        actions={
+          <>
+            {(showPreview || pullResult) && (
+              <GitSyncPreviewButton
+                hasPreview
+                isLoading={isPreviewing}
+                disabled={
+                  pullWorkflowsIsPending ||
+                  commitsIsLoading ||
+                  !effectivePullSha
+                }
+                onPreview={() => void handlePreviewPull()}
+              />
+            )}
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setConfirmOpen(true)}
+              disabled={pullWorkflowsIsPending || !canApplyPull}
+              className="shrink-0 gap-1.5"
+            >
+              {isApplying ? (
+                <Loader2Icon className="size-4 animate-spin" />
+              ) : (
+                <ArrowDownIcon className="size-4" />
+              )}
+              {getPullButtonLabel({ isApplying, workspaceName })}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex min-w-0 items-center">
+          <span className="shrink-0 px-3 text-xs text-muted-foreground">
+            From
+          </span>
+          <GitSyncCommitPicker
+            commits={commits}
+            commitSha={effectivePullSha}
+            isLoading={commitsIsLoading}
+            hasError={Boolean(commitsError)}
+            disabled={pullWorkflowsIsPending}
+            side="top"
+            className="min-w-0 flex-1 border-0 bg-transparent"
+            onSelectCommit={setSelectedCommitSha}
+          />
+        </div>
       </GitSyncActionBar>
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>

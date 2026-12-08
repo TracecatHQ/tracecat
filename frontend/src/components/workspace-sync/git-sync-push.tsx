@@ -27,7 +27,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
 import {
   useWorkspaceSyncBranchTarget,
@@ -215,6 +215,12 @@ export function GitSyncPushTab({
     refetchPreview()
   }
 
+  function openPushConfirmation() {
+    if (!pushDisabled) {
+      setConfirmOpen(true)
+    }
+  }
+
   async function handlePush() {
     try {
       if (pushDisabled || !previewOperationId) return
@@ -361,61 +367,81 @@ export function GitSyncPushTab({
         )}
       </div>
 
-      <GitSyncActionBar label="Push actions">
-        <span className="text-xs text-muted-foreground">Into</span>
-        <GitSyncBranchPicker
-          branches={repoBranches}
-          branch={targetBranch}
-          isCreatingBranch={isCreatingBranch}
-          baseBranch={baseBranch}
-          isLoading={branchesIsLoading}
-          hasError={Boolean(branchesError)}
-          disabled={exportWorkspaceIsPending}
-          placement="footer"
-          className="w-80 shrink-0"
-          onCreateBranch={createBranch}
-          onSelectBranch={selectBranch}
-        />
-        <Input
+      <GitSyncActionBar
+        label="Push actions"
+        toolbar={
+          <>
+            <GitSyncBranchPicker
+              branches={repoBranches}
+              branch={targetBranch}
+              isCreatingBranch={isCreatingBranch}
+              baseBranch={baseBranch}
+              isLoading={branchesIsLoading}
+              hasError={Boolean(branchesError)}
+              disabled={exportWorkspaceIsPending}
+              placement="footer"
+              className="w-auto max-w-72 shrink-0"
+              onCreateBranch={createBranch}
+              onSelectBranch={selectBranch}
+            />
+            {!sourcePackage && (
+              <GitSyncSchedulesToggle
+                direction="push"
+                include={includeSchedules}
+                disabled={exportWorkspaceIsPending}
+                onIncludeChange={setIncludeSchedules}
+              />
+            )}
+          </>
+        }
+        actions={
+          <>
+            {visiblePreview && (
+              <GitSyncPreviewButton
+                hasPreview
+                isLoading={previewIsLoading}
+                disabled={previewDisabled}
+                onPreview={() => void handlePreview()}
+              />
+            )}
+            <PushSplitButton
+              label={getPushButtonLabel({
+                isPackage: Boolean(sourcePackage),
+                isBlocked,
+                isPending: exportWorkspaceIsPending,
+                createPr: outcome.createPr,
+                targetBranch,
+                reviewRequestShort,
+              })}
+              mode={mode}
+              onModeChange={setMode}
+              isPending={exportWorkspaceIsPending}
+              disabled={pushDisabled}
+              menuDisabled={isBlocked || exportWorkspaceIsPending}
+              reviewRequest={reviewRequest}
+              reviewRequestShort={reviewRequestShort}
+              onPush={openPushConfirmation}
+            />
+          </>
+        }
+      >
+        <Textarea
           aria-label="Commit message"
           placeholder="Commit message"
           value={message}
           onChange={(event) => setMessage(event.target.value)}
-          className="h-8 min-w-48 flex-1"
-        />
-        {!sourcePackage && (
-          <GitSyncSchedulesToggle
-            direction="push"
-            include={includeSchedules}
-            disabled={exportWorkspaceIsPending}
-            onIncludeChange={setIncludeSchedules}
-          />
-        )}
-        {visiblePreview && (
-          <GitSyncPreviewButton
-            hasPreview
-            isLoading={previewIsLoading}
-            disabled={previewDisabled}
-            onPreview={() => void handlePreview()}
-          />
-        )}
-        <PushSplitButton
-          label={getPushButtonLabel({
-            isPackage: Boolean(sourcePackage),
-            isBlocked,
-            isPending: exportWorkspaceIsPending,
-            createPr: outcome.createPr,
-            targetBranch,
-            reviewRequestShort,
-          })}
-          mode={mode}
-          onModeChange={setMode}
-          isPending={exportWorkspaceIsPending}
-          disabled={pushDisabled}
-          menuDisabled={isBlocked || exportWorkspaceIsPending}
-          reviewRequest={reviewRequest}
-          reviewRequestShort={reviewRequestShort}
-          onPush={() => setConfirmOpen(true)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              (event.metaKey || event.ctrlKey) &&
+              !pushDisabled
+            ) {
+              event.preventDefault()
+              openPushConfirmation()
+            }
+          }}
+          className="min-h-[52px] max-h-40 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0 [field-sizing:content]"
+          rows={2}
         />
       </GitSyncActionBar>
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>

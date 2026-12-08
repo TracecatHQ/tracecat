@@ -1,14 +1,15 @@
 "use client"
 
-import { CalendarClockIcon } from "lucide-react"
-import { type KeyboardEvent, useId, useRef } from "react"
+import { CalendarClockIcon, ChevronDownIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
-import { cn } from "@/lib/utils"
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 
 /** Which way a Git sync moves workflow schedules. */
 export type GitSyncSchedulesDirection = "push" | "pull"
@@ -27,19 +28,8 @@ const SCHEDULE_HINTS: Record<
   },
 }
 
-const ARROW_STEPS: Record<string, number> = {
-  ArrowLeft: -1,
-  ArrowUp: -1,
-  ArrowRight: 1,
-  ArrowDown: 1,
-}
-
-const OPTION_CLASS_NAME =
-  "flex h-full items-center px-2.5 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
-
 /**
- * Include or exclude workflow schedules in a push or pull. What each choice
- * does for the direction is in its tooltip.
+ * Choose whether workflow schedules are included in a push or pull.
  */
 export function GitSyncSchedulesToggle({
   direction,
@@ -52,72 +42,47 @@ export function GitSyncSchedulesToggle({
   disabled?: boolean
   onIncludeChange: (include: boolean) => void
 }) {
-  const labelId = useId()
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
   const hints = SCHEDULE_HINTS[direction]
-  const options = [
-    { value: true, label: "Include", hint: hints.include },
-    { value: false, label: "Exclude", hint: hints.exclude },
-  ]
-  // Radio group keyboard model: arrows move the choice, one tab stop.
-  function handleKeyDown(event: KeyboardEvent, index: number) {
-    const step = ARROW_STEPS[event.key]
-    if (step === undefined) return
-    event.preventDefault()
-    const next = (index + step + options.length) % options.length
-    onIncludeChange(options[next].value)
-    optionRefs.current[next]?.focus()
-  }
   return (
-    <div className="flex shrink-0 items-center gap-2">
-      <span
-        id={labelId}
-        className="flex items-center gap-1.5 text-xs text-muted-foreground"
-      >
-        <CalendarClockIcon className="size-3.5" />
-        Schedules
-      </span>
-      <TooltipProvider delayDuration={150}>
-        <div
-          role="radiogroup"
-          aria-labelledby={labelId}
-          className="flex h-7 overflow-hidden rounded-md border"
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={disabled}
+          className={`h-7 gap-1.5 px-2 text-xs ${
+            include ? "text-foreground" : "text-muted-foreground"
+          }`}
         >
-          {options.map((option, index) => {
-            const isActive = option.value === include
-            return (
-              <Tooltip key={option.label}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={isActive}
-                    tabIndex={isActive ? 0 : -1}
-                    ref={(element) => {
-                      optionRefs.current[index] = element
-                    }}
-                    disabled={disabled}
-                    onClick={() => onIncludeChange(option.value)}
-                    onKeyDown={(event) => handleKeyDown(event, index)}
-                    className={cn(
-                      OPTION_CLASS_NAME,
-                      index > 0 && "border-l",
-                      isActive
-                        ? "bg-background text-foreground"
-                        : "bg-accent text-muted-foreground hover:bg-muted/50"
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-64">
-                  {option.hint}
-                </TooltipContent>
-              </Tooltip>
-            )
-          })}
-        </div>
-      </TooltipProvider>
-    </div>
+          <CalendarClockIcon className="size-3.5" />
+          Schedules {include ? "included" : "excluded"}
+          <ChevronDownIcon className="size-3" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-72">
+        <DropdownMenuLabel>Schedules</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={include ? "include" : "exclude"}
+          onValueChange={(value) => onIncludeChange(value === "include")}
+        >
+          <DropdownMenuRadioItem value="include" className="items-start">
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">Include</span>
+              <span className="text-xs text-muted-foreground">
+                {hints.include}
+              </span>
+            </span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="exclude" className="items-start">
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">Exclude</span>
+              <span className="text-xs text-muted-foreground">
+                {hints.exclude}
+              </span>
+            </span>
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
