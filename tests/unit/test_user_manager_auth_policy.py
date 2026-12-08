@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users.password import PasswordHelper
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.support.membership import (
@@ -1117,8 +1117,28 @@ async def test_oauth_callback_creates_associates_updates_and_deletes_with_lazy_s
     # 4. Deleting the user succeeds without lazy-loading oauth_accounts (passive_deletes).
     session.expunge_all()
     reloaded = await user_manager.get(created.id)
-    await session.delete(reloaded)
-    await session.commit()
+    delete_statements: list[str] = []
+
+    def _on_delete_execute(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _ctx: Any,
+        _execmany: bool,
+    ) -> None:
+        delete_statements.append(statement)
+
+    sync_conn = await session.connection()
+    assert sync_conn.sync_connection is not None
+    sync_engine = sync_conn.sync_connection.engine
+    event.listen(sync_engine, "before_cursor_execute", _on_delete_execute)
+    try:
+        await session.delete(reloaded)
+        await session.commit()
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _on_delete_execute)
+    assert not any("oauth_account" in stmt for stmt in delete_statements)
     remaining = (
         (
             await session.execute(
