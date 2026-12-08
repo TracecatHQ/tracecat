@@ -29,7 +29,7 @@ export function GitSyncActionBar({
       <div className="flex w-full min-w-0 flex-col rounded-lg border bg-background focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring">
         <div className="w-full min-w-0">{children}</div>
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
             {toolbar}
           </div>
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
