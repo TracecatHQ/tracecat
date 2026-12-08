@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 import uuid
 from datetime import datetime
 from enum import StrEnum
@@ -98,12 +99,27 @@ def _validate_targets(targets: list[TunnelTarget]) -> list[TunnelTarget]:
     return targets
 
 
+def _target_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address ``host`` names, including numeric IPv4 forms such as
+    ``127.1``, ``2130706433``, ``0x7f000001`` or ``0177.0.0.1``.
+
+    ``ipaddress`` rejects those forms, so they pass as hostnames, but many
+    resolvers read them as IPv4 addresses.
+    """
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(host))
+    except OSError:
+        return None
+
+
 def _is_internal_host(host: str) -> bool:
     if host == "localhost" or host.endswith(".localhost"):
         return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
+    if (address := _target_address(host)) is None:
         return False
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
         address = address.ipv4_mapped
