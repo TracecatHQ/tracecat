@@ -372,7 +372,7 @@ describe("GitSyncView connected", () => {
       "sticky",
       "bottom-0",
       "bg-background",
-      "px-2",
+      "px-3",
       "py-2"
     )
     expect(
