@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.db.models import Workflow, Workspace
+from tracecat.db.models import Workflow, WorkflowFolder, Workspace
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowID, WorkflowUUID
 from tracecat.workflow.management.folders.service import (
@@ -225,6 +225,35 @@ class TestWorkflowFolderService:
 
         # Parent should still exist
         assert await folder_service.get_folder(parent.id) is not None
+
+    async def test_delete_folder_recursive_clears_workflows(
+        self,
+        folder_service: WorkflowFolderService,
+        workflow_id: WorkflowID,
+        session: AsyncSession,
+    ) -> None:
+        """Test recursive folder delete removes the folder tree and moves
+        contained workflows to root."""
+        parent = await folder_service.create_folder(name="parent", parent_path="/")
+        child = await folder_service.create_folder(name="child", parent_path="/parent/")
+        grandchild = await folder_service.create_folder(
+            name="grandchild", parent_path="/parent/child/"
+        )
+        workflow = await folder_service.move_workflow(workflow_id, child)
+        assert workflow.folder_id == child.id
+
+        await folder_service.delete_folder(parent.id, recursive=True)
+
+        workflow_folder_id = await session.scalar(
+            select(Workflow.folder_id).where(Workflow.id == workflow_id)
+        )
+        remaining_child = await session.scalar(
+            select(WorkflowFolder.id).where(WorkflowFolder.id == child.id)
+        )
+        assert workflow_folder_id is None
+        assert remaining_child is None
+        assert await folder_service.get_folder(parent.id) is None
+        assert await folder_service.get_folder(grandchild.id) is None
 
     async def test_delete_folder_recursive_deletes_workflows(
         self,

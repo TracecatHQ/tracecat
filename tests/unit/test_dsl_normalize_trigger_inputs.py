@@ -123,6 +123,24 @@ def test_normalize_trigger_inputs_handles_non_json_defaults_via_uncached_fallbac
     assert spy.call_count == 2
 
 
+def test_create_expectation_model_ui_metadata_flag() -> None:
+    schema = {
+        "flag": ExpectedField(
+            type="bool", default=True, description="UI-only description"
+        )
+    }
+    with_ui = create_expectation_model(schema)
+    without_ui = create_expectation_model(schema, include_ui_metadata=False)
+
+    assert "x-tracecat-component" in with_ui.model_json_schema()["properties"]["flag"]
+    assert with_ui.model_fields["flag"].description == "UI-only description"
+    assert (
+        "x-tracecat-component"
+        not in without_ui.model_json_schema()["properties"]["flag"]
+    )
+    assert without_ui.model_fields["flag"].description is None
+
+
 def test_normalize_activity_inline_fast_path_skips_run_sync_for_inline_storage() -> (
     None
 ):
@@ -175,6 +193,55 @@ def test_normalize_activity_inline_fast_path_skips_run_sync_for_small_s3_payload
 
     assert isinstance(result, InlineObject)
     assert result.data == {"name": "small", "count": 5}
+
+
+def test_normalize_activity_externalizes_when_normalized_exceeds_s3_threshold() -> None:
+    storage = S3ObjectStorage(bucket="test-bucket", threshold_bytes=32)
+    uploaded: dict[str, bytes] = {}
+
+    async def _fake_upload(
+        content: bytes,
+        key: str,
+        bucket: str,
+        content_type: str = "application/json",
+    ) -> None:
+        del bucket, content_type
+        uploaded[key] = content
+
+    async def _fake_ensure_bucket(bucket: str) -> None:
+        del bucket
+
+    inputs = NormalizeTriggerInputsActivityInputs(
+        input_schema={
+            "name": ExpectedField(type="str"),
+            "padding": ExpectedField(type="str", default="x" * 64),
+        },
+        trigger_inputs=InlineObject(data={"name": "grows"}),
+        key="ws/exec/trigger.json",
+    )
+
+    with (
+        patch("tracecat.dsl.action.get_object_storage", return_value=storage),
+        patch(
+            "tracecat.dsl.action.serialize_object", wraps=serialize_object
+        ) as action_serialize_spy,
+        patch(
+            "tracecat.storage.backends.s3.serialize_object", wraps=serialize_object
+        ) as s3_serialize_spy,
+        patch(
+            "tracecat.storage.backends.s3.blob.upload_file", side_effect=_fake_upload
+        ),
+        patch(
+            "tracecat.storage.backends.s3.blob.ensure_bucket_exists_once",
+            side_effect=_fake_ensure_bucket,
+        ),
+    ):
+        result = DSLActivities.normalize_trigger_inputs_activity(inputs)
+
+    assert isinstance(result, ExternalObject)
+    assert result.ref.key in uploaded
+    assert action_serialize_spy.call_count == 1
+    assert s3_serialize_spy.call_count == 0
 
 
 def _make_external_object(payload: dict[str, Any]) -> tuple[ExternalObject, bytes]:
