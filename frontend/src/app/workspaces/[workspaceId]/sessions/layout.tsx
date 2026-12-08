@@ -87,9 +87,11 @@ export default function SessionsRouteLayout({
                       selectedSession.title}
                   </span>
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {selectedSession.statusLabel}
-                    </span>
+                    {selectedSession.statusLabel ? (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {selectedSession.statusLabel}
+                      </span>
+                    ) : null}
                     {/* Only a session no person created can be a trigger's. */}
                     {selectedSession.created_by === null ? (
                       <StartedByTrigger

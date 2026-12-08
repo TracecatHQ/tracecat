@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   type AgentSessionItemStatus,
   type AgentSessionSearchItem,
+  type AgentSessionsGetSessionVercelResponse,
   type AgentSessionsSearchSessionsResponse,
+  agentSessionsGetSessionVercel,
   agentSessionsSearchSessions,
   approvalsDeleteApproval,
 } from "@/client"
@@ -21,6 +23,7 @@ import {
   type InfiniteData,
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@/lib/query"
 import {
@@ -55,6 +58,7 @@ const LINKED_SESSION_MAX_PAGES = 10
 export interface UseSessionsResult {
   sessions: SessionListItem[]
   selectedId: string | null
+  selectedSession: SessionListItem | null
   setSelectedId: (id: string | null) => void
   isLoading: boolean
   error: Error | null
@@ -186,6 +190,36 @@ function stringList(value: unknown): string[] | undefined {
   return Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === "string")
     : undefined
+}
+
+/**
+ * Fallback list item for a deep-linked session fetched directly when it lies
+ * beyond the pagination seek cap.
+ */
+function vercelSessionToListItem(
+  chat: AgentSessionsGetSessionVercelResponse
+): SessionListItem {
+  const createdById = "created_by" in chat ? chat.created_by : chat.user_id
+  const lastError = "last_error" in chat ? (chat.last_error ?? null) : null
+  return {
+    id: chat.id,
+    title: chat.title,
+    entity_type: chat.entity_type,
+    entity_id: chat.entity_id ?? null,
+    created_at: chat.created_at,
+    updated_at: chat.updated_at,
+    parent_workflow: null,
+    trigger: null,
+    created_by: createdById ? { id: createdById, email: "" } : null,
+    statusGroup: lastError ? "error" : "completed",
+    derivedStatus: lastError ? "FAILED" : "UNKNOWN",
+    statusLabel: "",
+    statusPriority: 8,
+    statusTone: "neutral",
+    pendingApprovalCount: 0,
+    lastError,
+    channelThread: null,
+  }
 }
 
 /** How often a case's agent sessions list refreshes while it is on screen. */
@@ -391,6 +425,18 @@ export function useSessions({
 
   // A session opened from a link may be older than the pages loaded so far:
   // load more until it shows up, the list ends, or the limit is reached.
+  const hasActiveFilters = Boolean(
+    caseId ||
+      search ||
+      statuses.length > 0 ||
+      entityType ||
+      createdBy ||
+      filters.agentPresetId ||
+      updated.after ||
+      updated.before ||
+      created.after ||
+      created.before
+  )
   const pageCount = query.data?.pages.length ?? 0
   const selectedLoaded =
     selectedId !== null && sessions.some((session) => session.id === selectedId)
@@ -400,12 +446,64 @@ export function useSessions({
     !selectedLoaded &&
     query.hasNextPage &&
     pageCount < LINKED_SESSION_MAX_PAGES
+  // Beyond the page cap on an unfiltered list, resolve the linked session
+  // directly by ID instead of silently dropping older deep links.
+  const linkedBeyondCap =
+    enabled &&
+    !waitingForUser &&
+    Boolean(workspaceId) &&
+    selectedId !== null &&
+    selectedId === initialSelectedId &&
+    !selectedLoaded &&
+    !query.isPlaceholderData &&
+    !query.isLoading &&
+    query.hasNextPage &&
+    pageCount >= LINKED_SESSION_MAX_PAGES &&
+    !hasActiveFilters
+
+  const directLinkedQuery = useQuery<
+    AgentSessionsGetSessionVercelResponse,
+    TracecatApiError
+  >({
+    queryKey: ["chat", selectedId, workspaceId, "vercel"],
+    queryFn: async () => {
+      if (!selectedId) {
+        throw new Error("No session ID available")
+      }
+      return await agentSessionsGetSessionVercel({
+        sessionId: selectedId,
+        workspaceId,
+      })
+    },
+    enabled: linkedBeyondCap,
+    retry: retryHandler,
+    meta: { suppressErrorToast: true },
+  })
+  const directLinkedSession = useMemo(
+    () =>
+      linkedBeyondCap &&
+      directLinkedQuery.data &&
+      directLinkedQuery.data.id === selectedId
+        ? vercelSessionToListItem(directLinkedQuery.data)
+        : null,
+    [linkedBeyondCap, directLinkedQuery.data, selectedId]
+  )
+  const resolvingDirectLinked =
+    linkedBeyondCap &&
+    (directLinkedQuery.isPending || directLinkedQuery.isFetching)
+
   const { fetchNextPage, isFetchingNextPage, isPlaceholderData } = query
   useEffect(() => {
     if (seekingLinked && !isFetchingNextPage && !isPlaceholderData) {
       void fetchNextPage()
     }
-  }, [seekingLinked, isFetchingNextPage, isPlaceholderData, fetchNextPage])
+  }, [
+    seekingLinked,
+    isFetchingNextPage,
+    isPlaceholderData,
+    pageCount,
+    fetchNextPage,
+  ])
 
   // Drop a selection whose row left the list, so the side pane never shows a
   // session the filters hide.
@@ -415,7 +513,9 @@ export function useSessions({
       !query.isPlaceholderData &&
       !query.isLoading &&
       !selectedLoaded &&
-      !seekingLinked
+      !seekingLinked &&
+      !resolvingDirectLinked &&
+      !directLinkedSession
     ) {
       setSelectedId(null)
     }
@@ -423,9 +523,18 @@ export function useSessions({
     selectedId,
     selectedLoaded,
     seekingLinked,
+    resolvingDirectLinked,
+    directLinkedSession,
     query.isPlaceholderData,
     query.isLoading,
   ])
+
+  const selectedSession = useMemo(
+    () =>
+      sessions.find((session) => session.id === selectedId) ??
+      directLinkedSession,
+    [sessions, selectedId, directLinkedSession]
+  )
 
   // A selection from another case must not keep its chat open while the new
   // cursor stream is loading.
@@ -440,6 +549,7 @@ export function useSessions({
   return {
     sessions,
     selectedId,
+    selectedSession,
     setSelectedId,
     isLoading: query.isLoading || waitingForUser,
     error: query.error ?? null,
