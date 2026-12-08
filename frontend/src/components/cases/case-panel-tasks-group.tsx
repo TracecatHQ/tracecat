@@ -146,6 +146,20 @@ export function CasePanelTasksGroup({
     })
   }, [tasks])
 
+  const displayProgress = useMemo<CaseTaskProgress>(() => {
+    if (!tasks || Object.keys(pendingStatuses).length === 0) {
+      return taskProgress
+    }
+    let done = 0
+    for (const task of tasks) {
+      const effectiveStatus = pendingStatuses[task.id] ?? task.status
+      if (isCaseTaskDone(effectiveStatus)) {
+        done += 1
+      }
+    }
+    return { done, total: tasks.length }
+  }, [tasks, pendingStatuses, taskProgress])
+
   const sortedTasks = useMemo(
     () => sortCaseTasksByUrgency(tasks ?? []),
     [tasks]
@@ -173,21 +187,21 @@ export function CasePanelTasksGroup({
           className={cn(CASE_PANEL_GROUP_LABEL_CLASS, "justify-between")}
         >
           <span>Tasks</span>
-          {taskProgress.total > 0 && (
+          {displayProgress.total > 0 && (
             <button
               type="button"
               onClick={onOpenTasksTab}
-              aria-label={`Open tasks tab (${taskProgress.done} of ${taskProgress.total} done)`}
+              aria-label={`Open tasks tab (${displayProgress.done} of ${displayProgress.total} done)`}
               title="Open tasks tab"
               className="mr-2 flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-xs font-normal tabular-nums text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <CaseTaskProgressRing
-                done={taskProgress.done}
-                total={taskProgress.total}
+                done={displayProgress.done}
+                total={displayProgress.total}
                 className="size-3"
               />
               <span>
-                {taskProgress.done}/{taskProgress.total}
+                {displayProgress.done}/{displayProgress.total}
               </span>
             </button>
           )}

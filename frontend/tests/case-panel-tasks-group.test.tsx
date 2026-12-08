@@ -163,6 +163,11 @@ describe("CasePanelTasksGroup", () => {
       />
     )
 
+    // Progress starts at 0/1 and updates optimistically on inline completion
+    expect(
+      screen.getByRole("button", { name: "Open tasks tab (0 of 1 done)" })
+    ).toHaveTextContent("0/1")
+
     // Change status via the inline status menu
     await user.click(
       screen.getByRole("button", { name: "Change status: To do" })
@@ -172,6 +177,9 @@ describe("CasePanelTasksGroup", () => {
       { status: "completed" },
       expect.objectContaining({ onError: expect.any(Function) })
     )
+    expect(
+      screen.getByRole("button", { name: "Open tasks tab (1 of 1 done)" })
+    ).toHaveTextContent("1/1")
 
     // Clicking the title opens the details drawer with the optimistic status
     await user.click(
