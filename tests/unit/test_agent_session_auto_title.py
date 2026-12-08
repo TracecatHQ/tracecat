@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from tracecat.agent.llm import (
     LLMCompletionError,
@@ -597,3 +598,43 @@ async def test_complete_auto_title_uses_fallback_and_persists(role: Role) -> Non
     assert result == "Triage suspicious login alert"
     db.execute.assert_awaited_once()
     db.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_complete_auto_title_swallows_db_error_on_persist_session_entry(
+    role: Role,
+) -> None:
+    """Pool checkout / RLS init failure when opening the persist session must not fail the turn."""
+    plan = AutoTitlePlan(
+        session_id=uuid.uuid4(),
+        entity_type="external_channel",
+        prompt="Users cannot sign in",
+        expected_title="Slack thread",
+        role=role,
+        service_role=role,
+        target=ResolvedCompletionTarget(
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+            catalog_id=uuid.uuid4(),
+            passthrough=False,
+        ),
+    )
+
+    @contextlib.asynccontextmanager
+    async def failing_with_session(
+        *, role: Role | None = None, session: object = None
+    ) -> AsyncIterator[AgentSessionService]:
+        del role, session
+        raise SQLAlchemyTimeoutError("QueuePool limit reached")
+        yield  # pragma: no cover
+
+    with (
+        patch.object(AgentSessionService, "with_session", failing_with_session),
+        patch(
+            "tracecat.agent.session.service.generate_session_title_with_target",
+            AsyncMock(return_value="Investigate login failures"),
+        ),
+    ):
+        result = await complete_auto_title(plan)
+
+    assert result is None

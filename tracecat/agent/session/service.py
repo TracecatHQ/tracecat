@@ -317,15 +317,28 @@ async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
         return None
 
     new_title, used_fallback = resolved
-    async with AgentSessionService.with_session(role=plan.role) as service:
-        return await service.persist_auto_title(
-            session_id=plan.session_id,
+    try:
+        async with AgentSessionService.with_session(role=plan.role) as service:
+            return await service.persist_auto_title(
+                session_id=plan.session_id,
+                entity_type=plan.entity_type,
+                prompt_length=len(plan.prompt),
+                expected_title=plan.expected_title,
+                new_title=new_title,
+                used_fallback=used_fallback,
+            )
+    except (SQLAlchemyError, TimeoutError) as e:
+        logger.warning(
+            "session_auto_title_failure",
+            session_id=str(plan.session_id),
             entity_type=plan.entity_type,
             prompt_length=len(plan.prompt),
-            expected_title=plan.expected_title,
-            new_title=new_title,
-            used_fallback=used_fallback,
+            old_title_length=len(plan.expected_title),
+            new_title_length=len(new_title),
+            error=str(e),
+            error_type=type(e).__name__,
         )
+        return None
 
 
 async def _auto_title_session(
