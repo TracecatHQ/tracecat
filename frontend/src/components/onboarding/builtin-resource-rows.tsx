@@ -416,8 +416,8 @@ function RowShell({
         {status}
       </div>
       <div role="cell" className="flex items-center justify-end gap-1">
-        {menu}
         {action}
+        {menu}
       </div>
     </div>
   )
