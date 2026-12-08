@@ -274,7 +274,15 @@ async def resolve_agent_config_activity(
                         # after this step; avoid repeating child policy checks.
                         resolve_subagents=False,
                     ) as preset_config:
-                        return agent_config_to_payload(preset_config)
+                        payload = agent_config_to_payload(preset_config)
+                    if is_gateway_provider(payload.model_provider):
+                        resolved = await _resolve_gateway_provider_runtime_config(
+                            service,
+                            catalog_id=payload.catalog_id,
+                            model_provider=payload.model_provider,
+                        )
+                        payload = _apply_gateway_provider_to_payload(payload, resolved)
+                    return payload
                 case AgentConfigPayload() as config:
                     config = await _apply_model_replacement(
                         service.session, args.role, config

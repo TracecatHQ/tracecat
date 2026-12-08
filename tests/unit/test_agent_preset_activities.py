@@ -1328,3 +1328,164 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
     assert fresh.session.found is False
     assert fresh.agents.subagents[0].binding.preset_version_id == head_version_id
     load_creds.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_gateway_preset_fails_closed_on_missing_catalog_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing catalog row fails closed even if with_preset_config fell back to org creds."""
+    role = _role()
+    missing_catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name="custom",
+        model_provider="custom-model-provider",
+        catalog_id=missing_catalog_id,
+        base_url="https://org-legacy.example.com/v1",
+        passthrough=True,
+    )
+    fake_session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None))
+    )
+    service = SimpleNamespace(
+        session=fake_session,
+        organization_id=role.organization_id,
+        with_preset_config=Mock(return_value=_AsyncContext(preset_config)),
+        get_catalog_credentials=AsyncMock(),
+        get_workspace_provider_credentials=AsyncMock(
+            return_value={
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://ws-legacy.example.com/v1",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=role,
+                source=AgentPresetRef(preset_slug="gateway-preset"),
+            )
+        )
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert exc_info.value.non_retryable is True
+    service.get_catalog_credentials.assert_not_awaited()
+    service.get_workspace_provider_credentials.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_gateway_preset_fails_closed_on_deleted_custom_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleted custom provider row fails closed instead of running on org fallback creds."""
+    role = _role()
+    catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name="custom",
+        model_provider="custom-model-provider",
+        catalog_id=catalog_id,
+        base_url="https://org-legacy.example.com/v1",
+        passthrough=True,
+    )
+    fake_session = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=SimpleNamespace(
+                scalar_one_or_none=lambda: SimpleNamespace(
+                    custom_provider_id=uuid.uuid4(),
+                    model_provider="custom-model-provider",
+                )
+            )
+        )
+    )
+    service = SimpleNamespace(
+        session=fake_session,
+        organization_id=role.organization_id,
+        with_preset_config=Mock(return_value=_AsyncContext(preset_config)),
+        # Deleted AgentCustomProvider row makes get_catalog_credentials return None.
+        get_catalog_credentials=AsyncMock(return_value=None),
+        get_workspace_provider_credentials=AsyncMock(
+            return_value={
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://ws-legacy.example.com/v1",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=role,
+                source=AgentPresetRef(preset_slug="gateway-preset"),
+            )
+        )
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert exc_info.value.non_retryable is True
+    service.get_catalog_credentials.assert_awaited_once_with(catalog_id)
+    service.get_workspace_provider_credentials.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_gateway_preset_populates_non_passthrough_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-passthrough gateway presets get base_url and model_name via gateway resolution."""
+    role = _role()
+    catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name="custom",
+        model_provider="custom-model-provider",
+        catalog_id=catalog_id,
+        base_url=None,
+        passthrough=False,
+    )
+    fake_session = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=SimpleNamespace(
+                scalar_one_or_none=lambda: SimpleNamespace(
+                    custom_provider_id=uuid.uuid4(),
+                    model_provider="custom-model-provider",
+                )
+            )
+        )
+    )
+    service = SimpleNamespace(
+        session=fake_session,
+        organization_id=role.organization_id,
+        with_preset_config=Mock(return_value=_AsyncContext(preset_config)),
+        get_catalog_credentials=AsyncMock(
+            return_value={
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://managed.example.com/v1/",
+                "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "managed-routed-model",
+                "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "false",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    result = await resolve_agent_config_activity(
+        ResolveAgentConfigActivityInput(
+            role=role,
+            source=AgentPresetRef(preset_slug="gateway-preset"),
+        )
+    )
+
+    assert result.base_url == "https://managed.example.com/v1"
+    assert result.passthrough is False
+    assert result.model_name == "managed-routed-model"

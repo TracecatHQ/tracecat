@@ -885,56 +885,6 @@ async def test_with_preset_config_loads_custom_passthrough_base_url_from_workspa
 
 
 @pytest.mark.anyio
-async def test_with_preset_config_loads_custom_non_passthrough_base_url_and_model(
-    role: Role,
-) -> None:
-    service = _service_with_preset(
-        role,
-        AgentConfig(
-            model_name="custom",
-            model_provider="custom-model-provider",
-            base_url=None,
-        ),
-        workspace_credentials={
-            "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://gateway.example.com/v1/",
-            "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "managed-routed-model",
-            "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "false",
-        },
-    )
-
-    async with service.with_preset_config(preset_id=uuid.uuid4()) as config:
-        assert config.model_provider == "custom-model-provider"
-        assert config.base_url == "https://gateway.example.com/v1"
-        assert config.model_name == "managed-routed-model"
-        assert config.passthrough is False
-
-
-@pytest.mark.anyio
-async def test_with_preset_config_requires_base_url_for_non_passthrough_gateway(
-    role: Role,
-) -> None:
-    service = _service_with_preset(
-        role,
-        AgentConfig(
-            model_name="custom",
-            model_provider="custom-model-provider",
-            base_url=None,
-        ),
-        workspace_credentials={
-            "CUSTOM_MODEL_PROVIDER_API_KEY": "secret-key",
-            "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "false",
-        },
-    )
-
-    with pytest.raises(
-        TracecatNotFoundError,
-        match="CUSTOM_MODEL_PROVIDER_BASE_URL",
-    ):
-        async with service.with_preset_config(preset_id=uuid.uuid4()):
-            pass
-
-
-@pytest.mark.anyio
 async def test_get_runtime_provider_credentials_injects_bedrock_external_id(
     role: Role,
 ) -> None:

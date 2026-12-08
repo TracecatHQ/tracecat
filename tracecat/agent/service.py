@@ -899,15 +899,17 @@ class AgentManagementService(BaseOrgService):
         runtime = resolve_gateway_provider_config(config.model_provider, credentials)
         if runtime is None:
             return config
+        if not runtime.passthrough:
+            return replace(config, passthrough=False)
         if not runtime.base_url:
             spec = GATEWAY_PROVIDER_SPECS[config.model_provider]
             raise TracecatNotFoundError(
-                f"{config.model_provider} requires "
+                f"{config.model_provider} passthrough requires "
                 f"{spec.base_url_key} in provider credentials."
             )
         updates: dict[str, str | bool] = {
             "base_url": runtime.base_url,
-            "passthrough": runtime.passthrough,
+            "passthrough": True,
         }
         if runtime.model_name:
             updates["model_name"] = runtime.model_name
