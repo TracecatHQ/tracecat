@@ -134,6 +134,19 @@ class CaseEventType(StrEnum):
     DESCRIPTION_CHANGED = "description_changed"
     TASK_UPDATED = "task_updated"
     DURATION_CHANGED = "duration_changed"
+    RESPONSE_ACTION_RUN = "response_action_run"
+    RESPONSE_ACTION_PRE_CHECK = "response_action_pre_check"
+    RESPONSE_ACTION_POST_CHECK = "response_action_post_check"
+    RESPONSE_ACTION_REVERT = "response_action_revert"
+
+
+class ResponseActivityOutcome(StrEnum):
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELED = "canceled"
+    TERMINATED = "terminated"
+    TIMED_OUT = "timed_out"
+    START_UNCONFIRMED = "start_unconfirmed"
 
 
 class CaseTaskStatus(StrEnum):

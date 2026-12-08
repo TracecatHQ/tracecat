@@ -3691,6 +3691,10 @@ export type CaseEventRead =
   | DescriptionChangedEventRead
   | TaskUpdatedEventRead
   | DurationChangedEventRead
+  | ResponseRunEventRead
+  | ResponsePreCheckEventRead
+  | ResponsePostCheckEventRead
+  | ResponseRevertEventRead
 
 /**
  * Start the trigger's targets for each case event of the chosen types.
@@ -3793,6 +3797,10 @@ export type CaseEventType =
   | "description_changed"
   | "task_updated"
   | "duration_changed"
+  | "response_action_run"
+  | "response_action_pre_check"
+  | "response_action_post_check"
+  | "response_action_revert"
 
 export type CaseEventsWithUsers = {
   /**
@@ -12693,6 +12701,155 @@ export type ResponseActionUpdate = {
    * The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Replaces the current one as a whole. Null removes it.
    */
   check?: ResponseActionCall | null
+}
+
+export type ResponseActivityOutcome =
+  | "succeeded"
+  | "failed"
+  | "canceled"
+  | "terminated"
+  | "timed_out"
+  | "start_unconfirmed"
+
+export type ResponsePostCheckEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  response_action_id: string
+  execution_id: string
+  run_id?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  outcome?: ResponseActivityOutcome | null
+  type?: "response_action_post_check"
+  source_execution_id: string
+  source_run_id: string
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+export type ResponsePreCheckEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  response_action_id: string
+  execution_id: string
+  run_id?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  outcome?: ResponseActivityOutcome | null
+  type?: "response_action_pre_check"
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+export type ResponseRevertEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  response_action_id: string
+  execution_id: string
+  run_id?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  outcome?: ResponseActivityOutcome | null
+  type?: "response_action_revert"
+  source_execution_id: string
+  source_run_id: string
+  attempt: number
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+export type ResponseRunEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  response_action_id: string
+  execution_id: string
+  run_id?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  outcome?: ResponseActivityOutcome | null
+  type?: "response_action_run"
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type ResultMessage = {

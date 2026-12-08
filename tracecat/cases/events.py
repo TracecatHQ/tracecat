@@ -74,6 +74,25 @@ _CHILD_MUTATION_EVENTS = frozenset(
 )
 
 
+def enqueue_case_event_duration_sync(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    case_id: uuid.UUID,
+    event_type: str,
+) -> None:
+    """Sync a case's durations for an event type after commit."""
+    enqueue_case_duration_sync_after_commit(
+        session,
+        workspace_id=workspace_id,
+        case_id=case_id,
+        event_type=event_type,
+        reason="case_event",
+        inline_fallback=partial(
+            sync_case_duration, workspace_id, case_id, event_types={event_type}
+        ),
+    )
+
+
 class CaseEventsService(BaseWorkspaceService):
     """Service for managing case events."""
 
@@ -358,19 +377,8 @@ class CaseEventsService(BaseWorkspaceService):
         )
 
     def _enqueue_duration_sync(self, case_id: uuid.UUID, event_type: str) -> None:
-        """Sync a case's durations for an event type after commit."""
-        enqueue_case_duration_sync_after_commit(
-            self.session,
-            workspace_id=self.workspace_id,
-            case_id=case_id,
-            event_type=event_type,
-            reason="case_event",
-            inline_fallback=partial(
-                sync_case_duration,
-                self.workspace_id,
-                case_id,
-                event_types={event_type},
-            ),
+        enqueue_case_event_duration_sync(
+            self.session, self.workspace_id, case_id, event_type
         )
 
     def _new_event(
