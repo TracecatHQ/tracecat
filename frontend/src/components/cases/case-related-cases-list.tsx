@@ -52,10 +52,10 @@ function openCaseInNewTab(workspaceId: string, caseId: string): void {
 }
 
 /**
- * Every other case that links a row. Rows match the Sub-cases panel's: ID,
- * title, status and priority. Hovering
- * one shows all of its properties and custom fields, and clicking pins that
- * card open.
+ * Every other case that links a row, all pages loaded. Rows match the
+ * Sub-cases panel's: ID, title, status and priority. Hovering one shows all of
+ * its properties and custom fields at full height, and clicking pins that card
+ * open.
  */
 export function CaseRelatedCasesList({
   tableId,
@@ -82,6 +82,14 @@ export function CaseRelatedCasesList({
   // Below this width the drawer fills the viewport, so the card drops under
   // the row instead of opening off-screen.
   const cardSide = useMediaQuery(CARD_BESIDE_QUERY) ? "right" : "bottom"
+
+  // The profile lists every related case, so keep paging until the last one.
+  // A failed page leaves the error up instead of retrying in a loop.
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage && !linkedCasesError) {
+      fetchNextPage()
+    }
+  }, [hasNextPage, isFetchingNextPage, linkedCasesError, fetchNextPage])
 
   // Leaving the window (e.g. for a case opened in a new tab) skips the row's
   // pointerleave, which would otherwise leave its card open.
@@ -147,17 +155,8 @@ export function CaseRelatedCasesList({
           />
         ))}
         {hasNextPage && (
-          <div className="flex justify-center pt-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs text-muted-foreground"
-              disabled={isFetchingNextPage}
-              onClick={() => fetchNextPage()}
-            >
-              {isFetchingNextPage && <Spinner className="mr-1 size-3" />}
-              Load more
-            </Button>
+          <div className="flex h-9 items-center justify-center">
+            <Spinner className="size-3" />
           </div>
         )}
       </div>
@@ -247,7 +246,10 @@ function RelatedCaseRow({
         align="start"
         sideOffset={8}
         collisionPadding={8}
-        className="max-h-[min(40rem,var(--radix-hover-card-content-available-height,80vh))] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-0"
+        // A pinned card whose row scrolls out of view hides until the row is
+        // back, rather than hanging clipped at the drawer's edge.
+        hideWhenDetached
+        className="w-[min(24rem,calc(100vw-1rem))] p-0"
         onPointerDownOutside={(event) => {
           // A click on this row toggles the pin itself, and modifier or
           // middle clicks only open a case in a new tab.
