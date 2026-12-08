@@ -388,12 +388,18 @@ async def list_unconfigured_actions(
         )
         if not secrets:
             continue
-        requirements = secrets_to_requirements(secrets)
         configured, _ = evaluate_configuration(
-            requirements, workspace_inventory, oauth_inventory
+            secrets_to_requirements(secrets), workspace_inventory, oauth_inventory
+        )
+        # Alternatives come from the action's own declaration: secrets inherited
+        # from steps, such as core.http_request's TLS certificates, cannot
+        # stand in for its OAuth grants.
+        manifest_action = indexed.manifest.actions.get(action_name)
+        own_requirements = secrets_to_requirements(
+            (manifest_action.secrets or []) if manifest_action else []
         )
         if not configured or not has_credential_alternative(
-            requirements, workspace_inventory, oauth_inventory
+            own_requirements, workspace_inventory, oauth_inventory
         ):
             unconfigured.append(action_name)
     return sorted(unconfigured)

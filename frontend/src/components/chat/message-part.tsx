@@ -549,7 +549,11 @@ export function ToolRun({
   const display = getToolDisplay(toolName, undefined, resourceToolNames)
   return (
     <Trace className="py-1">
-      <Tool defaultOpen={expandSteps} data-testid="tool-run">
+      <Tool
+        key={expandSteps ? "open" : "folded"}
+        defaultOpen={expandSteps}
+        data-testid="tool-run"
+      >
         <ToolHeader
           title={display.title || toolName}
           verbs={display.verbs}

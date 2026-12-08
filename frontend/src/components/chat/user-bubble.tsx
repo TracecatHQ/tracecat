@@ -176,6 +176,7 @@ function CollapsibleText({ children }: { children: ReactNode }) {
             "overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]"
         )}
         style={collapsed ? { maxHeight: COLLAPSED_MESSAGE_HEIGHT } : undefined}
+        onFocus={collapsed ? () => setExpanded(true) : undefined}
       >
         <div ref={contentRef}>{children}</div>
       </div>

@@ -47,6 +47,20 @@ describe("UserBubble", () => {
     ).toBeNull()
   })
 
+  it("expands when focus moves into the folded text", () => {
+    mockScrollHeight(COLLAPSED_MESSAGE_HEIGHT * 3)
+    render(
+      <UserBubble text="A long prompt" channelMessage={null} author={null} />
+    )
+
+    fireEvent.focusIn(screen.getByText("A long prompt"))
+
+    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    )
+  })
+
   it("shows a short message without a toggle", () => {
     mockScrollHeight(COLLAPSED_MESSAGE_HEIGHT - 20)
     render(<UserBubble text="Hi" channelMessage={null} author={null} />)

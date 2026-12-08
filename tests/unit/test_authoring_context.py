@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from tracecat_registry import RegistrySecret
+from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 from tracecat.agent.authoring_context import (
     ActionRequirementPayload,
@@ -426,11 +426,21 @@ class TestListUnconfiguredActions:
             (SimpleNamespace(namespace="core", name="http_request"), "tracecat"),
             (SimpleNamespace(namespace="tools.acme", name="ready"), "tracecat"),
             (SimpleNamespace(namespace="tools.acme", name="missing"), "tracecat"),
+            (SimpleNamespace(namespace="tools.acme", name="oauth_only"), "tracecat"),
         ]
+        oauth_grant = RegistryOAuthSecret(
+            provider_id="acme", grant_type="client_credentials", optional=True
+        )
+        inherited_cert = RegistrySecret(name="ca_cert", keys=["CERT"], optional=True)
         secrets_by_action = {
             "core.http_request": [],
             "tools.acme.ready": [RegistrySecret(name="acme", keys=["TOKEN"])],
             "tools.acme.missing": [RegistrySecret(name="other", keys=["TOKEN"])],
+            "tools.acme.oauth_only": [oauth_grant, inherited_cert],
+        }
+        own_secrets_by_action = {
+            **secrets_by_action,
+            "tools.acme.oauth_only": [oauth_grant],
         }
 
         class _RegistryService:
@@ -440,7 +450,18 @@ class TestListUnconfiguredActions:
             async def get_actions_from_index(
                 self, action_names: list[str]
             ) -> dict[str, Any]:
-                return {name: SimpleNamespace(manifest=name) for name in action_names}
+                return {
+                    name: SimpleNamespace(
+                        manifest=SimpleNamespace(
+                            actions={
+                                name: SimpleNamespace(
+                                    secrets=own_secrets_by_action[name]
+                                )
+                            }
+                        )
+                    )
+                    for name in action_names
+                }
 
             @staticmethod
             def aggregate_secrets_from_manifest(
@@ -449,7 +470,7 @@ class TestListUnconfiguredActions:
                 return secrets_by_action[action_name]
 
         async def _secret_inventory(*_args: Any, **_kwargs: Any):
-            return {"acme": {"TOKEN"}}
+            return {"acme": {"TOKEN"}, "ca_cert": {"CERT"}}
 
         async def _oauth_inventory(*_args: Any, **_kwargs: Any):
             return set()
@@ -473,7 +494,8 @@ class TestListUnconfiguredActions:
         )
 
         assert await list_unconfigured_actions(role=role) == [  # ty: ignore[invalid-argument-type]
-            "tools.acme.missing"
+            "tools.acme.missing",
+            "tools.acme.oauth_only",
         ]
 
 
