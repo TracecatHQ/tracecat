@@ -118,31 +118,24 @@ def _create_index_sql(spec: _IndexSpec) -> str:
 def upgrade() -> None:
     with op.get_context().autocommit_block():
         as_sql = op.get_context().as_sql
-        # Bound lock waits on live tables so a long-running transaction fails
-        # the pre-upgrade job cleanly (retryable) instead of hanging forever.
-        op.execute("SET lock_timeout = '10s'")
-        try:
-            for spec in _INDEXES:
-                # A failed concurrent build leaves an invalid index behind; drop
-                # it before retrying so IF NOT EXISTS never adopts an invalid
-                # index.
-                if not as_sql:
-                    invalid = op.get_bind().scalar(
-                        _INVALID_INDEX_SQL,
-                        {"index_name": spec.name},
-                    )
-                    if invalid:
-                        op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{spec.name}"')
-                op.execute(_create_index_sql(spec))
-        finally:
-            op.execute("RESET lock_timeout")
+        # Do not set lock_timeout here: CONCURRENTLY waits on virtualxid locks
+        # of older transactions (which count against lock_timeout) without
+        # blocking reads or writes, so a short lock_timeout aborts the build
+        # and leaves an invalid index behind.
+        for spec in _INDEXES:
+            # A failed concurrent build leaves an invalid index behind; drop it
+            # before retrying so IF NOT EXISTS never adopts an invalid index.
+            if not as_sql:
+                invalid = op.get_bind().scalar(
+                    _INVALID_INDEX_SQL,
+                    {"index_name": spec.name},
+                )
+                if invalid:
+                    op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{spec.name}"')
+            op.execute(_create_index_sql(spec))
 
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
-        op.execute("SET lock_timeout = '10s'")
-        try:
-            for spec in reversed(_INDEXES):
-                op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{spec.name}"')
-        finally:
-            op.execute("RESET lock_timeout")
+        for spec in reversed(_INDEXES):
+            op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{spec.name}"')
