@@ -1,6 +1,7 @@
 """Stored per-token rates of agent catalog rows (``agent_catalog_pricing``)."""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from decimal import Decimal
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 
 from tracecat.agent.catalog.enums import PricingSource
+from tracecat.agent.catalog.pricing import lookup_list_rates
 from tracecat.agent.catalog.schemas import AgentCatalogAdminRead
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
@@ -286,3 +288,19 @@ class AgentCatalogPricingService(BaseService):
                 ]
             )
         )
+
+    async def get_call_rates(
+        self, *, org_id: UUID, catalog_id: UUID
+    ) -> CatalogCallPricing | None:
+        """Return a visible catalog row's rates for one priced call.
+
+        An org row without stored list rates looks them up and writes them back.
+        """
+        pricing = await self.get_call_pricing(org_id=org_id, catalog_id=catalog_id)
+        if pricing is None or pricing.list_rates is not None:
+            return pricing
+        list_rates = lookup_list_rates(pricing.model_provider, pricing.model_metadata)
+        if list_rates is None:
+            return pricing
+        await self.write_back_list_rates(pricing, list_rates)
+        return replace(pricing, list_rates=list_rates)
