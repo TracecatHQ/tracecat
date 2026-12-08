@@ -36,7 +36,7 @@ definition:
         resource: users.settings
         method_name: getAutoForwarding
         access_token: ${{ SECRETS.google_gmail_oauth.GOOGLE_GMAIL_USER_TOKEN || SECRETS.google_gmail_oauth.GOOGLE_GMAIL_SERVICE_TOKEN }}
-        scopes: ["https://www.googleapis.com/auth/gmail.readonly"]
+        scopes: ["https://www.googleapis.com/auth/gmail.settings.basic"]
         params:
           userId: ${{ inputs.user_id }}
   returns: ${{ steps.get_auto_forwarding.result }}
