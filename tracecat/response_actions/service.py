@@ -346,7 +346,7 @@ class ResponseActionsService(BaseWorkspaceService):
 
         items: list[ResponseActionRead] = []
         for response_action in response_actions:
-            common = {
+            common: dict[str, Any] = {
                 "id": response_action.id,
                 "ref": response_action.ref,
                 "kind": ResponseActionKind(response_action.kind),
@@ -377,7 +377,7 @@ class ResponseActionsService(BaseWorkspaceService):
             if (workflow := response_action.workflow) is not None:
                 items.append(
                     ResponseActionRead(
-                        **common,  # ty: ignore[invalid-argument-type]
+                        **common,
                         title=response_action.title or workflow.title,
                         description=response_action.description
                         or workflow.description
@@ -392,7 +392,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 slug, name = agents.get(agent_preset_id, (None, None))
                 items.append(
                     ResponseActionRead(
-                        **common,  # ty: ignore[invalid-argument-type]
+                        **common,
                         title=response_action.title or name or "Agent",
                         description=response_action.description,
                         agent=slug,
@@ -407,7 +407,7 @@ class ResponseActionsService(BaseWorkspaceService):
             entry = entries.get(action_name)
             items.append(
                 ResponseActionRead(
-                    **common,  # ty: ignore[invalid-argument-type]
+                    **common,
                     title=response_action.title
                     or (entry.default_title if entry else None)
                     or action_name,
