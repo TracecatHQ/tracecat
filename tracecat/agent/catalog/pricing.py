@@ -75,6 +75,7 @@ def _long_context_tiers(values: Mapping[str, Any]) -> dict[int, dict[str, Any]]:
 
     Like LiteLLM, a threshold without an input rate is not a tier.
     """
+    # Raw rates keyed by the matched rate name; AgentCatalogTokenRates validates them.
     tiers: dict[int, dict[str, Any]] = {}
     for key, rate in values.items():
         if rate is None or not (match := _LONG_CONTEXT_RATE_KEY.fullmatch(key)):
