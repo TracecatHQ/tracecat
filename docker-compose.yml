@@ -765,8 +765,8 @@ services:
   tunnel-server:
     # Serves native tunnels: site agents dial in on the public port, and
     # executors reach it on port 8080. Enable with the tunnels profile and set
-    # TRACECAT__TUNNEL_SERVER_IMAGE; without it Compose reports that
-    # tunnel-server has no image.
+    # TRACECAT__TUNNEL_SERVER_IMAGE. Without the image, `docker compose up`
+    # fails because tunnel-server has no image.
     image: ${TRACECAT__TUNNEL_SERVER_IMAGE:-}
     profiles: ["tunnels"]
     restart: unless-stopped

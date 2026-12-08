@@ -95,6 +95,13 @@ def public_host() -> str | None:
     return _PUBLIC_HOST.validate_python(raw)
 
 
+def require_public_host() -> str:
+    """The normalized public host, or ``TunnelGatewayUnavailableError`` if unset."""
+    if (host := public_host()) is None:
+        raise TunnelGatewayUnavailableError(NATIVE_REQUIRES_PUBLIC_HOST)
+    return host
+
+
 def require_provider(provider: TunnelProvider) -> None:
     """Raise unless this deployment can manage tunnels of ``provider``.
 
@@ -103,8 +110,8 @@ def require_provider(provider: TunnelProvider) -> None:
     """
     if deployment_provider() is not provider:
         raise TunnelGatewayUnavailableError(provider_requirement(provider))
-    if provider is TunnelProvider.NATIVE and public_host() is None:
-        raise TunnelGatewayUnavailableError(NATIVE_REQUIRES_PUBLIC_HOST)
+    if provider is TunnelProvider.NATIVE:
+        require_public_host()
 
 
 def kubernetes_enabled() -> bool:
@@ -112,11 +119,14 @@ def kubernetes_enabled() -> bool:
 
 
 def validate_gateway_config() -> None:
-    """Fail at startup on tunnel server settings that can't work.
+    """Fail at startup on tunnel settings that can't work.
 
-    One tunnel server serves every native tunnel, so its host must not vary
-    per tunnel, and the public host must be a valid hostname or IP address.
-    Every service that creates or routes tunnels calls this at startup.
+    The API, executor, agent-executor and agent-worker call this at startup.
+    Each fails on an unknown ``TRACECAT__TUNNEL_GATEWAY_BACKEND`` and, with the
+    ``server`` backend, on a host template containing ``{tunnel_id}``: one
+    tunnel server serves every native tunnel. Each also rejects an invalid
+    ``TRACECAT__TUNNEL_PUBLIC_HOST`` when set; in practice only the API checks
+    it, because Compose and Helm pass the public host only to the API.
     """
     if gateway_backend() is not TunnelGatewayBackend.SERVER:
         return

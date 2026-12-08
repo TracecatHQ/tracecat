@@ -70,16 +70,10 @@ from tracecat_ee.tunnels.tokens import (
 )
 
 
-# Create results wrap the tunnel, so name its ID for the audit event.
-def _managed_created_audit(
-    result: ManagedTunnelCreated, *args: Any, **kwargs: Any
+def _created_tunnel_audit[R: (ManagedTunnelCreated, NativeTunnelCreated)](
+    result: R, *args: Any, **kwargs: Any
 ) -> AuditEventDetails:
-    return AuditEventDetails(resource_id=result.tunnel.id)
-
-
-def _native_created_audit(
-    result: NativeTunnelCreated, *args: Any, **kwargs: Any
-) -> AuditEventDetails:
+    """Create results wrap the tunnel, so name its ID for the audit event."""
     return AuditEventDetails(resource_id=result.tunnel.id)
 
 
@@ -484,7 +478,7 @@ class TunnelsService(BaseWorkspaceService):
     @audit_log(
         resource_type="workspace_tunnel",
         action="create",
-        terminal_metadata=_managed_created_audit,
+        terminal_metadata=_created_tunnel_audit,
     )
     async def create_managed_tunnel(
         self, params: ManagedTunnelCreate
@@ -564,7 +558,7 @@ class TunnelsService(BaseWorkspaceService):
     @audit_log(
         resource_type="workspace_tunnel",
         action="create",
-        terminal_metadata=_native_created_audit,
+        terminal_metadata=_created_tunnel_audit,
     )
     async def create_native_tunnel(
         self, params: NativeTunnelCreate

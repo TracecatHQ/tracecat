@@ -3,8 +3,48 @@ import type { NativeTunnelEnrollment } from "@/client"
 import {
   parseTunnelTargets,
   SiteAgentInstallDialog,
+  WorkspaceTunnels,
 } from "@/components/tunnels/workspace-tunnels"
 import { TooltipProvider } from "@/components/ui/tooltip"
+
+const UNAVAILABLE_REASON =
+  "Native tunnels require TRACECAT__TUNNEL_PUBLIC_HOST, the host site agents dial"
+
+jest.mock("@/providers/workspace-id", () => ({
+  useWorkspaceId: () => "workspace-1",
+}))
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: () => true,
+}))
+jest.mock("@/hooks/use-entitlements", () => ({
+  useEntitlements: () => ({
+    hasEntitlement: () => true,
+    isLoading: false,
+    hasEntitlementData: true,
+  }),
+}))
+jest.mock("@/hooks/use-tunnels", () => ({
+  useTunnels: () => ({
+    tunnels: [],
+    isLoading: false,
+    error: null,
+    updateTunnel: jest.fn(),
+    deleteTunnel: jest.fn(),
+    deletePending: false,
+    issueGatewayKey: jest.fn(),
+    issueGatewayKeyPending: false,
+    issueEnrollCode: jest.fn(),
+    issueEnrollCodePending: false,
+  }),
+  useTunnelAvailability: () => ({
+    available: false,
+    provider: "native",
+    reason:
+      "Native tunnels require TRACECAT__TUNNEL_PUBLIC_HOST, the host site agents dial",
+  }),
+  useTunnelDetail: () => ({ data: undefined, isLoading: false }),
+  useTunnelStatus: () => ({ data: undefined, isLoading: false, error: null }),
+}))
 
 describe("parseTunnelTargets", () => {
   it("parses one host per line with one or more ports", () => {
@@ -60,5 +100,18 @@ describe("SiteAgentInstallDialog", () => {
   it("renders nothing without an enrollment", () => {
     render(<SiteAgentInstallDialog enrollment={null} onClose={jest.fn()} />)
     expect(screen.queryByText("Install the site agent")).not.toBeInTheDocument()
+  })
+})
+
+describe("WorkspaceTunnels", () => {
+  it("shows the API's reason when tunnels are unavailable", () => {
+    render(
+      <TooltipProvider>
+        <WorkspaceTunnels />
+      </TooltipProvider>
+    )
+
+    expect(screen.getByText("Tunnels are not set up")).toBeInTheDocument()
+    expect(screen.getByText(UNAVAILABLE_REASON)).toBeInTheDocument()
   })
 })

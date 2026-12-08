@@ -33,11 +33,7 @@ from tracecat.secrets.encryption import decrypt_value, encrypt_value
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels import pki
-from tracecat_ee.tunnels.gateways import (
-    NATIVE_REQUIRES_PUBLIC_HOST,
-    TunnelGatewayUnavailableError,
-    public_host,
-)
+from tracecat_ee.tunnels.gateways import require_public_host
 from tracecat_ee.tunnels.schemas import (
     NativeTunnelEnrollment,
     TunnelProvider,
@@ -144,10 +140,7 @@ async def start_enrollment(
     code = new_enroll_code()
     ca = await get_or_create_ca(session)
     status = await read_server_status(session)
-    host = public_host()
-    if host is None:
-        raise TunnelGatewayUnavailableError(NATIVE_REQUIRES_PUBLIC_HOST)
-    server = server_address(host, config.TRACECAT__TUNNEL_PUBLIC_PORT)
+    server = server_address(require_public_host(), config.TRACECAT__TUNNEL_PUBLIC_PORT)
     image = config.TRACECAT__TUNNEL_AGENT_IMAGE
     install_sh_sha256 = status.install_sh_sha256 if status else None
     enrollment = NativeTunnelEnrollment(

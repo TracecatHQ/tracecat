@@ -189,11 +189,8 @@ def test_public_host_is_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_create_audits_the_new_tunnel_id() -> None:
     tunnel = MagicMock()
     tunnel.id = uuid.uuid4()
-    for callback in (
-        service_module._managed_created_audit,
-        service_module._native_created_audit,
-    ):
-        assert callback(MagicMock(tunnel=tunnel)).resource_id == tunnel.id
+    result = MagicMock(tunnel=tunnel)
+    assert service_module._created_tunnel_audit(result).resource_id == tunnel.id
 
 
 # --- Tunnel CA ---
