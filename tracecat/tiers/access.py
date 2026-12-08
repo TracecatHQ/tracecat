@@ -15,7 +15,7 @@ from tracecat import config
 from tracecat.db.engine import (
     SupportsExecute,
     get_async_session_auth_context_manager,
-    is_in_auth_pool_session,
+    is_auth_pool_session,
 )
 from tracecat.db.models import OrganizationTier, Tier
 from tracecat.exceptions import EntitlementRequired
@@ -147,9 +147,11 @@ async def _get_org_entitlements(
     if (cached := _get_cached_org_entitlements(org_id)) is not None:
         return cached
 
-    # Callers already holding an auth-bulkhead session (e.g. API key / SCIM auth)
-    # must not acquire a nested auth session on a cold cache miss.
-    if is_in_auth_pool_session():
+    # Callers passing their active RLS-bypassed auth-bulkhead handle (e.g. API
+    # key / SCIM auth) reuse it directly on a cold cache miss so they never
+    # attempt a nested auth-pool checkout, while non-auth sessions can never
+    # populate the process-wide cache from an RLS-restricted view.
+    if is_auth_pool_session(session):
         generation = _entitlement_cache_generation
         enabled = await _resolve_org_entitlements(session, org_id)
         _store_cached_org_entitlements(org_id, enabled, generation=generation)

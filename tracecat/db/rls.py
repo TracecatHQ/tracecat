@@ -16,6 +16,7 @@ Key features:
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING
 import sqlalchemy.orm
 from sqlalchemy import event, select, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.sql.elements import TextClause
 
 from tracecat import config
 from tracecat.audit.rls import audit_rls_violation
@@ -158,6 +160,30 @@ async def _apply_rls_context_async(
 ) -> None:
     """Apply context for the current transaction on an async SQLAlchemy session."""
     await session.execute(_RLS_CONTEXT_SQL, _build_rls_context_params(context))
+
+
+_RAW_GUC_MUTATION_RE = re.compile(
+    r"\b(?:set_config|set\s+(?:local\s+|session\s+)?app\.|reset\s+app\.)",
+    re.IGNORECASE,
+)
+
+
+@event.listens_for(sqlalchemy.orm.Session, "do_orm_execute")
+def _clear_applied_rls_context_on_raw_guc_write(
+    orm_execute_state: sqlalchemy.orm.ORMExecuteState,
+) -> None:
+    """Drop the applied RLS marker if raw SQL mutates PostgreSQL GUCs.
+
+    Catches both literal (``set_config('app.rls_bypass', ...)``) and
+    parameterized (``set_config(:name, :value, true)``) raw writes executed
+    directly on a session outside ``set_rls_context`` so the next
+    ``set_rls_context`` call always re-applies in PostgreSQL.
+    """
+    statement = orm_execute_state.statement
+    if statement is _RLS_CONTEXT_SQL or not isinstance(statement, TextClause):
+        return
+    if _RAW_GUC_MUTATION_RE.search(statement.text):
+        _clear_applied_rls_context(orm_execute_state.session)
 
 
 @event.listens_for(sqlalchemy.orm.Session, "after_begin")

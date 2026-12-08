@@ -73,7 +73,6 @@ from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.organization.management import (
     ensure_single_tenant_user_defaults_for_session,
-    invalidate_single_tenant_user_defaults_cache,
 )
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -651,7 +650,6 @@ async def _authenticate_user(
     if single_tenant_org_id is not None:
         if single_tenant_defaults.changed:
             await session.commit()
-            invalidate_single_tenant_user_defaults_cache(user.id)
             await set_rls_context(
                 session,
                 org_id=None,

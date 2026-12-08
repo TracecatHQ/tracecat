@@ -59,11 +59,6 @@ _ctx_auth_pool_session: ContextVar[AsyncSession | None] = ContextVar(
 )
 
 
-def is_in_auth_pool_session() -> bool:
-    """Return whether the current task already holds an auth-bulkhead session."""
-    return _ctx_auth_pool_session.get() is not None
-
-
 class SupportsExecute(Protocol):
     """Read surface shared by request sessions and auth handles.
 
@@ -106,6 +101,16 @@ class AuthSession:
 
     async def commit(self) -> None:
         await self._session.commit()
+
+
+def is_auth_pool_session(session: SupportsExecute) -> bool:
+    """Return whether ``session`` is the task's active RLS-bypassed auth handle."""
+    active = _ctx_auth_pool_session.get()
+    return (
+        active is not None
+        and isinstance(session, AuthSession)
+        and session._session is active
+    )
 
 
 def _assert_main_pool_checkout_allowed() -> None:

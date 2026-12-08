@@ -59,9 +59,6 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers import WorkspaceID
 from tracecat.invitations.enums import InvitationStatus
-from tracecat.organization.management import (
-    invalidate_single_tenant_user_defaults_cache,
-)
 from tracecat.service import BaseOrgService
 from tracecat_ee.rbac.schemas import GroupMemberRead, UserRoleAssignmentsReplace
 
@@ -889,7 +886,6 @@ class RBACService(BaseOrgService):
             for assignment in removed:
                 await self.session.delete(assignment)
             await self.session.commit()
-            invalidate_single_tenant_user_defaults_cache(params.user_id)
         except Exception:
             await self.session.rollback()
             raise
@@ -972,7 +968,6 @@ class RBACService(BaseOrgService):
             raise TracecatConflictError(
                 "User already has an assignment for this workspace"
             ) from e
-        invalidate_single_tenant_user_defaults_cache(user_id)
         await self.session.refresh(assignment, ["user", "role", "workspace"])
         return assignment
 
@@ -995,10 +990,8 @@ class RBACService(BaseOrgService):
         # Verify new role exists
         await self._ensure_role_assignable(role_id, assignment.workspace_id)
 
-        target_user_id = assignment.user_id
         assignment.role_id = role_id
         await self.session.commit()
-        invalidate_single_tenant_user_defaults_cache(target_user_id)
         await self.session.refresh(assignment, ["user", "role", "workspace"])
         return assignment
 
@@ -1012,10 +1005,8 @@ class RBACService(BaseOrgService):
         """Delete a user role assignment."""
         await lock_role_changes(self.session, self.organization_id)
         assignment = await self.get_user_assignment(assignment_id)
-        target_user_id = assignment.user_id
         await self.session.delete(assignment)
         await self.session.commit()
-        invalidate_single_tenant_user_defaults_cache(target_user_id)
 
     async def get_user_role_scopes(
         self,

@@ -532,3 +532,35 @@ async def test_set_rls_context_reapplies_after_savepoint_rollback(db: Any) -> No
             str(ws_b),
             str(user_id),
         )
+
+        # Direction 4: even a top-level raw set_config (literal or parameterized)
+        # invalidates the applied-context marker via do_orm_execute so a subsequent
+        # identical set_rls_context re-executes and restores bypass=off in Postgres.
+        await session.execute(
+            text(f"SELECT set_config('app.rls_bypass', '{RLS_BYPASS_ON}', true)")
+        )
+        assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+        await set_rls_context(
+            session, org_id=org_b, workspace_id=ws_b, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
+
+        await session.execute(
+            text("SELECT set_config(:name, :value, true)"),
+            {"name": "app.rls_bypass", "value": RLS_BYPASS_ON},
+        )
+        assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+        await set_rls_context(
+            session, org_id=org_b, workspace_id=ws_b, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )

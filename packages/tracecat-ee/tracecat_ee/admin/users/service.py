@@ -24,7 +24,6 @@ from tracecat.db.models import (
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.organization.management import (
     ensure_single_tenant_user_defaults_for_session,
-    invalidate_single_tenant_user_defaults_cache,
 )
 from tracecat.service import BasePlatformService
 from tracecat_ee.cases.views.ownership import delete_personal_case_views
@@ -66,9 +65,7 @@ class AdminUserService(BasePlatformService):
                 is_superuser=user.is_superuser,
                 allow_new_members=True,
             )
-            created_user_id = user.id
             await self.session.commit()
-            invalidate_single_tenant_user_defaults_cache(created_user_id)
         except IntegrityError as e:
             await self.session.rollback()
             if not is_unique_violation(e, "ix_user_email", "ix_user_email_lower"):
@@ -114,7 +111,6 @@ class AdminUserService(BasePlatformService):
             allow_new_members=True,
         )
         await self.session.commit()
-        invalidate_single_tenant_user_defaults_cache(user_id)
         await self.session.refresh(user)
         return AdminUserRead.model_validate(user)
 
@@ -150,7 +146,6 @@ class AdminUserService(BasePlatformService):
 
         user.is_superuser = False
         await self.session.commit()
-        invalidate_single_tenant_user_defaults_cache(user_id)
         await self.session.refresh(user)
         return AdminUserRead.model_validate(user)
 
@@ -217,4 +212,3 @@ class AdminUserService(BasePlatformService):
             raise ValueError(
                 "Cannot delete user because related records still reference them"
             ) from e
-        invalidate_single_tenant_user_defaults_cache(user_id)

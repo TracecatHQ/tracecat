@@ -18,6 +18,7 @@ from tracecat.db.engine import (
     get_async_auth_engine,
     get_async_session_auth_context_manager,
     get_async_session_bypass_rls_context_manager,
+    is_auth_pool_session,
 )
 from tracecat.db.models import Organization, OrganizationTier, Tier
 from tracecat.exceptions import EntitlementRequired
@@ -503,6 +504,7 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
         # Cold miss while already holding an AuthSession (API key / SCIM path)
         # must reuse the held AuthSession without nested checkout error.
         async with get_async_session_auth_context_manager() as auth_session:
+            assert is_auth_pool_session(auth_session) is True
             assert (
                 await is_org_entitled(
                     auth_session, org_id, Entitlement.SERVICE_ACCOUNTS
@@ -517,8 +519,10 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
             )
             assert len(queries) == 1
 
-        # Subsequent call from a main-pool session also hits the shared cache.
+        # Subsequent call from a main-pool session also hits the shared cache,
+        # and a non-AuthSession handle is never misclassified as an auth handle.
         async with get_async_session_bypass_rls_context_manager() as main_session:
+            assert is_auth_pool_session(main_session) is False
             assert (
                 await is_org_entitled(
                     main_session, org_id, Entitlement.SERVICE_ACCOUNTS
@@ -526,6 +530,9 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
                 is True
             )
             assert len(queries) == 1
+            async with get_async_session_auth_context_manager() as active_auth:
+                assert is_auth_pool_session(active_auth) is True
+                assert is_auth_pool_session(main_session) is False
     finally:
         event.remove(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
         invalidate_org_entitlement_cache()

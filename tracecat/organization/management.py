@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any
 from typing import cast as type_cast
 
-from async_lru import alru_cache
 from pydantic import UUID4
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +19,6 @@ from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org
 from tracecat.cases.service import CaseFieldsService
 from tracecat.db.engine import (
-    get_async_session_auth_context_manager,
     get_async_session_bypass_rls_context_manager,
 )
 from tracecat.db.errors import is_unique_violation
@@ -51,13 +49,6 @@ from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.service import WorkspaceService
 
-SINGLE_TENANT_USER_DEFAULTS_CACHE_MAXSIZE: Final = 4096
-SINGLE_TENANT_USER_DEFAULTS_CACHE_TTL_SECONDS: Final = 30
-
-
-class _SingleTenantDefaultsRepairRequired(Exception):
-    """Internal sentinel indicating single-tenant user defaults must be repaired."""
-
 
 @dataclass(frozen=True)
 class SingleTenantUserDefaultsResult:
@@ -67,64 +58,68 @@ class SingleTenantUserDefaultsResult:
     changed: bool
 
 
-@alru_cache(
-    maxsize=SINGLE_TENANT_USER_DEFAULTS_CACHE_MAXSIZE,
-    ttl=SINGLE_TENANT_USER_DEFAULTS_CACHE_TTL_SECONDS,
-)
-async def _get_verified_single_tenant_org_id_cached(
+async def _check_single_tenant_steady_state(
+    *,
+    session: AsyncSession,
     user_id: uuid.UUID,
     is_superuser: bool,
-) -> OrganizationID:
-    """Verify steady-state single-tenant membership/role without mutating state.
+) -> tuple[OrganizationID | None, bool]:
+    """Read live single-tenant default-org membership (and owner role) in one query.
 
-    Raises ``_SingleTenantDefaultsRepairRequired`` whenever the default org,
-    membership, or superuser owner role is missing so non-steady states are
-    never cached and fall through to the caller's transactional repair path.
+    Returns ``(default_org_id, is_steady_state)``:
+    - ``(None, False)`` when no organization exists yet (caller must bootstrap).
+    - ``(default_org_id, True)`` when membership (and superuser owner role) is
+      already satisfied with no repair needed.
+    - ``(default_org_id, False)`` when the user is not a member or is a
+      superuser missing the ``organization-owner`` assignment.
+
+    Runs live against PostgreSQL inside the caller's session rather than a
+    process-local cache so membership removals take effect immediately across
+    all API workers.
     """
-    async with get_async_session_auth_context_manager() as session:
-        org_result = await session.execute(
-            select(Organization.id).order_by(Organization.created_at.asc()).limit(1)
+    default_org_subq = (
+        select(Organization.id)
+        .order_by(Organization.created_at.asc())
+        .limit(1)
+        .subquery()
+    )
+    has_membership = (
+        select(1)
+        .select_from(OrganizationMembership)
+        .where(
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.organization_id == default_org_subq.c.id,
         )
-        organization_id = org_result.scalar_one_or_none()
-        if organization_id is None:
-            raise _SingleTenantDefaultsRepairRequired
+        .exists()
+    )
+    if not is_superuser:
+        row = (
+            await session.execute(select(default_org_subq.c.id, has_membership))
+        ).one_or_none()
+        if row is None:
+            return None, False
+        return row[0], bool(row[1])
 
-        membership_result = await session.execute(
-            select(
-                exists().where(
-                    OrganizationMembership.user_id == user_id,
-                    OrganizationMembership.organization_id == organization_id,
-                )
-            )
+    has_owner_role = (
+        select(1)
+        .select_from(UserRoleAssignment)
+        .join(DBRole, UserRoleAssignment.role_id == DBRole.id)
+        .where(
+            UserRoleAssignment.user_id == user_id,
+            UserRoleAssignment.organization_id == default_org_subq.c.id,
+            UserRoleAssignment.workspace_id.is_(None),
+            DBRole.slug == "organization-owner",
         )
-        if not membership_result.scalar():
-            raise _SingleTenantDefaultsRepairRequired
-
-        if is_superuser:
-            role_result = await session.execute(
-                select(DBRole.slug)
-                .join(UserRoleAssignment, UserRoleAssignment.role_id == DBRole.id)
-                .where(
-                    UserRoleAssignment.user_id == user_id,
-                    UserRoleAssignment.organization_id == organization_id,
-                    UserRoleAssignment.workspace_id.is_(None),
-                )
-            )
-            if role_result.scalar_one_or_none() != "organization-owner":
-                raise _SingleTenantDefaultsRepairRequired
-
-        return organization_id
-
-
-def invalidate_single_tenant_user_defaults_cache(
-    user_id: uuid.UUID | None = None,
-) -> None:
-    """Evict cached single-tenant defaults after membership or role mutations."""
-    if user_id is None:
-        _get_verified_single_tenant_org_id_cached.cache_clear()
-        return
-    _get_verified_single_tenant_org_id_cached.cache_invalidate(user_id, False)
-    _get_verified_single_tenant_org_id_cached.cache_invalidate(user_id, True)
+        .exists()
+    )
+    row = (
+        await session.execute(
+            select(default_org_subq.c.id, has_membership, has_owner_role)
+        )
+    ).one_or_none()
+    if row is None:
+        return None, False
+    return row[0], bool(row[1]) and bool(row[2])
 
 
 async def ensure_organization_defaults(
@@ -450,8 +445,6 @@ async def ensure_single_tenant_user_defaults(
             allow_new_members=allow_new_members,
         )
         await session.commit()
-    if result.changed:
-        invalidate_single_tenant_user_defaults_cache(user_id)
     return result.organization_id
 
 
@@ -476,17 +469,26 @@ async def ensure_single_tenant_user_defaults_for_session(
         return SingleTenantUserDefaultsResult(organization_id=None, changed=False)
 
     if organization_id is None and not allow_new_members:
-        try:
-            cached_org_id = await _get_verified_single_tenant_org_id_cached(
-                user_id, is_superuser
-            )
-        except _SingleTenantDefaultsRepairRequired:
-            pass
-        else:
-            return SingleTenantUserDefaultsResult(
-                organization_id=cached_org_id,
-                changed=False,
-            )
+        default_org_id, is_steady_state = await _check_single_tenant_steady_state(
+            session=session,
+            user_id=user_id,
+            is_superuser=is_superuser,
+        )
+        if default_org_id is not None:
+            if is_steady_state:
+                return SingleTenantUserDefaultsResult(
+                    organization_id=default_org_id,
+                    changed=False,
+                )
+            if not is_superuser:
+                # Regular user with allow_new_members=False and no membership
+                # in the default org: nothing to admit or repair.
+                return SingleTenantUserDefaultsResult(
+                    organization_id=None,
+                    changed=False,
+                )
+            # Superuser needs membership/owner repair; reuse the fetched org ID.
+            organization_id = default_org_id
 
     if organization_id is None:
         try:
@@ -535,6 +537,12 @@ async def ensure_single_tenant_user_defaults_in_session(
     # Self-service paths repair existing members but never admit new ones.
     if membership is None and not allow_new_members and not is_superuser:
         return None
+
+    # Regular members never receive a forced org-wide role assignment (any
+    # assignment comes from explicit RBAC or a group grant), so presence of the
+    # membership row alone satisfies steady state without querying roles.
+    if membership is not None and not is_superuser:
+        return False
 
     assignment_result = await session.execute(
         select(UserRoleAssignment, DBRole.slug)

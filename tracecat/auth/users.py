@@ -80,10 +80,7 @@ from tracecat.exceptions import TracecatAuthorizationError, TracecatNotFoundErro
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.organization.domains import normalize_domain
-from tracecat.organization.management import (
-    ensure_single_tenant_user_defaults,
-    invalidate_single_tenant_user_defaults_cache,
-)
+from tracecat.organization.management import ensure_single_tenant_user_defaults
 from tracecat.settings.service import get_setting_from_bypass_session
 
 
@@ -936,7 +933,6 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         await delete_personal_case_views(session, user.id)
         await delete_personal_views(session, user.id)
         await record_user_unassigned(session, user.id, actor_id=actor_id)
-        invalidate_single_tenant_user_defaults_cache(user.id)
 
     async def saml_callback(
         self,
