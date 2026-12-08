@@ -115,7 +115,7 @@ async def start_revert_run(
         call=ResponseActionCallKind.REVERT,
         inputs=run.inputs,
         result=run.result,
-        on_case_task=run.on_case_task,
+        keep_case_task=run.on_case_task,
     )
     revert = await service.claim_revert(
         wf_exec_id,

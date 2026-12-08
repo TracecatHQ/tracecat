@@ -212,15 +212,16 @@ def build_call_payload(
     call: ResponseActionCallKind,
     inputs: Any,
     result: Any,
-    on_case_task: bool,
+    keep_case_task: bool,
 ) -> tuple[dict[str, Any] | None, Any]:
     """Action args (``None`` for a workflow) and trigger payload of a revert or
-    check. A workflow on a case task keeps the run's ``case_id`` and ``task_id``.
+    check. With ``keep_case_task``, a workflow's payload keeps the ``case_id``
+    and ``task_id`` of the run's inputs; each caller decides when that applies.
     """
     if target.runs_as_action:
         return build_action_call(call_args, call=call, inputs=inputs, result=result)
     payload = build_call_inputs(call_args, call=call, inputs=inputs, result=result)
-    if on_case_task and isinstance(inputs, dict) and isinstance(payload, dict):
+    if keep_case_task and isinstance(inputs, dict) and isinstance(payload, dict):
         # The call runs on the same case task as the run it calls on
         payload = {
             **payload,

@@ -229,7 +229,8 @@ async def start_check_run(
         call=ResponseActionCallKind.CHECK,
         inputs=inputs,
         result=result,
-        on_case_task=correlation_id is not None,
+        # A run with any correlation ID keeps its case and task IDs, as before
+        keep_case_task=correlation_id is not None,
     )
     target = await service.build_call_target(
         response_action,
