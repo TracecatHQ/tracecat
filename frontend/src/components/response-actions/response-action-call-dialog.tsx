@@ -252,7 +252,10 @@ export function ResponseActionCallDialog({
                   id="response-action-call-action"
                   className="text-xs"
                   value={actionName}
-                  onChange={(event) => setActionName(event.target.value)}
+                  onChange={(event) => {
+                    setActionName(event.target.value)
+                    setError(null)
+                  }}
                   placeholder="core.http_request"
                 />
               </div>
@@ -260,7 +263,10 @@ export function ResponseActionCallDialog({
             {targetKind === "agent" ? (
               <ResponseActionAgentFields
                 value={agent}
-                onChange={setAgent}
+                onChange={(next) => {
+                  setAgent(next)
+                  setError(null)
+                }}
                 savedAgentName={saved?.agent_name}
                 placeholder={copy.promptPlaceholder}
                 idPrefix="response-action-call"
@@ -271,7 +277,10 @@ export function ResponseActionCallDialog({
                 <Label className="text-xs">Inputs</Label>
                 <CodeEditor
                   value={source}
-                  onChange={setSource}
+                  onChange={(next) => {
+                    setSource(next)
+                    setError(null)
+                  }}
                   language="yaml"
                   placeholder={copy.placeholder}
                   className="[&_.cm-editor]:min-h-[220px]"

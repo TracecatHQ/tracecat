@@ -100,7 +100,10 @@ export function ResponseActionAgentDialog({
           >
             <ResponseActionAgentFields
               value={value}
-              onChange={setValue}
+              onChange={(next) => {
+                setValue(next)
+                setError(null)
+              }}
               savedAgentName={responseAction.agent_name}
               placeholder={RUN_PROMPT_PLACEHOLDER}
               idPrefix="response-action-agent"

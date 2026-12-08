@@ -88,6 +88,24 @@ describe("ResponseActionAgentDialog", () => {
     expect(mockMutate).toHaveBeenCalledTimes(1)
   })
 
+  it("clears the prompt error once the prompt is typed", () => {
+    render(
+      <ResponseActionAgentDialog
+        responseAction={RESPONSE_ACTION}
+        onClose={jest.fn()}
+      />
+    )
+    const prompt = screen.getByLabelText("Prompt")
+
+    fireEvent.change(prompt, { target: { value: "" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(screen.getByText("Enter a prompt")).toBeInTheDocument()
+    expect(mockMutate).not.toHaveBeenCalled()
+
+    fireEvent.change(prompt, { target: { value: "Delete it." } })
+    expect(screen.queryByText("Enter a prompt")).not.toBeInTheDocument()
+  })
+
   it("takes the prompt limit from the API schema", () => {
     expect(RESPONSE_ACTION_PROMPT_MAX_LENGTH).toBe(20000)
   })
