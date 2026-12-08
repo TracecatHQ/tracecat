@@ -12,6 +12,23 @@ export function caseDurationsQueryKey(caseId: string, workspaceId: string) {
   return ["case-durations", caseId, workspaceId] as const
 }
 
+/** Query key for a case's durations read after one version of the case. */
+export function caseDurationsVersionQueryKey(
+  caseId: string,
+  workspaceId: string,
+  caseVersion: number
+) {
+  return [...caseDurationsQueryKey(caseId, workspaceId), caseVersion] as const
+}
+
+/** The case version in a `caseDurationsVersionQueryKey`, if it is one. */
+export function caseDurationsKeyVersion(
+  queryKey: readonly unknown[]
+): number | undefined {
+  const version = queryKey[caseDurationsQueryKey("", "").length]
+  return typeof version === "number" ? version : undefined
+}
+
 /** Invalidate field metadata and case data after a field definition changes. */
 export async function invalidateCaseFieldQueries(
   queryClient: QueryClient,
@@ -56,10 +73,11 @@ export async function invalidateCaseListAndDetails(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ["cases"] }),
-    queryClient.invalidateQueries({ queryKey: ["case"] }),
+    // Reading a case records a case_viewed event, so read events after it.
+    queryClient
+      .invalidateQueries({ queryKey: ["case"] })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["case-events"] })),
   ])
-  // Reading a case records a case_viewed event, so read events after it.
-  await queryClient.invalidateQueries({ queryKey: ["case-events"] })
 }
 
 /**

@@ -396,7 +396,9 @@ import {
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
 import {
+  caseDurationsKeyVersion,
   caseDurationsQueryKey,
+  caseDurationsVersionQueryKey,
   invalidateAfterCaseUpdate,
   invalidateCaseActivityQueries,
 } from "@/lib/cases/invalidation"
@@ -4319,10 +4321,10 @@ function latestCaseDurations(
   for (const [key, data] of queryClient.getQueriesData<CaseDurationRead[]>({
     queryKey: caseDurationsQueryKey(caseId, workspaceId),
   })) {
-    const version = key[3]
+    const version = caseDurationsKeyVersion(key)
     if (
       data !== undefined &&
-      typeof version === "number" &&
+      version !== undefined &&
       (latest === undefined || version > latest.version)
     ) {
       latest = { version, data }
@@ -4357,7 +4359,7 @@ export function useCaseDurations({
     isLoading: caseDurationsIsLoading,
     error: caseDurationsError,
   } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: [...caseDurationsQueryKey(caseId, workspaceId), caseVersion],
+    queryKey: caseDurationsVersionQueryKey(caseId, workspaceId, caseVersion),
     queryFn: async () => await listCaseDurations(workspaceId, caseId),
     enabled: Boolean(caseId && workspaceId) && caseVersion > 0 && enabled,
     initialData: () => latestCaseDurations(queryClient, caseId, workspaceId),
