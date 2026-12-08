@@ -77,19 +77,51 @@ _DESCRIPTION_DESCRIPTION = (
     "Description. Defaults to the description of the workflow or registry action."
 )
 _REVERT_DESCRIPTION = (
-    "The workflow or registry action that undoes a run of this response "
-    "action, and the arguments it is called with. The arguments may be "
-    "expressions over the run being reverted: `RUN.inputs` is what it was "
-    "started with and `RUN.result` is what it returned, for example "
-    "`${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts "
+    "The workflow, registry action or agent that undoes a run of this "
+    "response action, and the arguments or prompt it is called with. They "
+    "may be expressions over the run being reverted: `RUN.inputs` is what it "
+    "was started with and `RUN.result` is what it returned, for example "
+    "`${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's "
+    "answer under `RUN.result.output`. A workflow with no arguments starts "
     "with the reverted run's inputs."
 )
 _CHECK_DESCRIPTION = (
-    "The workflow or registry action that checks a run of this response "
-    "action before it starts, and the arguments it is called with. The "
-    "arguments may read the inputs the run would start with from `TRIGGER`. "
-    "A workflow with no arguments starts with those inputs."
+    "The workflow, registry action or agent that checks a run of this "
+    "response action before it starts, and the arguments or prompt it is "
+    "called with. They may read the inputs the run would start with from "
+    "`TRIGGER`. A workflow with no arguments starts with those inputs."
 )
+_AGENT_DESCRIPTION = (
+    "Slug of the agent to run, for example `rds-operator`. The agent keeps "
+    "its own instructions, skills, tools and tool approvals."
+)
+_PROMPT_DESCRIPTION = "What the agent is asked to do. Required with `agent`."
+
+AgentSlug = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
+]
+ResponseActionPrompt = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)
+]
+
+
+def _check_target(
+    workflow_id: AnyWorkflowID | None,
+    action_name: str | None,
+    agent: str | None,
+    prompt: str | None,
+    args: dict[str, Any] | None,
+) -> None:
+    targets = [workflow_id, action_name, agent]
+    if sum(target is not None for target in targets) != 1:
+        raise ValueError("Provide exactly one of workflow_id, action_name or agent")
+    if agent is None and prompt is not None:
+        raise ValueError("prompt applies to an agent only")
+    if agent is not None:
+        if prompt is None:
+            raise ValueError("An agent needs a prompt")
+        if args:
+            raise ValueError("An agent takes a prompt, not args")
 
 
 def _check_ref(value: str | None) -> str | None:
@@ -161,7 +193,7 @@ class ResponseActionClassificationRead(Schema):
 
 
 class ResponseActionCall(Schema):
-    """A workflow or registry action to call, and the arguments to call it with."""
+    """A workflow, registry action or agent to call, and what to call it with."""
 
     workflow_id: AnyWorkflowID | None = Field(
         default=None, description="Workflow to run."
@@ -172,6 +204,10 @@ class ResponseActionCall(Schema):
         max_length=255,
         description="Registry action to run, for example `core.http_request`.",
     )
+    agent: AgentSlug | None = Field(default=None, description=_AGENT_DESCRIPTION)
+    prompt: ResponseActionPrompt | None = Field(
+        default=None, description=_PROMPT_DESCRIPTION
+    )
     args: dict[str, Any] | None = Field(
         default=None,
         description="An action's arguments, or a workflow's trigger inputs.",
@@ -179,8 +215,9 @@ class ResponseActionCall(Schema):
 
     @model_validator(mode="after")
     def exactly_one_target(self) -> Self:
-        if (self.workflow_id is None) == (self.action_name is None):
-            raise ValueError("Provide exactly one of workflow_id or action_name")
+        _check_target(
+            self.workflow_id, self.action_name, self.agent, self.prompt, self.args
+        )
         return self
 
 
@@ -189,6 +226,13 @@ class ResponseActionCallRead(Schema):
     workflow_alias: str | None = None
     workflow_title: str | None = None
     action_name: str | None = None
+    agent: str | None = Field(
+        default=None,
+        description="Slug of the agent. Null when the agent was deleted.",
+    )
+    agent_preset_id: uuid.UUID | None = None
+    agent_name: str | None = None
+    prompt: str | None = None
     args: dict[str, Any] | None = None
 
     @field_validator("workflow_id", mode="before")
@@ -200,7 +244,7 @@ class ResponseActionCallRead(Schema):
 
 
 class ResponseActionRead(Schema):
-    """A workflow or registry action that case tasks and comment commands may run."""
+    """A workflow, registry action or agent that case tasks and comment commands may run."""
 
     id: uuid.UUID
     ref: str = Field(..., description=_REF_DESCRIPTION)
@@ -220,7 +264,18 @@ class ResponseActionRead(Schema):
     action_group: str | None = None
     available: bool = Field(
         default=True,
-        description="False when the action is no longer in the registry.",
+        description=(
+            "False when the action is no longer in the registry, or the agent "
+            "was deleted."
+        ),
+    )
+    agent: str | None = Field(
+        default=None, description="Slug of the agent. Null unless it runs an agent."
+    )
+    agent_preset_id: uuid.UUID | None = None
+    agent_name: str | None = None
+    prompt: str | None = Field(
+        default=None, description="What the agent is asked to do."
     )
     args: dict[str, Any] | None = None
     icon: str | None = Field(default=None, description=_ICON_DESCRIPTION)
@@ -236,7 +291,8 @@ class ResponseActionRead(Schema):
         default=None, description=_CHECK_DESCRIPTION + " Null when it has none."
     )
     revertible: bool = Field(
-        default=False, description="Whether it has a revert workflow or action."
+        default=False,
+        description="Whether it has a revert workflow, action or agent.",
     )
     task_count: int = Field(default=0, description="Case tasks that use it.")
     created_at: datetime
@@ -251,7 +307,7 @@ class ResponseActionRead(Schema):
 
 
 class ResponseActionCreate(Schema):
-    """Add a workflow or a registry action to the workspace's response actions."""
+    """Add a workflow, a registry action or an agent to the workspace's response actions."""
 
     workflow_id: AnyWorkflowID | None = Field(default=None)
     action_name: str | None = Field(
@@ -259,6 +315,13 @@ class ResponseActionCreate(Schema):
         min_length=1,
         max_length=255,
         description="Registry action name, for example `tools.slack.post_message`.",
+    )
+    agent: AgentSlug | None = Field(default=None, description=_AGENT_DESCRIPTION)
+    prompt: ResponseActionPrompt | None = Field(
+        default=None,
+        description=_PROMPT_DESCRIPTION
+        + " It may read the inputs the task or comment runs it with from "
+        "`TRIGGER`, for example `${{ TRIGGER.host }}`.",
     )
     args: dict[str, Any] | None = Field(
         default=None,
@@ -303,8 +366,9 @@ class ResponseActionCreate(Schema):
 
     @model_validator(mode="after")
     def exactly_one_target(self) -> Self:
-        if (self.workflow_id is None) == (self.action_name is None):
-            raise ValueError("Provide exactly one of workflow_id or action_name")
+        _check_target(
+            self.workflow_id, self.action_name, self.agent, self.prompt, self.args
+        )
         if self.icon is not None and self.workflow_id is None:
             raise ValueError("A custom icon applies to workflows only")
         if self.icon_color is not None and not (self.icon or "").startswith(
@@ -332,6 +396,16 @@ class ResponseActionUpdate(Schema):
         description=_DESCRIPTION_DESCRIPTION + " Null restores the default.",
     )
     args: dict[str, Any] | None = Field(default=None)
+    agent: AgentSlug | None = Field(
+        default=None,
+        description=_AGENT_DESCRIPTION + " Applies to a response action that "
+        "runs an agent.",
+    )
+    prompt: ResponseActionPrompt | None = Field(
+        default=None,
+        description=_PROMPT_DESCRIPTION.removesuffix(" Required with `agent`.")
+        + " Applies to a response action that runs an agent.",
+    )
     icon: ResponseActionIcon | None = Field(default=None, description=_ICON_DESCRIPTION)
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description=_ICON_COLOR_DESCRIPTION
@@ -365,7 +439,7 @@ class ResponseActionRevertRunCreate(Schema):
         ...,
         description=(
             "Completed run to revert. It must be a run of a response action "
-            "that has a revert workflow or action."
+            "that has a revert."
         ),
     )
 

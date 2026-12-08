@@ -69,9 +69,15 @@ export function CaseTaskWorkflowCommand({
   )
   const actionItems = responseActions.filter((item) => item.kind === "action")
 
+  const agentItems = responseActions.filter((item) => item.kind === "agent")
+
   function renderItem(item: ResponseActionRead) {
-    const hint =
-      item.kind === "workflow" ? item.workflow_alias : item.action_name
+    let hint = item.action_name
+    if (item.kind === "workflow") {
+      hint = item.workflow_alias
+    } else if (item.kind === "agent") {
+      hint = item.agent
+    }
     return (
       <WorkflowCommandItem
         key={item.id}
@@ -134,10 +140,18 @@ export function CaseTaskWorkflowCommand({
             </CommandGroup>
           </>
         )}
+        {agentItems.length > 0 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Agents">
+              {agentItems.map(renderItem)}
+            </CommandGroup>
+          </>
+        )}
         {responseActions.length === 0 && (
           <p className="px-3 pb-3 pt-1 text-[11px] text-muted-foreground">
-            Add workflows or actions under Response actions to run them from a
-            task.
+            Add workflows, actions or agents under Response actions to run them
+            from a task.
           </p>
         )}
       </CommandList>

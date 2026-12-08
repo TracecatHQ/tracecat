@@ -2781,6 +2781,14 @@ class CaseCommentsService(BaseWorkspaceService):
                 action_response_action_id=response_action.id,
                 action_name=response_action.action_name,
             )
+        if response_action.agent_preset_id is not None:
+            return CommentRunTarget(
+                id=response_action.id,
+                title=response_action.title or "Agent",
+                alias=None,
+                action_response_action_id=response_action.id,
+                action_name=None,
+            )
         workflow = response_action.workflow
         if workflow is None:
             raise TracecatValidationError("Workflow not found")

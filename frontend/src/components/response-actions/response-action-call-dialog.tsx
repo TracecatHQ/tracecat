@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { type FormEvent, useState } from "react"
 import { stringify } from "yaml"
 import type {
   ApiError,
@@ -9,6 +9,12 @@ import type {
   ResponseActionRead,
 } from "@/client"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
+import {
+  parseResponseActionAgent,
+  ResponseActionAgentFields,
+  type ResponseActionAgentValue,
+  submitOnModEnter,
+} from "@/components/response-actions/response-action-agent-fields"
 import { parseResponseActionInputs } from "@/components/response-actions/response-action-inputs-dialog"
 import { Button } from "@/components/ui/button"
 import {
@@ -37,24 +43,34 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 /** A call a response action makes besides its own run. */
 export type ResponseActionCallKind = "revert" | "check"
 
-type TargetKind = "none" | "workflow" | "action"
+type TargetKind = "none" | "workflow" | "action" | "agent"
 
 const COPY: Record<
   ResponseActionCallKind,
-  { title: string; description: string; placeholder: string; saved: string }
+  {
+    title: string
+    description: string
+    placeholder: string
+    promptPlaceholder: string
+    saved: string
+  }
 > = {
   revert: {
     title: "Edit revert",
     description:
-      "The workflow or action that undoes a run. Its inputs read the run with RUN.inputs and RUN.result expressions. A workflow with no inputs reuses the run's inputs.",
+      "The workflow, action or agent that undoes a run. Its inputs or prompt read the run with RUN.inputs and RUN.result expressions. A workflow with no inputs reuses the run's inputs.",
     placeholder: "host_id: ${{ RUN.result.host_id }}",
+    promptPlaceholder:
+      "Release host ${{ RUN.inputs.host_id }} from isolation. The run reported: ${{ RUN.result.output }}",
     saved: "Revert saved",
   },
   check: {
     title: "Edit check",
     description:
-      "The workflow or action that checks a run before it starts, such as looking the target up. Its inputs read the inputs of the run with TRIGGER expressions. A workflow with no inputs gets them unchanged.",
+      "The workflow, action or agent that checks a run before it starts, such as looking the target up. Its inputs or prompt read the inputs of the run with TRIGGER expressions. A workflow with no inputs gets them unchanged.",
     placeholder: "host_id: ${{ TRIGGER.host_id }}",
+    promptPlaceholder:
+      "Confirm host ${{ TRIGGER.host_id }} exists and is online. Change nothing.",
     saved: "Check saved",
   },
 }
@@ -62,8 +78,11 @@ const COPY: Record<
 function targetKindOf(call: ResponseActionCallRead | null | undefined) {
   if (call?.workflow_id) return "workflow"
   if (call?.action_name) return "action"
+  if (call?.agent) return "agent"
   return "none"
 }
+
+const FORM_ID = "response-action-call-form"
 
 /** Props for {@link ResponseActionCallDialog}. */
 export interface ResponseActionCallDialogProps {
@@ -74,7 +93,7 @@ export interface ResponseActionCallDialogProps {
   onClose: () => void
 }
 
-/** Edit the workflow or action that reverts or checks a response action's run. */
+/** Edit the workflow, action or agent that reverts or checks a response action's run. */
 export function ResponseActionCallDialog({
   responseAction,
   kind,
@@ -90,6 +109,10 @@ export function ResponseActionCallDialog({
   )
   const [workflowId, setWorkflowId] = useState(saved?.workflow_id ?? "")
   const [actionName, setActionName] = useState(saved?.action_name ?? "")
+  const [agent, setAgent] = useState<ResponseActionAgentValue>({
+    agent: saved?.agent ?? "",
+    prompt: saved?.prompt ?? "",
+  })
   const [source, setSource] = useState(() =>
     saved?.args && Object.keys(saved.args).length > 0
       ? stringify(saved.args)
@@ -99,6 +122,7 @@ export function ResponseActionCallDialog({
 
   function buildCall(): ResponseActionCall | null {
     if (targetKind === "none") return null
+    if (targetKind === "agent") return parseResponseActionAgent(agent)
     const args = parseResponseActionInputs(source)
     if (targetKind === "workflow") {
       if (!workflowId) throw new Error("Choose a workflow")
@@ -109,12 +133,13 @@ export function ResponseActionCallDialog({
     return { action_name: name, args }
   }
 
-  function handleSave() {
+  function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     let call: ResponseActionCall | null
     try {
       call = buildCall()
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Invalid YAML")
+      setError(e instanceof Error ? e.message : "Invalid inputs")
       return
     }
     setError(null)
@@ -149,7 +174,12 @@ export function ResponseActionCallDialog({
           <DialogDescription>{copy.description}</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <div className="space-y-4">
+          <form
+            id={FORM_ID}
+            className="space-y-4"
+            onSubmit={handleSave}
+            onKeyDown={submitOnModEnter}
+          >
             <div className="space-y-2">
               <Label htmlFor="response-action-call-kind" className="text-xs">
                 Runs
@@ -168,6 +198,7 @@ export function ResponseActionCallDialog({
                   <SelectItem value="none">Nothing</SelectItem>
                   <SelectItem value="workflow">Workflow</SelectItem>
                   <SelectItem value="action">Action</SelectItem>
+                  <SelectItem value="agent">Agent</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -221,17 +252,35 @@ export function ResponseActionCallDialog({
                   id="response-action-call-action"
                   className="text-xs"
                   value={actionName}
-                  onChange={(event) => setActionName(event.target.value)}
+                  onChange={(event) => {
+                    setActionName(event.target.value)
+                    setError(null)
+                  }}
                   placeholder="core.http_request"
                 />
               </div>
             ) : null}
-            {targetKind !== "none" ? (
+            {targetKind === "agent" ? (
+              <ResponseActionAgentFields
+                value={agent}
+                onChange={(next) => {
+                  setAgent(next)
+                  setError(null)
+                }}
+                savedAgentName={saved?.agent_name}
+                placeholder={copy.promptPlaceholder}
+                idPrefix="response-action-call"
+              />
+            ) : null}
+            {targetKind === "workflow" || targetKind === "action" ? (
               <div className="space-y-2">
                 <Label className="text-xs">Inputs</Label>
                 <CodeEditor
                   value={source}
-                  onChange={setSource}
+                  onChange={(next) => {
+                    setSource(next)
+                    setError(null)
+                  }}
                   language="yaml"
                   placeholder={copy.placeholder}
                   className="[&_.cm-editor]:min-h-[220px]"
@@ -239,13 +288,14 @@ export function ResponseActionCallDialog({
               </div>
             ) : null}
             {error ? <p className="text-xs text-destructive">{error}</p> : null}
-          </div>
+          </form>
         </DialogBody>
         <DialogFooter>
           <Button
             size="sm"
+            type="submit"
+            form={FORM_ID}
             disabled={updateResponseActionCall.isPending}
-            onClick={handleSave}
           >
             Save
           </Button>

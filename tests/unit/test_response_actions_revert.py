@@ -34,7 +34,10 @@ from tracecat.response_actions.schemas import (
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
-from tracecat.response_actions.types import ResponseActionRunTarget
+from tracecat.response_actions.types import (
+    ResponseActionRunTarget,
+    ResponseActionTarget,
+)
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.executions.service import (
     WorkflowExecutionNotFoundError,
@@ -191,14 +194,14 @@ def service(
         )
 
     async def workflow_target(
-        response_action: ResponseAction, **kwargs: Any
+        response_action: ResponseAction, target: ResponseActionTarget, **kwargs: Any
     ) -> ResponseActionRunTarget:
-        if kwargs["workflow_id"] is None:
-            return await build_target(response_action, **kwargs)
+        if target.workflow_id is None:
+            return await build_target(response_action, target, **kwargs)
         # A workflow target needs a published definition, which is not under test
         return ResponseActionRunTarget(
             dsl=cast(DSLInput, None),
-            wf_id=WorkflowUUID.new(kwargs["workflow_id"]),
+            wf_id=WorkflowUUID.new(target.workflow_id),
             registry_lock=None,
             title="Workflow",
             alias=None,

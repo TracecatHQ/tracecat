@@ -6304,8 +6304,6 @@ export const agentSessionsGetPendingSessionCount = (
 /**
  * Search Sessions
  * Search the sessions shown on the Sessions page, with cursor pagination.
- *
- * Filtering by case requires the case add-ons entitlement.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.limit
@@ -19894,6 +19892,7 @@ export const workflowExecutionsGetWorkflowExecution = (
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.executionId
+ * @param data.runId Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
  * @returns WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_ Successful Response
  * @throws ApiError
  */
@@ -19906,6 +19905,9 @@ export const workflowExecutionsGetWorkflowExecutionCompact = (
     path: {
       workspace_id: data.workspaceId,
       execution_id: data.executionId,
+    },
+    query: {
+      run_id: data.runId,
     },
     errors: {
       422: "Validation Error",

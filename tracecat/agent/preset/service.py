@@ -99,6 +99,7 @@ from tracecat.db.models import (
     AgentPresetVersion,
     AgentPresetVersionSkill,
     MCPIntegration,
+    ResponseAction,
     Skill,
     SkillVersion,
     Workspace,
@@ -106,7 +107,11 @@ from tracecat.db.models import (
 )
 from tracecat.db.soft_delete import with_deleted
 from tracecat.dsl.common import create_default_execution_context
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.executor.secret_preprocessors import collect_mask_values
 from tracecat.executor.service import get_workspace_variables
 from tracecat.expressions.eval import collect_expressions, eval_templated_object
@@ -1173,13 +1178,44 @@ class AgentPresetService(BaseWorkspaceService):
                 " make another agent the default before deleting this one"
             )
 
+    async def _require_no_response_action(self, preset_id: uuid.UUID) -> None:
+        """Refuse to delete an agent a response action runs, reverts or checks with.
+
+        Raises:
+            TracecatConflictError: With the response action refs in ``detail``.
+        """
+        refs = await self.session.scalars(
+            select(ResponseAction.ref)
+            .where(
+                ResponseAction.workspace_id == self.workspace_id,
+                sa.or_(
+                    ResponseAction.agent_preset_id == preset_id,
+                    ResponseAction.revert_agent_preset_id == preset_id,
+                    ResponseAction.check_agent_preset_id == preset_id,
+                ),
+            )
+            .order_by(ResponseAction.ref)
+        )
+        if referenced_by := list(refs.all()):
+            raise TracecatConflictError(
+                f"Agent is used by response actions: {', '.join(referenced_by)}",
+                detail={
+                    "code": "referenced_by_response_action",
+                    "referenced_by": referenced_by,
+                },
+            )
+
     @require_scope("agent:delete")
     @audit_log(resource_type="agent_preset", action="delete")
     async def delete_preset(
         self,
         preset: AgentPreset,
     ) -> None:
-        """Delete a preset and permanently unlink it from heads and history."""
+        """Delete a preset and permanently unlink it from heads and history.
+
+        Raises:
+            TracecatConflictError: If a response action uses the preset.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
@@ -1198,6 +1234,7 @@ class AgentPresetService(BaseWorkspaceService):
         )
         await self._lock_preset_row(preset.id)
         await self._require_no_platform_channel_install(preset.id)
+        await self._require_no_response_action(preset.id)
         channel_service = AgentChannelService(self.session, role=self.role)
         await channel_service.deactivate_tokens_for_preset(preset.id)
         for model in (AgentPreset, AgentPresetVersion):

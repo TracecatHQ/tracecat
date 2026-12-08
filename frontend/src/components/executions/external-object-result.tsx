@@ -38,12 +38,15 @@ function shouldProbeDownloadUrl(downloadUrl: string): boolean {
 
 export function ExternalObjectResult({
   executionId,
+  runId,
   eventId,
   external,
   collectionIndex,
   compact = false,
 }: {
   executionId: string
+  /** Temporal run ID of one attempt of a reset execution; latest when omitted. */
+  runId?: string
   eventId: number
   external: ExternalStoredObject
   collectionIndex?: number
@@ -65,6 +68,7 @@ export function ExternalObjectResult({
     collectionIndex,
     eventId,
     executionId,
+    runId,
     external.ref.key,
     external.ref.sha256,
   ])
@@ -78,6 +82,7 @@ export function ExternalObjectResult({
           workspaceId,
           requestBody: {
             event_id: eventId,
+            run_id: runId,
             collection_index: collectionIndex,
           },
         })
@@ -128,6 +133,7 @@ export function ExternalObjectResult({
           workspaceId,
           requestBody: {
             event_id: eventId,
+            run_id: runId,
             collection_index: collectionIndex,
           },
         })

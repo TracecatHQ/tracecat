@@ -12,7 +12,6 @@ import {
   SavedViewMenu,
   useSavedViewEditor,
 } from "@/components/views/saved-view-switcher"
-import { useEntitlements } from "@/hooks/use-entitlements"
 import { useLocalStorage } from "@/hooks/use-local-storage"
 import {
   type ActiveSavedView,
@@ -28,7 +27,9 @@ import {
   getSessionsHrefWithoutCaseFilter,
   normalizeSessionColumns,
   parseSessionsCaseId,
+  parseSessionsSessionId,
   SESSION_COLUMN_IDS,
+  SESSIONS_SESSION_PARAM,
   type SessionColumnId,
   type SessionFilters,
   sessionStateToView,
@@ -76,13 +77,10 @@ function SessionsList({
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
-  const requestedCaseId = parseSessionsCaseId(
-    searchParams?.get("caseId") ?? null
+  const caseId = parseSessionsCaseId(searchParams?.get("caseId") ?? null)
+  const linkedSessionId = parseSessionsSessionId(
+    searchParams?.get(SESSIONS_SESSION_PARAM) ?? null
   )
-  // Case-filtered sessions require case add-ons; ignore the param otherwise.
-  const caseId =
-    requestedCaseId && hasEntitlement("case_addons") ? requestedCaseId : null
 
   const { view } = active
   const initial = useMemo(
@@ -121,8 +119,8 @@ function SessionsList({
     filters,
     orderBy,
     sort,
-    enabled: requestedCaseId === null || !entitlementsLoading,
     caseId,
+    initialSelectedId: linkedSessionId,
   })
 
   const patchFilters = useCallback(

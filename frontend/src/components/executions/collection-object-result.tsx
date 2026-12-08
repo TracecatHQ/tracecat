@@ -69,12 +69,15 @@ function formatPageWindow(
 
 export function CollectionObjectResult({
   executionId,
+  runId,
   eventId,
   collection,
   copyMode = "jsonpath-only",
   copyPrefix,
 }: {
   executionId: string
+  /** Temporal run ID of one attempt of a reset execution; latest when omitted. */
+  runId?: string
   eventId: number
   collection: CollectionObject
   copyMode?: "jsonpath-only" | "jsonpath-and-payload"
@@ -91,7 +94,7 @@ export function CollectionObjectResult({
     setOffset(0)
     setPage(null)
     setPageError(null)
-  }, [eventId, executionId])
+  }, [eventId, executionId, runId])
 
   useEffect(() => {
     let cancelled = false
@@ -105,6 +108,7 @@ export function CollectionObjectResult({
             workspaceId,
             requestBody: {
               event_id: eventId,
+              run_id: runId,
               offset,
               limit: DEFAULT_PAGE_SIZE,
             },
@@ -130,7 +134,7 @@ export function CollectionObjectResult({
     return () => {
       cancelled = true
     }
-  }, [eventId, executionId, offset, workspaceId])
+  }, [eventId, executionId, runId, offset, workspaceId])
 
   const resolvedCollection = page?.collection ?? collection
   const pageItems = page?.items ?? []
@@ -218,6 +222,7 @@ export function CollectionObjectResult({
                   isExternalStoredObject(item.stored) ? (
                     <ExternalObjectResult
                       executionId={executionId}
+                      runId={runId}
                       eventId={eventId}
                       external={item.stored}
                       collectionIndex={item.index}

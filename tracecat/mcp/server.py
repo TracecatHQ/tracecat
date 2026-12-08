@@ -386,7 +386,6 @@ from tracecat.tables.schemas import (
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagRead, TagUpdate
 from tracecat.tags.service import TagsService
-from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
@@ -1361,6 +1360,13 @@ class WorkflowRunStartedResponse(BaseModel):
     workflow_id: WorkflowUUID
     execution_id: WorkflowExecutionID
     message: str
+    agent_session_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Session of the agent the run started, when a response action "
+            "runs an agent. Find it with `search_agent_sessions`."
+        ),
+    )
 
 
 class WorkflowRerunToolResponse(BaseModel):
@@ -6429,8 +6435,15 @@ async def rerun_workflow_execution(
 async def _load_execution_with_events(
     workspace_id: uuid.UUID,
     execution_id: WorkflowExecutionID,
+    *,
+    run_id: uuid.UUID | None = None,
 ) -> tuple[Any, list[WorkflowExecutionEventCompact[Any, Any, Any]]]:
-    """Resolve an execution in the workspace and its compact event history."""
+    """Resolve an execution in the workspace and its compact event history.
+
+    ``run_id`` selects one run of an execution that was reset; the latest run
+    is read when it is omitted.
+    """
+    selected_run_id = str(run_id) if run_id is not None else None
     _, role = await _resolve_workspace_role(workspace_id)
 
     # Verify the execution's workflow belongs to this workspace
@@ -6446,12 +6459,12 @@ async def _load_execution_with_events(
         )
 
     exec_service = await WorkflowExecutionsService.connect(role=role)
-    execution = await exec_service.get_execution(execution_id)
+    execution = await exec_service.get_execution(execution_id, run_id=selected_run_id)
     if execution is None:
         raise ToolError(f"Execution {execution_id} not found")
 
     compact_events = await exec_service.list_workflow_execution_events_compact(
-        execution_id
+        execution_id, run_id=selected_run_id
     )
     return execution, compact_events
 
@@ -6462,6 +6475,7 @@ async def get_workflow_execution(
     execution_id: WorkflowExecutionID,
     action_refs: list[str] | None = None,
     include_results: bool = True,
+    run_id: uuid.UUID | None = None,
 ) -> WorkflowExecutionDetailResponse:
     """Get status and details of a specific workflow execution.
 
@@ -6483,6 +6497,9 @@ async def get_workflow_execution(
         include_results: Set to false to omit `result` and `result_truncated`
             from every event, which keeps the response small when you only
             need status and timing.
+        run_id: The Temporal run ID of one attempt. A reset keeps the
+            execution ID and starts a new run, so pass the `run_id` of an
+            earlier attempt to read it. Omit to read the latest run.
 
     Returns JSON with execution metadata (id, run_id, status, start_time,
     close_time) and an events array with per-action status, timing, results,
@@ -6491,7 +6508,7 @@ async def get_workflow_execution(
 
     try:
         execution, compact_events = await _load_execution_with_events(
-            workspace_id, execution_id
+            workspace_id, execution_id, run_id=run_id
         )
         events = build_execution_events(
             select_execution_events(compact_events, action_refs=action_refs)
@@ -6594,6 +6611,7 @@ async def get_execution_action_result(
     stream_id: str | None = None,
     max_bytes: int = DEFAULT_ACTION_RESULT_WINDOW_BYTES,
     offset: int = 0,
+    run_id: uuid.UUID | None = None,
 ) -> WorkflowExecutionActionResultResponse:
     """Get the full stored result of one action in a workflow execution.
 
@@ -6614,6 +6632,8 @@ async def get_execution_action_result(
             (for example scatter items); the error lists the available ids.
         max_bytes: Window size in bytes (default 65536, max 1048576).
         offset: Byte offset to start from; pass the previous `next_offset`.
+        run_id: The Temporal run ID of one attempt of an execution that was
+            reset. Omit to read the latest run.
 
     Returns JSON with `result` (JSON text slice), `total_bytes`, `offset`,
     `truncated`, and `next_offset`, plus the event's `status` and `stream_id`.
@@ -6621,7 +6641,7 @@ async def get_execution_action_result(
 
     try:
         _, compact_events = await _load_execution_with_events(
-            workspace_id, execution_id
+            workspace_id, execution_id, run_id=run_id
         )
         matching = [event for event in compact_events if event.action_ref == action_ref]
         if not matching:
@@ -8516,8 +8536,7 @@ async def search_agent_sessions(
         created_before: Only sessions created at or before this time.
         updated_after: Only sessions updated at or after this time.
         updated_before: Only sessions updated at or before this time.
-        case_id: Only sessions of this case. Needs the case add-ons
-            entitlement.
+        case_id: Only sessions of this case.
         order_by: created_at or updated_at. Defaults to created_at.
         sort: asc or desc. Defaults to desc.
 
@@ -8531,8 +8550,6 @@ async def search_agent_sessions(
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with get_async_session_context_manager() as session:
-            if case_id is not None:
-                await check_entitlement(session, role, Entitlement.CASE_ADDONS)
             return await AgentSessionSearchService(session, role).list_items(
                 limit=_normalize_limit(
                     limit,
@@ -8557,10 +8574,6 @@ async def search_agent_sessions(
     except ScopeDeniedError as e:
         raise ToolError(
             f"Missing required scope: {', '.join(e.required_scopes)}"
-        ) from e
-    except EntitlementRequired as e:
-        raise ToolError(
-            "Filtering sessions by case needs the case add-ons entitlement"
         ) from e
     except ValueError as e:
         raise ToolError(str(e)) from e
@@ -9850,7 +9863,8 @@ async def run_case_task(
         inputs: Optional additional trigger inputs object that overrides the
             task's `default_trigger_values`.
 
-    Returns JSON with `workflow_id`, `execution_id`, and a message.
+    Returns JSON with `workflow_id`, `execution_id`, and a message. A task
+    that runs an agent also returns `agent_session_id`.
     """
 
     try:
@@ -9864,29 +9878,34 @@ async def run_case_task(
                 raise ToolError("Task not found in the specified case")
             if (
                 response_action := task.response_action
-            ) and response_action.action_name:
-                # A registry action runs as a one-step workflow
+            ) and response_action.workflow_id is None:
+                # A registry action or an agent runs as a one-step workflow
                 check_scopes(role, "workflow:execute")
                 trigger_inputs = {
                     **(task.default_trigger_values or {}),
                     **(inputs or {}),
                 }
-                target = await ResponseActionsService(
-                    svc.session, role=role
-                ).build_run_target(response_action)
-                run_text = await render_case_task_run_text(svc.session, role, task)
-                exec_service = await WorkflowExecutionsService.connect(role=role)
-                response = await exec_service.create_workflow_execution_wait_for_start(
-                    dsl=target.dsl,
-                    wf_id=target.wf_id,
-                    payload={
-                        **trigger_inputs,
-                        "case_id": str(case_id),
-                        "task_id": str(task_id),
-                    },
-                    registry_lock=target.registry_lock,
-                    correlation_id=build_case_task_correlation_id(task_id),
+                response_actions = ResponseActionsService(svc.session, role=role)
+                target = await response_actions.build_run_target(
+                    response_action, case_id=case_id
                 )
+                async with response_actions.starting(target):
+                    run_text = await render_case_task_run_text(svc.session, role, task)
+                    exec_service = await WorkflowExecutionsService.connect(role=role)
+                    response = (
+                        await exec_service.create_workflow_execution_wait_for_start(
+                            dsl=target.dsl,
+                            wf_id=target.wf_id,
+                            payload={
+                                **trigger_inputs,
+                                "case_id": str(case_id),
+                                "task_id": str(task_id),
+                            },
+                            registry_lock=target.registry_lock,
+                            correlation_id=build_case_task_correlation_id(task_id),
+                        )
+                    )
+                await response_actions.record_agent_run(target, response["wf_exec_id"])
                 await record_case_task_run(
                     svc.session, task, response["wf_exec_id"], run_text
                 )
@@ -9895,6 +9914,7 @@ async def run_case_task(
                     execution_id=response["wf_exec_id"],
                     message=response["message"],
                     task_id=task_id,
+                    agent_session_id=target.agent_session_id,
                 )
             if not task.workflow_id:
                 raise ToolError(
@@ -10302,7 +10322,7 @@ async def preview_case_type(
 async def list_response_actions(
     workspace_id: uuid.UUID,
     search: str | None = None,
-    kind: Literal["workflow", "action"] | None = None,
+    kind: Literal["workflow", "action", "agent"] | None = None,
     defend_technique: str | None = None,
     defend_tactic: DefendTactic | None = None,
     revertible: bool | None = None,
@@ -10311,29 +10331,31 @@ async def list_response_actions(
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> Page[ResponseActionRead]:
-    """List response actions: the workflows and registry actions that case tasks
-    and comment slash commands may run.
+    """List response actions: the workflows, registry actions and agents that
+    case tasks and comment slash commands may run.
 
     Args:
         workspace_id: The workspace ID.
         search: Optional text matched against ref, title, workflow alias and
             action name.
-        kind: Optional filter, ``workflow`` or ``action``.
+        kind: Optional filter: ``workflow``, ``action`` or ``agent``.
         defend_technique: Optional MITRE D3FEND technique ID such as
             ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
         defend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
         revertible: Optional filter. True lists the response actions that have
-            a revert workflow or action, false the ones that have none.
+            a revert, false the ones that have none.
         sort_by: Sort field. Default: name.
         descending: Sort descending. Default: false.
         limit: Page size.
         cursor: Cursor from a previous page.
 
     Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
-    ``workflow_id`` or ``action_name``, default ``args``, ``classification``
-    (``defend`` techniques, each with ``id``, ``name``, ``tactic`` and ``url``),
-    ``revert`` and ``check`` (each the ``workflow_id`` or ``action_name`` it
-    calls with its ``args``, or null), ``revertible`` and ``task_count``.
+    ``workflow_id``, ``action_name`` or ``agent`` (an agent preset's slug, with
+    its ``prompt``), default ``args``, ``classification`` (``defend``
+    techniques, each with ``id``, ``name``, ``tactic`` and ``url``), ``revert``
+    and ``check`` (each the ``workflow_id`` or ``action_name`` it calls with
+    its ``args``, or the ``agent`` it runs with its ``prompt``, or null),
+    ``revertible`` and ``task_count``.
     """
 
     try:
@@ -10381,11 +10403,22 @@ async def create_response_action(
     ref: str | None = None,
     revert: ResponseActionCall | None = None,
     check: ResponseActionCall | None = None,
+    agent: str | None = None,
+    prompt: str | None = None,
 ) -> ResponseActionRead:
-    """Add a workflow or registry action to the workspace's response actions.
+    """Add a workflow, registry action or agent to the workspace's response actions.
 
     Only response actions can be attached to case tasks or run from comment
-    slash commands. Provide exactly one of ``workflow_id`` or ``action_name``.
+    slash commands. Provide exactly one of ``workflow_id``, ``action_name``
+    or ``agent``.
+
+    An agent is an agent preset, which holds its instructions, skills, tools
+    and the tools that need approval. A run of it starts a session of the
+    agent with the ``prompt``, listed in the case's Agent sessions when a case
+    task started it. The run returns what ``ai.preset_agent`` returns in a
+    workflow: the agent's answer is in ``output``, next to ``session_id``,
+    ``duration`` and ``usage``. A tool call that needs approval pauses the run
+    until it is approved or denied in the session.
 
     Args:
         workspace_id: The workspace ID.
@@ -10398,7 +10431,8 @@ async def create_response_action(
             For a workflow they are the base of its trigger payload.
         icon: Optional custom icon for a workflow: ``lucide:<icon name>`` such
             as ``lucide:shield-check``, or ``logo:<icon key>`` such as
-            ``logo:tools.slack``. Actions always use their registry icon.
+            ``logo:tools.slack``. Actions always use their registry icon,
+            and agents the agent icon.
         icon_color: Optional hex color such as ``#ef4444`` for a ``lucide:`` icon.
         title: Optional display title. Defaults to the title of the workflow or
             registry action.
@@ -10412,18 +10446,25 @@ async def create_response_action(
             the response action by, such as ``isolate_host``. Lowercase
             letters, digits and underscores, starting with a letter. Defaults
             to one built from the workflow's alias or the title.
-        revert: Optional workflow or registry action that undoes a run of
-            this one: exactly one of ``workflow_id`` or ``action_name``, plus
-            ``args``. The args may read the run being reverted:
+        revert: Optional workflow, registry action or agent that undoes a
+            run of this one: exactly one of ``workflow_id`` or
+            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``. The
+            args or the prompt may read the run being reverted:
             ``${{ RUN.inputs.<field> }}`` is what it was started with and
             ``${{ RUN.result.<field> }}`` what it returned. For an action
             they are its arguments; for a workflow its trigger inputs, which
-            default to the reverted run's inputs.
-        check: Optional workflow or registry action that checks a run of
-            this one before it starts, such as one that looks the target up:
-            exactly one of ``workflow_id`` or ``action_name``, plus ``args``.
-            The args may read the inputs the run would start with from
+            default to the reverted run's inputs. A run of an agent returns
+            its answer in ``${{ RUN.result.output }}``.
+        check: Optional workflow, registry action or agent that checks a run
+            of this one before it starts, such as one that looks the target
+            up: exactly one of ``workflow_id`` or ``action_name`` plus
+            ``args``, or ``agent`` plus ``prompt``. The args or the prompt may
+            read the inputs the run would start with from
             ``${{ TRIGGER.<field> }}``.
+        agent: Slug of the agent preset to add, from ``list_agent_presets``.
+            Requires ``prompt`` and takes no ``args``.
+        prompt: What the agent is asked to do. It may read the inputs given
+            at run time, such as ``${{ TRIGGER.host }}``.
 
     Returns JSON with the created response action.
     """
@@ -10433,6 +10474,8 @@ async def create_response_action(
         params = ResponseActionCreate(
             workflow_id=WorkflowUUID.new(workflow_id) if workflow_id else None,
             action_name=action_name,
+            agent=agent,
+            prompt=prompt,
             args=args,
             icon=icon,
             icon_color=icon_color,
@@ -10475,9 +10518,11 @@ async def update_response_action(
     check: ResponseActionCall | None = None,
     remove_revert: bool = False,
     remove_check: bool = False,
+    agent: str | None = None,
+    prompt: str | None = None,
 ) -> ResponseActionRead:
     """Update a response action's ref, title, description, default arguments,
-    icon, security framework classification, revert or check.
+    agent, prompt, icon, security framework classification, revert or check.
 
     Fields left out keep their current value. Changing the ref fails while a
     case type or case task uses the response action.
@@ -10504,19 +10549,23 @@ async def update_response_action(
             list to clear it. Omit to keep the current classification.
         ref: New slug that case types, case tasks and other tools name the
             response action by. Omit to keep the current ref.
-        revert: Workflow or registry action that undoes a run of this one:
-            exactly one of ``workflow_id`` or ``action_name``, plus ``args``
-            that may read ``${{ RUN.inputs.<field> }}`` and
-            ``${{ RUN.result.<field> }}``. Replaces the current one as a
-            whole. Omit to keep the current one.
-        check: Workflow or registry action that checks a run of this one
-            before it starts: exactly one of ``workflow_id`` or
-            ``action_name``, plus ``args`` that may read
-            ``${{ TRIGGER.<field> }}``. Replaces the current one as a whole.
-            Omit to keep the current one.
+        revert: Workflow, registry action or agent that undoes a run of this
+            one: exactly one of ``workflow_id`` or ``action_name`` plus
+            ``args``, or ``agent`` plus ``prompt``, that may read
+            ``${{ RUN.inputs.<field> }}`` and ``${{ RUN.result.<field> }}``.
+            Replaces the current one as a whole. Omit to keep the current one.
+        check: Workflow, registry action or agent that checks a run of this
+            one before it starts: exactly one of ``workflow_id`` or
+            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``, that
+            may read ``${{ TRIGGER.<field> }}``. Replaces the current one as
+            a whole. Omit to keep the current one.
         remove_revert: True removes the revert. Not allowed with ``revert``.
         remove_check: True removes the check. Not allowed with
             ``check``.
+        agent: Slug of another agent preset to run, for a response action
+            that runs an agent. Omit to keep the current agent.
+        prompt: New prompt, for a response action that runs an agent. Omit to
+            keep the current prompt.
 
     Returns JSON with the updated response action.
     """
@@ -10547,6 +10596,10 @@ async def update_response_action(
                 update["revert"] = revert
             if check is not None or remove_check:
                 update["check"] = check
+            if agent is not None:
+                update["agent"] = agent
+            if prompt is not None:
+                update["prompt"] = prompt
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
@@ -10574,8 +10627,8 @@ async def check_response_action_run(
 ) -> WorkflowRunStartedResponse:
     """Check a run of a response action by running its check.
 
-    The check is the workflow or action the response action names as its
-    ``check``, such as a check that the target exists. It gets the inputs
+    The check is the workflow, action or agent the response action names as
+    its ``check``, such as a check that the target exists. It gets the inputs
     the run would start with and the run itself is not started. Read what
     the check found from its execution. A check is advisory: a later run
     is not bound to what it saw.
@@ -10588,7 +10641,8 @@ async def check_response_action_run(
         case_task_id: Optional case task the run would be for. Its saved
             inputs apply and the check is listed under it.
 
-    Returns JSON with the workflow ID and execution ID of the check run.
+    Returns JSON with the workflow ID and execution ID of the check run, and
+    ``agent_session_id`` when the check is an agent.
     """
 
     try:
@@ -10606,6 +10660,7 @@ async def check_response_action_run(
                 workflow_id=WorkflowUUID.new(response["wf_id"]),
                 execution_id=response["wf_exec_id"],
                 message=response["message"],
+                agent_session_id=response.get("agent_session_id"),
             )
     except ToolError:
         raise
@@ -10628,8 +10683,8 @@ async def revert_response_action_run(
 ) -> WorkflowRunStartedResponse:
     """Revert a completed run of a response action by running its revert.
 
-    The revert is the workflow or action the response action names as its
-    ``revert``. Its ``args`` read the run: ``RUN.inputs`` is what the run was
+    The revert is the workflow, action or agent the response action names as
+    its ``revert``. Its ``args`` or ``prompt`` read the run: ``RUN.inputs`` is what the run was
     started with and ``RUN.result`` is what it returned. A revert workflow
     without args starts with the run's inputs. A run started from a case task is reverted on that
     task. A run can be reverted once; a revert that failed can be retried.
@@ -10642,7 +10697,8 @@ async def revert_response_action_run(
             ``list_response_actions``), and the run must not itself be a
             revert or a check.
 
-    Returns JSON with the workflow ID and execution ID of the revert run.
+    Returns JSON with the workflow ID and execution ID of the revert run, and
+    ``agent_session_id`` when the revert is an agent.
     """
 
     try:
@@ -10655,6 +10711,7 @@ async def revert_response_action_run(
                 workflow_id=WorkflowUUID.new(response["wf_id"]),
                 execution_id=response["wf_exec_id"],
                 message=response["message"],
+                agent_session_id=response.get("agent_session_id"),
             )
     except ToolError:
         raise
