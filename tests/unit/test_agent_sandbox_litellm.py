@@ -18,6 +18,7 @@ from ipaddress import IPv4Address, IPv4Network, ip_address, ip_network
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, TypedDict, cast
+from unittest.mock import AsyncMock
 
 import orjson
 import pytest
@@ -2684,7 +2685,12 @@ async def _run_attached_skills_visible_case(
     @contextlib.asynccontextmanager
     async def fake_skill_service_context(*, role: Role) -> AsyncIterator[object]:
         del role
-        yield cast(SkillService, object())
+        yield cast(
+            SkillService,
+            SimpleNamespace(
+                get_versions_file_materializations=AsyncMock(return_value={})
+            ),
+        )
 
     async def fake_build_claude_command(self: SandboxedCLITransport) -> list[str]:
         del self

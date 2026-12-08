@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +114,7 @@ from tracecat.agent.session.activities import (
     load_session_activity,
 )
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.stream.feed import SessionFeedEventType
 from tracecat.agent.subagents import (
     ResolvedAgentsConfig,
@@ -1500,6 +1503,99 @@ class TestBuildToolDefinitionsActivity:
         assert classification.owner is RuntimeErrorOwner.PLATFORM
         assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
         assert exc_info.value.non_retryable is True
+
+    @pytest.mark.anyio
+    async def test_build_agent_tool_definitions_compiles_scopes_concurrently_and_preserves_order(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        """Scopes run concurrently and preserve args.scopes key ordering."""
+        activities = AgentActivities()
+        all_started = asyncio.Event()
+        started_scopes: list[str] = []
+        release_slow = asyncio.Event()
+
+        async def fake_build_scope(
+            scope: BuildAgentScopeToolDefsArgs,
+            *,
+            role: Role,
+            plugin_grant: SessionPluginGrant,
+        ) -> BuildToolDefsResult:
+            del role, plugin_grant
+            started_scopes.append(scope.scope)
+            if len(started_scopes) == 3:
+                all_started.set()
+            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            if scope.scope == "root":
+                await asyncio.wait_for(release_slow.wait(), timeout=1.0)
+            elif scope.scope == "fast":
+                release_slow.set()
+            return BuildToolDefsResult(
+                tool_definitions={
+                    f"core.{scope.scope}": MCPToolDefinition(
+                        name=f"core.{scope.scope}",
+                        description=scope.scope,
+                        parameters_json_schema={"type": "object"},
+                    )
+                },
+                registry_lock=RegistryLock(origins={}, actions={}),
+            )
+
+        monkeypatch.setattr(
+            agent_activities,
+            "_plugin_grant_or_empty",
+            AsyncMock(return_value=SessionPluginGrant()),
+        )
+        monkeypatch.setattr(
+            activities, "_build_scope_tool_definitions", fake_build_scope
+        )
+
+        result = await activities.build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=mock_role,
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root", tool_filters=ToolFilters()
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="mid", tool_filters=ToolFilters()
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="fast", tool_filters=ToolFilters()
+                    ),
+                ],
+            )
+        )
+
+        assert list(result.scopes.keys()) == ["root", "mid", "fast"]
+        assert set(result.scopes["root"].tool_definitions) == {"core.root"}
+        assert set(result.scopes["mid"].tool_definitions) == {"core.mid"}
+        assert set(result.scopes["fast"].tool_definitions) == {"core.fast"}
+
+    @pytest.mark.anyio
+    async def test_duplicate_compile_scope_fails_before_compiling_any_scope(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_role: Role,
+    ) -> None:
+        activities = AgentActivities()
+        build_scope = AsyncMock()
+        monkeypatch.setattr(activities, "_build_scope_tool_definitions", build_scope)
+        duplicate_scope = BuildAgentScopeToolDefsArgs(
+            scope="root",
+            tool_filters=ToolFilters(),
+        )
+
+        with pytest.raises(ApplicationError):
+            await activities.build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[duplicate_scope, duplicate_scope],
+                )
+            )
+
+        build_scope.assert_not_awaited()
 
 
 @pytest.fixture
@@ -4163,3 +4259,257 @@ async def test_resource_tools_backfill_scopes_of_legacy_roles(
     build.assert_awaited_once_with(
         [binding], workspace_id=legacy.workspace_id, scopes=backfilled
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "entity_type",
+    [
+        AgentSessionEntity.WORKFLOW,
+        AgentSessionEntity.CASE,
+        AgentSessionEntity.AGENT_PRESET_BUILDER,
+    ],
+)
+async def test_load_artifact_working_set_skips_db_for_non_workspace_chat_entity(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    entity_type: AgentSessionEntity,
+) -> None:
+    """Non-WORKSPACE_CHAT turns must not open a DB session to load artifacts."""
+    with_session = MagicMock(side_effect=AssertionError("DB session must not open"))
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.AgentSessionService.with_session",
+        with_session,
+    )
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(update={"entity_type": entity_type})
+    )
+
+    assert await executor._load_artifact_working_set() is None
+    with_session.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_load_artifact_working_set_falls_back_to_db_when_entity_type_is_none(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy payloads without entity_type still check AgentSession in the DB."""
+    service = SimpleNamespace(
+        session=object(),
+        get_session=AsyncMock(
+            return_value=SimpleNamespace(entity_type=AgentSessionEntity.WORKSPACE_CHAT)
+        ),
+        list_artifacts=MagicMock(return_value=[]),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.AgentSessionService.with_session",
+        _async_ctx(service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.is_workspace_chat_entitled",
+        AsyncMock(return_value=True),
+    )
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(update={"entity_type": None})
+    )
+
+    result = await executor._load_artifact_working_set()
+
+    assert result is not None
+    assert result.artifacts == ()
+    service.get_session.assert_awaited_once_with(executor_input.session_id)
+
+
+@pytest.mark.anyio
+async def test_stage_resolved_skills_batches_db_lookups_and_stages_concurrently(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Cold skill staging batches DB materialization once and downloads/copies in parallel."""
+    cache_root = tmp_path / "cache"
+    skills_dir = tmp_path / "staged"
+    skills_dir.mkdir()
+
+    shared_sha = "c" * 64
+    skill_a = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-a",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="a" * 64,
+    )
+    skill_b = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-b",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256="b" * 64,
+    )
+    skill_c1 = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-c1",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256=shared_sha,
+    )
+    skill_c2 = ResolvedSkillRef(
+        skill_id=uuid.uuid4(),
+        skill_name="skill-c2",
+        skill_version_id=uuid.uuid4(),
+        manifest_sha256=shared_sha,
+    )
+    skills = [skill_a, skill_b, skill_c1, skill_c2]
+
+    batch_calls: list[list[uuid.UUID]] = []
+
+    @asynccontextmanager
+    async def fake_skill_service(*, role: Role) -> AsyncIterator[Any]:
+        del role
+
+        class _Svc:
+            async def get_versions_file_materializations(
+                self, version_ids: list[uuid.UUID]
+            ) -> dict[uuid.UUID, list[tuple[str, Any]]]:
+                batch_calls.append(list(version_ids))
+                return {
+                    vid: [
+                        (
+                            "SKILL.md",
+                            SimpleNamespace(
+                                key=f"k-{vid}",
+                                bucket="skills",
+                                sha256="deadbeef",
+                                size_bytes=32,
+                            ),
+                        )
+                    ]
+                    for vid in version_ids
+                }
+
+        yield _Svc()
+
+    downloads_started = asyncio.Event()
+    in_flight_downloads = 0
+    max_in_flight_downloads = 0
+    downloaded_keys: list[str] = []
+
+    async def fake_download(
+        *,
+        key: str,
+        bucket: str,
+        output_path: Path,
+        expected_sha256: str | None = None,
+        max_bytes: int | None = None,
+    ) -> int:
+        del bucket, expected_sha256, max_bytes
+        nonlocal in_flight_downloads, max_in_flight_downloads
+        in_flight_downloads += 1
+        max_in_flight_downloads = max(max_in_flight_downloads, in_flight_downloads)
+        downloaded_keys.append(key)
+        if in_flight_downloads >= 3:
+            downloads_started.set()
+        await asyncio.wait_for(downloads_started.wait(), timeout=1.0)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(f"content:{key}")
+        in_flight_downloads -= 1
+        return 12
+
+    copy_barrier = threading.Barrier(len(skills), timeout=2.0)
+    real_copytree = shutil.copytree
+
+    def concurrent_copytree(src: Path, dst: Path, **kwargs: Any) -> Any:
+        copy_barrier.wait()
+        return real_copytree(src, dst, **kwargs)
+
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(cache_root),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.SkillService.with_session",
+        fake_skill_service,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.blob.download_file_to_path",
+        fake_download,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.shutil.copytree",
+        concurrent_copytree,
+    )
+
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(
+            update={"config": replace(executor_input.config, resolved_skills=skills)}
+        )
+    )
+    await executor._stage_resolved_skills(skills_dir)
+
+    assert len(batch_calls) == 1
+    assert batch_calls[0] == [
+        skill_a.skill_version_id,
+        skill_b.skill_version_id,
+        skill_c1.skill_version_id,
+    ]
+    assert max_in_flight_downloads == 3
+    assert len(downloaded_keys) == 3
+    assert (skills_dir / "skill-a" / "SKILL.md").read_text() == (
+        f"content:k-{skill_a.skill_version_id}"
+    )
+    assert (skills_dir / "skill-b" / "SKILL.md").read_text() == (
+        f"content:k-{skill_b.skill_version_id}"
+    )
+    assert (skills_dir / "skill-c1" / "SKILL.md").read_text() == (
+        f"content:k-{skill_c1.skill_version_id}"
+    )
+    assert (skills_dir / "skill-c2" / "SKILL.md").read_text() == (
+        f"content:k-{skill_c1.skill_version_id}"
+    )
+
+
+@pytest.mark.anyio
+async def test_stage_resolved_skills_warm_cache_skips_db_session(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """When all resolved skills are already cached on disk, no DB session opens."""
+    cache_root = tmp_path / "cache"
+    skills_dir = tmp_path / "staged"
+    skills_dir.mkdir()
+
+    skills = [
+        ResolvedSkillRef(
+            skill_id=uuid.uuid4(),
+            skill_name=f"warm-{idx}",
+            skill_version_id=uuid.uuid4(),
+            manifest_sha256=f"{idx:064x}",
+        )
+        for idx in range(3)
+    ]
+    for skill in skills:
+        cached = cache_root / skill.manifest_sha256
+        cached.mkdir(parents=True)
+        (cached / "SKILL.md").write_text(f"# {skill.skill_name}")
+
+    with_session = MagicMock(side_effect=AssertionError("DB session must not open"))
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(cache_root),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.executor.activity.SkillService.with_session",
+        with_session,
+    )
+
+    executor = SandboxedAgentExecutor(
+        input=executor_input.model_copy(
+            update={"config": replace(executor_input.config, resolved_skills=skills)}
+        )
+    )
+    await executor._stage_resolved_skills(skills_dir)
+
+    with_session.assert_not_called()
+    for skill in skills:
+        assert (skills_dir / skill.skill_name / "SKILL.md").read_text() == (
+            f"# {skill.skill_name}"
+        )

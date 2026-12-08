@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -979,6 +980,14 @@ class AgentActivities:
         # Compile all agent scopes in one activity while preserving partitioned
         # outputs for MCP tokens, approvals, user MCP claims, and registry locks.
         ctx_role.set(args.role)
+        seen_scopes: set[str] = set()
+        for scope in args.scopes:
+            if scope.scope in seen_scopes:
+                raise_application_error_from_classification(
+                    agent_preparation_failed(retryable=False)
+                )
+            seen_scopes.add(scope.scope)
+
         root_session_id = next(
             (scope.session_id for scope in args.scopes if scope.session_id), None
         )
@@ -987,18 +996,30 @@ class AgentActivities:
         subagent_grant = SessionPluginGrant(
             superseded_namespaces=root_grant.superseded_namespaces
         )
-        results: dict[str, BuildToolDefsResult] = {}
-        for scope in args.scopes:
-            if scope.scope in results:
-                raise_application_error_from_classification(
-                    agent_preparation_failed(retryable=False)
-                )
-            results[scope.scope] = await self._build_scope_tool_definitions(
-                scope,
-                role=args.role,
-                plugin_grant=root_grant if scope.session_id else subagent_grant,
-            )
 
+        tasks = [
+            asyncio.create_task(
+                self._build_scope_tool_definitions(
+                    scope,
+                    role=args.role,
+                    plugin_grant=root_grant if scope.session_id else subagent_grant,
+                )
+            )
+            for scope in args.scopes
+        ]
+        try:
+            compiled = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+        results = {
+            scope.scope: scope_result
+            for scope, scope_result in zip(args.scopes, compiled, strict=True)
+        }
         return BuildAgentToolDefsResult(scopes=results)
 
     @activity.defn

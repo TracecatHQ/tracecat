@@ -102,7 +102,10 @@ async def test_workspace_skill_with_same_name_is_staged_independently(
 
     @asynccontextmanager
     async def with_session(*, role: object):
-        yield object()
+        del role
+        yield SimpleNamespace(
+            get_versions_file_materializations=AsyncMock(return_value={})
+        )
 
     monkeypatch.setattr(activity_module.SkillService, "with_session", with_session)
     materialize = AsyncMock(return_value=cached)

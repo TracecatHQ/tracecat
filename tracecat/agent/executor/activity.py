@@ -7,14 +7,14 @@ import shutil
 import tempfile
 import uuid
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
@@ -159,6 +159,28 @@ from .schemas import (
     DeniedToolCall,
     ToolExecutionResult,
 )
+
+if TYPE_CHECKING:
+    from tracecat.db.models import SkillBlob
+
+
+class _SkillMaterializationLoader(Protocol):
+    async def get_version_file_materialization(
+        self, skill_version_id: uuid.UUID
+    ) -> list[tuple[str, SkillBlob]]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _PrefetchedSkillMaterializations:
+    """Read-only adapter supplying batched skill file rows to cache population."""
+
+    by_version_id: Mapping[uuid.UUID, list[tuple[str, SkillBlob]]]
+
+    async def get_version_file_materialization(
+        self, skill_version_id: uuid.UUID
+    ) -> list[tuple[str, SkillBlob]]:
+        return self.by_version_id.get(skill_version_id, [])
+
 
 BROKER_TASK_CANCEL_TIMEOUT_SECONDS = 5.0
 GRACEFUL_CANCEL_TIMEOUT_SECONDS = 30.0
@@ -1230,6 +1252,10 @@ class SandboxedAgentExecutor:
         if (
             self.input.role.organization_id is None
             or self.input.role.workspace_id is None
+            or (
+                self.input.entity_type is not None
+                and self.input.entity_type != AgentSessionEntity.WORKSPACE_CHAT
+            )
         ):
             return None
 
@@ -1274,19 +1300,64 @@ class SandboxedAgentExecutor:
                 f"Resolved preset contains duplicate skill names: {duplicate_names}"
             )
 
-        async with SkillService.with_session(role=self.input.role) as service:
-            for resolved_skill in resolved_skills:
-                cached_dir = await self._ensure_cached_skill_dir(
-                    service=service,
-                    manifest_sha256=resolved_skill.manifest_sha256,
-                    skill_version_id=resolved_skill.skill_version_id,
+        cache_root = Path(TRACECAT__AGENT_SKILL_CACHE_DIR)
+        cached_dirs: dict[str, Path] = {}
+        uncached_by_sha: dict[str, Any] = {}
+        for resolved_skill in resolved_skills:
+            sha = resolved_skill.manifest_sha256
+            if sha in cached_dirs or sha in uncached_by_sha:
+                continue
+            cache_dir = cache_root / sha
+            if cache_dir.exists():
+                cached_dirs[sha] = cache_dir
+            else:
+                uncached_by_sha[sha] = resolved_skill
+
+        materialization_loader: _SkillMaterializationLoader | None = None
+        if uncached_by_sha:
+            version_ids = [skill.skill_version_id for skill in uncached_by_sha.values()]
+            async with SkillService.with_session(role=self.input.role) as service:
+                materializations = await service.get_versions_file_materializations(
+                    version_ids
                 )
-                await asyncio.to_thread(
-                    shutil.copytree,
-                    cached_dir,
-                    skills_dir / resolved_skill.skill_name,
-                    dirs_exist_ok=True,
+            materialization_loader = _PrefetchedSkillMaterializations(materializations)
+
+        download_tasks: dict[str, asyncio.Task[Path]] = {}
+        if materialization_loader is not None:
+            for sha, resolved_skill in uncached_by_sha.items():
+                download_tasks[sha] = asyncio.create_task(
+                    self._ensure_cached_skill_dir(
+                        service=materialization_loader,
+                        manifest_sha256=sha,
+                        skill_version_id=resolved_skill.skill_version_id,
+                    )
                 )
+
+        async def _stage_one(resolved_skill: Any) -> None:
+            sha = resolved_skill.manifest_sha256
+            cached_dir = (
+                cached_dirs[sha] if sha in cached_dirs else await download_tasks[sha]
+            )
+            await asyncio.to_thread(
+                shutil.copytree,
+                cached_dir,
+                skills_dir / resolved_skill.skill_name,
+                dirs_exist_ok=True,
+            )
+
+        stage_tasks = [
+            asyncio.create_task(_stage_one(resolved_skill))
+            for resolved_skill in resolved_skills
+        ]
+        all_tasks: list[asyncio.Task[Any]] = [*download_tasks.values(), *stage_tasks]
+        try:
+            await asyncio.gather(*stage_tasks)
+        except BaseException:
+            for task in all_tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*all_tasks, return_exceptions=True)
+            raise
 
     async def _stage_builtin_skills(self, job_dir: Path) -> Path | None:
         """Return the platform plugin for this run's skills, outside workspace skills.
@@ -1319,7 +1390,7 @@ class SandboxedAgentExecutor:
     async def _ensure_cached_skill_dir(
         self,
         *,
-        service: SkillService,
+        service: _SkillMaterializationLoader,
         manifest_sha256: str,
         skill_version_id: uuid.UUID,
     ) -> Path:

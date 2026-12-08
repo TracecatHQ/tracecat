@@ -2203,3 +2203,276 @@ async def test_listing_missing_a_resource_tool_is_not_cached(
 
     assert build.tools == []
     assert not build.cacheable
+
+
+@pytest.mark.anyio
+async def test_build_token_scoped_tools_runs_sources_concurrently_and_preserves_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Registry, resource, and user MCP lookups run concurrently with deterministic output order."""
+    all_started = asyncio.Event()
+    started: list[str] = []
+
+    async def mark_started(label: str) -> None:
+        started.append(label)
+        if len(started) == 3:
+            all_started.set()
+        await asyncio.wait_for(all_started.wait(), timeout=1.0)
+
+    async def fake_fetch_lock(action_names, lock, organization_id):
+        del lock, organization_id
+        await mark_started("registry")
+        return {
+            name: MCPToolDefinition(
+                name=name,
+                description=f"registry {name}",
+                parameters_json_schema={"type": "object"},
+            )
+            for name in action_names
+        }
+
+    async def fake_list_resource_tools(claims):
+        del claims
+        await mark_started("resource")
+        return [
+            MCPToolDefinition(
+                name="resource__table__alerts__search_rows",
+                description="Search alerts",
+                parameters_json_schema={"type": "object"},
+            )
+        ]
+
+    async def fake_discover_user_mcp(claims):
+        del claims
+        await mark_started("user_mcp")
+        return trusted_server._AllowedUserMCPToolDiscovery(
+            definitions={
+                "mcp__Beta__ping": MCPToolDefinition(
+                    name="mcp__Beta__ping",
+                    description="Ping Beta",
+                    parameters_json_schema={"type": "object"},
+                ),
+                "mcp__Alpha__ping": MCPToolDefinition(
+                    name="mcp__Alpha__ping",
+                    description="Ping Alpha",
+                    parameters_json_schema={"type": "object"},
+                ),
+            },
+            failed_servers={},
+        )
+
+    monkeypatch.setattr(
+        trusted_server, "fetch_tool_definitions_for_lock", fake_fetch_lock
+    )
+    monkeypatch.setattr(trusted_server, "list_resource_tools", fake_list_resource_tools)
+    monkeypatch.setattr(
+        trusted_server, "_discover_allowed_user_mcp_tools", fake_discover_user_mcp
+    )
+
+    claims = MCPTokenClaims(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        parent_agent_workflow_id="agent/test",
+        parent_agent_run_id="run-test",
+        allowed_actions=[
+            "core.cases.list_cases",
+            "mcp__Alpha__ping",
+            "mcp__Beta__ping",
+        ],
+        user_mcp_servers=[
+            UserMCPServerClaim(name="Alpha", url="https://alpha.example.test/mcp"),
+            UserMCPServerClaim(name="Beta", url="https://beta.example.test/mcp"),
+        ],
+        resource_grants={
+            "resource.table.alerts.search_rows": ResourceToolGrant(
+                kind=ResourceKind.TABLE,
+                resource_id=uuid.uuid4(),
+                operation="search_rows",
+            )
+        },
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "v1"},
+            actions={"core.cases.list_cases": "tracecat_registry"},
+        ),
+    )
+
+    build = await trusted_server._build_token_scoped_tools(claims)
+
+    assert set(started) == {"registry", "resource", "user_mcp"}
+    assert [tool.name for tool in build.tools] == [
+        "core__cases__list_cases",
+        "resource__table__alerts__search_rows",
+        "mcp__Alpha__ping",
+        "mcp__Beta__ping",
+    ]
+    assert build.cacheable
+
+
+@pytest.mark.anyio
+async def test_discover_allowed_user_mcp_tools_batches_db_resolves_tunnels_and_handles_partial_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Integration-backed servers load in one DB session, tunnels resolve in parallel, and failures stay isolated."""
+    from contextlib import asynccontextmanager
+
+    from tracecat.integrations.mcp_validation import (
+        MCPConfigurationError,
+        MCPSecretResolutionError,
+    )
+
+    ws_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    ok_id = uuid.uuid4()
+    ok2_id = uuid.uuid4()
+    missing_id = uuid.uuid4()
+    secret_fail_id = uuid.uuid4()
+    tunnel_fail_id = uuid.uuid4()
+    tunnel_ok_1 = uuid.uuid4()
+    tunnel_ok_2 = uuid.uuid4()
+    tunnel_bad = uuid.uuid4()
+
+    db_session_opens = 0
+    load_batches: list[set[uuid.UUID]] = []
+
+    @asynccontextmanager
+    async def fake_preset_session(*, role: Any):
+        nonlocal db_session_opens
+        del role
+        db_session_opens += 1
+
+        class _Svc:
+            async def load_mcp_integrations(self, ids: Any) -> dict[uuid.UUID, Any]:
+                id_set = set(ids)
+                load_batches.append(id_set)
+                return {
+                    sid: SimpleNamespace(id=sid, workspace_id=ws_id, server_type="http")
+                    for sid in id_set
+                    if sid != missing_id
+                }
+
+            def mcp_integration_refs(
+                self, id_strs: list[str], integrations: dict[uuid.UUID, Any]
+            ) -> list[dict[str, Any]]:
+                del integrations
+                tunnel_map = {
+                    str(ok_id): str(tunnel_ok_1),
+                    str(ok2_id): str(tunnel_ok_2),
+                    str(tunnel_fail_id): str(tunnel_bad),
+                }
+                refs: list[dict[str, Any]] = []
+                for sid in id_strs:
+                    ref: dict[str, Any] = {
+                        "type": "http",
+                        "id": sid,
+                        "name": f"srv-{sid[:4]}",
+                        "url": f"https://mcp.example.test/{sid}",
+                        "transport": "http",
+                    }
+                    if tid := tunnel_map.get(sid):
+                        ref["tunnel_id"] = tid
+                    refs.append(ref)
+                return refs
+
+            async def resolve_loaded_mcp_integration_secrets(
+                self, integration: Any
+            ) -> dict[str, str]:
+                if integration.id == secret_fail_id:
+                    raise MCPSecretResolutionError(
+                        "bad secret",
+                        mcp_integration_id=integration.id,
+                        server_name="SecretFail",
+                        server_slug="secret-fail",
+                    )
+                return {"Authorization": f"Bearer tok-{integration.id}"}
+
+        yield _Svc()
+
+    tunnels_started = asyncio.Event()
+    in_flight_tunnels = 0
+
+    async def fake_tunnel_proxy(
+        *,
+        workspace_id: uuid.UUID,
+        organization_id: uuid.UUID,
+        tunnel_id: uuid.UUID,
+        subject: str,
+    ) -> str:
+        del workspace_id, organization_id, subject
+        nonlocal in_flight_tunnels
+        in_flight_tunnels += 1
+        if in_flight_tunnels == 3:
+            tunnels_started.set()
+        await asyncio.wait_for(tunnels_started.wait(), timeout=1.0)
+        if tunnel_id == tunnel_bad:
+            raise MCPConfigurationError("tunnel offline")
+        return f"http://proxy.test/{tunnel_id}"
+
+    discovered_server_order: list[str] = []
+
+    class _FakeUserMCPClient:
+        parse_user_mcp_tool_name = staticmethod(UserMCPClient.parse_user_mcp_tool_name)
+
+        def __init__(self, configs: list[MCPHttpServerConfig]) -> None:
+            discovered_server_order.extend(cfg["name"] for cfg in configs)
+            self.configs = configs
+
+        async def discover_tools_detailed(self) -> UserMCPDiscoveryResult:
+            return UserMCPDiscoveryResult(
+                definitions={
+                    f"mcp__{cfg['name']}__ping": MCPToolDefinition(
+                        name=f"mcp__{cfg['name']}__ping",
+                        description=f"Ping {cfg['name']}",
+                        parameters_json_schema={"type": "object"},
+                    )
+                    for cfg in self.configs
+                },
+                failed_servers={},
+            )
+
+    monkeypatch.setattr(AgentPresetService, "with_session", fake_preset_session)
+    monkeypatch.setattr(trusted_server, "resolve_mcp_tunnel_proxy", fake_tunnel_proxy)
+    monkeypatch.setattr(trusted_server, "UserMCPClient", _FakeUserMCPClient)
+
+    claims = MCPTokenClaims(
+        workspace_id=ws_id,
+        organization_id=org_id,
+        session_id=uuid.uuid4(),
+        parent_agent_workflow_id="agent/test",
+        parent_agent_run_id="run-test",
+        allowed_actions=[
+            "mcp__Legacy__ping",
+            "mcp__OkOne__ping",
+            "mcp__Missing__ping",
+            "mcp__SecretFail__ping",
+            "mcp__TunnelFail__ping",
+            "mcp__OkTwo__ping",
+        ],
+        user_mcp_servers=[
+            UserMCPServerClaim(name="Legacy", url="https://legacy.example.test/mcp"),
+            UserMCPServerClaim(name="OkOne", id=ok_id),
+            UserMCPServerClaim(name="Missing", id=missing_id),
+            UserMCPServerClaim(name="SecretFail", id=secret_fail_id),
+            UserMCPServerClaim(name="TunnelFail", id=tunnel_fail_id),
+            UserMCPServerClaim(name="OkTwo", id=ok2_id),
+        ],
+    )
+
+    definitions, failed_servers = await trusted_server._discover_allowed_user_mcp_tools(
+        claims
+    )
+
+    assert db_session_opens == 1
+    assert load_batches == [{ok_id, missing_id, secret_fail_id, tunnel_fail_id, ok2_id}]
+    assert discovered_server_order == ["Legacy", "OkOne", "OkTwo"]
+    assert list(definitions.keys()) == [
+        "mcp__Legacy__ping",
+        "mcp__OkOne__ping",
+        "mcp__OkTwo__ping",
+    ]
+    assert list(failed_servers.keys()) == ["Missing", "SecretFail", "TunnelFail"]
+    assert failed_servers == {
+        "Missing": "ToolError",
+        "SecretFail": "ToolError(cause=MCPSecretResolutionError)",
+        "TunnelFail": "ToolError",
+    }

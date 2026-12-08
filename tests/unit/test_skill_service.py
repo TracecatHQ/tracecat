@@ -4547,3 +4547,56 @@ class TestBatchBlobMaterialization:
         )
         assert hashlib.sha256(failing).hexdigest() not in remaining
         assert hashlib.sha256(succeeding).hexdigest() in remaining
+
+    async def test_get_versions_file_materializations_batches_and_sorts_files(
+        self,
+        skill_service: SkillService,
+    ) -> None:
+        """Batch materialization returns sorted files per version and empty lists for missing IDs."""
+        first = await skill_service.create_skill(SkillCreate(name="batch-skill-one"))
+        first_draft = await skill_service.get_draft(first.id)
+        assert first_draft is not None
+        await skill_service.patch_draft(
+            skill_id=first.id,
+            params=SkillDraftPatch(
+                base_revision=first_draft.draft_revision,
+                operations=[
+                    SkillDraftUpsertTextFileOp(
+                        path="z_helper.py",
+                        content="print('z')\n",
+                        content_type="text/x-python",
+                    ),
+                    SkillDraftUpsertTextFileOp(
+                        path="a_helper.py",
+                        content="print('a')\n",
+                        content_type="text/x-python",
+                    ),
+                ],
+            ),
+        )
+        first_version = await skill_service.publish_skill(first.id)
+
+        second = await skill_service.create_skill(SkillCreate(name="batch-skill-two"))
+        second_version = await skill_service.publish_skill(second.id)
+        missing_version_id = uuid.uuid4()
+
+        batched = await skill_service.get_versions_file_materializations(
+            [first_version.id, second_version.id, first_version.id, missing_version_id]
+        )
+
+        assert list(batched.keys()) == [
+            first_version.id,
+            second_version.id,
+            missing_version_id,
+        ]
+        expected_first_paths = [
+            path
+            for path, _ in await skill_service.get_version_file_materialization(
+                first_version.id
+            )
+        ]
+        assert set(expected_first_paths) == {"SKILL.md", "a_helper.py", "z_helper.py"}
+        assert [path for path, _ in batched[first_version.id]] == expected_first_paths
+        assert [path for path, _ in batched[second_version.id]] == ["SKILL.md"]
+        assert batched[missing_version_id] == []
+        assert await skill_service.get_versions_file_materializations([]) == {}

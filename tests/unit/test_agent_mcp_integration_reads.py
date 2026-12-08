@@ -23,9 +23,10 @@ from tracecat_ee.agent.activities import AgentActivities, BuildToolDefsArgs
 
 from tracecat.agent.common.types import MCPServerConfig, MCPToolDefinition
 from tracecat.agent.mcp import trusted_server, user_client
+from tracecat.agent.mcp.user_client import UserMCPClient, UserMCPDiscoveryResult
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.schemas import ToolFilters
-from tracecat.agent.tokens import UserMCPServerClaim
+from tracecat.agent.tokens import MCPTokenClaims, UserMCPServerClaim
 from tracecat.agent.tools import BuildToolsResult
 from tracecat.auth.types import Role
 from tracecat.db.models import MCPIntegration
@@ -298,3 +299,59 @@ async def test_loaded_row_methods_refuse_rows_from_another_workspace(
     assert (
         await other.resolve_stdio_mcp_integration(stdio_row, resolve_env=False) is None
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("use_test_session")
+async def test_discover_allowed_user_mcp_tools_reads_integrations_once(
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Token-scoped user MCP discovery loads all server rows in a single query."""
+    assert svc_role.workspace_id is not None
+    assert svc_role.organization_id is not None
+    rows = await _http_integrations(session, svc_role, 3)
+    claims = MCPTokenClaims(
+        workspace_id=svc_role.workspace_id,
+        organization_id=svc_role.organization_id,
+        session_id=uuid.uuid4(),
+        parent_agent_workflow_id="agent/test",
+        parent_agent_run_id="run-test",
+        allowed_actions=[f"mcp__{row.slug}__search" for row in rows],
+        user_mcp_servers=[UserMCPServerClaim(name=row.slug, id=row.id) for row in rows],
+    )
+    seen_order: list[str] = []
+
+    class _FakeUserMCPClient:
+        parse_user_mcp_tool_name = staticmethod(UserMCPClient.parse_user_mcp_tool_name)
+
+        def __init__(self, configs: list[dict[str, Any]]) -> None:
+            seen_order.extend(cfg["name"] for cfg in configs)
+            self.configs = configs
+
+        async def discover_tools_detailed(self) -> UserMCPDiscoveryResult:
+            return UserMCPDiscoveryResult(
+                definitions={
+                    f"mcp__{cfg['name']}__search": MCPToolDefinition(
+                        name=f"mcp__{cfg['name']}__search",
+                        description="search",
+                        parameters_json_schema={"type": "object"},
+                    )
+                    for cfg in self.configs
+                },
+                failed_servers={},
+            )
+
+    monkeypatch.setattr(trusted_server, "UserMCPClient", _FakeUserMCPClient)
+    trusted_server._USER_MCP_DISCOVERY_CACHE.clear()
+
+    with _count_integration_reads(session) as reads:
+        definitions, failed = await trusted_server._discover_allowed_user_mcp_tools(
+            claims
+        )
+
+    assert len(reads) == 1
+    assert failed == {}
+    assert seen_order == [row.slug for row in rows]
+    assert list(definitions.keys()) == [f"mcp__{row.slug}__search" for row in rows]

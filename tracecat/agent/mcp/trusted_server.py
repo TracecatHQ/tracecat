@@ -21,7 +21,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -104,6 +104,9 @@ from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
+
+if TYPE_CHECKING:
+    from tracecat.db.models import MCPIntegration
 
 _TOKEN_TOOL_CACHE_MAX_SIZE = 256
 _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 45.0
@@ -436,56 +439,43 @@ def _legacy_user_mcp_config(server: UserMCPServerClaim) -> MCPHttpServerConfig:
     return config
 
 
-async def _resolve_user_mcp_config(
+async def _resolve_loaded_user_mcp_config(
     ref: UserMCPServerClaim,
     role: Role,
     *,
+    svc: AgentPresetService,
+    integration: MCPIntegration | None,
     resolve_stdio_env: bool = False,
 ) -> MCPHttpServerConfig | _StdioMCPTarget:
-    """Resolve a user MCP claim into an executable HTTP config or stdio target.
-
-    A stdio target carries its env only when ``resolve_stdio_env`` is set:
-    calls need it, listing doesn't. Its command, tool policy and env come
-    from one row read.
-    """
-    if ref.id is None:
-        # Legacy replay path: in-flight tokens minted before the refs-only
-        # cutover. Use the inline url/headers from the claim. New tokens
-        # carry ``id`` and re-resolve secrets below.
-        return _legacy_user_mcp_config(ref)
-
+    """Resolve one preloaded integration-backed user MCP claim."""
+    assert ref.id is not None
     try:
-        async with AgentPresetService.with_session(role=role) as svc:
-            # One workspace-scoped row read gives the address, the command,
-            # the tool policy and the credentials together.
-            integration = (await svc.load_mcp_integrations([ref.id])).get(ref.id)
-            if integration is None:
-                raise ToolError(
-                    f"MCP integration {ref.id} is unavailable: "
-                    "not found in this workspace"
-                )
-            metadata = svc.mcp_integration_refs([str(ref.id)], {ref.id: integration})[0]
-            if is_stdio_mcp_server(metadata):
-                snapshot = await svc.resolve_stdio_mcp_integration(
-                    integration, resolve_env=resolve_stdio_env
-                )
-                if snapshot is None or role.workspace_id is None:
-                    raise ToolError(f"MCP integration {ref.id} not found")
-                return _StdioMCPTarget(
-                    server=StdioMCPServer(
-                        workspace_id=role.workspace_id,
-                        mcp_integration_id=ref.id,
-                        name=ref.name,
-                        command=snapshot.config["command"],
-                        args=tuple(snapshot.config.get("args") or ()),
-                        timeout=snapshot.config.get("timeout"),
-                    ),
-                    tools=snapshot.tools,
-                    env=snapshot.env,
-                )
-            if not is_http_mcp_server(metadata):
-                raise ToolError(f"User MCP server '{ref.name}' is not an HTTP server")
-            secrets = await svc.resolve_loaded_mcp_integration_secrets(integration)
+        if integration is None:
+            raise ToolError(
+                f"MCP integration {ref.id} is unavailable: not found in this workspace"
+            )
+        metadata = svc.mcp_integration_refs([str(ref.id)], {ref.id: integration})[0]
+        if is_stdio_mcp_server(metadata):
+            snapshot = await svc.resolve_stdio_mcp_integration(
+                integration, resolve_env=resolve_stdio_env
+            )
+            if snapshot is None or role.workspace_id is None:
+                raise ToolError(f"MCP integration {ref.id} not found")
+            return _StdioMCPTarget(
+                server=StdioMCPServer(
+                    workspace_id=role.workspace_id,
+                    mcp_integration_id=ref.id,
+                    name=ref.name,
+                    command=snapshot.config["command"],
+                    args=tuple(snapshot.config.get("args") or ()),
+                    timeout=snapshot.config.get("timeout"),
+                ),
+                tools=snapshot.tools,
+                env=snapshot.env,
+            )
+        if not is_http_mcp_server(metadata):
+            raise ToolError(f"User MCP server '{ref.name}' is not an HTTP server")
+        secrets = await svc.resolve_loaded_mcp_integration_secrets(integration)
     except ToolError:
         raise
     except MCPSecretResolutionError as e:
@@ -517,19 +507,180 @@ async def _resolve_user_mcp_config(
     if timeout is not None:
         config["timeout"] = timeout
     if tunnel_id := metadata.get("tunnel_id"):
-        if role.workspace_id is None or role.organization_id is None:
-            raise ToolError(f"MCP server '{ref.name}' tunnel cannot be used")
-        try:
-            config["tunnel_proxy"] = await resolve_mcp_tunnel_proxy(
-                workspace_id=role.workspace_id,
-                organization_id=role.organization_id,
-                tunnel_id=uuid.UUID(tunnel_id),
-                subject=f"mcp_integration:{ref.id}",
-            )
-        except MCPConfigurationError as e:
-            raise ToolError(str(e)) from None
         config["tunnel_id"] = tunnel_id
     return config
+
+
+async def _attach_user_mcp_tunnel_proxy(
+    config: MCPHttpServerConfig,
+    ref: UserMCPServerClaim,
+    role: Role,
+) -> MCPHttpServerConfig:
+    """Attach a resolved tunnel proxy URL to an HTTP MCP config when configured."""
+    tunnel_id = config.get("tunnel_id")
+    if not tunnel_id:
+        return config
+    if role.workspace_id is None or role.organization_id is None:
+        raise ToolError(f"MCP server '{ref.name}' tunnel cannot be used")
+    try:
+        config["tunnel_proxy"] = await resolve_mcp_tunnel_proxy(
+            workspace_id=role.workspace_id,
+            organization_id=role.organization_id,
+            tunnel_id=uuid.UUID(tunnel_id),
+            subject=f"mcp_integration:{ref.id}",
+        )
+    except MCPConfigurationError as e:
+        raise ToolError(str(e)) from None
+    return config
+
+
+async def _resolve_user_mcp_config(
+    ref: UserMCPServerClaim,
+    role: Role,
+    *,
+    resolve_stdio_env: bool = False,
+) -> MCPHttpServerConfig | _StdioMCPTarget:
+    """Resolve a user MCP claim into an executable HTTP config or stdio target.
+
+    A stdio target carries its env only when ``resolve_stdio_env`` is set:
+    calls need it, listing doesn't. Its command, tool policy and env come
+    from one row read.
+    """
+    if ref.id is None:
+        # Legacy replay path: in-flight tokens minted before the refs-only
+        # cutover. Use the inline url/headers from the claim. New tokens
+        # carry ``id`` and re-resolve secrets below.
+        return _legacy_user_mcp_config(ref)
+
+    try:
+        async with AgentPresetService.with_session(role=role) as svc:
+            # One workspace-scoped row read gives the address, the command,
+            # the tool policy and the credentials together.
+            integration = (await svc.load_mcp_integrations([ref.id])).get(ref.id)
+            resolved = await _resolve_loaded_user_mcp_config(
+                ref,
+                role,
+                svc=svc,
+                integration=integration,
+                resolve_stdio_env=resolve_stdio_env,
+            )
+    except ToolError:
+        raise
+    except Exception:
+        logger.exception(
+            "Unexpected error resolving MCP integration",
+            mcp_integration_id=str(ref.id),
+            server_name=ref.name,
+        )
+        raise ToolError(f"MCP integration {ref.id} could not be resolved") from None
+
+    if isinstance(resolved, _StdioMCPTarget):
+        return resolved
+    return await _attach_user_mcp_tunnel_proxy(resolved, ref, role)
+
+
+async def _resolve_user_mcp_configs(
+    servers: Sequence[UserMCPServerClaim],
+    role: Role,
+) -> tuple[list[MCPHttpServerConfig | _StdioMCPTarget], dict[str, str]]:
+    """Resolve multiple user MCP claims in a single batched DB session.
+
+    Preserves input server ordering for both resolved targets and per-server
+    failure summaries, and resolves tunnel proxies concurrently once the DB
+    session closes.
+    """
+    resolved_by_index: dict[int, MCPHttpServerConfig | _StdioMCPTarget] = {}
+    failed_by_index: dict[int, tuple[str, str]] = {}
+
+    legacy_entries = [
+        (idx, server) for idx, server in enumerate(servers) if server.id is None
+    ]
+    id_entries = [
+        (idx, server) for idx, server in enumerate(servers) if server.id is not None
+    ]
+
+    for idx, server in legacy_entries:
+        try:
+            resolved_by_index[idx] = await _resolve_user_mcp_config(server, role)
+        except ToolError as e:
+            failed_by_index[idx] = (server.name, _safe_user_mcp_error_summary(e))
+
+    if id_entries:
+        integration_ids = list(
+            dict.fromkeys(
+                server.id for _, server in id_entries if server.id is not None
+            )
+        )
+        try:
+            async with AgentPresetService.with_session(role=role) as svc:
+                integrations = await svc.load_mcp_integrations(integration_ids)
+                for idx, server in id_entries:
+                    assert server.id is not None
+                    try:
+                        resolved_by_index[idx] = await _resolve_loaded_user_mcp_config(
+                            server,
+                            role,
+                            svc=svc,
+                            integration=integrations.get(server.id),
+                        )
+                    except ToolError as e:
+                        failed_by_index[idx] = (
+                            server.name,
+                            _safe_user_mcp_error_summary(e),
+                        )
+        except Exception:
+            logger.exception(
+                "Unexpected error loading MCP integrations for discovery",
+                server_names=[server.name for _, server in id_entries],
+            )
+            for idx, server in id_entries:
+                if idx not in resolved_by_index and idx not in failed_by_index:
+                    failed_by_index[idx] = (
+                        server.name,
+                        _safe_user_mcp_error_summary(
+                            ToolError(
+                                f"MCP integration {server.id} could not be resolved"
+                            )
+                        ),
+                    )
+
+    tunneled_entries: list[tuple[int, UserMCPServerClaim, MCPHttpServerConfig]] = [
+        (idx, servers[idx], target)
+        for idx, target in sorted(resolved_by_index.items())
+        if not isinstance(target, _StdioMCPTarget) and target.get("tunnel_id")
+    ]
+    if tunneled_entries:
+        tunnel_results = await asyncio.gather(
+            *(
+                _attach_user_mcp_tunnel_proxy(config, server, role)
+                for _, server, config in tunneled_entries
+            ),
+            return_exceptions=True,
+        )
+        for (idx, server, _), outcome in zip(
+            tunneled_entries, tunnel_results, strict=True
+        ):
+            if isinstance(outcome, ToolError):
+                resolved_by_index.pop(idx, None)
+                failed_by_index[idx] = (
+                    server.name,
+                    _safe_user_mcp_error_summary(outcome),
+                )
+            elif isinstance(outcome, BaseException):
+                raise outcome
+            else:
+                resolved_by_index[idx] = outcome
+
+    resolved_targets: list[MCPHttpServerConfig | _StdioMCPTarget] = []
+    failed_servers: dict[str, str] = {}
+    for idx in range(len(servers)):
+        if idx in resolved_by_index:
+            resolved_targets.append(resolved_by_index[idx])
+        elif idx in failed_by_index:
+            name, summary = failed_by_index[idx]
+            failed_servers[name] = summary
+
+    return resolved_targets, failed_servers
 
 
 async def _session_backend(
@@ -674,17 +825,17 @@ async def _discover_allowed_user_mcp_tools(
     }
 
     role = _set_role_context(claims)
+    relevant_servers = [
+        server
+        for server in claims.user_mcp_servers
+        if server.name in expected_server_names
+    ]
+    resolved_targets, failed_servers = await _resolve_user_mcp_configs(
+        relevant_servers, role
+    )
     configs: list[MCPHttpServerConfig] = []
-    failed_servers: dict[str, str] = {}
     discovered: dict[str, MCPToolDefinition] = {}
-    for server in claims.user_mcp_servers:
-        if server.name not in expected_server_names:
-            continue
-        try:
-            resolved = await _resolve_user_mcp_config(server, role)
-        except ToolError as e:
-            failed_servers[server.name] = _safe_user_mcp_error_summary(e)
-            continue
+    for resolved in resolved_targets:
         if isinstance(resolved, _StdioMCPTarget):
             # Stdio servers are not started to list tools: use the saved list.
             discovered.update(_stdio_mcp_tool_definitions(resolved))
@@ -740,15 +891,35 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     user_mcp_tool_count = 0
 
     registry_action_names = _registry_action_names(claims)
-    registry_definitions = (
-        await fetch_tool_definitions_for_lock(
+    registry_task = asyncio.create_task(
+        fetch_tool_definitions_for_lock(
             registry_action_names,
             claims.registry_lock,
             claims.organization_id,
         )
         if claims.registry_lock is not None
-        else await fetch_tool_definitions(registry_action_names)
+        else fetch_tool_definitions(registry_action_names)
     )
+    resource_task = asyncio.create_task(list_resource_tools(claims))
+    user_mcp_task = asyncio.create_task(_discover_allowed_user_mcp_tools(claims))
+    catalog_tasks: list[asyncio.Task[Any]] = [
+        registry_task,
+        resource_task,
+        user_mcp_task,
+    ]
+    try:
+        (
+            registry_definitions,
+            resource_definitions,
+            (user_mcp_definitions, failed_user_mcp_servers),
+        ) = await asyncio.gather(registry_task, resource_task, user_mcp_task)
+    except BaseException:
+        for task in catalog_tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*catalog_tasks, return_exceptions=True)
+        raise
+
     for action_name in registry_action_names:
         if definition := registry_definitions.get(action_name):
             tools.append(
@@ -778,7 +949,6 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
             )
             internal_tool_count += 1
 
-    resource_definitions = await list_resource_tools(claims)
     tools.extend(
         _build_scoped_tool(
             tool_name=definition.name,
@@ -791,10 +961,6 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     )
 
     expected_user_mcp_tool_names = _user_mcp_tool_names(claims)
-    (
-        user_mcp_definitions,
-        failed_user_mcp_servers,
-    ) = await _discover_allowed_user_mcp_tools(claims)
     if failed_user_mcp_servers:
         logger.warning(
             "Partially failed to discover token-scoped user MCP tools",
