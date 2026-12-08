@@ -747,7 +747,6 @@ class CaseSearchService(BaseWorkspaceService):
             ]
 
             dropdown_reads = []
-            duration_reads: list[CaseDurationRead] | None = None
             if include_case_addons:
                 # Dropdown values are already loaded via selectinload
                 dropdown_reads = [
@@ -764,7 +763,11 @@ class CaseSearchService(BaseWorkspaceService):
                     )
                     for dv in case.dropdown_values
                 ]
-            duration_reads = durations_by_case.get(case.id) or None
+            # None, not [], when nothing was computed, as the response did
+            # before durations were computed on read.
+            duration_reads: list[CaseDurationRead] | None = (
+                durations_by_case.get(case.id) or None
+            )
 
             payload: dict[str, Any] | None = None
             if payload_projection is not None:

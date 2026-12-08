@@ -21,6 +21,8 @@ from tracecat.cases.durations.records import CaseDurationRecordsService
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
+    _anchor_requires_event_scan,
+    _plan_probes,
 )
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
@@ -1134,7 +1136,6 @@ async def test_duration_storage_allows_empty_legacy_filters(
     session: AsyncSession, svc_role
 ) -> None:
     definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
-    duration_service = CaseDurationService(session=session, role=svc_role)
     assert svc_role.workspace_id is not None
     entity = CaseDurationDefinitionDB(
         workspace_id=svc_role.workspace_id,
@@ -1155,7 +1156,35 @@ async def test_duration_storage_allows_empty_legacy_filters(
     assert anchor._allow_empty_required_filters
     assert anchor.filters == CaseDurationEventFilters()
     assert anchor._legacy_field_filters == {}
-    assert not duration_service._anchor_requires_event_scan(anchor)
+    assert not _anchor_requires_event_scan(anchor)
+
+
+@pytest.mark.anyio
+async def test_probe_planner_rejects_definitions_that_need_a_scan(
+    session: AsyncSession, svc_role
+) -> None:
+    """A scanned anchor's key leaves out its legacy filters, so it must never
+    reach the planner, where it could share a probe with a probeable anchor."""
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    assert svc_role.workspace_id is not None
+    entity = CaseDurationDefinitionDB(
+        id=uuid.uuid4(),
+        workspace_id=svc_role.workspace_id,
+        name="Legacy dot-path duration",
+        start_event_type=CaseEventType.FIELDS_CHANGED,
+        start_timestamp_path="created_at",
+        start_field_filters={"data.items.name": ["foo"]},
+        start_selection=CaseDurationAnchorSelection.FIRST,
+        end_event_type=CaseEventType.CASE_CLOSED,
+        end_timestamp_path="created_at",
+        end_field_filters={},
+        end_selection=CaseDurationAnchorSelection.FIRST,
+    )
+    definition = definition_service._to_read_model(entity)
+    assert _anchor_requires_event_scan(definition.start_anchor)
+
+    with pytest.raises(ValueError, match="need a Python scan"):
+        _plan_probes([definition])
 
 
 @pytest.mark.anyio

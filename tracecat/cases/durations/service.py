@@ -108,6 +108,17 @@ def _anchor_event_types(
     return (anchor.event_type,)
 
 
+def _anchor_requires_event_scan(anchor: CaseDurationEventAnchor) -> bool:
+    """Whether SQL can't match this anchor, so its events are scanned in Python."""
+    return anchor._timestamp_path != "created_at" or anchor._has_unsupported_filters
+
+
+def _definition_requires_event_scan(definition: CaseDurationDefinitionRead) -> bool:
+    return _anchor_requires_event_scan(
+        definition.start_anchor
+    ) or _anchor_requires_event_scan(definition.end_anchor)
+
+
 def _anchor_key(anchor: CaseDurationEventAnchor) -> AnchorKey:
     """What makes two anchors match the same events, so they share a probe.
 
@@ -139,7 +150,14 @@ def _plan_probes(definitions: Sequence[CaseDurationDefinitionRead]) -> ProbePlan
     Definitions with the same start anchor share a start probe. An end probe
     is shared only by definitions that also share the start anchor, because
     the start match bounds it.
+
+    Raises:
+        ValueError: If a definition needs a Python scan. Its anchors' keys
+            leave out what makes them unprobeable, so they could wrongly share
+            a probe with a probeable anchor.
     """
+    if scanned := [d.id for d in definitions if _definition_requires_event_scan(d)]:
+        raise ValueError(f"Definitions {scanned} need a Python scan, not a probe")
     start_slots: dict[AnchorKey, int] = {}
     end_slots: dict[tuple[AnchorKey, AnchorKey], int] = {}
     start_anchors: list[CaseDurationEventAnchor] = []
@@ -776,7 +794,7 @@ class CaseDurationService(BaseWorkspaceService):
         scanned: list[CaseDurationDefinitionRead] = []
         probed: list[CaseDurationDefinitionRead] = []
         for definition in definitions:
-            if self._definition_requires_event_scan(definition):
+            if _definition_requires_event_scan(definition):
                 scanned.append(definition)
             else:
                 probed.append(definition)
@@ -837,16 +855,6 @@ class CaseDurationService(BaseWorkspaceService):
                     )
                 )
         return results_by_case
-
-    def _definition_requires_event_scan(
-        self, definition: CaseDurationDefinitionRead
-    ) -> bool:
-        return self._anchor_requires_event_scan(
-            definition.start_anchor
-        ) or self._anchor_requires_event_scan(definition.end_anchor)
-
-    def _anchor_requires_event_scan(self, anchor: CaseDurationEventAnchor) -> bool:
-        return anchor._timestamp_path != "created_at" or anchor._has_unsupported_filters
 
     async def _compute_scanned_durations(
         self,
@@ -1159,9 +1167,6 @@ class CaseDurationService(BaseWorkspaceService):
     ) -> list[ColumnElement[bool]]:
         filters = anchor.filters
         conditions: list[ColumnElement[bool]] = []
-        if anchor._has_unsupported_filters:
-            conditions.append(false())
-            return conditions
         if filters.new_values:
             conditions.append(
                 self._build_jsonb_list_filter(CaseEvent.data["new"], filters.new_values)
