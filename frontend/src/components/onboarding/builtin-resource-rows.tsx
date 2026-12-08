@@ -311,8 +311,7 @@ export function ReadinessParts({
   )
 }
 
-const RESOURCE_GRID_COLUMNS =
-  "96px minmax(260px, 1fr) 200px 72px minmax(140px, 200px) 64px"
+const RESOURCE_GRID_COLUMNS = "96px minmax(260px, 1fr) 200px 72px 72px 64px"
 
 /** Column headers for the built-in resources table. */
 export function ResourceTableHeader() {
@@ -325,8 +324,8 @@ export function ResourceTableHeader() {
       <div role="columnheader">Type</div>
       <div role="columnheader">Name</div>
       <div role="columnheader">Integrations</div>
-      <div role="columnheader">Triggers</div>
       <div role="columnheader">Status</div>
+      <div role="columnheader">Triggers</div>
       <div role="columnheader" className="text-right">
         Actions
       </div>
@@ -412,11 +411,11 @@ function RowShell({
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
         {vendors}
       </div>
-      <div role="cell" className="flex items-center gap-1">
-        {triggers}
-      </div>
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
         {status}
+      </div>
+      <div role="cell" className="flex items-center gap-1">
+        {triggers}
       </div>
       <div role="cell" className="flex items-center justify-end gap-1">
         {action}

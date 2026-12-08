@@ -472,8 +472,8 @@ describe("BuiltinResourcesPage", () => {
       "Type",
       "Name",
       "Integrations",
-      "Triggers",
       "Status",
+      "Triggers",
       "Actions",
     ])
   })
