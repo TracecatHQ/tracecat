@@ -17,6 +17,14 @@ definition:
     action:
       type: str
       description: 'The action to take: `activate`, `deactivate`, `clock_in`, or `clock_out`.'
+    transfer_events:
+      type: bool | None
+      description: Indicates whether to transfer Zoom Events hub assets. This option is supported only for user deactivation operations. When `transfer_events` is set to `true`, the `transfer_email` field is required. Deactivation fails for a user with upcoming Zoom Events unless their assets are transferred.
+      default: null
+    transfer_email:
+      type: str | None
+      description: The email address of the target user who will receive the Zoom Events hub assets transferred from the deactivated user. This field is required when `transfer_events` is set to `true`.
+      default: null
   steps:
   - ref: request
     action: core.http_request
@@ -28,4 +36,6 @@ definition:
         Accept: application/json
       payload:
         action: ${{ inputs.action }}
+        transfer_events: ${{ inputs.transfer_events }}
+        transfer_email: ${{ inputs.transfer_email }}
   returns: ${{ steps.request.result }}
