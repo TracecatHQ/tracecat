@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: List active sessions
+  description: >-
+    Get active sessions for a single user.
+  display_group: Cloudflare Zero Trust
+  doc_url: https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/users/subresources/active_sessions/methods/list/
+  namespace: tools.cloudflare_zero_trust
+  name: list_active_sessions
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Identifier.
+    user_id:
+      type: str
+      description: >-
+        UUID.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/access/users/${{ FN.url_encode(inputs.user_id) }}/active_sessions
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

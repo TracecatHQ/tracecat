@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Get member
+  description: >-
+    Get information about a specific member of an account.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/accounts/subresources/members/methods/get/
+  namespace: tools.cloudflare_accounts
+  name: get_member
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    member_id:
+      type: str
+      description: >-
+        Membership identifier tag.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/members/${{ FN.url_encode(inputs.member_id) }}
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

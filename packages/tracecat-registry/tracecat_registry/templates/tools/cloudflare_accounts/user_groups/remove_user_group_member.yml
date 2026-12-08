@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Remove user group member
+  description: >-
+    Remove a member from User Group.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/iam/subresources/user_groups/subresources/members/methods/delete/
+  namespace: tools.cloudflare_accounts
+  name: remove_user_group_member
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    user_group_id:
+      type: str
+      description: >-
+        User Group identifier tag.
+    member_id:
+      type: str
+      description: >-
+        The identifier of an existing account Member.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/iam/user_groups/${{ FN.url_encode(inputs.user_group_id) }}/members/${{ FN.url_encode(inputs.member_id) }}
+        method: DELETE
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

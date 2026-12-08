@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Get DNS record
+  description: >-
+    Retrieves details for a specific DNS record in the zone.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/get/
+  namespace: tools.cloudflare_zones
+  name: get_dns_record
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    zone_id:
+      type: str
+      description: >-
+        Identifier.
+    dns_record_id:
+      type: str
+      description: >-
+        Identifier.
+    include_shadow_metadata:
+      type: bool | None
+      description: >-
+        Whether to include shadow metadata in the `meta` field of each record in the response.
+        See Shadowed records.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones/${{ FN.url_encode(inputs.zone_id) }}/dns_records/${{ FN.url_encode(inputs.dns_record_id) }}
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          include_shadow_metadata: ${{ inputs.include_shadow_metadata }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Get permission group
+  description: >-
+    Get information about a specific permission group in an account.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/iam/subresources/permission_groups/methods/get/
+  namespace: tools.cloudflare_accounts
+  name: get_permission_group
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    permission_group_id:
+      type: str
+      description: >-
+        Permission Group identifier tag.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/iam/permission_groups/${{ FN.url_encode(inputs.permission_group_id) }}
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

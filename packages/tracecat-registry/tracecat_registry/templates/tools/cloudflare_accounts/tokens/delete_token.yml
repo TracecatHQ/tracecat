@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Delete token
+  description: >-
+    Destroy an Account Owned API token.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/delete/
+  namespace: tools.cloudflare_accounts
+  name: delete_token
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    token_id:
+      type: str
+      description: >-
+        Token identifier tag.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/tokens/${{ FN.url_encode(inputs.token_id) }}
+        method: DELETE
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

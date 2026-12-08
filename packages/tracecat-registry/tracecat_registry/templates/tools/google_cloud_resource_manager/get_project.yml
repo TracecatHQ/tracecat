@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Get project
+  description: >-
+    Retrieves the project identified by the specified `name` (for example,
+    `projects/415104041262`). The caller must have `resourcemanager.projects.get` permission for
+    this project.
+  display_group: Google Cloud Resource Manager
+  doc_url: https://cloud.google.com/resource-manager/reference/rest/v3/projects/get
+  namespace: tools.google_cloud_resource_manager
+  name: get_project
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Required. The name of the project (for example, `projects/415104041262`).
+  steps:
+    - ref: get_project
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudresourcemanager
+        version: v3
+        resource: projects
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_project.result }}

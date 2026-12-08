@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Get event selectors
+  description: >-
+    Describes the settings for the event selectors that you configured for your trail. The
+    information returned for your event selectors includes the following: If your event selector
+    includes read-only events, write-only events, or all events.
+  display_group: AWS CloudTrail
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/cloudtrail/client/get_event_selectors.html
+  namespace: tools.aws_cloudtrail
+  name: get_event_selectors
+  expects:
+    TrailName:
+      type: str
+      description: >-
+        Specifies the name of the trail or trail ARN. If you specify a trail name, the string
+        must meet the following requirements: Contain only ASCII letters (a-z, A-Z), numbers
+        (0-9), periods (.), underscores (_), or dashes (-) Start with a letter or number, and
+        end with a letter or number Be between 3 and 128 characters Have no adjacent periods,
+        underscores or dashes. Names like `my-_namespace` and `my--namespace` are not valid.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_event_selectors
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: cloudtrail
+        method_name: get_event_selectors
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          TrailName: ${{ inputs.TrailName }}
+  returns: ${{ steps.get_event_selectors.result }}

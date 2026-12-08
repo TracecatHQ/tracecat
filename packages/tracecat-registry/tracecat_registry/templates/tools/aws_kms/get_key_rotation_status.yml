@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Get key rotation status
+  description: >-
+    Provides detailed information about the rotation status for a KMS key, including whether
+    automatic rotation of the key material is enabled for the specified KMS key, the rotation
+    period, and the next scheduled rotation date. Automatic key rotation is supported only on
+    symmetric encryption KMS keys.
+  display_group: AWS KMS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/kms/client/get_key_rotation_status.html
+  namespace: tools.aws_kms
+  name: get_key_rotation_status
+  expects:
+    KeyId:
+      type: str
+      description: >-
+        Gets the rotation status for the specified KMS key. Specify the key ID or key ARN of the
+        KMS key. To specify a KMS key in a different Amazon Web Services account, you must use
+        the key ARN.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_key_rotation_status
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: kms
+        method_name: get_key_rotation_status
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          KeyId: ${{ inputs.KeyId }}
+  returns: ${{ steps.get_key_rotation_status.result }}

@@ -1,0 +1,75 @@
+type: action
+definition:
+  title: Batch get assets history
+  description: >-
+    Batch gets the update history of assets that overlap a time window. For IAM_POLICY content,
+    this API outputs history when the asset and its attached IAM POLICY both exist.
+  display_group: Google Cloud Asset Inventory
+  doc_url: https://cloud.google.com/asset-inventory/docs/reference/rest/v1/TopLevel/batchGetAssetsHistory
+  namespace: tools.google_cloud_asset
+  name: batch_get_assets_history
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        Required. The relative name of the root asset. It can only be an organization number
+        (such as "organizations/123"), a project ID (such as "projects/my-project-id")", or a
+        project number (such as "projects/12345").
+    assetNames:
+      type: list[str] | None
+      description: >-
+        A list of the full names of the assets. See:
+        https://cloud.google.com/asset-inventory/docs/resource-name-format Example:
+        `//compute.googleapis.com/projects/my_project_123/zones/zone1/instances/instance1`. The
+        request becomes a no-op if the asset name list is empty, and the max size of the asset
+        name list is 100 in one request.
+      default: null
+    contentType:
+      type: str | None
+      description: >-
+        Optional. The content type. Valid values: `RESOURCE`, `IAM_POLICY`, `ORG_POLICY`,
+        `ACCESS_POLICY`, `OS_INVENTORY`, `RELATIONSHIP`.
+      default: null
+    readTimeWindow_endTime:
+      type: str | None
+      description: >-
+        End time of the time window (inclusive). If not specified, the current timestamp is used
+        instead.
+      default: null
+    readTimeWindow_startTime:
+      type: str | None
+      description: >-
+        Start time of the time window (exclusive).
+      default: null
+    relationshipTypes:
+      type: list[str] | None
+      description: >-
+        Optional. A list of relationship types to output, for example:
+        `INSTANCE_TO_INSTANCEGROUP`. This field should only be specified if
+        content_type=RELATIONSHIP. * If specified: it outputs specified relationships' history
+        on the [asset_names].
+      default: null
+  steps:
+    - ref: batch_get_assets_history
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudasset
+        version: v1
+        resource: v1
+        method_name: batchGetAssetsHistory
+        params:
+          parent: ${{ inputs.parent }}
+          assetNames: ${{ inputs.assetNames }}
+          contentType: ${{ inputs.contentType }}
+          readTimeWindow_endTime: ${{ inputs.readTimeWindow_endTime }}
+          readTimeWindow_startTime: ${{ inputs.readTimeWindow_startTime }}
+          relationshipTypes: ${{ inputs.relationshipTypes }}
+  returns: ${{ steps.batch_get_assets_history.result }}

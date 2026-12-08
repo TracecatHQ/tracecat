@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: List accounts
+  description: >-
+    Lists all the accounts in the organization. To request only the accounts in a specified root
+    or organizational unit (OU), use the ListAccountsForParent operation instead.
+  display_group: AWS Organizations
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/organizations/client/list_accounts.html
+  namespace: tools.aws_organizations
+  name: list_accounts
+  expects:
+    NextToken:
+      type: str | None
+      description: >-
+        The parameter for receiving additional results if you receive a `NextToken` response in
+        a previous request. A `NextToken` response indicates that more output is available. Set
+        this parameter to the value of the previous call's `NextToken` response to indicate
+        where the output should continue from.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        The total number of results that you want included on each page of the response. If you
+        do not include this parameter, it defaults to a value that is specific to the operation.
+        If additional items exist beyond the maximum you specify, the `NextToken` response
+        element is present and has a value (is not null).
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_accounts
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: organizations
+        method_name: list_accounts
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          NextToken: ${{ inputs.NextToken }}
+          MaxResults: ${{ inputs.MaxResults }}
+  returns: ${{ steps.list_accounts.result }}

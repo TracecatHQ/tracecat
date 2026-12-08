@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Get role policy
+  description: >-
+    Retrieves the specified inline policy document that is embedded with the specified IAM role.
+    Policies returned by this operation are URL-encoded compliant with RFC 3986.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/get_role_policy.html
+  namespace: tools.aws_iam
+  name: get_role_policy
+  expects:
+    RoleName:
+      type: str
+      description: >-
+        The name of the role associated with the policy. You can also include any of the
+        following characters: _+=,.@-.
+    PolicyName:
+      type: str
+      description: >-
+        The name of the policy document to get. You can also include any of the following
+        characters: _+=,.@-.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_role_policy
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: get_role_policy
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          RoleName: ${{ inputs.RoleName }}
+          PolicyName: ${{ inputs.PolicyName }}
+  returns: ${{ steps.get_role_policy.result }}

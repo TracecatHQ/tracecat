@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: List managed policies in permission set
+  description: >-
+    Lists the Amazon Web Services managed policy that is attached to a specified permission set.
+  display_group: AWS IAM Identity Center
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/sso-admin/client/list_managed_policies_in_permission_set.html
+  namespace: tools.aws_identity_center
+  name: list_managed_policies_in_permission_set
+  expects:
+    InstanceArn:
+      type: str
+      description: >-
+        The ARN of the IAM Identity Center instance under which the operation will be executed.
+        For more information about ARNs, see Amazon Resource Names (ARNs) and Amazon Web
+        Services Service Namespaces in the Amazon Web Services General Reference.
+    PermissionSetArn:
+      type: str
+      description: >-
+        The ARN of the PermissionSet whose managed policies will be listed.
+    MaxResults:
+      type: int | None
+      description: >-
+        The maximum number of results to display for the PermissionSet.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The pagination token for the list API. Initially the value is null. Use the output of
+        previous API calls to make subsequent calls.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_managed_policies_in_permission_set
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: sso-admin
+        method_name: list_managed_policies_in_permission_set
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          InstanceArn: ${{ inputs.InstanceArn }}
+          PermissionSetArn: ${{ inputs.PermissionSetArn }}
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.list_managed_policies_in_permission_set.result }}

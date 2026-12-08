@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: Describe configuration recorder status
+  description: >-
+    Returns the current status of the configuration recorder you specify as well as the status
+    of the last recording event for the configuration recorders. For a detailed status of
+    recording events over time, add your Config events to Amazon CloudWatch metrics and use
+    CloudWatch metrics.
+  display_group: AWS Config
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/config/client/describe_configuration_recorder_status.html
+  namespace: tools.aws_config
+  name: describe_configuration_recorder_status
+  expects:
+    ConfigurationRecorderNames:
+      type: list[str] | None
+      description: >-
+        The name of the configuration recorder. If the name is not specified, the operation
+        returns the status for the customer managed configuration recorder configured for the
+        account, if applicable. When making a request to this operation, you can only specify
+        one configuration recorder.
+      default: null
+    ServicePrincipal:
+      type: str | None
+      description: >-
+        For service-linked configuration recorders, you can use the service principal of the
+        linked Amazon Web Services service to specify the configuration recorder.
+      default: null
+    Arn:
+      type: str | None
+      description: >-
+        The Amazon Resource Name (ARN) of the configuration recorder that you want to specify.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: describe_configuration_recorder_status
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: config
+        method_name: describe_configuration_recorder_status
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ConfigurationRecorderNames: ${{ inputs.ConfigurationRecorderNames }}
+          ServicePrincipal: ${{ inputs.ServicePrincipal }}
+          Arn: ${{ inputs.Arn }}
+  returns: ${{ steps.describe_configuration_recorder_status.result }}
