@@ -867,7 +867,10 @@ class TestCommentWorkflowDispatch:
         row_kept: bool,
     ) -> None:
         """A missing definition fails the comment only if its run never started."""
-        picked = await _add_picked_comment(session, svc_role, test_case)
+        action_id = uuid.uuid4()
+        picked = await _add_picked_comment(
+            session, svc_role, test_case, case_activity_response_action_id=action_id
+        )
 
         start = AsyncMock()
         with _dispatch_mocks(
@@ -884,6 +887,28 @@ class TestCommentWorkflowDispatch:
         service.settle_lost_start.assert_awaited_once_with(picked.exec_id)
         assert await _comment_status(session, picked.comment_id) == status.value
         assert len(await _outbox_rows(session, picked.case_id)) == int(row_kept)
+        activity = (
+            await session.scalars(
+                select(CaseEvent)
+                .where(
+                    CaseEvent.case_id == picked.case_id,
+                    CaseEvent.type == CaseEventType.RESPONSE_ACTION_RUN,
+                )
+                .order_by(CaseEvent.surrogate_id)
+            )
+        ).all()
+        expected_outcomes = {
+            "not_started": [None, "failed"],
+            "started": [None],
+            "unknown": [],
+        }
+        assert [event.data["outcome"] for event in activity] == expected_outcomes[
+            outcome
+        ]
+        assert all(event.data["execution_id"] == picked.exec_id for event in activity)
+        if outcome == "not_started":
+            assert activity[-1].data["started_at"] is None
+            assert activity[-1].data["finished_at"] is not None
 
     async def test_disabled_case_triggers_write_no_rows(
         self,

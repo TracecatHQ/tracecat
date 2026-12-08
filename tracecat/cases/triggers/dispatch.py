@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -1029,7 +1029,7 @@ class CaseTriggerOutboxDispatcher:
         response_action_id = (
             trigger.case_activity_response_action_id or trigger.response_action_id
         )
-        if started and response_action_id is not None:
+        if response_action_id is not None:
             await record_response_dispatch(
                 session,
                 role,
@@ -1039,6 +1039,7 @@ class CaseTriggerOutboxDispatcher:
                     execution_id=trigger.wf_exec_id,
                 ),
                 origin=event,
+                start_failed_at=None if started else datetime.now(UTC),
             )
         if not started:
             await session.execute(

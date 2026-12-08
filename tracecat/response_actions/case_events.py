@@ -54,6 +54,7 @@ async def record_response_dispatch(
     event: ResponseActivityVariant,
     *,
     origin: CaseEvent | None = None,
+    start_failed_at: datetime | None = None,
 ) -> None:
     """Add an append-only dispatch event and durable cursor in one transaction."""
     workspace_id = role.workspace_id
@@ -67,7 +68,7 @@ async def record_response_dispatch(
             execution_id=event.execution_id,
             case_id=case_id,
             event_id=event_id,
-            next_check_at=datetime.now(UTC),
+            next_check_at=datetime.now(UTC) if start_failed_at is None else None,
         )
         .on_conflict_do_nothing(index_elements=["workspace_id", "execution_id"])
         .returning(CaseResponseExecution.surrogate_id)
@@ -81,17 +82,26 @@ async def record_response_dispatch(
         change_set_id, user_id = change_set.id, role.user_id
     if (run := ctx_run.get()) is not None:
         event = event.model_copy(update={"wf_exec_id": run.wf_exec_id})
-    session.add(
-        CaseEvent(
-            id=event_id,
-            workspace_id=workspace_id,
-            case_id=case_id,
-            type=event.type,
-            data=event.model_dump(mode="json", exclude={"type"}),
-            change_set_id=change_set_id,
-            user_id=user_id,
-        )
+    dispatch = CaseEvent(
+        id=event_id,
+        workspace_id=workspace_id,
+        case_id=case_id,
+        type=event.type,
+        data=event.model_dump(mode="json", exclude={"type"}),
+        change_set_id=change_set_id,
+        user_id=user_id,
     )
+    if start_failed_at is not None:
+        dispatch.created_at = start_failed_at
+    session.add(dispatch)
+    if start_failed_at is not None:
+        _append_response_outcome(
+            session,
+            dispatch,
+            outcome=ResponseActivityOutcome.FAILED,
+            observed_at=start_failed_at,
+            finished_at=start_failed_at,
+        )
     enqueue_case_event_duration_sync(session, workspace_id, case_id, event.type.value)
 
 
@@ -141,6 +151,39 @@ async def case_of_response_run(
     return await session.scalar(
         select(CaseTask.case_id).where(
             CaseTask.workspace_id == workspace_id, CaseTask.id == task_id
+        )
+    )
+
+
+def _append_response_outcome(
+    session: AsyncSession,
+    dispatch: CaseEvent,
+    *,
+    outcome: ResponseActivityOutcome,
+    observed_at: datetime,
+    run_id: str | None = None,
+    started_at: datetime | None = None,
+    finished_at: datetime | None = None,
+) -> None:
+    session.add(
+        CaseEvent(
+            workspace_id=dispatch.workspace_id,
+            case_id=dispatch.case_id,
+            type=dispatch.type,
+            data={
+                **dispatch.data,
+                "run_id": run_id,
+                "outcome": outcome.value,
+                "started_at": started_at.isoformat()
+                if started_at is not None
+                else None,
+                "finished_at": finished_at.isoformat()
+                if finished_at is not None
+                else None,
+            },
+            user_id=dispatch.user_id,
+            change_set_id=dispatch.change_set_id,
+            created_at=max(dispatch.created_at, finished_at or observed_at),
         )
     )
 
@@ -205,27 +248,14 @@ async def _reconcile(
                     )
                 )
             ).one()
-            data = {
-                **event.data,
-                "run_id": run_id,
-                "outcome": outcome.value,
-                "started_at": started_at.isoformat()
-                if started_at is not None
-                else None,
-                "finished_at": finished_at.isoformat()
-                if finished_at is not None
-                else None,
-            }
-            session.add(
-                CaseEvent(
-                    workspace_id=event.workspace_id,
-                    case_id=event.case_id,
-                    type=event.type,
-                    data=data,
-                    user_id=event.user_id,
-                    change_set_id=event.change_set_id,
-                    created_at=max(event.created_at, finished_at or now),
-                )
+            _append_response_outcome(
+                session,
+                event,
+                outcome=outcome,
+                observed_at=now,
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=finished_at,
             )
             enqueue_case_event_duration_sync(
                 session, event.workspace_id, event.case_id, event.type.value
