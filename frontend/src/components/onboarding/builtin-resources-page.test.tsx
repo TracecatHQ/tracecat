@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ContentPackRead, DetachedCopyRead } from "@/client"
 import { BuiltinResourcesPage } from "@/components/onboarding/builtin-resources-page"
 
@@ -194,7 +195,8 @@ describe("BuiltinResourcesPage", () => {
     expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
   })
 
-  it("shows skill titles and names the missing category on agent Connect buttons", () => {
+  it("shows skill titles and names the missing category on agent Connect buttons", async () => {
+    const user = userEvent.setup()
     mockUseContentPack.mockReturnValue({
       contentPack: baseBundle(),
       contentPackLoading: false,
@@ -207,7 +209,16 @@ describe("BuiltinResourcesPage", () => {
     expect(
       screen.getAllByRole("button", { name: "Connect CrowdStrike Falcon" })
     ).toHaveLength(2)
-    expect(screen.getByText("Connect EDR")).toBeInTheDocument()
+    const agentRow = screen
+      .getByText("Endpoint triage agent")
+      .closest('[role="row"]')
+    expect(agentRow).not.toBeNull()
+    await user.hover(
+      within(agentRow as HTMLElement).getByRole("button", {
+        name: "Connect CrowdStrike Falcon",
+      })
+    )
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Connect EDR")
     expect(screen.queryByText(/^Connect an EDR$/)).not.toBeInTheDocument()
   })
 

@@ -307,6 +307,27 @@ describe("SkillsDashboard entitlement split", () => {
     )
   })
 
+  it("renders the skills table headers, including Tags for organizations", () => {
+    mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
+    mockSearchParams.current = new URLSearchParams("view=list")
+
+    renderDashboard()
+
+    expect(screen.getByRole("table", { name: "Skills" })).toBeInTheDocument()
+    for (const header of [
+      "Name",
+      "Status",
+      "Tags",
+      "Created",
+      "Updated",
+      "Readiness",
+    ]) {
+      expect(
+        screen.getByRole("columnheader", { name: header })
+      ).toBeInTheDocument()
+    }
+  })
+
   it("shows the missing connection as text without the connect scopes", () => {
     mockAppInfo.current = { ee_multi_tenant: false }
     mockContentPack.current = BUILTIN_SKILL_PACK

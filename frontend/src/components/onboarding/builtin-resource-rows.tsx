@@ -6,6 +6,7 @@ import {
   ClockIcon,
   MoreHorizontalIcon,
   MousePointerClickIcon,
+  PlugIcon,
   PyramidIcon,
   WorkflowIcon,
 } from "lucide-react"
@@ -174,18 +175,25 @@ function ConnectAction({
   const { connect } = readiness
   if (!connect || !onConnect) return null
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      className="h-7 px-2.5 text-xs"
-      aria-label={`Connect ${connect.connectionName}`}
-      onClick={(event) => {
-        event.stopPropagation()
-        onConnect(connect.connectionId)
-      }}
-    >
-      {connect.label}
-    </Button>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6 p-0 text-muted-foreground hover:text-foreground"
+            aria-label={`Connect ${connect.connectionName}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              onConnect(connect.connectionId)
+            }}
+          >
+            <PlugIcon className="size-4" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{connect.label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 
