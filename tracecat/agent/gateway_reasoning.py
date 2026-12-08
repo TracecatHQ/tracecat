@@ -26,6 +26,8 @@ _GPT_OSS_THINK_LEVELS = {
 _BEDROCK_MODELS_READING_REASONING_EFFORT = ("gpt-oss", "openai.gpt-5", "nova-2")
 
 
+# ``data`` is LiteLLM's proxy request body, whose keys differ per provider and
+# call type, so these helpers take it as LiteLLM's own untyped dict.
 def send_reasoning_level_as_provider_parameter(data: dict, provider: str) -> None:
     """Rewrite a Messages request's thinking fields into its model's own parameter."""
     model = data.get("model")
