@@ -1,14 +1,96 @@
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
-from concurrent.futures import Future, ProcessPoolExecutor
+import contextvars
+import os
+import threading
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Sequence,
+)
+from concurrent.futures import (
+    Executor,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+)
 from enum import Enum
-from typing import Any, TypeVar, override
+from typing import Any, TypeVar, overload, override
 
 import cloudpickle
 
+from tracecat import config
 from tracecat.logger import logger
 
 T = TypeVar("T")
+
+_BLOCKING_IO_POOL_MIN_WORKERS = 4
+_BLOCKING_IO_POOL_MAX_WORKERS = 8
+_blocking_io_executor_lock = threading.Lock()
+_blocking_io_executor: ThreadPoolExecutor | None = None
+
+
+def _blocking_io_max_workers() -> int:
+    """Return the bounded worker count for the dedicated blocking-I/O pool.
+
+    Tracks executor activity concurrency up to a small cap so concurrent
+    sandbox file I/O and large JSON encode/decode overlap without starving the
+    event loop's default executor or amplifying GIL contention during bursts.
+    """
+    return max(
+        _BLOCKING_IO_POOL_MIN_WORKERS,
+        min(
+            _BLOCKING_IO_POOL_MAX_WORKERS,
+            config.TRACECAT__EXECUTOR_MAX_CONCURRENT_ACTIVITIES,
+        ),
+    )
+
+
+def get_blocking_io_executor() -> ThreadPoolExecutor:
+    """Return the dedicated bounded thread pool for sandbox and payload I/O.
+
+    Kept separate from the event loop's default executor so concurrent bursts
+    of sandbox file operations and large JSON encode/decode cannot starve
+    other callers of ``asyncio.to_thread`` or ``loop.run_in_executor(None, ...)``.
+    """
+    global _blocking_io_executor
+    if _blocking_io_executor is None:
+        with _blocking_io_executor_lock:
+            if _blocking_io_executor is None:
+                _blocking_io_executor = ThreadPoolExecutor(
+                    max_workers=_blocking_io_max_workers(),
+                    thread_name_prefix="tracecat-blocking-io",
+                )
+    return _blocking_io_executor
+
+
+def _before_fork_blocking_io_executor() -> None:
+    _blocking_io_executor_lock.acquire()
+
+
+def _after_fork_parent_blocking_io_executor() -> None:
+    _blocking_io_executor_lock.release()
+
+
+def _reset_blocking_io_executor_after_fork() -> None:
+    """Discard any inherited thread pool in a forked child process.
+
+    Worker threads do not survive ``os.fork()``; dropping the stale reference
+    and recreating the lock ensures the child lazily spawns its own pool.
+    """
+    global _blocking_io_executor, _blocking_io_executor_lock
+    _blocking_io_executor = None
+    _blocking_io_executor_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_before_fork_blocking_io_executor,
+        after_in_parent=_after_fork_parent_blocking_io_executor,
+        after_in_child=_reset_blocking_io_executor_after_fork,
+    )
 
 
 async def drain_future_through_cancellation[T](
@@ -74,11 +156,45 @@ async def rejoin_future_through_cancellation[T](future: asyncio.Future[T]) -> T:
     return result
 
 
-async def run_blocking_rejoin_on_cancel[T](operation: Callable[[], T]) -> T:
-    """Run blocking work without abandoning its worker thread."""
-    return await rejoin_future_on_cancel(
-        asyncio.ensure_future(asyncio.to_thread(operation))
-    )
+async def run_blocking_rejoin_on_cancel[T](
+    operation: Callable[[], T],
+    *,
+    executor: Executor | None = None,
+) -> T:
+    """Run blocking work without abandoning its worker thread.
+
+    Copies the current ``contextvars`` context (matching ``asyncio.to_thread``)
+    and runs ``operation`` on ``executor`` (or the loop's default executor when
+    ``None``). If the caller is cancelled mid-flight, waits for the worker
+    thread to finish before propagating ``CancelledError``.
+
+    Guards worker execution behind a submission barrier so that if
+    ``ThreadPoolExecutor.submit`` enqueues the work item before failing to
+    start a worker thread (e.g. temporary thread exhaustion), any worker that
+    later dequeues the abandoned item skips ``operation`` rather than creating
+    unowned resources.
+    """
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    submit_thread_id = threading.get_ident()
+    submission_settled = threading.Event()
+    aborted = False
+
+    def _guarded_operation() -> T:
+        if threading.get_ident() != submit_thread_id:
+            submission_settled.wait()
+            if aborted:
+                raise RuntimeError("Blocking submission aborted before execution")
+        return ctx.run(operation)
+
+    try:
+        future = loop.run_in_executor(executor, _guarded_operation)
+    except BaseException:
+        aborted = True
+        submission_settled.set()
+        raise
+    submission_settled.set()
+    return await rejoin_future_on_cancel(future)
 
 
 def apartial[T](coro: Callable[..., Awaitable[T]], /, *bind_args, **bind_kwargs):
@@ -87,6 +203,63 @@ def apartial[T](coro: Callable[..., Awaitable[T]], /, *bind_args, **bind_kwargs)
         return await coro(*bind_args, *args, **keywords)
 
     return wrapped
+
+
+@overload
+async def gather_or_cancel[T1, T2](
+    coro1: Coroutine[Any, Any, T1],
+    coro2: Coroutine[Any, Any, T2],
+    /,
+) -> tuple[T1, T2]: ...
+
+
+@overload
+async def gather_or_cancel[T1, T2, T3](
+    coro1: Coroutine[Any, Any, T1],
+    coro2: Coroutine[Any, Any, T2],
+    coro3: Coroutine[Any, Any, T3],
+    /,
+) -> tuple[T1, T2, T3]: ...
+
+
+@overload
+async def gather_or_cancel[T](
+    *coros: Coroutine[Any, Any, T],
+) -> tuple[T, ...]: ...
+
+
+async def gather_or_cancel(*coros: Coroutine[Any, Any, Any]) -> tuple[Any, ...]:
+    """Run coroutines concurrently, cancelling and draining siblings on failure.
+
+    Unlike ``asyncio.TaskGroup``, re-raises the first failing exception directly
+    without wrapping it in an ``ExceptionGroup``. Unlike ``asyncio.gather``,
+    cancels all unfinished sibling tasks and waits for them to finish before
+    propagating the error so no background work outlives the call.
+    """
+    if not coros:
+        return ()
+
+    tasks: list[asyncio.Task[Any]] = []
+    scheduled = 0
+    try:
+        for coro in coros:
+            tasks.append(asyncio.create_task(coro))
+            scheduled += 1
+        return tuple(await asyncio.gather(*tasks))
+    except BaseException:
+        for unscheduled in coros[scheduled:]:
+            unscheduled.close()
+        pending = [task for task in tasks if not task.done()]
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            await drain_future_through_cancellation(task)
+        for task in tasks:
+            if not task.cancelled():
+                # Retrieve any secondary failure so asyncio does not log
+                # "Task exception was never retrieved" without mutating tracebacks.
+                task.exception()
+        raise
 
 
 class GatheringTaskGroup[T: Any](asyncio.TaskGroup):

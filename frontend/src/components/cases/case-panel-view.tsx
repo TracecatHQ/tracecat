@@ -35,6 +35,7 @@ import {
 } from "@/components/cases/case-panel-selectors"
 import { CasePanelSummary } from "@/components/cases/case-panel-summary"
 import { CasePanelSwitcher } from "@/components/cases/case-panel-switcher"
+import { CasePanelTasksGroup } from "@/components/cases/case-panel-tasks-group"
 import {
   CASE_PANELS,
   type CasePanelKey,
@@ -195,7 +196,10 @@ export function CasePanelView({
   // must show progress while the panel is unmounted. React Query dedupes on
   // the shared ["case-tasks", ...] key, so mounting the panel adds no second
   // request and its mutations refresh the ring for free.
-  const { caseTasks } = useCaseTasks({ caseId, workspaceId })
+  const { caseTasks, caseTasksIsLoading } = useCaseTasks({
+    caseId,
+    workspaceId,
+  })
   const taskProgress = useMemo(
     () => getCaseTaskProgress(caseTasks),
     [caseTasks]
@@ -611,6 +615,17 @@ export function CasePanelView({
           </div>
         </SidebarGroupContent>
       </SidebarGroup>
+      {activePanel !== "tasks" && (
+        <CasePanelTasksGroup
+          caseId={caseId}
+          workspaceId={workspaceId}
+          caseData={caseData}
+          tasks={caseTasks}
+          isLoading={caseTasksIsLoading}
+          taskProgress={taskProgress}
+          onOpenTasksTab={() => handlePanelChange("tasks")}
+        />
+      )}
       <CasePanelFieldsGroup
         customFields={customFields}
         visibleCustomFields={visibleCustomFields}

@@ -120,7 +120,7 @@ def test_thread_limit_none_without_address_space_cap(
     monkeypatch.setattr(
         duckdb_action.resource,
         "getrlimit",
-        lambda _: (duckdb_action.resource.RLIM_INFINITY,) * 2,
+        lambda _: (duckdb_action.resource.RLIM_INFINITY,) * 2,  # ty: ignore[missing-union-attribute]
     )
     assert _thread_limit() is None
 
@@ -160,7 +160,7 @@ def test_cap_malloc_arenas_skips_infinite_address_space(
     monkeypatch.setattr(
         duckdb_action.resource,
         "getrlimit",
-        lambda _: (duckdb_action.resource.RLIM_INFINITY,) * 2,
+        lambda _: (duckdb_action.resource.RLIM_INFINITY,) * 2,  # ty: ignore[missing-union-attribute]
     )
 
     def unexpected_cdll(_: None) -> None:
@@ -221,7 +221,7 @@ def test_async_thread_limit_none_without_task_cap(
     monkeypatch.setattr(
         duckdb_action.resource,
         "getrlimit",
-        lambda _: (duckdb_action.resource.RLIM_INFINITY,) * 2,
+        lambda _: (duckdb_action.resource.RLIM_INFINITY,) * 2,  # ty: ignore[missing-union-attribute]
     )
     assert _async_thread_limit() is None
 

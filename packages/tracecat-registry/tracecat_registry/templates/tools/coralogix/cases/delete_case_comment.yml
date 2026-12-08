@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Delete case comment
+  description: Delete an existing comment event from a Coralogix case. Calls DELETE /mgmt/openapi/5/cases/events/v1/{event_id}/comments.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/case-events-service/delete-a-comment-event/
+  namespace: tools.coralogix
+  name: delete_case_comment
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    event_id:
+      type: str
+      description: Comment event UUID to delete.
+    case_id:
+      type: str | None
+      description: Optional case UUID or readable identifier (e.g. `CASE-123`) that owns the event.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/cases/events/v1/${{ FN.url_encode(inputs.event_id) }}/comments
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      params:
+        case_id: ${{ inputs.case_id }}
+  returns: ${{ steps.request.result }}

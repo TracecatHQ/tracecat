@@ -83,7 +83,16 @@ jest.mock("@/components/cases/case-panel-selectors", () => ({
   StatusSelect: () => <div />,
 }))
 jest.mock("@/components/cases/case-panel-fields-group", () => ({
-  CasePanelFieldsGroup: () => <div />,
+  CasePanelFieldsGroup: () => <div data-testid="sidebar-fields-group" />,
+}))
+jest.mock("@/components/cases/case-panel-tasks-group", () => ({
+  CasePanelTasksGroup: ({ onOpenTasksTab }: { onOpenTasksTab: () => void }) => (
+    <div data-testid="sidebar-tasks-group">
+      <button type="button" onClick={onOpenTasksTab}>
+        Open tasks
+      </button>
+    </div>
+  ),
 }))
 jest.mock("@/components/cases/case-workflow-trigger", () => ({
   CaseWorkflowTrigger: () => <div />,
@@ -265,5 +274,40 @@ describe("CasePanelView tabs", () => {
 
     expect(screen.getByTestId("panel-content")).toHaveTextContent(panel)
     expect(screen.queryByTestId("inline-comments") !== null).toBe(shown)
+  })
+
+  it("shows sidebar tasks above custom fields outside the Tasks tab and hides them on the Tasks tab", () => {
+    mockEntitlements([])
+    searchParamsValue = new URLSearchParams("tab=description")
+    const { rerender } = render(
+      <TooltipProvider>
+        <CasePanelView caseId="case-1" />
+      </TooltipProvider>
+    )
+
+    const tasksGroup = screen.getByTestId("sidebar-tasks-group")
+    const fieldsGroup = screen.getByTestId("sidebar-fields-group")
+    expect(
+      Boolean(
+        tasksGroup.compareDocumentPosition(fieldsGroup) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      )
+    ).toBe(true)
+
+    fireEvent.click(screen.getByRole("button", { name: "Open tasks" }))
+    expect(mockReplace).toHaveBeenCalledWith(
+      "/workspaces/ws-1/cases/case-1?tab=tasks",
+      { scroll: false }
+    )
+
+    searchParamsValue = new URLSearchParams("tab=tasks")
+    rerender(
+      <TooltipProvider>
+        <CasePanelView caseId="case-1" />
+      </TooltipProvider>
+    )
+
+    expect(screen.queryByTestId("sidebar-tasks-group")).toBeNull()
+    expect(screen.getByTestId("sidebar-fields-group")).toBeInTheDocument()
   })
 })

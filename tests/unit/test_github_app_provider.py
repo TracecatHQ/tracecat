@@ -116,7 +116,7 @@ async def test_mints_token_for_single_installation(
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         token = request.headers["Authorization"].removeprefix("Bearer ")
-        claims = jwt.decode(token, public_key, algorithms=["RS256"])  # pyright: ignore[reportArgumentType]
+        claims = jwt.decode(token, public_key, algorithms=["RS256"])  # ty: ignore[invalid-argument-type]
         assert claims["iss"] == "Iv23liAppClient"
         if request.method == "GET":
             assert request.url.path == "/app/installations"
@@ -205,6 +205,11 @@ async def test_multiple_installations_require_explicit_endpoint(
 def test_github_template_credential_priority(path: Path) -> None:
     definition = TemplateAction.from_yaml(path).definition
     secrets = definition.secrets or []
+    # GitHub returns 403 for authenticated requests to POST /credentials/revoke.
+    if path.relative_to(path.parents[1]) == Path("credentials/revoke_credentials.yml"):
+        assert not secrets
+        assert "SECRETS." not in path.read_text()
+        return
     # App installation tokens can't read gists, so gist templates try a PAT first.
     gist = path.parent.name == "gists"
     assert len(secrets) == (4 if gist else 3)

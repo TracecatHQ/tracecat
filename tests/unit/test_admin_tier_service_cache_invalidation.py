@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from typing import cast
 from unittest.mock import AsyncMock, patch
 
@@ -13,8 +14,10 @@ from tracecat import config
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.scopes import ADMIN_SCOPES, ORG_ADMIN_SCOPES
 from tracecat.contexts import ctx_role
+from tracecat.db.engine import AuthSession
 from tracecat.db.models import Organization, OrganizationTier, Tier
 from tracecat.tiers import defaults as tier_defaults
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.tiers.schemas import OrganizationTierUpdate, TierCreate, TierUpdate
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -42,8 +45,24 @@ def test_admin_role(mock_org_id: uuid.UUID) -> Iterator[Role]:
 
 
 @pytest.fixture(autouse=True)
-def enable_multi_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
+def enable_multi_tenant(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession
+) -> Iterator[None]:
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+
+    @asynccontextmanager
+    async def _auth_session_cm() -> AsyncIterator[AuthSession]:
+        yield AuthSession(session)
+
+    monkeypatch.setattr(
+        "tracecat.tiers.access.get_async_session_auth_context_manager",
+        _auth_session_cm,
+    )
+    invalidate_org_entitlement_cache()
+    try:
+        yield
+    finally:
+        invalidate_org_entitlement_cache()
 
 
 def _tier(*, is_default: bool) -> Tier:

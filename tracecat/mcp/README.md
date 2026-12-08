@@ -32,8 +32,9 @@ own embedded collection truncation behavior below.
 - `list_workflow_action_runs(workspace_id, workflow_id, ref, limit=10)`
 - `lock_workflow_action(workspace_id, workflow_id, ref, execution_id)`
 - `list_workflow_executions(workspace_id, workflow_id, limit=20, cursor=None)`
-- `get_workflow_execution(workspace_id, execution_id, action_refs=None, include_results=True)`
-- `get_execution_action_result(workspace_id, execution_id, action_ref, stream_id=None, max_bytes=65536, offset=0)`
+- `list_workflow_activity(workspace_id, workflow_id, limit=20, cursor=None)`
+- `get_workflow_execution(workspace_id, execution_id, action_refs=None, include_results=True, run_id=None)`
+- `get_execution_action_result(workspace_id, execution_id, action_ref, stream_id=None, max_bytes=65536, offset=0, run_id=None)`
 - `cancel_workflow_execution(workspace_id, execution_id)`
 
 ### Workflow definition editing
@@ -87,6 +88,8 @@ own embedded collection truncation behavior below.
   `next_offset`; `max_bytes` is capped at 1 MiB). Results the engine offloaded
   to blob storage are dereferenced server-side. When a ref ran in several
   streams (scatter items), pass `stream_id`; the error lists the available ids.
+- Both tools read the latest run by default. A reset keeps the execution ID
+  and starts a new run, so pass `run_id` to read an earlier attempt.
 - `cancel_workflow_execution` requests graceful cancellation and needs the
   `workflow:terminate` scope. It returns once the request is sent; call
   `get_workflow_execution` to confirm the run closed as `CANCELED`. Cancelling
@@ -203,7 +206,13 @@ the default, newest first; `name`, any case; `kind`; `status`) in direction
 `sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
 ties stay newest first, and a cursor only continues its
 own sort), and returns `counts`: the workspace's listable triggers per kind,
-ignoring every filter.
+ignoring every filter. Each binding returned by `list_triggers`, `get_trigger`,
+`create_trigger`, `update_trigger`, `create_trigger_binding`, and
+`update_trigger_binding` carries `health` (`ok` or `cannot_start`) and a
+plain-language `health_reason` when the target cannot start (an unpublished or
+invalid workflow definition, or a deleted workflow or agent preset). Binding an
+unpublished workflow still succeeds and returns `health: "cannot_start"` with
+the warning in `health_reason`.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
@@ -366,6 +375,22 @@ once the chain reaches the maximum length (10).
 - `create_case(..., verdict=None)` and `update_case(..., verdict=None)` take an OCSF Incident Finding verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, `suspicious`, `benign`, or `test`. Cases have no verdict until one is set; pass `verdict="none"` to `update_case` to clear it.
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
 
+## Case activity
+
+- `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`. `actor_type` is `user`, `agent` (a Tracecat agent session or an external MCP client), `service_account` or `system` for every change recorded since actors were tracked; older events read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`, with `via` `workflow` and `wf_exec_id` when they recorded a run. `via` says how the actor made the change: `workflow` (a workflow action running as the actor: its user, the service account that started it, or `system`), `mcp`, or null for directly. Each actor also has `actor_id` (the user, the service account, or for a Tracecat agent its session; omitted for `system` and for MCP clients, which have no session), `actor_name` (the agent's preset name or, for the session's owner, its session title, or the service account name; null without `agent:read` or service account read access), `on_behalf_of_user_id` (the person an agent acted for), and, where known, `wf_id`, `wf_title` (null without `workflow:read`), `wf_exec_id` (the run the change was made via, or for agents the run that started the session), `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes user actors and the people agents acted for. Events carry both sides of a change: `case_created` has a `snapshot` of the new case; `case_updated` (summary) has `old` and `new`; `description_changed` and `case_updated` have the `version_id` they wrote (and `restored_from_version_id` for a restore; read the version for the description text); `payload_changed` has a JSON Patch (RFC 6902) `patch`; `task_updated` lists title, description and action input `changes`; and `duration_changed` has the `old` and `new` duration record. Comment text is not in events. Deleting a tag, dropdown or custom field definition records the removed value on each case that had it. Events recorded before these fields existed may lack `snapshot` (older `case_created` events), `version_id` or `patch`, and a large `snapshot` payload or `patch` reads as a truncation stub (`{"truncated": true, "sha256": ..., "bytes": ...}`). A deleted case's events stay readable by its ID and end with a `case_deleted` event holding the case's last `snapshot`.
+- Changes made through this MCP server are recorded as an `agent` with no session, `via` `mcp`, on behalf of the signed-in user, because an AI client usually chose the values.
+- Each event also has `overridden_by` (the first person who later changed one of the values an agent's or a workflow's event set, directly) and `is_override` (true on that person's event).
+- `get_case_state_at(workspace_id, case_id, at=None)` rebuilds a case as it was at `at` (default now, by the database clock), from the snapshot taken when it was created plus each later recorded change up to then, in order: fixed fields, payload, custom `fields`, `tags` (`id` and `ref`) and `dropdowns` (by definition ID, with `ref` and `option_id`). Tags and dropdowns are matched by ID, so a rename doesn't split one in two; each carries the ref recorded when it was last set. Custom fields are matched by name and field renames are not recorded, so a field renamed since keeps its old name in the result. Comments, tasks and attachments are not part of the state. A case deleted by `at` has `deleted` true and its last state; deleted cases work by ID. It fails for a case created after `at`, and for cases created before change lines were recorded (their history can't be rebuilt). Needs `case:read`.
+
+## Overrides
+
+- `list_overrides(workspace_id, case_id=None, table_id=None, row_id=None, agent_preset_version_id=None, since=None, until=None, limit=20, cursor=None)`
+- An override is a person's direct change (not through a workflow or an MCP client) to a case field or table row value that an agent (MCP clients included) or a workflow set. The person's change must replace the agent's or workflow's value directly, meaning it is the next change to that field or column; changing your own or another person's value is not one. Time does not matter: it counts however long after. A value an agent or a workflow created a case with counts too: the fixed fields it set (not the status, which moving a case along is progress, not the payload, not one left empty, and not a priority or severity left at `unknown`) and the custom fields it passed with a non-null value. Deleting a case is not an override.
+- Items are newest first. Each has `kind` (`case` or `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and `overridden`, the replaced change (`old`, `value`, `created_at`, `actor`). `users` holds the people the actors name. A table row change that replaces several earlier changes at once (one per column) overrides the most recent automated one, and `columns` lists the columns whose previous change that was; if two different automated changes are replaced, only the most recent is listed.
+- `agent_preset_version_id` filters by the preset version of the agent that made the replaced change; `since` and `until` filter by the time of the person's change; a time without a zone is UTC.
+- `export_overrides(workspace_id, case_id=None, table_id=None, row_id=None, agent_preset_version_id=None, since=None, until=None, limit=20, cursor=None)` returns the same overrides as flat records for feedback and evaluation datasets, one page at a time: `before_value` (before the agent's change), `agent_value`, `human_value` (for table rows, only the overridden `columns`), both times, the agent's preset, preset version, session, tool call and run, an app-relative `transcript_url` to the agent session (null for MCP clients and workflows, which have none), and `human_user_id`. For a change made via a workflow, `agent_actor_type` is whoever the workflow ran as and `agent_via` is `workflow`. `GET /overrides/export` streams the same records as NDJSON, up to 50,000 per request; an export cut short (at that cap, or when a later page fails) ends with `{"_export": {"complete": false, "next_cursor": "..."}}`, and passing `cursor=<next_cursor>` with the same filters reads the rest. A complete export has no such line.
+- Case overrides need `case:read` and table row overrides `table:read`. Without one, that kind is left out, but filtering by `case_id` or `table_id` without its scope fails. `case_id` and `table_id` can't be combined, and `row_id` needs `table_id`.
+
 ## Sub-case tools
 
 - `search_cases(..., parent_id=None, hierarchy="all")` lists a parent's sub-cases with `parent_id`, or only top-level cases with `hierarchy="top_level"`
@@ -390,7 +415,7 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 
 ### Agent sessions and saved views
 
-- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`; `case_id` needs the case add-ons entitlement. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind` are populated only when the caller can read the trigger in this workspace, and are null otherwise)
+- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind` are populated only when the caller can read the trigger in this workspace, and are null otherwise)
 
 Saved session and run views are an enterprise feature and need the custom views entitlement. The built-in `approval_required` session view needs no entitlement.
 
@@ -408,6 +433,18 @@ Notes:
 - Personal views are visible only to their owner. Sharing a view with the workspace requires `case:update`.
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
+
+### Agent peer groups
+
+A peer group lets its root agent sessions list each other and send each other messages. Agents in a group get two gateway tools, `internal.peers.list_peers` and `internal.peers.send_message`, on their next turn. A message to an idle peer starts a turn; a message to a busy peer is queued behind its running turn and runs as its sender. With `interrupt` set, it is steered into the running turn instead, but only when that turn can only be the sender's; otherwise it is queued. Each group has loop budgets within a rolling hour: `max_turns` (default 30) limits how many peer messages the group delivers, and `max_hops` (default 6) refuses a message once its reply-chain hop count reaches it. A message's hop count is one more than the highest hop its sender received, so `max_turns` alone bounds an agent that keeps sending without receiving.
+
+- `list_agent_peer_groups(workspace_id, limit=..., cursor=None)` lists the workspace's peer groups, newest first; needs `agent:read`
+- `create_agent_peer_group(workspace_id, name, description=None, max_hops=6, max_turns=30)` creates an empty group; needs `agent:create`
+- `list_agent_peer_group_members(workspace_id, group_id, limit=..., cursor=None)` lists a group's sessions, oldest member first; needs `agent:read`
+- `add_agent_peer_group_member(workspace_id, group_id, session_id)` adds a root session you can act on to a group you own; needs `agent:execute`. A session is in at most one group
+- `remove_agent_peer_group_member(workspace_id, group_id, session_id)` removes a session; needs `agent:execute`. The group's owner can remove any member, and a session's owner can take their own session out
+
+There is no MCP tool that deletes a peer group; use the REST API (`DELETE /agent-peer-groups/{group_id}`), which needs `agent:delete` and only the group's owner may call.
 
 ## Case type tools
 
@@ -428,15 +465,15 @@ There is no tool to delete a case type.
 
 ## Response action tools
 
-Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
+Response actions are the workflows, registry actions and agents that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
 
-- `list_response_actions(workspace_id, search=None, kind=None, defend_technique=None, defend_tactic=None, revertible=None, sort_by="name", descending=False, limit=20, cursor=None)`; `defend_technique` (such as `D3-NI`) also matches the techniques below it in the D3FEND tree, and `defend_tactic` (`Model`, `Harden`, `Detect`, `Isolate`, `Deceive`, `Evict` or `Restore`) matches any technique in the tactic; each item has a `ref`, the slug other tools and case types name it by, and a `classification` whose `defend` list holds the resolved techniques (`id`, `name`, `tactic`, `parent_id`, `url`); `revertible=True` lists the ones with a revert and `False` the rest, and each item has `revert` and `check` (each the `workflow_id` or `action_name` it calls with its `args`, or null) and `revertible`
-- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon; `classification` takes security framework IDs, one list per framework, such as `{"defend": ["D3-NI"]}` for MITRE D3FEND techniques, which must be in the bundled catalog; `ref` is a snake_case slug such as `isolate_host`, built from the workflow's alias or the title when left out; `revert` is the workflow or registry action that undoes a run (`{"workflow_id": ...}` or `{"action_name": ...}`, plus `args` that read the reverted run through `RUN.inputs` and `RUN.result`); `check` is the workflow or registry action that checks a run before it starts, with `args` that read the inputs of the run to come through `TRIGGER`
-- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None, remove_revert=False, remove_check=False)` takes the response action's ref or ID and updates the ref, title, description, an action's default arguments, a workflow's custom icon or the classification; omitted fields keep their value; pass an empty string (or `{}` for `args`, `{"defend": []}` for D3FEND techniques) to clear one; changing `ref` fails while a case type or case task uses the response action; `revert` and `check` each replace the current one as a whole, and `remove_revert=True` or `remove_check=True` removes it
-- `revert_response_action_run(workspace_id, execution_id)` reverts a completed run of a response action by running its `revert` workflow or action; the revert `args` read the run through `RUN.inputs` (what it was started with) and `RUN.result` (what it returned), and a revert workflow without args starts with the run's inputs; a run is reverted once, a failed revert can be retried, and a revert or a check cannot itself be reverted
-- `check_response_action_run(workspace_id, response_action_id, inputs=None, case_task_id=None)` runs the response action's `check` workflow or action with the inputs a run would start with, without starting the run; read what it found from the returned execution; a check is advisory and does not bind a later run
+- `list_response_actions(workspace_id, search=None, kind=None, defend_technique=None, defend_tactic=None, revertible=None, sort_by="name", descending=False, limit=20, cursor=None)`; `defend_technique` (such as `D3-NI`) also matches the techniques below it in the D3FEND tree, and `defend_tactic` (`Model`, `Harden`, `Detect`, `Isolate`, `Deceive`, `Evict` or `Restore`) matches any technique in the tactic; each item has a `ref`, the slug other tools and case types name it by, and a `classification` whose `defend` list holds the resolved techniques (`id`, `name`, `tactic`, `parent_id`, `url`); `revertible=True` lists the ones with a revert and `False` the rest, and each item has `revert` and `check` (each the `workflow_id` or `action_name` it calls with its `args`, or the `agent` it runs with its `prompt`, or null) and `revertible`; `kind` is `workflow`, `action` or `agent`, and an agent item has `agent` (the agent preset's slug), `agent_name` and `prompt`
+- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None, agent=None, prompt=None)` adds a workflow, a registry action (UDF or template) or an agent; `agent` is an agent preset's slug and needs a `prompt` that reads the run's inputs through `TRIGGER` (an agent takes no `args`); the preset holds the agent's instructions, skills, tools and tool approvals; a run starts a session of the agent, returns what `ai.preset_agent` returns in a workflow (`output`, `session_id`, `duration`, `usage`), and pauses while a tool call waits for approval in the session; `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon; `classification` takes security framework IDs, one list per framework, such as `{"defend": ["D3-NI"]}` for MITRE D3FEND techniques, which must be in the bundled catalog; `ref` is a snake_case slug such as `isolate_host`, built from the workflow's alias or the title when left out; `revert` is the workflow, registry action or agent that undoes a run (`{"workflow_id": ...}` or `{"action_name": ...}` plus `args`, or `{"agent": ..., "prompt": ...}`, which read the reverted run's inputs through `TRIGGER` and what it returned through `RUN.result`; the answer of a run of an agent is `RUN.result.output`); `check` is the workflow, registry action or agent that checks a run before it starts or after it finished, with `args` or a `prompt` that read the inputs of the run through `TRIGGER` and what a finished run returned through `RUN.result`, which is empty before the run (`${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}` works for both)
+- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None, classification=None, ref=None, revert=None, check=None, remove_revert=False, remove_check=False, agent=None, prompt=None)` takes the response action's ref or ID and updates the ref, title, description, an action's default arguments, a workflow's custom icon, the `agent` and `prompt` of one that runs an agent, or the classification; omitted fields keep their value; pass an empty string (or `{}` for `args`, `{"defend": []}` for D3FEND techniques) to clear one; changing `ref` fails while a case type or case task uses the response action; `revert` and `check` each replace the current one as a whole, and `remove_revert=True` or `remove_check=True` removes it
+- `revert_response_action_run(workspace_id, execution_id)` reverts a completed run of a response action by running its `revert` workflow, action or agent; the revert `args` or `prompt` read the run through `TRIGGER` (what it was started with) and `RUN.result` (what it returned), and a revert workflow without args starts with the run's inputs; a run is reverted once, a failed revert can be retried, and a revert or a check cannot itself be reverted
+- `check_response_action_run(workspace_id, response_action_id, inputs=None, case_task_id=None, execution_id=None)` runs the response action's `check` workflow, action or agent; without `execution_id` it checks before a run, with the inputs a run would start with as `TRIGGER`, an empty `RUN.result`, and without starting the run; with `execution_id` it checks after that completed run, with the run's inputs as `TRIGGER` and what it returned as `RUN.result` (not allowed together with `inputs` or `case_task_id`); read what it found from the returned execution; a check is advisory and does not bind a later run
 - `list_defend_techniques(workspace_id, tactic=None, search=None)` lists the MITRE D3FEND techniques bundled with Tracecat (catalog `version` plus `id`, `name`, `tactic`, `parent_id` and `url`), filtered by tactic and by text matched against ID and name; it needs no network access
-- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action by ref or ID, and `create_case_comment(..., response_action_id=None)` runs one; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
+- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action by ref or ID, and `create_case_comment(..., response_action_id=None)` runs one; `run_case_task` runs a response action that runs a registry action or an agent as a one-step workflow run; the result of an agent's run, read with `get_workflow_execution`, holds the `session_id` of the session it ran in
 
 There is no tool to remove a response action; use the Response actions page.
 
@@ -491,10 +528,21 @@ Notes:
 
 ## Table tools
 
-- `list_tables(workspace_id, limit=20, cursor=None)`
+- `list_tables(workspace_id, limit=20, cursor=None)`: needs `table:read`.
 - `create_table(workspace_id, name, columns_json=None)`
-- `get_table(workspace_id, table_id)`
-- `update_table(workspace_id, table_id, name=None)`
+- `get_table(workspace_id, table_id)`: needs `table:read`.
+- `update_table(workspace_id, table_id, name=None, audit_enabled=None)`: needs
+  `table:update`, including to turn row history on or off.
+- `list_table_schema_events(workspace_id, table_id, limit=20, cursor=None)`: schema
+  changes, newest first, each with its `actor`, plus the `users` the actors
+  name. Types are `table_created`, `table_updated`, `table_deleted`,
+  `column_created`, `column_updated` and `column_deleted`. Updates have `old`
+  and `new` values holding only the settings that changed: for a table, its
+  `name` (a rename) and `audit_enabled` (row history on or off); for a column,
+  its `name` (a rename), `type`, `nullable`, `default`, `options` and
+  `is_index` (a unique index created or dropped). Column updates also have
+  `column_id` and `column_name`. Needs `table:read`. Works for deleted tables. Row values are never recorded
+  here.
 - `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`
 - `create_table_folder(workspace_id, path, parents=False)`
 - `rename_table_folder(workspace_id, path, new_name)`
@@ -508,6 +556,8 @@ Notes:
 - `update_rows(workspace_id, table_id, row_ids, row_json)`
 - `search_table_rows(workspace_id, table_id, search_term=None, limit=100, cursor=None)`
 - `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
+- `list_table_row_history(workspace_id, table_id, row_id, limit=20, cursor=None)`
+- `get_table_row_state_at(workspace_id, table_id, row_id, at=None)`
 - `export_csv(workspace_id, table_id, include_header=True)`
 
 ### Template and CSV file transfer notes
@@ -516,6 +566,18 @@ Notes:
 - `prepare_template_file_upload` is required for remote template validation.
 - `export_csv` no longer returns inline CSV text. It returns a short-lived `download_url` for remote `/mcp` clients.
 - `export_csv` writes the same CSV as `GET /tables/{table_id}/csv`: system columns are omitted, JSON and multi-select cells are JSON-encoded, and booleans are `true`/`false`, so the file can be re-imported unchanged.
+
+### Table row history notes
+
+- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors, where `via` is `workflow`, `mcp`, or null for a direct change), plus the `users` those actors name. It needs `table:read`.
+- An insert has `old` null and `new` the whole row; a delete has `old` the whole row and `new` null. An update records only the columns that changed, in both; its `old` is null when another write changed the row at the same moment and the previous values couldn't be read. A write that changed nothing records nothing.
+- Values over 64 KB, or nested too deeply to serialize, read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
+- `actor` is null for a change with no recorded change set, and its `actor_type` is `unknown` when the change set no longer says who.
+- A change an agent made, or one made via a workflow, has `overridden_by`: the first person whose direct change was the next change to one of its columns (a delete changes every column). That person's change has `is_override` true. See `list_overrides`.
+- Changes are recorded only while both the operator's `TRACECAT__TABLE_ROW_AUDIT_ENABLED` switch and the table's `audit_enabled` setting are on. `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept.
+- Dropping a column deletes its current values; values already in row history stay there until retention removes them.
+- `get_table_row_state_at(workspace_id, table_id, row_id, at=None)` rebuilds a row as it was at `at` (default now): its latest insert up to then plus each later update. A row deleted by `at` has `deleted` true and its last values; `updated_at` is the time of the last history line applied. It fails for a row inserted after `at`, when the row's insert isn't in its history (the row predates history, history was off for the table, or retention removed it), and when a column was added, dropped, renamed or retyped, the table's history setting was changed, or the table was deleted between the insert and `at`. Needs `table:read`.
+- History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default). It is stored in monthly partitions and a month is dropped only once all of it is past retention, so up to one extra month can be kept.
 
 ### Skill file transfer notes
 
@@ -586,7 +648,7 @@ gets tools pinned to each bound resource, named like
 `resource.table.<slug>_<hash8>.search_rows`, where the slug comes from the
 resource's name and the 8-character hash from its ID; skills add their own
 through `metadata.resources` in SKILL.md. Tools whose action the invoking user
-cannot execute are left out. Bedrock agents can bind at most 8.
+cannot execute are left out. Bedrock agents can bind at most 16.
 `get_agent_preset` lists those tools under `resource_bindings[].tools`, and
 the skills' resources under `skill_resource_bindings` (read-only). Each tool
 has its `action` and that action's registry `requires_approval` default.

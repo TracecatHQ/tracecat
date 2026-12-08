@@ -28,6 +28,8 @@ from tracecat.agent.executor.schemas import ToolExecutionResult
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.service import (
     AgentSessionService,
+    AutoTitlePlan,
+    complete_auto_title,
     refuse_channel_envelope,
 )
 from tracecat.agent.session.types import AgentSessionEntity
@@ -164,6 +166,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
     ctx_role.set(input.role)
     # (workspace_id, stream_id) of a run to announce once its buffer is reset.
     started: tuple[uuid.UUID, uuid.UUID | None] | None = None
+    auto_title_plan: AutoTitlePlan | None = None
 
     try:
         async with AgentSessionService.with_session(role=input.role) as service:
@@ -275,13 +278,21 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                 started = (agent_session.workspace_id, agent_session.active_stream_id)
 
             # Avoid duplicate title generation when run_turn already attempted
-            # first-prompt auto-title before spawning this workflow.
-            if created and input.initial_user_prompt is not None:
-                await service.auto_title_session_on_first_prompt(
+            # first-prompt auto-title before spawning this workflow. Automated
+            # workflow sessions keep the workflow title and skip LLM titling.
+            if (
+                created
+                and input.initial_user_prompt is not None
+                and input.entity_type is not AgentSessionEntity.WORKFLOW
+            ):
+                auto_title_plan = await service.prepare_auto_title(
                     agent_session,
                     input.initial_user_prompt,
                     expected_title=agent_session.title,
                 )
+
+        if auto_title_plan is not None:
+            await complete_auto_title(auto_title_plan)
 
         if created:
             logger.info(
@@ -349,6 +360,59 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
         )
 
 
+async def load_session_metadata(
+    service: AgentSessionService,
+    session_id: uuid.UUID,
+) -> LoadSessionResult:
+    """Load lightweight agent session resume metadata on an open service session."""
+    agent_session = await service.get_session(session_id)
+
+    if agent_session is None:
+        return LoadSessionResult(found=False)
+
+    is_fork = False
+    sdk_session_id = agent_session.sdk_session_id
+    agents_binding = (
+        ResolvedAgentsConfig.model_validate(agent_session.agents_binding)
+        if agent_session.agents_binding is not None
+        else None
+    )
+    has_resume_state = (
+        agent_session.sdk_session_id is not None
+        or agent_session.forked_from_session_id is not None
+    )
+
+    # For forked sessions, only fork on the first turn (when child has
+    # no sdk_session_id yet). Subsequent turns resume the child's own
+    # SDK session normally.
+    if (
+        agent_session.forked_from_session_id is not None
+        and agent_session.sdk_session_id is None
+    ):
+        fork_source = await service.get_session(agent_session.forked_from_session_id)
+        if fork_source is None:
+            logger.warning(
+                "Forked session references non-existent source",
+                session_id=session_id,
+                forked_from_session_id=agent_session.forked_from_session_id,
+            )
+            return LoadSessionResult(
+                found=True,
+                agents_binding=agents_binding,
+                has_resume_state=has_resume_state,
+            )
+        sdk_session_id = agent_session.forked_from_sdk_session_id
+        is_fork = sdk_session_id is not None
+
+    return LoadSessionResult(
+        found=True,
+        sdk_session_id=sdk_session_id,
+        is_fork=is_fork,
+        agents_binding=agents_binding,
+        has_resume_state=has_resume_state,
+    )
+
+
 @activity.defn
 async def load_session_activity(input: LoadSessionInput) -> LoadSessionResult:
     """Load lightweight agent session resume metadata.
@@ -361,54 +425,7 @@ async def load_session_activity(input: LoadSessionInput) -> LoadSessionResult:
 
     try:
         async with AgentSessionService.with_session(role=input.role) as service:
-            agent_session = await service.get_session(input.session_id)
-
-            if agent_session is None:
-                return LoadSessionResult(found=False)
-
-            is_fork = False
-            sdk_session_id = agent_session.sdk_session_id
-            agents_binding = (
-                ResolvedAgentsConfig.model_validate(agent_session.agents_binding)
-                if agent_session.agents_binding is not None
-                else None
-            )
-            has_resume_state = (
-                agent_session.sdk_session_id is not None
-                or agent_session.forked_from_session_id is not None
-            )
-
-            # For forked sessions, only fork on the first turn (when child has
-            # no sdk_session_id yet). Subsequent turns resume the child's own
-            # SDK session normally.
-            if (
-                agent_session.forked_from_session_id is not None
-                and agent_session.sdk_session_id is None
-            ):
-                fork_source = await service.get_session(
-                    agent_session.forked_from_session_id
-                )
-                if fork_source is None:
-                    logger.warning(
-                        "Forked session references non-existent source",
-                        session_id=input.session_id,
-                        forked_from_session_id=agent_session.forked_from_session_id,
-                    )
-                    return LoadSessionResult(
-                        found=True,
-                        agents_binding=agents_binding,
-                        has_resume_state=has_resume_state,
-                    )
-                sdk_session_id = agent_session.forked_from_sdk_session_id
-                is_fork = sdk_session_id is not None
-
-            return LoadSessionResult(
-                found=True,
-                sdk_session_id=sdk_session_id,
-                is_fork=is_fork,
-                agents_binding=agents_binding,
-                has_resume_state=has_resume_state,
-            )
+            return await load_session_metadata(service, input.session_id)
 
     except Exception as e:
         logger.error("Failed to load agent session", error=str(e))

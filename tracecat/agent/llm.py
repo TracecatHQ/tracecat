@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -38,32 +39,33 @@ class LLMCompletionError(RuntimeError):
     """Raised when a lightweight LLM completion request fails."""
 
 
-async def complete(
+@dataclass(frozen=True, slots=True)
+class ResolvedCompletionTarget:
+    """Resolved default model routing and credentials for a lightweight completion.
+
+    Built while a DB session is open so callers can close and release the DB
+    connection before awaiting the outbound LLM HTTP request.
+    """
+
+    model_name: str
+    model_provider: str
+    catalog_id: uuid.UUID | None
+    passthrough: bool
+    base_url: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+
+
+async def resolve_default_model_target(
     *,
-    prompt: str,
-    system_prompt: str,
     session: AsyncSession,
     role: Role,
-    agent_session_id: uuid.UUID,
-    max_tokens: int | None = None,
-    timeout_seconds: float = 8.0,
-) -> str:
-    """Single-turn LLM completion against the org's default model.
-
-    Resolves the default model and credentials internally. Routes through
-    LiteLLM (normal) or directly to the upstream (passthrough). Returns
-    the raw text content. Usage is added to ``agent_session_id``'s totals.
+) -> ResolvedCompletionTarget:
+    """Resolve the org's default model and credentials using ``session``.
 
     Raises:
-        LLMCompletionError: If the provider request fails, returns an
-            unexpected response, the model configuration is invalid, or the
-            workspace lacks access to the model.
+        LLMCompletionError: If the workspace lacks access to the default model.
         TracecatNotFoundError: If the default model or credentials are missing.
     """
-    if role.workspace_id is None:
-        raise TracecatAuthorizationError("Role has no workspace_id")
-    if role.organization_id is None:
-        raise TracecatAuthorizationError("Role has no organization_id")
     svc = AgentManagementService(session, role)
     model_selection = await svc.get_default_model_selection()
     if model_selection is None:
@@ -87,22 +89,63 @@ async def complete(
     if not creds:
         raise TracecatNotFoundError("No credentials for default model")
 
+    gateway_runtime = resolve_gateway_provider_config(
+        model_selection.model_provider, creds
+    )
+    if gateway_runtime is not None and gateway_runtime.passthrough:
+        return ResolvedCompletionTarget(
+            model_name=gateway_runtime.model_name or model_selection.model_name,
+            model_provider=model_selection.model_provider,
+            catalog_id=model_selection.catalog_id,
+            passthrough=True,
+            base_url=gateway_runtime.base_url,
+            api_key=gateway_runtime.api_key,
+        )
+    return ResolvedCompletionTarget(
+        model_name=model_selection.model_name,
+        model_provider=model_selection.model_provider,
+        catalog_id=model_selection.catalog_id,
+        passthrough=False,
+    )
+
+
+async def complete_with_target(
+    *,
+    target: ResolvedCompletionTarget,
+    prompt: str,
+    system_prompt: str,
+    role: Role,
+    agent_session_id: uuid.UUID,
+    max_tokens: int | None = None,
+    timeout_seconds: float = 8.0,
+) -> str:
+    """Execute a single-turn LLM completion against a pre-resolved target.
+
+    Does not touch the database; callers should release any DB session before
+    calling this function. Usage is added to ``agent_session_id``'s totals.
+
+    Raises:
+        LLMCompletionError: If the provider request fails, returns an
+            unexpected response, or the model configuration is invalid.
+        TracecatAuthorizationError: If ``role`` has no workspace or
+            organization ID.
+    """
+    if role.workspace_id is None:
+        raise TracecatAuthorizationError("Role has no workspace_id")
+    if role.organization_id is None:
+        raise TracecatAuthorizationError("Role has no organization_id")
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": prompt},
     ]
-    gateway_runtime = resolve_gateway_provider_config(
-        model_selection.model_provider, creds
-    )
-
     try:
         async with asyncio.timeout(timeout_seconds):
-            if gateway_runtime is not None and gateway_runtime.passthrough:
+            if target.passthrough:
                 resp, usage = await _call_passthrough(
                     messages=messages,
-                    model_name=gateway_runtime.model_name or model_selection.model_name,
-                    base_url=gateway_runtime.base_url,
-                    api_key=gateway_runtime.api_key,
+                    model_name=target.model_name,
+                    base_url=target.base_url,
+                    api_key=target.api_key,
                     max_tokens=max_tokens,
                     timeout_seconds=timeout_seconds,
                 )
@@ -112,12 +155,12 @@ async def complete(
                     organization_id=role.organization_id,
                     session_id=agent_session_id,
                     model=get_litellm_route_model(
-                        model_name=model_selection.model_name,
-                        model_provider=model_selection.model_provider,
+                        model_name=target.model_name,
+                        model_provider=target.model_provider,
                         passthrough=False,
                     ),
-                    provider=model_selection.model_provider,
-                    catalog_id=model_selection.catalog_id,
+                    provider=target.model_provider,
+                    catalog_id=target.catalog_id,
                 )
                 usage = None
                 resp = await _call_litellm(
@@ -149,11 +192,45 @@ async def complete(
                 organization_id=role.organization_id,
             ),
             service_id=role.service_id,
-            model_provider=model_selection.model_provider,
-            catalog_id=model_selection.catalog_id,
+            model_provider=target.model_provider,
+            catalog_id=target.catalog_id,
             usage=usage,
         )
     return resp
+
+
+async def complete(
+    *,
+    prompt: str,
+    system_prompt: str,
+    session: AsyncSession,
+    role: Role,
+    agent_session_id: uuid.UUID,
+    max_tokens: int | None = None,
+    timeout_seconds: float = 8.0,
+) -> str:
+    """Single-turn LLM completion against the org's default model.
+
+    Resolves the default model and credentials internally. Routes through
+    LiteLLM (normal) or directly to the upstream (passthrough). Returns
+    the raw text content. Usage is added to ``agent_session_id``'s totals.
+
+    Raises:
+        LLMCompletionError: If the provider request fails, returns an
+            unexpected response, the model configuration is invalid, or the
+            workspace lacks access to the model.
+        TracecatNotFoundError: If the default model or credentials are missing.
+    """
+    target = await resolve_default_model_target(session=session, role=role)
+    return await complete_with_target(
+        target=target,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        role=role,
+        agent_session_id=agent_session_id,
+        max_tokens=max_tokens,
+        timeout_seconds=timeout_seconds,
+    )
 
 
 async def _call_litellm(

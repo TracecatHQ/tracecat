@@ -1,0 +1,55 @@
+type: action
+definition:
+  title: Deactivate mfa device
+  description: >-
+    Deactivates the specified MFA device and removes it from association with the user name for
+    which it was originally enabled. For more information about creating and working with
+    virtual MFA devices, see Enabling a virtual multi-factor authentication (MFA) device in the
+    IAM User Guide.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/deactivate_mfa_device.html
+  namespace: tools.aws_iam
+  name: deactivate_mfa_device
+  expects:
+    SerialNumber:
+      type: str
+      description: >-
+        The serial number that uniquely identifies the MFA device. For virtual MFA devices, the
+        serial number is the device ARN. You can also include any of the following characters:
+        =,.@:/-.
+    UserName:
+      type: str | None
+      description: >-
+        The name of the user whose MFA device you want to deactivate. This parameter is
+        optional. If no user name is included, it defaults to the principal making the request.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: deactivate_mfa_device
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: deactivate_mfa_device
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          SerialNumber: ${{ inputs.SerialNumber }}
+          UserName: ${{ inputs.UserName }}
+  returns: ${{ steps.deactivate_mfa_device.result }}

@@ -118,9 +118,7 @@ async def _ensure_test_user_access(
         )
         assert organization_id is not None, "Default organization was not seeded"
 
-        user = await db_session.scalar(
-            select(User).where(User.email == email)  # pyright: ignore[reportArgumentType]
-        )
+        user = await db_session.scalar(select(User).where(User.email == email))  # ty: ignore[invalid-argument-type]
         assert user is not None, f"Test user {email} was not found"
         user.hashed_password = await _hash_test_password(
             db_session=db_session,

@@ -9,7 +9,7 @@ import asyncio
 import os
 import tempfile
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -27,6 +27,7 @@ from claude_agent_sdk.types import (
     StreamEvent,
     SyncHookJSONOutput,
     SystemMessage,
+    TextBlock,
     ToolUseBlock,
 )
 
@@ -44,6 +45,7 @@ from tracecat.agent.common.types import (
     MCPToolDefinition,
     SandboxAgentConfig,
     SandboxSubagentConfig,
+    SessionLine,
 )
 from tracecat.agent.error_policy import agent_runtime_failure
 from tracecat.agent.llm_routing import (
@@ -146,7 +148,7 @@ def mock_socket_writer() -> MagicMock:
     writer = MagicMock(spec=SocketStreamWriter)
     writer.send_stream_event = AsyncMock()
     writer.send_message = AsyncMock()
-    writer.send_session_line = AsyncMock()
+    writer.send_session_lines = AsyncMock()
     writer.send_result = AsyncMock()
     writer.send_error = AsyncMock()
     writer.send_done = AsyncMock()
@@ -311,76 +313,6 @@ class TestClaudeAgentRuntimeRun:
         )
 
     @pytest.mark.anyio
-    async def test_sends_done_on_completion(
-        self,
-        mock_socket_writer: MagicMock,
-        mock_claude_sdk_client: MagicMock,
-        sample_init_payload: RuntimeInitPayload,
-    ) -> None:
-        """Test that runtime sends done signal on completion."""
-        with (
-            patch(
-                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-                return_value=mock_claude_sdk_client,
-            ),
-        ):
-            runtime = ClaudeAgentRuntime(
-                mock_socket_writer, transport_factory=lambda _: MagicMock()
-            )
-            await runtime.run(sample_init_payload)
-
-        mock_socket_writer.send_done.assert_awaited_once()
-
-    @pytest.mark.anyio
-    async def test_handles_stream_events(
-        self,
-        mock_socket_writer: MagicMock,
-        mock_claude_sdk_client: MagicMock,
-        sample_init_payload: RuntimeInitPayload,
-    ) -> None:
-        """Test that runtime handles stream events from SDK."""
-        # Create mock StreamEvent objects
-        mock_stream_event = MagicMock()
-        mock_stream_event.session_id = "test-sdk-session"
-        mock_stream_event.event = {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "text_delta", "text": "Hello!"},
-        }
-
-        async def mock_receive() -> Any:
-            yield mock_stream_event
-
-        mock_claude_sdk_client.receive_response = mock_receive
-
-        # Mock the adapter to return UnifiedStreamEvents
-        mock_adapter = MagicMock()
-        mock_adapter.to_unified_event.return_value = UnifiedStreamEvent(
-            type=StreamEventType.TEXT_DELTA,
-            text="Hello!",
-            part_id=0,
-        )
-
-        with (
-            patch(
-                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-                return_value=mock_claude_sdk_client,
-            ),
-            patch(
-                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKAdapter",
-                return_value=mock_adapter,
-            ),
-            patch("tracecat.agent.runtime.claude_code.runtime.StreamEvent", MagicMock),
-        ):
-            runtime = ClaudeAgentRuntime(
-                mock_socket_writer, transport_factory=lambda _: MagicMock()
-            )
-            await runtime.run(sample_init_payload)
-
-        # Should have called send_stream_event
-        mock_socket_writer.send_stream_event.assert_awaited()
-
-    @pytest.mark.anyio
     async def test_ping_stream_event_is_filtered(
         self,
         mock_socket_writer: MagicMock,
@@ -477,10 +409,13 @@ class TestClaudeAgentRuntimeRun:
         ):
             await runtime.run(sample_init_payload)
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            orjson.dumps(session_line).decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=orjson.dumps(session_line).decode("utf-8"), internal=False
+                )
+            ],
         )
         mock_socket_writer.send_stream_event.assert_awaited_once()
 
@@ -522,17 +457,14 @@ class TestClaudeAgentRuntimeRun:
 
         async def slow_session_line(
             _sdk_session_id: str,
-            _line: str,
-            *,
-            internal: bool = False,
+            _lines: Sequence[SessionLine],
         ) -> None:
-            del internal
             order.append("session")
             session_send_started.set()
             await release_session_send.wait()
 
         mock_socket_writer.send_stream_event.side_effect = record_stream_event
-        mock_socket_writer.send_session_line.side_effect = slow_session_line
+        mock_socket_writer.send_session_lines.side_effect = slow_session_line
 
         async def mock_receive() -> Any:
             yield StreamEvent(
@@ -606,11 +538,8 @@ class TestClaudeAgentRuntimeRun:
 
         async def record_session_line(
             _sdk_session_id: str,
-            _line: str,
-            *,
-            internal: bool = False,
+            _lines: Sequence[SessionLine],
         ) -> None:
-            del internal
             order.append("session")
 
         async def record_result(**_kwargs: Any) -> None:
@@ -619,7 +548,7 @@ class TestClaudeAgentRuntimeRun:
         async def record_done() -> None:
             order.append("done")
 
-        mock_socket_writer.send_session_line.side_effect = record_session_line
+        mock_socket_writer.send_session_lines.side_effect = record_session_line
         mock_socket_writer.send_result.side_effect = record_result
         mock_socket_writer.send_done.side_effect = record_done
 
@@ -656,7 +585,7 @@ class TestClaudeAgentRuntimeRun:
         ):
             await runtime.run(sample_init_payload)
 
-        mock_socket_writer.send_session_line.assert_awaited_once()
+        mock_socket_writer.send_session_lines.assert_awaited_once()
         assert order == ["result", "session", "done"]
 
     @pytest.mark.anyio
@@ -774,8 +703,9 @@ class TestClaudeAgentRuntimeRun:
                 background_flush_released.set()
 
         persisted = [
-            (orjson.loads(call.args[1]), call.kwargs["internal"])
-            for call in mock_socket_writer.send_session_line.await_args_list
+            (orjson.loads(line.line), line.internal)
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
         ]
         internal_by_uuid = {
             line["uuid"]: internal
@@ -1184,6 +1114,7 @@ class TestClaudeAgentRuntimeRun:
                 {
                     "ENABLE_TOOL_SEARCH": "true",
                     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 },
                 {"CLAUDE_CODE_ATTRIBUTION_HEADER"},
                 id="anthropic",
@@ -1196,6 +1127,27 @@ class TestClaudeAgentRuntimeRun:
                 },
                 set(),
                 id="bedrock",
+            ),
+            pytest.param(
+                {"model_provider": "openai", "model_name": "gpt-6-luna"},
+                {
+                    "ENABLE_TOOL_SEARCH": "false",
+                    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+                },
+                set(),
+                id="openai-small",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "vertex_ai",
+                    "model_name": "claude-sonnet-4-5@20250929",
+                },
+                {
+                    "ENABLE_TOOL_SEARCH": "true",
+                    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+                },
+                set(),
+                id="vertex-claude",
             ),
             pytest.param(
                 {"passthrough": True},
@@ -1222,6 +1174,90 @@ class TestClaudeAgentRuntimeRun:
         for key, value in present.items():
             assert env[key] == value
         assert absent.isdisjoint(env)
+
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name", "registry_count", "stdio_count", "expected"),
+        [
+            ("openai", "gpt-6-luna", 0, 0, "false"),
+            ("openai", "gpt-6-luna", 100, 0, "false"),
+            # Any attached stdio server keeps ToolSearch on (drift fail-safe).
+            ("openai", "gpt-6-luna", 2, 2, "true"),
+            ("openai", "gpt-6-luna", 101, 0, "true"),
+            ("openai", "gpt-6-luna", 221, 0, "true"),
+            ("gemini", "gemini-2.5-pro", 100, 0, "false"),
+            ("gemini", "gemini-2.5-pro", 101, 0, "true"),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 221, 0, "false"),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 2, 2, "false"),
+            ("anthropic", "claude-sonnet-4-5", 0, 0, "true"),
+            ("openrouter", "anthropic/claude-sonnet-4-5", 0, 0, "true"),
+        ],
+    )
+    def test_sdk_env_tool_search_count_gate(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+        model_provider: str,
+        model_name: str,
+        registry_count: int,
+        stdio_count: int,
+        expected: str,
+    ) -> None:
+        allowed_actions = {
+            f"core.action_{i}": MCPToolDefinition(
+                name=f"core.action_{i}",
+                description=f"Action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(registry_count)
+        }
+        mcp_servers = (
+            [
+                {
+                    "type": "stdio",
+                    "name": "local-stdio",
+                    "command": "uvx",
+                    "tools": [
+                        {"name": f"stdio_tool_{i}", "enabled": True}
+                        for i in range(stdio_count)
+                    ],
+                }
+            ]
+            if stdio_count > 0
+            else None
+        )
+        payload = replace(
+            sample_init_payload,
+            allowed_actions=allowed_actions or None,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": model_provider,
+                    "model_name": model_name,
+                    "mcp_servers": mcp_servers,
+                }
+            ),
+        )
+
+        env = ClaudeAgentRuntime._sdk_env(payload)
+
+        assert env["ENABLE_TOOL_SEARCH"] == expected
+
+    def test_sdk_env_keeps_otel_export_with_quiet_traffic(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        """Quiet-traffic mode and our OTel export are set together."""
+        payload = replace(
+            sample_init_payload,
+            agent_otel_sandbox_env={
+                "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+                "OTEL_TRACES_EXPORTER": "otlp",
+            },
+        )
+
+        env = ClaudeAgentRuntime._sdk_env(payload)
+
+        assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+        assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
+        assert env["OTEL_TRACES_EXPORTER"] == "otlp"
 
     @pytest.mark.anyio
     async def test_general_purpose_agent_tool_is_always_available(
@@ -1388,22 +1424,52 @@ class TestClaudeAgentRuntimeRun:
         }
         assert "ToolSearch" not in (agent_def.disallowedTools or [])
 
-    def test_bedrock_subagent_disallows_tool_search(
+    @pytest.mark.parametrize(
+        ("model_provider", "model_name", "tool_count", "expect_disallowed"),
+        [
+            ("bedrock", "bedrock-profile", 0, True),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 150, True),
+            ("openai", "gpt-5", 0, True),
+            ("openai", "gpt-5", 100, True),
+            ("openai", "gpt-5", 101, False),
+            ("anthropic", "claude-sonnet-4-5", 0, False),
+            ("openrouter", "anthropic/claude-sonnet-4-5", 0, False),
+            ("vertex_ai", "claude-sonnet-4-5@20250929", 0, False),
+        ],
+    )
+    def test_subagent_tool_search_gate(
         self,
         mock_socket_writer: MagicMock,
         sample_init_payload: RuntimeInitPayload,
+        model_provider: str,
+        model_name: str,
+        tool_count: int,
+        expect_disallowed: bool,
     ) -> None:
+        child_actions = (
+            {
+                f"core.action_{i}": MCPToolDefinition(
+                    name=f"core.action_{i}",
+                    description=f"Action {i}",
+                    parameters_json_schema={"type": "object"},
+                )
+                for i in range(tool_count)
+            }
+            if tool_count > 0
+            else None
+        )
         child = SandboxSubagentConfig(
             alias="analyst",
-            description="Use for Bedrock analysis.",
+            description="Use for analysis.",
             prompt="Analyze the request.",
             config=sample_init_payload.config.model_copy(
                 update={
-                    "model_name": "bedrock-profile",
-                    "model_provider": "bedrock",
+                    "model_name": model_name,
+                    "model_provider": model_provider,
                 }
             ),
             mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
         )
         payload = replace(sample_init_payload, subagents=[child])
         runtime = ClaudeAgentRuntime(
@@ -1414,8 +1480,154 @@ class TestClaudeAgentRuntimeRun:
         definitions = runtime._build_agent_definitions(payload=payload)
 
         assert definitions is not None
-        assert "ToolSearch" in (definitions["analyst"].disallowedTools or [])
+        disallowed = definitions["analyst"].disallowedTools or []
+        assert ("ToolSearch" in disallowed) is expect_disallowed
         assert runtime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "true"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("child_provider", "child_model", "child_tool_count"),
+        [
+            ("openai", "gpt-6-luna", 221),
+            ("anthropic", "claude-sonnet-4-5", 5),
+        ],
+    )
+    async def test_small_non_claude_root_keeps_tool_search_for_subagent_and_always_loads_root(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+        child_provider: str,
+        child_model: str,
+        child_tool_count: int,
+    ) -> None:
+        child_actions = {
+            f"core.child_action_{i}": MCPToolDefinition(
+                name=f"core.child_action_{i}",
+                description=f"Child action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(child_tool_count)
+        }
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Subagent needing tool search.",
+            prompt="Analyze.",
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": child_provider,
+                    "model_name": child_model,
+                }
+            ),
+            mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": "openai",
+                    "model_name": "gpt-6-luna",
+                    "mcp_servers": [
+                        {
+                            "type": "stdio",
+                            "name": "root-stdio",
+                            "command": "uvx",
+                            "tools": [{"name": "ping", "enabled": True}],
+                        }
+                    ],
+                }
+            ),
+            subagents=[child],
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        assert captured_options
+        options = captured_options[0]
+        assert options.env["ENABLE_TOOL_SEARCH"] == "true"
+        assert options.mcp_servers["tracecat-registry"].get("alwaysLoad") is True
+        # Only the Tracecat-controlled registry bridge gets server-level
+        # alwaysLoad; user stdio servers stay deferred in case their live list
+        # drifts above the saved probe.
+        assert "alwaysLoad" not in options.mcp_servers["root-stdio"]
+        assert options.agents is not None
+        analyst = options.agents["analyst"]
+        assert "ToolSearch" not in (analyst.disallowedTools or [])
+        assert analyst.mcpServers is not None
+        child_registry = analyst.mcpServers[0]["tracecat-registry-analyst"]
+        assert "alwaysLoad" not in child_registry
+
+    def test_bedrock_root_keeps_tool_search_off_even_with_large_openai_subagent(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        child_actions = {
+            f"core.child_action_{i}": MCPToolDefinition(
+                name=f"core.child_action_{i}",
+                description=f"Child action {i}",
+                parameters_json_schema={"type": "object"},
+            )
+            for i in range(150)
+        }
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Large child.",
+            prompt="Analyze.",
+            config=sample_init_payload.config.model_copy(
+                update={"model_provider": "openai", "model_name": "gpt-6-luna"}
+            ),
+            mcp_auth_token="child-mcp-token",
+            allowed_actions=child_actions,
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"model_provider": "bedrock", "model_name": "bedrock-profile"}
+            ),
+            subagents=[child],
+        )
+
+        assert ClaudeAgentRuntime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "false"
+
+    @pytest.mark.anyio
+    async def test_openai_root_with_stdio_server_keeps_tool_search_on_and_always_loads_small_registry(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "model_provider": "openai",
+                    "model_name": "gpt-6-luna",
+                    "mcp_servers": [
+                        {
+                            "type": "stdio",
+                            "name": "probed-local",
+                            "command": "uvx",
+                            "tools": [
+                                {"name": "ping", "enabled": True, "status": "available"}
+                            ],
+                        }
+                    ],
+                }
+            ),
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        assert captured_options
+        options = captured_options[0]
+        assert options.env["ENABLE_TOOL_SEARCH"] == "true"
+        assert options.mcp_servers["tracecat-registry"].get("alwaysLoad") is True
+        assert "alwaysLoad" not in options.mcp_servers["probed-local"]
 
     def test_explicit_subagent_without_scoped_tools_stays_toolless(
         self,
@@ -1968,7 +2180,7 @@ class TestClaudeAgentRuntimeRun:
         mock_claude_sdk_client.query.assert_awaited_once_with(
             sample_init_payload.user_prompt
         )
-        mock_socket_writer.send_session_line.assert_not_awaited()
+        mock_socket_writer.send_session_lines.assert_not_awaited()
         mock_socket_writer.send_result.assert_awaited_once()
 
     @pytest.mark.anyio
@@ -2726,33 +2938,26 @@ class TestClaudeAgentRuntimeParallelApprovals:
         interrupt.assert_awaited_once()
 
     @pytest.mark.anyio
-    async def test_subagent_assistant_messages_are_skipped(
+    @pytest.mark.parametrize(
+        ("parent_tool_use_id", "tool_approvals"),
+        [("call-task", None), (None, {"core.http_request": False})],
+    )
+    async def test_subagent_and_auto_approved_messages_are_not_registered(
         self,
         mock_socket_writer: MagicMock,
+        parent_tool_use_id: str | None,
+        tool_approvals: dict[str, bool] | None,
     ) -> None:
         runtime, _interrupt = self._make_runtime(mock_socket_writer)
+        if tool_approvals is not None:
+            runtime.tool_approvals = tool_approvals
 
         await runtime._register_assistant_tool_approvals(
             self._tool_use_message(
-                "call-sub",
+                "call-1",
                 "https://example.com",
-                parent_tool_use_id="call-task",
+                parent_tool_use_id=parent_tool_use_id,
             )
-        )
-
-        assert _approval_events(mock_socket_writer) == []
-        assert runtime._pending_approval_tool_ids == set()
-
-    @pytest.mark.anyio
-    async def test_auto_approved_tools_are_not_registered(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        runtime, _interrupt = self._make_runtime(mock_socket_writer)
-        runtime.tool_approvals = {"core.http_request": False}
-
-        await runtime._register_assistant_tool_approvals(
-            self._tool_use_message("call-1", "https://example.com")
         )
 
         assert _approval_events(mock_socket_writer) == []
@@ -2804,136 +3009,103 @@ class TestClaudeAgentRuntimeStopHook:
         }
 
     @pytest.mark.anyio
-    async def test_natural_stop_passes_through(
+    async def test_stop_hook_caps_active_retries_only(
         self,
         mock_socket_writer: MagicMock,
     ) -> None:
-        """A natural stop (stop_hook_active=False) must not count against the cap."""
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-
-        result = await runtime._stop_hook(
-            input_data=self._make_stop_input(stop_hook_active=False),
-            tool_use_id=None,
-            context=make_hook_context(),
-        )
-
-        assert result == {}
-        assert runtime._stop_hook_retries == 0
-
-    @pytest.mark.anyio
-    async def test_allows_retries_up_to_cap(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """The first MAX_STOP_HOOK_RETRIES active retries pass through unchanged."""
+        """Natural stop doesn't increment; active retries pass up to cap then terminate."""
         from tracecat.agent.runtime.claude_code.runtime import MAX_STOP_HOOK_RETRIES
 
         runtime = ClaudeAgentRuntime(
             mock_socket_writer, transport_factory=lambda _: MagicMock()
         )
-
-        for _ in range(MAX_STOP_HOOK_RETRIES):
-            result = await runtime._stop_hook(
-                input_data=self._make_stop_input(stop_hook_active=True),
+        assert (
+            await runtime._stop_hook(
+                input_data=self._make_stop_input(stop_hook_active=False),
                 tool_use_id=None,
                 context=make_hook_context(),
             )
-            assert result == {}
+            == {}
+        )
+        assert runtime._stop_hook_retries == 0
 
+        for _ in range(MAX_STOP_HOOK_RETRIES):
+            assert (
+                await runtime._stop_hook(
+                    input_data=self._make_stop_input(stop_hook_active=True),
+                    tool_use_id=None,
+                    context=make_hook_context(),
+                )
+                == {}
+            )
         assert runtime._stop_hook_retries == MAX_STOP_HOOK_RETRIES
 
-    @pytest.mark.anyio
-    async def test_terminates_turn_when_cap_exceeded(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """Once retries exceed the cap, the hook must stop the turn cleanly."""
-        from tracecat.agent.runtime.claude_code.runtime import MAX_STOP_HOOK_RETRIES
-
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-        runtime._stop_hook_retries = MAX_STOP_HOOK_RETRIES
-
-        result = await runtime._stop_hook(
+        capped = await runtime._stop_hook(
             input_data=self._make_stop_input(stop_hook_active=True),
             tool_use_id=None,
             context=make_hook_context(),
         )
-
-        assert result.get("continue_") is False
-        assert "retry cap" in (result.get("stopReason") or "").lower()
+        assert capped.get("continue_") is False
+        assert "retry cap" in (capped.get("stopReason") or "").lower()
         mock_socket_writer.send_log.assert_awaited()
 
 
 class TestClaudeAgentRuntimeInternalSessionLines:
     """Tests for ClaudeAgentRuntime internal session line filtering."""
 
-    def test_does_not_hide_plain_text_that_mentions_summary_phrase(
+    @pytest.mark.parametrize(
+        ("line_data", "expected"),
+        [
+            (
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Please provide your summary based on the conversation so far.",
+                            }
+                        ]
+                    },
+                },
+                False,
+            ),
+            (
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "<command-name>/compact</command-name>",
+                            }
+                        ]
+                    },
+                },
+                True,
+            ),
+            (
+                {
+                    "type": "user",
+                    "message": {
+                        "role": "user",
+                        "content": f"{MODEL_CONTEXT_PROMPT_PREFIX}private routing context",
+                    },
+                },
+                True,
+            ),
+        ],
+    )
+    def test_internal_session_line_classification(
         self,
         mock_socket_writer: MagicMock,
+        line_data: dict[str, Any],
+        expected: bool,
     ) -> None:
-        """Natural-language text should not be hidden as a compaction artifact."""
         runtime = ClaudeAgentRuntime(
             mock_socket_writer, transport_factory=lambda _: MagicMock()
         )
-
-        line_data = {
-            "type": "assistant",
-            "message": {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": "Please provide your summary based on the conversation so far.",
-                    }
-                ]
-            },
-        }
-
-        assert runtime._is_internal_session_line(line_data) is False
-
-    def test_hides_structured_compaction_artifacts(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """Structured Claude compaction markup should remain internal."""
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-
-        line_data = {
-            "type": "assistant",
-            "message": {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": "<command-name>/compact</command-name>",
-                    }
-                ]
-            },
-        }
-
-        assert runtime._is_internal_session_line(line_data) is True
-
-    def test_hides_model_context_prompt(
-        self,
-        mock_socket_writer: MagicMock,
-    ) -> None:
-        """Integration context remains model-visible without becoming a bubble."""
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: MagicMock()
-        )
-        line_data = {
-            "type": "user",
-            "message": {
-                "role": "user",
-                "content": (f"{MODEL_CONTEXT_PROMPT_PREFIX}private routing context"),
-            },
-        }
-
-        assert runtime._is_internal_session_line(line_data) is True
+        assert runtime._is_internal_session_line(line_data) is expected
 
     @pytest.mark.anyio
     async def test_approval_continuation_hides_sdk_meta_prompt_only(
@@ -3033,8 +3205,9 @@ class TestClaudeAgentRuntimeInternalSessionLines:
         await runtime._emit_new_session_lines(is_approval_continuation=True)
 
         persisted = [
-            (orjson.loads(call.args[1]), call.kwargs["internal"])
-            for call in mock_socket_writer.send_session_line.await_args_list
+            (orjson.loads(line.line), line.internal)
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
         ]
         internal_by_uuid = {
             line["uuid"]: internal
@@ -3103,7 +3276,7 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         with pytest.raises(SandboxFileSafetyError, match="not safe to read"):
             await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_not_awaited()
+        mock_socket_writer.send_session_lines.assert_not_awaited()
 
     @pytest.mark.anyio
     async def test_emit_new_session_lines_drains_backlog_across_frames(
@@ -3147,8 +3320,9 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         await runtime._emit_new_session_lines()
 
         emitted_uuids = [
-            orjson.loads(call.args[1])["uuid"]
-            for call in mock_socket_writer.send_session_line.await_args_list
+            orjson.loads(line.line)["uuid"]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
         ]
         assert emitted_uuids == [f"line-{index}" for index in range(4)]
         assert runtime._last_seen_byte_offset == len(b"".join(complete_lines))
@@ -3160,10 +3334,10 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> None:
-        """A mid-chunk send failure must not re-send or skip lines on retry.
+        """A failed batch send must not skip lines on retry.
 
-        Both lines fit in a single chunk, so this pins per-line offset
-        advancement: the sent line is committed, the failed line is not.
+        Both lines fit in a single chunk and are sent as one batch, so a failed
+        send leaves the offset at the chunk start and the retry sends both.
         """
         monkeypatch.setattr(runtime_module, "MAX_PAYLOAD_SIZE", 200)
         monkeypatch.setattr(runtime_module, "_SESSION_FRAME_MARGIN", 0)
@@ -3184,15 +3358,24 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         session_file = runtime._get_session_file_path(sdk_session_id)
         session_file.parent.mkdir(parents=True)
         session_file.write_bytes(first_line + second_line)
-        mock_socket_writer.send_session_line.side_effect = [
-            None,
+        mock_socket_writer.send_session_lines.side_effect = [
             RuntimeError("send failed"),
+            None,
         ]
 
         with pytest.raises(RuntimeError, match="send failed"):
             await runtime._emit_new_session_lines()
 
-        assert runtime._last_seen_byte_offset == len(first_line)
+        assert runtime._last_seen_byte_offset == 0
+
+        await runtime._emit_new_session_lines()
+
+        retried = mock_socket_writer.send_session_lines.await_args_list[-1].args[1]
+        assert [orjson.loads(line.line)["uuid"] for line in retried] == [
+            "first",
+            "second",
+        ]
+        assert runtime._last_seen_byte_offset == len(first_line + second_line)
 
     @pytest.mark.anyio
     async def test_emit_new_session_lines_rejects_line_oversized_after_escaping(
@@ -3228,7 +3411,7 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
             await runtime._emit_new_session_lines()
 
         assert runtime._last_seen_byte_offset == 0
-        mock_socket_writer.send_session_line.assert_not_awaited()
+        mock_socket_writer.send_session_lines.assert_not_awaited()
 
     @staticmethod
     def _line_bytes(line: dict[str, Any]) -> bytes:
@@ -3334,10 +3517,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            line_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=line_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
         assert runtime._last_seen_byte_offset == len(line_bytes)
 
@@ -3380,12 +3566,69 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            second_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=second_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
         assert runtime._last_seen_byte_offset == len(first_bytes + second_bytes)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("cap", ["bytes", "lines"])
+    async def test_emit_new_session_lines_splits_batches_at_cap(
+        self,
+        mock_socket_writer: MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        cap: str,
+    ) -> None:
+        """A chunk past either batch cap is sent as several batches."""
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+        )
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime._sdk_session_id = sdk_session_id
+        lines = [
+            self._line_bytes(
+                {
+                    "type": "user",
+                    "uuid": f"line-{i}",
+                    "message": {"role": "user", "content": "x"},
+                }
+            )
+            for i in range(3)
+        ]
+        if cap == "bytes":
+            monkeypatch.setattr(
+                "tracecat.agent.runtime.claude_code.runtime._SESSION_BATCH_MAX_BYTES",
+                len(lines[0]) + len(lines[1]) - 2,
+            )
+        else:
+            monkeypatch.setattr(
+                "tracecat.agent.runtime.claude_code.runtime._SESSION_BATCH_MAX_LINES",
+                2,
+            )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        session_file.write_bytes(b"".join(lines))
+
+        await runtime._emit_new_session_lines()
+
+        batches = [
+            [line.line for line in call.args[1]]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+        ]
+        assert batches == [
+            [lines[0].rstrip(b"\n").decode(), lines[1].rstrip(b"\n").decode()],
+            [lines[2].rstrip(b"\n").decode()],
+        ]
+        assert runtime._last_seen_byte_offset == len(b"".join(lines))
 
     @pytest.mark.anyio
     async def test_emit_new_session_lines_keeps_normal_continue_prompt_visible(
@@ -3418,10 +3661,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             sdk_session_id,
-            continue_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=continue_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
 
     @pytest.mark.anyio
@@ -3464,13 +3710,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once()
+        mock_socket_writer.send_session_lines.assert_awaited_once()
         assert runtime._last_seen_byte_offset == len(first_bytes)
 
         session_file.write_bytes(first_bytes + second_bytes)
         await runtime._emit_new_session_lines()
 
-        assert mock_socket_writer.send_session_line.await_count == 2
+        assert mock_socket_writer.send_session_lines.await_count == 2
         assert runtime._last_seen_byte_offset == len(first_bytes + second_bytes)
 
     @pytest.mark.anyio
@@ -3555,10 +3801,13 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
 
         await runtime._emit_new_session_lines()
 
-        mock_socket_writer.send_session_line.assert_awaited_once_with(
+        mock_socket_writer.send_session_lines.assert_awaited_once_with(
             child_sdk_session_id,
-            child_bytes.rstrip(b"\n").decode("utf-8"),
-            internal=False,
+            [
+                SessionLine(
+                    line=child_bytes.rstrip(b"\n").decode("utf-8"), internal=False
+                )
+            ],
         )
         assert runtime._last_seen_byte_offset == len(child_bytes)
 
@@ -3590,6 +3839,448 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         ).classification
         assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
         assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+    @pytest.mark.anyio
+    async def test_prepare_resume_and_mcp_encodes_session_data_once(
+        self,
+        mock_socket_writer: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Resume preparation canonicalizes and writes session bytes in a single pass."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        sdk_session_data = (
+            '{"type":"assistant","message":{"content":[{"type":"tool_use",'
+            '"name":"mcp__tracecat_registry__execute_tool"}]}}'
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+        )
+        payload = replace(
+            sample_init_payload,
+            sdk_session_id=sdk_session_id,
+            sdk_session_data=sdk_session_data,
+        )
+
+        with patch.object(
+            runtime,
+            "_session_data_for_disk",
+            wraps=runtime._session_data_for_disk,
+        ) as mock_for_disk:
+            await runtime._prepare_resume_and_mcp(payload, write_session_file=True)
+
+        assert mock_for_disk.call_count == 1
+        expected_bytes = (
+            b'{"type":"assistant","message":{"content":[{"type":"tool_use",'
+            b'"name":"mcp__tracecat-registry__execute_tool"}]}}\n'
+        )
+        assert runtime._sdk_session_id == sdk_session_id
+        assert runtime._last_seen_byte_offset == len(expected_bytes)
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        assert session_file.read_bytes() == expected_bytes
+
+    @pytest.mark.anyio
+    async def test_run_skips_per_token_fs_flushes_and_flushes_at_boundaries_and_exit(
+        self,
+        mock_socket_writer: MagicMock,
+        mock_claude_sdk_client: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Streaming token deltas must not wake FS flushes; boundaries and exit flush all lines."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _options: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+            cwd_setup_path=tmp_path / "claude-project",
+        )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        user_bytes = self._line_bytes(
+            {
+                "type": "user",
+                "uuid": "user-1",
+                "message": {"role": "user", "content": "hello"},
+            }
+        )
+        assistant_bytes = self._line_bytes(
+            {
+                "type": "assistant",
+                "uuid": "assistant-1",
+                "parentUuid": "user-1",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "world"}],
+                },
+            }
+        )
+        exit_bytes = self._line_bytes(
+            {
+                "type": "assistant",
+                "uuid": "assistant-exit",
+                "parentUuid": "assistant-1",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "flushed at exit"}],
+                },
+            }
+        )
+
+        reads_during_deltas = 0
+        in_delta_phase = False
+        orig_read = runtime_module.read_complete_lines_beneath
+
+        def spy_read(*args: Any, **kwargs: Any) -> tuple[bytes, int] | None:
+            nonlocal reads_during_deltas
+            if in_delta_phase:
+                reads_during_deltas += 1
+            return orig_read(*args, **kwargs)
+
+        async def mock_receive() -> Any:
+            nonlocal in_delta_phase
+            session_file.write_bytes(user_bytes)
+            yield StreamEvent(
+                uuid="se-start",
+                session_id=sdk_session_id,
+                event={"type": "message_start", "message": {"id": "msg_1"}},
+            )
+            # Allow the single message_start flush (including its EOF check) to finish
+            # before delta streaming begins.
+            while runtime._last_seen_byte_offset < len(user_bytes):
+                await asyncio.sleep(0)
+            async with runtime._session_flush_lock:
+                pass
+            in_delta_phase = True
+            for i in range(20):
+                yield StreamEvent(
+                    uuid=f"se-delta-{i}",
+                    session_id=sdk_session_id,
+                    event={
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "text_delta", "text": f"t{i}"},
+                    },
+                )
+                await asyncio.sleep(0)
+            in_delta_phase = False
+            with session_file.open("ab") as fh:
+                fh.write(assistant_bytes)
+            yield StreamEvent(
+                uuid="se-stop",
+                session_id=sdk_session_id,
+                event={"type": "message_stop"},
+            )
+            yield AssistantMessage(
+                content=[TextBlock(text="world")],
+                model="claude-3-5-sonnet-20241022",
+            )
+            with session_file.open("ab") as fh:
+                fh.write(exit_bytes)
+            yield ResultMessage(
+                subtype="success",
+                duration_ms=5,
+                duration_api_ms=4,
+                is_error=False,
+                num_turns=1,
+                session_id=sdk_session_id,
+                usage={},
+                result="world",
+            )
+
+        mock_claude_sdk_client.receive_response = mock_receive
+
+        with (
+            patch(
+                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
+                return_value=mock_claude_sdk_client,
+            ),
+            patch(
+                "tracecat.agent.runtime.claude_code.runtime.read_complete_lines_beneath",
+                side_effect=spy_read,
+            ),
+        ):
+            await runtime.run(sample_init_payload)
+
+        assert reads_during_deltas == 0
+        persisted_uuids = [
+            orjson.loads(line.line)["uuid"]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
+        ]
+        assert persisted_uuids == ["user-1", "assistant-1", "assistant-exit"]
+
+    @pytest.mark.anyio
+    async def test_run_flushes_completed_session_rows_when_streaming_fails(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_socket_writer: MagicMock,
+        mock_claude_sdk_client: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Completed JSONL rows are still persisted if the stream raises mid-turn."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _options: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+            cwd_setup_path=tmp_path / "claude-project",
+        )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        user_bytes = self._line_bytes(
+            {
+                "type": "user",
+                "uuid": "user-before-error",
+                "message": {"role": "user", "content": "hello"},
+            }
+        )
+
+        # Hold the background flush task so persistence must come from error-path flush.
+        release_bg = asyncio.Event()
+
+        async def block_background_flush(*, is_approval_continuation: bool) -> None:
+            _ = is_approval_continuation
+            await release_bg.wait()
+
+        monkeypatch.setattr(
+            runtime,
+            "_flush_session_lines_when_signaled",
+            block_background_flush,
+        )
+
+        order: list[str] = []
+
+        async def record_session_lines(
+            _sdk_session_id: str,
+            _lines: Sequence[SessionLine],
+        ) -> None:
+            order.append("session")
+
+        async def record_error(*_args: Any, **_kwargs: Any) -> None:
+            order.append("error")
+
+        async def record_done() -> None:
+            order.append("done")
+
+        mock_socket_writer.send_session_lines.side_effect = record_session_lines
+        mock_socket_writer.send_error.side_effect = record_error
+        mock_socket_writer.send_done.side_effect = record_done
+
+        async def mock_receive() -> Any:
+            session_file.write_bytes(user_bytes)
+            yield StreamEvent(
+                uuid="se-start",
+                session_id=sdk_session_id,
+                event={"type": "message_start", "message": {"id": "msg_1"}},
+            )
+            yield StreamEvent(
+                uuid="se-delta-0",
+                session_id=sdk_session_id,
+                event={
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": "partial"},
+                },
+            )
+            raise CLIConnectionError("stream dropped mid-message")
+
+        mock_claude_sdk_client.receive_response = mock_receive
+
+        try:
+            with (
+                patch(
+                    "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
+                    return_value=mock_claude_sdk_client,
+                ),
+                pytest.raises(CLIConnectionError, match="stream dropped mid-message"),
+            ):
+                await runtime.run(sample_init_payload)
+        finally:
+            release_bg.set()
+
+        persisted_uuids = [
+            orjson.loads(line.line)["uuid"]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
+        ]
+        assert persisted_uuids == ["user-before-error"]
+        assert order == ["session", "error", "done"]
+
+    @pytest.mark.anyio
+    async def test_run_flushes_completed_session_rows_on_hard_cancellation(
+        self,
+        mock_socket_writer: MagicMock,
+        mock_claude_sdk_client: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Rows completed during delta streaming are still flushed on task cancellation."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _options: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+            cwd_setup_path=tmp_path / "claude-project",
+        )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        user_bytes = self._line_bytes(
+            {
+                "type": "user",
+                "uuid": "user-during-deltas",
+                "message": {"role": "user", "content": "hello"},
+            }
+        )
+
+        ready_to_cancel = asyncio.Event()
+        order: list[str] = []
+
+        async def record_session_lines(
+            _sdk_session_id: str,
+            _lines: Sequence[SessionLine],
+        ) -> None:
+            order.append("session")
+
+        async def record_done() -> None:
+            order.append("done")
+
+        mock_socket_writer.send_session_lines.side_effect = record_session_lines
+        mock_socket_writer.send_done.side_effect = record_done
+
+        async def mock_receive() -> Any:
+            # message_start fires before the CLI finishes writing the user JSONL row.
+            yield StreamEvent(
+                uuid="se-start",
+                session_id=sdk_session_id,
+                event={"type": "message_start", "message": {"id": "msg_1"}},
+            )
+            await asyncio.sleep(0)
+            # CLI completes the row during token deltas, then runtime is hard-cancelled.
+            session_file.write_bytes(user_bytes)
+            yield StreamEvent(
+                uuid="se-delta-0",
+                session_id=sdk_session_id,
+                event={
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": "partial"},
+                },
+            )
+            ready_to_cancel.set()
+            await asyncio.Event().wait()
+
+        mock_claude_sdk_client.receive_response = mock_receive
+
+        with patch(
+            "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
+            return_value=mock_claude_sdk_client,
+        ):
+            run_task = asyncio.create_task(runtime.run(sample_init_payload))
+            await asyncio.wait_for(ready_to_cancel.wait(), timeout=1.0)
+            run_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run_task
+
+        persisted_uuids = [
+            orjson.loads(line.line)["uuid"]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
+        ]
+        assert persisted_uuids == ["user-during-deltas"]
+        assert order == ["session", "done"]
+
+    @pytest.mark.anyio
+    async def test_run_retries_flush_in_cleanup_if_cancelled_during_error_flush(
+        self,
+        mock_socket_writer: MagicMock,
+        mock_claude_sdk_client: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Cancellation mid-error-flush must still flush completed rows in cleanup."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _options: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+            cwd_setup_path=tmp_path / "claude-project",
+        )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        user_bytes = self._line_bytes(
+            {
+                "type": "user",
+                "uuid": "user-cancelled-mid-flush",
+                "message": {"role": "user", "content": "hello"},
+            }
+        )
+
+        flush_entered = asyncio.Event()
+        send_attempts = 0
+        persisted_uuids: list[str] = []
+        order: list[str] = []
+
+        async def cancel_first_send(
+            _sdk_session_id: str,
+            lines: Sequence[SessionLine],
+        ) -> None:
+            nonlocal send_attempts
+            send_attempts += 1
+            if send_attempts == 1:
+                flush_entered.set()
+                await asyncio.Event().wait()
+            persisted_uuids.extend(orjson.loads(line.line)["uuid"] for line in lines)
+            order.append("session")
+
+        async def record_done() -> None:
+            order.append("done")
+
+        mock_socket_writer.send_session_lines.side_effect = cancel_first_send
+        mock_socket_writer.send_done.side_effect = record_done
+
+        async def mock_receive() -> Any:
+            yield StreamEvent(
+                uuid="se-start",
+                session_id=sdk_session_id,
+                event={"type": "message_start", "message": {"id": "msg_1"}},
+            )
+            await asyncio.sleep(0)
+            session_file.write_bytes(user_bytes)
+            yield StreamEvent(
+                uuid="se-delta-0",
+                session_id=sdk_session_id,
+                event={
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": "partial"},
+                },
+            )
+            raise CLIConnectionError("stream dropped before message_stop")
+
+        mock_claude_sdk_client.receive_response = mock_receive
+
+        with patch(
+            "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
+            return_value=mock_claude_sdk_client,
+        ):
+            run_task = asyncio.create_task(runtime.run(sample_init_payload))
+            await asyncio.wait_for(flush_entered.wait(), timeout=1.0)
+            run_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run_task
+
+        assert send_attempts == 2
+        assert persisted_uuids == ["user-cancelled-mid-flush"]
+        assert order == ["session", "done"]
 
 
 @pytest.mark.anyio
@@ -3650,31 +4341,42 @@ async def test_run_rebuilds_sandbox_process_exit_from_transport_exit_code(
 
 
 @pytest.mark.anyio
-async def test_run_does_not_attribute_process_exit_when_nsjail_is_disabled(
+@pytest.mark.parametrize(
+    ("backend", "error", "exit_code", "check_log_no_cause"),
+    [
+        (ExecutorBackendType.DIRECT, ValueError("Test error"), 137, False),
+        (
+            ExecutorBackendType.NSJAIL,
+            AgentSandboxValidationError("Bad agent config"),
+            1,
+            False,
+        ),
+        (None, ValueError("Test error"), None, True),
+    ],
+)
+async def test_run_keeps_original_error_without_resource_limit_exit(
     mock_socket_writer: MagicMock,
     mock_claude_sdk_client: MagicMock,
     sample_init_payload: RuntimeInitPayload,
     monkeypatch: pytest.MonkeyPatch,
+    backend: ExecutorBackendType | None,
+    error: Exception,
+    exit_code: int | None,
+    check_log_no_cause: bool,
 ) -> None:
-    """Invariant: without a jail an exit code carries no resource-limit meaning.
-
-    The direct backend installs no rlimits, so a direct process that
-    aborts or is OOM-killed by the host must stay platform-owned rather than
-    blaming the caller for a cap this deployment never enforced.
-    """
-    monkeypatch.setattr(
-        runtime_module, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.DIRECT
-    )
-    mock_claude_sdk_client.query = AsyncMock(side_effect=ValueError("Test error"))
+    """Only jailed resource-limit exits replace the raised error."""
+    if backend is not None:
+        monkeypatch.setattr(runtime_module, "TRACECAT__EXECUTOR_BACKEND", backend)
+    mock_claude_sdk_client.query = AsyncMock(side_effect=error)
     transport = MagicMock(spec=SandboxedCLITransport)
-    transport.exit_code = 137
+    transport.exit_code = exit_code
 
     with (
         patch(
             "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
             return_value=mock_claude_sdk_client,
         ),
-        pytest.raises(ValueError, match="Test error"),
+        pytest.raises(type(error), match=str(error)),
     ):
         runtime = ClaudeAgentRuntime(
             mock_socket_writer, transport_factory=lambda _: transport
@@ -3683,90 +4385,17 @@ async def test_run_does_not_attribute_process_exit_when_nsjail_is_disabled(
 
     await_args = mock_socket_writer.send_error.await_args
     assert await_args is not None
-    classification = await_args.kwargs["classification"]
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
-
-
-@pytest.mark.anyio
-async def test_run_keeps_original_error_for_non_resource_limit_exit_code(
-    mock_socket_writer: MagicMock,
-    mock_claude_sdk_client: MagicMock,
-    sample_init_payload: RuntimeInitPayload,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Invariant: only a resource-limit exit code may replace the raised error.
-
-    Rebuilding the typed exit error for any other code would change nothing
-    about the classification while destroying the original exception's type,
-    so a failure that carries its own attribution would reach the activity as
-    a process exit and lose it.
-    """
-    monkeypatch.setattr(
-        runtime_module, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.NSJAIL
+    assert (
+        await_args.kwargs["classification"].kind
+        is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
     )
-    mock_claude_sdk_client.query = AsyncMock(
-        side_effect=AgentSandboxValidationError("Bad agent config")
-    )
-    transport = MagicMock(spec=SandboxedCLITransport)
-    transport.exit_code = 1
-
-    with (
-        patch(
-            "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-            return_value=mock_claude_sdk_client,
-        ),
-        pytest.raises(AgentSandboxValidationError, match="Bad agent config"),
-    ):
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: transport
-        )
-        await runtime.run(sample_init_payload)
-
-    await_args = mock_socket_writer.send_error.await_args
-    assert await_args is not None
-    classification = await_args.kwargs["classification"]
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
-
-
-@pytest.mark.anyio
-async def test_run_keeps_original_error_when_sandbox_process_did_not_exit(
-    mock_socket_writer: MagicMock,
-    mock_claude_sdk_client: MagicMock,
-    sample_init_payload: RuntimeInitPayload,
-) -> None:
-    """Invariant: without a recorded process exit the runtime error is untouched.
-
-    The failure stays platform-owned executor unavailability and the original
-    exception type and text reach the caller.
-    """
-    mock_claude_sdk_client.query = AsyncMock(side_effect=ValueError("Test error"))
-    transport = MagicMock(spec=SandboxedCLITransport)
-    transport.exit_code = None
-
-    with (
-        patch(
-            "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
-            return_value=mock_claude_sdk_client,
-        ),
-        pytest.raises(ValueError, match="Test error"),
-    ):
-        runtime = ClaudeAgentRuntime(
-            mock_socket_writer, transport_factory=lambda _: transport
-        )
-        await runtime.run(sample_init_payload)
-
-    await_args = mock_socket_writer.send_error.await_args
-    assert await_args is not None
-    assert await_args.args[0] == "Test error"
-    classification = await_args.kwargs["classification"]
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
-
-    # Nothing was re-attributed, so the log carries no cause fields.
-    log_args = mock_socket_writer.send_log.await_args
-    assert log_args is not None
-    assert log_args.kwargs["error_type"] == "ValueError"
-    assert log_args.kwargs["error_message"] == "Test error"
-    assert "cause_type" not in log_args.kwargs
+    if check_log_no_cause:
+        assert await_args.args[0] == str(error)
+        log_args = mock_socket_writer.send_log.await_args
+        assert log_args is not None
+        assert log_args.kwargs["error_type"] == type(error).__name__
+        assert log_args.kwargs["error_message"] == str(error)
+        assert "cause_type" not in log_args.kwargs
 
 
 @pytest.mark.anyio

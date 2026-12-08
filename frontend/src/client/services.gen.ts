@@ -239,6 +239,20 @@ import type {
   AgentListModelsResponse,
   AgentListProviderCredentialConfigsResponse,
   AgentListProvidersResponse,
+  AgentPeerGroupsAddAgentPeerGroupMemberData,
+  AgentPeerGroupsAddAgentPeerGroupMemberResponse,
+  AgentPeerGroupsCreateAgentPeerGroupData,
+  AgentPeerGroupsCreateAgentPeerGroupResponse,
+  AgentPeerGroupsDeleteAgentPeerGroupData,
+  AgentPeerGroupsDeleteAgentPeerGroupResponse,
+  AgentPeerGroupsGetAgentPeerGroupData,
+  AgentPeerGroupsGetAgentPeerGroupResponse,
+  AgentPeerGroupsListAgentPeerGroupMembersData,
+  AgentPeerGroupsListAgentPeerGroupMembersResponse,
+  AgentPeerGroupsListAgentPeerGroupsData,
+  AgentPeerGroupsListAgentPeerGroupsResponse,
+  AgentPeerGroupsRemoveAgentPeerGroupMemberData,
+  AgentPeerGroupsRemoveAgentPeerGroupMemberResponse,
   AgentPresetsAddAgentPresetApproversData,
   AgentPresetsAddAgentPresetApproversResponse,
   AgentPresetsAddPresetTagData,
@@ -527,6 +541,8 @@ import type {
   CasesDeleteTaskResponse,
   CasesGetCaseData,
   CasesGetCaseResponse,
+  CasesGetCaseStateData,
+  CasesGetCaseStateResponse,
   CasesInsertCaseRowData,
   CasesInsertCaseRowResponse,
   CasesLinkCaseRowData,
@@ -823,6 +839,10 @@ import type {
   OrganizationTraceOrgMemberAccessResponse,
   OrganizationUpdateOrgMemberData,
   OrganizationUpdateOrgMemberResponse,
+  OverridesExportOverridesData,
+  OverridesExportOverridesResponse,
+  OverridesListOverridesData,
+  OverridesListOverridesResponse,
   ProvidersCreateCustomProviderData,
   ProvidersCreateCustomProviderResponse,
   ProvidersGetProviderData,
@@ -1154,6 +1174,8 @@ import type {
   TablesDeleteTableResponse,
   TablesGetRowData,
   TablesGetRowResponse,
+  TablesGetRowStateData,
+  TablesGetRowStateResponse,
   TablesGetTableCsvData,
   TablesGetTableCsvResponse,
   TablesGetTableData,
@@ -1168,8 +1190,12 @@ import type {
   TablesImportTableFromCsvResponse,
   TablesInsertRowData,
   TablesInsertRowResponse,
+  TablesListRowHistoryData,
+  TablesListRowHistoryResponse,
   TablesListRowsData,
   TablesListRowsResponse,
+  TablesListTableSchemaEventsData,
+  TablesListTableSchemaEventsResponse,
   TablesListTablesData,
   TablesListTablesResponse,
   TablesMoveTableData,
@@ -1389,6 +1415,8 @@ import type {
   WorkflowsGetSyncDiffResponse,
   WorkflowsGetSyncOperationData,
   WorkflowsGetSyncOperationResponse,
+  WorkflowsGetWorkflowActivityData,
+  WorkflowsGetWorkflowActivityResponse,
   WorkflowsGetWorkflowData,
   WorkflowsGetWorkflowDefinitionData,
   WorkflowsGetWorkflowDefinitionResponse,
@@ -5026,6 +5054,197 @@ export const disableModel = (
 }
 
 /**
+ * List Agent Peer Groups
+ * List the workspace's agent peer groups, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_AgentPeerGroupRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsListAgentPeerGroups = (
+  data: AgentPeerGroupsListAgentPeerGroupsData
+): CancelablePromise<AgentPeerGroupsListAgentPeerGroupsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-peer-groups",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Agent Peer Group
+ * Create an agent peer group.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentPeerGroupRead Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsCreateAgentPeerGroup = (
+  data: AgentPeerGroupsCreateAgentPeerGroupData
+): CancelablePromise<AgentPeerGroupsCreateAgentPeerGroupResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent-peer-groups",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Peer Group
+ * Get an agent peer group.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @returns AgentPeerGroupRead Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsGetAgentPeerGroup = (
+  data: AgentPeerGroupsGetAgentPeerGroupData
+): CancelablePromise<AgentPeerGroupsGetAgentPeerGroupResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Agent Peer Group
+ * Delete an agent peer group. Its sessions stay but can no longer message.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsDeleteAgentPeerGroup = (
+  data: AgentPeerGroupsDeleteAgentPeerGroupData
+): CancelablePromise<AgentPeerGroupsDeleteAgentPeerGroupResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Peer Group Members
+ * List the sessions in an agent peer group, oldest member first.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_AgentPeerGroupMemberRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsListAgentPeerGroupMembers = (
+  data: AgentPeerGroupsListAgentPeerGroupMembersData
+): CancelablePromise<AgentPeerGroupsListAgentPeerGroupMembersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Add Agent Peer Group Member
+ * Add a root agent session you can act on to a peer group.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentPeerGroupMemberRead Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsAddAgentPeerGroupMember = (
+  data: AgentPeerGroupsAddAgentPeerGroupMemberData
+): CancelablePromise<AgentPeerGroupsAddAgentPeerGroupMemberResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members",
+    path: {
+      group_id: data.groupId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Remove Agent Peer Group Member
+ * Remove a session you can act on from a peer group.
+ * @param data The data for the request.
+ * @param data.groupId
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentPeerGroupsRemoveAgentPeerGroupMember = (
+  data: AgentPeerGroupsRemoveAgentPeerGroupMemberData
+): CancelablePromise<AgentPeerGroupsRemoveAgentPeerGroupMemberResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members/{session_id}",
+    path: {
+      group_id: data.groupId,
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Agent Presets
  * List all agent presets for the current workspace.
  * @param data The data for the request.
@@ -6095,8 +6314,6 @@ export const agentSessionsGetPendingSessionCount = (
 /**
  * Search Sessions
  * Search the sessions shown on the Sessions page, with cursor pagination.
- *
- * Filtering by case requires the case add-ons entitlement.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.limit
@@ -9528,7 +9745,9 @@ export const casesDeleteComment = (
 
 /**
  * List Events With Users
- * List all users for a case.
+ * List a case's events, newest first, with the users they name.
+ *
+ * A deleted case's events stay readable by its ID.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId
@@ -9544,6 +9763,45 @@ export const casesListEventsWithUsers = (
     path: {
       case_id: data.caseId,
       workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case State
+ * Rebuild a case as it was at a moment from its change lines.
+ *
+ * Starts from the snapshot taken when the case was created and applies each
+ * later recorded change of a field in it (fixed fields, custom fields, tags,
+ * dropdowns, payload) up to ``at``, in order. Tags and dropdowns are
+ * matched by ID, so a rename doesn't split one in two. A case deleted by then reads as
+ * ``deleted`` with its last state. Works for deleted cases, by ID.
+ *
+ * Returns 404 when the case has no history or was created after ``at``, and
+ * 409 when its history can't be rebuilt: the case was created before change
+ * lines were recorded, or its snapshot was too large to store.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @param data.at The moment to rebuild the case at (ISO 8601). Defaults to now; a time without a zone is UTC.
+ * @returns CaseStateRead Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseState = (
+  data: CasesGetCaseStateData
+): CancelablePromise<CasesGetCaseStateResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/state",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      at: data.at,
     },
     errors: {
       422: "Validation Error",
@@ -12655,6 +12913,103 @@ export const organizationSecretsDeleteOrgSecretById = (
 }
 
 /**
+ * List Overrides
+ * List overrides, newest first.
+ *
+ * An override is a person's direct change (not through a workflow or an MCP
+ * client) to a case field or table row value that an agent or a workflow
+ * set. Case overrides need case:read and table row overrides table:read.
+ * Without one, that kind is left out of an unfiltered list, and filtering
+ * by case_id or table_id without its scope returns 403.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @param data.caseId Only this case's overrides. Needs case:read.
+ * @param data.tableId Only this table's row overrides. Needs table:read.
+ * @param data.rowId Only this row's overrides. Needs table_id.
+ * @param data.agentPresetVersionId Only overrides of changes an agent made with this preset version.
+ * @param data.since Only overrides made at or after this time. UTC if it has no zone.
+ * @param data.until Only overrides made before this time. UTC if it has no zone.
+ * @returns OverrideListRead Successful Response
+ * @throws ApiError
+ */
+export const overridesListOverrides = (
+  data: OverridesListOverridesData
+): CancelablePromise<OverridesListOverridesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/overrides",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      case_id: data.caseId,
+      table_id: data.tableId,
+      row_id: data.rowId,
+      agent_preset_version_id: data.agentPresetVersionId,
+      since: data.since,
+      until: data.until,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Export Overrides
+ * Export overrides as NDJSON for feedback and evaluation datasets.
+ *
+ * Streams one ``OverrideRecord`` per line, newest first: the value before
+ * the agent's change, the agent's value, the person's value, and the agent
+ * preset, session, tool call and run behind it. Takes the same filters and
+ * scopes as ``GET /overrides``.
+ *
+ * A complete export ends after its last record. An export cut short (after
+ * 50,000 records, or when reading a later page fails) ends with one more
+ * line, ``{"_export": {"complete": false, "next_cursor": "..."}}``. To read
+ * the rest, call again with the same filters and ``cursor`` set to
+ * ``next_cursor``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.cursor Resume an export cut short: the next_cursor of its last line. Pass the same filters.
+ * @param data.caseId Only this case's overrides. Needs case:read.
+ * @param data.tableId Only this table's row overrides. Needs table:read.
+ * @param data.rowId Only this row's overrides. Needs table_id.
+ * @param data.agentPresetVersionId Only overrides of changes an agent made with this preset version.
+ * @param data.since Only overrides made at or after this time. UTC if it has no zone.
+ * @param data.until Only overrides made before this time. UTC if it has no zone.
+ * @returns unknown One OverrideRecord JSON object per line, newest first. An export cut short ends with {"_export": {"complete": false, "next_cursor": "..."}}; a complete one has no such line.
+ * @throws ApiError
+ */
+export const overridesExportOverrides = (
+  data: OverridesExportOverridesData
+): CancelablePromise<OverridesExportOverridesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/overrides/export",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      cursor: data.cursor,
+      case_id: data.caseId,
+      table_id: data.tableId,
+      row_id: data.rowId,
+      agent_preset_version_id: data.agentPresetVersionId,
+      since: data.since,
+      until: data.until,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Create Custom Provider
  * @param data The data for the request.
  * @param data.workspaceId
@@ -14195,13 +14550,19 @@ export const responseActionsCreateResponseActionRun = (
  * Create Response Action Check Run
  * Start the check of a run of a response action.
  *
- * The check is the workflow or action the response action names as its
- * check, such as a check that the target exists. It gets the inputs the
- * run would start with: a check action reads them from `TRIGGER` in its
- * arguments, and a check workflow starts with its arguments evaluated
- * against them, or with the inputs themselves when it has none. The run
- * itself is not started. With `case_task_id`, the check is listed under
- * that case task.
+ * The check is the workflow, action or agent the response action names as
+ * its check, such as a check that the target exists. Its arguments or prompt
+ * read the inputs of the run from `TRIGGER` and what a finished run returned
+ * from `RUN.result`. A check workflow without arguments starts with the
+ * inputs of the run.
+ *
+ * Without `wf_exec_id`, the check runs before a run: `TRIGGER` is the
+ * inputs a run would start with, `RUN.result` is empty, and the run itself
+ * is not started. With `case_task_id`, the check is listed under that case
+ * task. With `wf_exec_id`, the check runs after that completed run:
+ * `TRIGGER` is the inputs it started with, `RUN.result` is what it
+ * returned, and the check is listed under the case task the run was started
+ * from.
  * @param data The data for the request.
  * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
@@ -14231,9 +14592,9 @@ export const responseActionsCreateResponseActionCheckRun = (
  * Create Response Action Revert Run
  * Revert a completed run of a response action by running its revert.
  *
- * The revert is the workflow or action the response action names as its
- * revert. Its arguments read the run: `RUN.inputs` is what it was started
- * with and `RUN.result` is what it returned. A revert workflow without
+ * The revert is the workflow, action or agent the response action names as
+ * its revert. Its arguments or prompt read the run: `TRIGGER` is what it was
+ * started with and `RUN.result` is what it returned. A revert workflow without
  * arguments starts with the run's inputs. A run
  * started from a case task is reverted on that task. Returns 409 when the
  * run is already reverted or being reverted.
@@ -17522,6 +17883,120 @@ export const tablesGetTableSearchProgress = (
 }
 
 /**
+ * List Table Schema Events
+ * List a table's schema changes, newest first, with who made each.
+ *
+ * Covers the table and its columns being created, changed (including
+ * renames, type changes and unique indexes) or deleted. Row values are
+ * never recorded. A deleted table's history stays readable by its ID.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @returns TableSchemaEventsRead Successful Response
+ * @throws ApiError
+ */
+export const tablesListTableSchemaEvents = (
+  data: TablesListTableSchemaEventsData
+): CancelablePromise<TablesListTableSchemaEventsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/schema-events",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Row History
+ * List a row's recorded changes, newest first.
+ *
+ * Works for deleted rows and for rows of deleted tables, by ID, while
+ * retention keeps their history.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @returns TableRowHistoryRead Successful Response
+ * @throws ApiError
+ */
+export const tablesListRowHistory = (
+  data: TablesListRowHistoryData
+): CancelablePromise<TablesListRowHistoryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Row State
+ * Rebuild a row as it was at a moment from its history.
+ *
+ * Starts from the row's latest insert up to ``at`` and applies each later
+ * update. A row deleted by then reads as ``deleted`` with its last values.
+ * Works for deleted rows and for rows of deleted tables, by ID, while
+ * retention keeps their history.
+ *
+ * Returns 404 when the row has no history or was inserted after ``at``, and
+ * 409 when it can't be rebuilt: its insert isn't in its history (the row
+ * predates history, history was off for the table, or retention removed
+ * it), or a column was added, dropped, renamed or retyped, the table's
+ * history setting changed, or the table was deleted between its insert and
+ * ``at``, which row history doesn't record.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @param data.at The moment to rebuild the row at (ISO 8601). Defaults to now; a time without a zone is UTC.
+ * @returns TableRowStateRead Successful Response
+ * @throws ApiError
+ */
+export const tablesGetRowState = (
+  data: TablesGetRowStateData
+): CancelablePromise<TablesGetRowStateResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/state",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      at: data.at,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Tags
  * List all tags for the current workspace.
  * @param data The data for the request.
@@ -19612,6 +20087,8 @@ export const workflowExecutionsGetWorkflowExecution = (
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.executionId
+ * @param data.runId Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+ * @param data.trackView Record that the current user viewed this run.
  * @returns WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_ Successful Response
  * @throws ApiError
  */
@@ -19624,6 +20101,10 @@ export const workflowExecutionsGetWorkflowExecutionCompact = (
     path: {
       workspace_id: data.workspaceId,
       execution_id: data.executionId,
+    },
+    query: {
+      run_id: data.runId,
+      track_view: data.trackView,
     },
     errors: {
       422: "Validation Error",
@@ -20388,6 +20869,39 @@ export const workflowsMoveWorkflowToFolder = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Activity
+ * Get a page of a workflow's activity and runs from the last 7 days, newest first.
+ *
+ * A deleted workflow's history is still listed.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.limit
+ * @param data.cursor
+ * @returns WorkflowActivityPage Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetWorkflowActivity = (
+  data: WorkflowsGetWorkflowActivityData
+): CancelablePromise<WorkflowsGetWorkflowActivityResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/activity",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
     errors: {
       422: "Validation Error",
     },

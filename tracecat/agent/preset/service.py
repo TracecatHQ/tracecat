@@ -99,6 +99,7 @@ from tracecat.db.models import (
     AgentPresetVersion,
     AgentPresetVersionSkill,
     MCPIntegration,
+    ResponseAction,
     Skill,
     SkillVersion,
     Workspace,
@@ -106,7 +107,11 @@ from tracecat.db.models import (
 )
 from tracecat.db.soft_delete import with_deleted
 from tracecat.dsl.common import create_default_execution_context
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.executor.secret_preprocessors import collect_mask_values
 from tracecat.executor.service import get_workspace_variables
 from tracecat.expressions.eval import collect_expressions, eval_templated_object
@@ -1173,13 +1178,44 @@ class AgentPresetService(BaseWorkspaceService):
                 " make another agent the default before deleting this one"
             )
 
+    async def _require_no_response_action(self, preset_id: uuid.UUID) -> None:
+        """Refuse to delete an agent a response action runs, reverts or checks with.
+
+        Raises:
+            TracecatConflictError: With the response action refs in ``detail``.
+        """
+        refs = await self.session.scalars(
+            select(ResponseAction.ref)
+            .where(
+                ResponseAction.workspace_id == self.workspace_id,
+                sa.or_(
+                    ResponseAction.agent_preset_id == preset_id,
+                    ResponseAction.revert_agent_preset_id == preset_id,
+                    ResponseAction.check_agent_preset_id == preset_id,
+                ),
+            )
+            .order_by(ResponseAction.ref)
+        )
+        if referenced_by := list(refs.all()):
+            raise TracecatConflictError(
+                f"Agent is used by response actions: {', '.join(referenced_by)}",
+                detail={
+                    "code": "referenced_by_response_action",
+                    "referenced_by": referenced_by,
+                },
+            )
+
     @require_scope("agent:delete")
     @audit_log(resource_type="agent_preset", action="delete")
     async def delete_preset(
         self,
         preset: AgentPreset,
     ) -> None:
-        """Delete a preset and permanently unlink it from heads and history."""
+        """Delete a preset and permanently unlink it from heads and history.
+
+        Raises:
+            TracecatConflictError: If a response action uses the preset.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
@@ -1198,6 +1234,7 @@ class AgentPresetService(BaseWorkspaceService):
         )
         await self._lock_preset_row(preset.id)
         await self._require_no_platform_channel_install(preset.id)
+        await self._require_no_response_action(preset.id)
         channel_service = AgentChannelService(self.session, role=self.role)
         await channel_service.deactivate_tokens_for_preset(preset.id)
         for model in (AgentPreset, AgentPresetVersion):
@@ -1265,11 +1302,14 @@ class AgentPresetService(BaseWorkspaceService):
         resolve_dependencies_from_heads: bool = True,
         include_deleted: bool = False,
         prune_tool_tunnels: bool = True,
+        resolve_subagents: bool = True,
     ) -> AgentConfig:
         """Get an agent configuration from a preset by ID or slug with MCP integrations resolved.
 
         ``prune_tool_tunnels=False`` keeps the version's whole tool tunnel map
         for callers that change the actions afterwards and prune themselves.
+        ``resolve_subagents=False`` skips child head resolution when the caller
+        resolves subagent configs in its own preparation step immediately after.
         """
         version = await self.resolve_agent_preset_version(
             preset_id=preset_id,
@@ -1282,6 +1322,7 @@ class AgentPresetService(BaseWorkspaceService):
             version,
             prune_tool_tunnels=prune_tool_tunnels,
             resolve_dependencies_from_heads=resolve_dependencies_from_heads,
+            resolve_subagents=resolve_subagents,
         )
         # Runtime only: stored presets keep the retired model.
         if replacement := await AgentCatalogService(
@@ -2928,6 +2969,7 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         resolve_dependencies_from_heads: bool = True,
         prune_tool_tunnels: bool = True,
+        resolve_subagents: bool = True,
     ) -> AgentConfig:
         # Resolve refs only — no headers / stdio env. The resulting
         # AgentConfig is safe to cross Temporal boundaries. Trusted callers
@@ -2980,7 +3022,7 @@ class AgentPresetService(BaseWorkspaceService):
             )
         effective_actions = list(policy.actions)
         agents = AgentSubagentsConfig.model_validate(version.agents)
-        if resolve_dependencies_from_heads:
+        if resolve_dependencies_from_heads and resolve_subagents and agents.subagents:
             resolved_agents = await resolve_agents_config(
                 self,
                 agents=agents,

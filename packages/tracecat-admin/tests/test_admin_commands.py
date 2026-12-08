@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_admin.cli import app
 from typer.testing import CliRunner
 
-from .conftest import API_URL
+from .conftest import API_URL  # ty: ignore[missing-module-member]
 
 runner = CliRunner()
 

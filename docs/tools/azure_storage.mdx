@@ -246,6 +246,122 @@ Default: `null`.
 
 </ParamField>
 
+## List storage account keys
+
+Action ID: `tools.azure_storage.list_storage_account_keys`
+
+Lists the access keys or Kerberos keys (if active directory enabled) for the specified storage account.
+
+Reference: [https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/list-keys?view=rest-storagerp-2026-09-01](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/list-keys?view=rest-storagerp-2026-09-01)
+
+### Secrets
+
+Optional secrets:
+
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_USER_TOKEN`.
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="accountName" type="string" required>
+
+The name of the storage account within the specified resource group. Storage account names must be between 3 and 24 characters in length and use numbers and lower-case letters only.
+
+</ParamField>
+
+<ParamField path="resourceGroupName" type="string" required>
+
+The name of the resource group. The name is case insensitive.
+
+</ParamField>
+
+<ParamField path="subscriptionId" type="string" required>
+
+The ID of the target subscription. The value must be an UUID.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+API version.
+
+Default: `"2026-09-01"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure Government. Defaults to `https://management.azure.com`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="expand" type="string | null">
+
+Specifies type of the key to be listed. Possible value is kerb.
+
+Default: `null`.
+
+</ParamField>
+
+## Regenerate storage account key
+
+Action ID: `tools.azure_storage.regenerate_storage_account_key`
+
+Regenerates one of the access keys or Kerberos keys for the specified storage account.
+
+Reference: [https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/regenerate-key?view=rest-storagerp-2026-09-01](https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/regenerate-key?view=rest-storagerp-2026-09-01)
+
+### Secrets
+
+Optional secrets:
+
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_USER_TOKEN`.
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="accountName" type="string" required>
+
+The name of the storage account within the specified resource group. Storage account names must be between 3 and 24 characters in length and use numbers and lower-case letters only.
+
+</ParamField>
+
+<ParamField path="keyName" type="string" required>
+
+The name of storage keys that want to be regenerated, possible values are key1, key2, kerb1, kerb2.
+
+</ParamField>
+
+<ParamField path="resourceGroupName" type="string" required>
+
+The name of the resource group. The name is case insensitive.
+
+</ParamField>
+
+<ParamField path="subscriptionId" type="string" required>
+
+The ID of the target subscription. The value must be an UUID.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+API version.
+
+Default: `"2026-09-01"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure Government. Defaults to `https://management.azure.com`.
+
+Default: `null`.
+
+</ParamField>
+
 ## Set blob service properties
 
 Action ID: `tools.azure_storage.set_blob_service_properties`

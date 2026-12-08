@@ -11,6 +11,10 @@ from typing import Literal
 
 from opentelemetry.trace import Span
 
+from tracecat.concurrency import (
+    get_blocking_io_executor,
+    run_blocking_rejoin_on_cancel,
+)
 from tracecat.config import (
     TRACECAT__EXECUTOR_PAYLOAD_MAX_SIZE_BYTES,
     TRACECAT__SANDBOX_ADDRESS_SPACE_MB,
@@ -750,28 +754,43 @@ class NsjailExecutor:
         returncode = completed.returncode
 
         execution_time_ms = (time.time() - start_time) * 1000
-        stdout = completed.stdout.decode("utf-8", errors="replace")
-        stderr = completed.stderr.decode("utf-8", errors="replace")
 
         # Try to decode result.json through the typed envelope. A valid
         # envelope returns directly; the absence of a result file falls
         # through to main's workload-classification fallbacks below.
         result_path = job_dir / "result.json"
-        result_file_exists = result_path.exists()
         workload_started = completed.workload_started
-        outcome = decode_result_envelope(
-            job_dir,
-            output_key="output",
-            stdout=stdout,
-            stderr=stderr,
-            stderr_limit=500,
-            invalid_result_error="Sandbox produced an invalid result file",
-            log_label="sandbox",
-            exit_code=returncode,
-            execution_time_ms=execution_time_ms,
-            max_bytes=TRACECAT__EXECUTOR_PAYLOAD_MAX_SIZE_BYTES,
-            stream_source="envelope",
-            include_error_code=True,
+
+        def _read_script_result() -> tuple[
+            str, str, bool, ResultEnvelopeOutcome | None
+        ]:
+            decoded_stdout = completed.stdout.decode("utf-8", errors="replace")
+            decoded_stderr = completed.stderr.decode("utf-8", errors="replace")
+            exists = result_path.exists()
+            decoded_outcome = decode_result_envelope(
+                job_dir,
+                output_key="output",
+                stdout=decoded_stdout,
+                stderr=decoded_stderr,
+                stderr_limit=500,
+                invalid_result_error="Sandbox produced an invalid result file",
+                log_label="sandbox",
+                exit_code=returncode,
+                execution_time_ms=execution_time_ms,
+                max_bytes=TRACECAT__EXECUTOR_PAYLOAD_MAX_SIZE_BYTES,
+                stream_source="envelope",
+                include_error_code=True,
+            )
+            return decoded_stdout, decoded_stderr, exists, decoded_outcome
+
+        (
+            stdout,
+            stderr,
+            result_file_exists,
+            outcome,
+        ) = await run_blocking_rejoin_on_cancel(
+            _read_script_result,
+            executor=get_blocking_io_executor(),
         )
         if (result := _usable_result(outcome, completed)) is not None:
             return result
@@ -1170,21 +1189,24 @@ class NsjailExecutor:
         returncode = completed.returncode
 
         execution_time_ms = (time.time() - start_time) * 1000
-        stdout = completed.stdout.decode("utf-8", errors="replace")
-        stderr = completed.stderr.decode("utf-8", errors="replace")
 
         # Try to decode result.json through the typed envelope. A valid
         # envelope returns directly; the absence of a result file falls
         # through to the workload-classification fallbacks below.
         result_path = job_dir / "result.json"
-        result_file_exists = result_path.exists()
         workload_started = completed.workload_started
-        with platform_span("tracecat.action.sandbox.read_result"):
-            outcome = decode_result_envelope(
+
+        def _read_action_result() -> tuple[
+            str, str, bool, ResultEnvelopeOutcome | None
+        ]:
+            decoded_stdout = completed.stdout.decode("utf-8", errors="replace")
+            decoded_stderr = completed.stderr.decode("utf-8", errors="replace")
+            exists = result_path.exists()
+            decoded_outcome = decode_result_envelope(
                 job_dir,
                 output_key="result",
-                stdout=stdout,
-                stderr=stderr,
+                stdout=decoded_stdout,
+                stderr=decoded_stderr,
                 stderr_limit=2000,
                 invalid_result_error="Action sandbox produced an invalid result file",
                 log_label="action",
@@ -1193,6 +1215,18 @@ class NsjailExecutor:
                 max_bytes=TRACECAT__EXECUTOR_PAYLOAD_MAX_SIZE_BYTES,
                 stream_source="process",
                 include_error_code=True,
+            )
+            return decoded_stdout, decoded_stderr, exists, decoded_outcome
+
+        with platform_span("tracecat.action.sandbox.read_result"):
+            (
+                stdout,
+                stderr,
+                result_file_exists,
+                outcome,
+            ) = await run_blocking_rejoin_on_cancel(
+                _read_action_result,
+                executor=get_blocking_io_executor(),
             )
         if outcome is not None:
             _record_runner_phase_spans(

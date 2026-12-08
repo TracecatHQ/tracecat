@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   type AgentSessionItemStatus,
   type AgentSessionSearchItem,
@@ -38,6 +38,8 @@ export interface UseSessionsOptions {
   enabled?: boolean
   autoRefresh?: boolean
   caseId?: string | null
+  /** Session to open at first, when the filtered list holds it. */
+  initialSelectedId?: string | null
 }
 
 /** How often the sessions list, and the chats list, poll for new sessions. */
@@ -45,6 +47,9 @@ export const SESSIONS_POLL_MS = 3000
 
 /** Sessions fetched per page of the sessions list. */
 const SESSIONS_PAGE_SIZE = 50
+
+/** Pages loaded at most while looking for the session a link names. */
+const LINKED_SESSION_MAX_PAGES = 10
 
 /** Result of {@link useSessions}. */
 export interface UseSessionsResult {
@@ -283,10 +288,11 @@ export function useSessions({
   enabled = true,
   autoRefresh = true,
   caseId = null,
+  initialSelectedId = null,
 }: UseSessionsOptions): UseSessionsResult {
   const workspaceId = useWorkspaceId()
   const { user } = useAuth()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId)
   const [debouncedSearch] = useDebounce(filters.searchQuery, 300)
   const search = debouncedSearch.trim()
 
@@ -383,6 +389,24 @@ export function useSessions({
     [query.data]
   )
 
+  // A session opened from a link may be older than the pages loaded so far:
+  // load more until it shows up, the list ends, or the limit is reached.
+  const pageCount = query.data?.pages.length ?? 0
+  const selectedLoaded =
+    selectedId !== null && sessions.some((session) => session.id === selectedId)
+  const seekingLinked =
+    selectedId !== null &&
+    selectedId === initialSelectedId &&
+    !selectedLoaded &&
+    query.hasNextPage &&
+    pageCount < LINKED_SESSION_MAX_PAGES
+  const { fetchNextPage, isFetchingNextPage, isPlaceholderData } = query
+  useEffect(() => {
+    if (seekingLinked && !isFetchingNextPage && !isPlaceholderData) {
+      void fetchNextPage()
+    }
+  }, [seekingLinked, isFetchingNextPage, isPlaceholderData, fetchNextPage])
+
   // Drop a selection whose row left the list, so the side pane never shows a
   // session the filters hide.
   useEffect(() => {
@@ -390,16 +414,27 @@ export function useSessions({
       selectedId !== null &&
       !query.isPlaceholderData &&
       !query.isLoading &&
-      !sessions.some((session) => session.id === selectedId)
+      !selectedLoaded &&
+      !seekingLinked
     ) {
       setSelectedId(null)
     }
-  }, [sessions, selectedId, query.isPlaceholderData, query.isLoading])
+  }, [
+    selectedId,
+    selectedLoaded,
+    seekingLinked,
+    query.isPlaceholderData,
+    query.isLoading,
+  ])
 
   // A selection from another case must not keep its chat open while the new
   // cursor stream is loading.
+  const selectionCaseId = useRef(caseId)
   useEffect(() => {
-    setSelectedId(null)
+    if (selectionCaseId.current !== caseId) {
+      selectionCaseId.current = caseId
+      setSelectedId(null)
+    }
   }, [caseId])
 
   return {

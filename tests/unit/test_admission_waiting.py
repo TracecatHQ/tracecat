@@ -41,12 +41,12 @@ class FakeWorkflow:
     free_sleeps: int = 1_000_000
     """Sleeps beyond this many wait for ``sleep_hold``."""
     sleep_hold: asyncio.Event = field(default_factory=asyncio.Event)
-    _random: random.Random = field(default_factory=lambda: random.Random(0))
+    _random: random.Random = field(default_factory=lambda: random.Random(0))  # ty: ignore[missing-attribute]
 
     def now(self) -> datetime:
         return self.clock
 
-    def random(self) -> random.Random:
+    def random(self) -> random.Random:  # ty: ignore[missing-attribute]
         return self._random
 
     def uuid4(self) -> uuid.UUID:
@@ -481,8 +481,8 @@ async def test_older_completion_keeps_newer_contention(fake: FakeWorkflow) -> No
     for _ in range(50):
         await asyncio.sleep(0)
     # A's completion said nothing about B's newer not-admitted answer.
-    assert admission._blocked is True  # pyright: ignore[reportPrivateUsage]
-    assert admission._needs_timer is True  # pyright: ignore[reportPrivateUsage]
+    assert admission._blocked is True
+    assert admission._needs_timer is True
 
     free = 1
     fake.sleep_hold.set()
@@ -497,7 +497,7 @@ def test_late_ack_for_a_finished_probe_is_ignored() -> None:
         acks_enabled=True,
     )
     admission.acknowledge("admission-probe-already-done")
-    assert admission._acked == set()  # pyright: ignore[reportPrivateUsage]
+    assert admission._acked == set()
 
 
 @pytest.mark.anyio
@@ -693,7 +693,7 @@ async def test_cancel_during_a_wake_wait_still_cancels(fake: FakeWorkflow) -> No
         await task
     # Nothing waits any more, so a late wake is ignored.
     admission.wake()
-    assert admission._woken is False  # pyright: ignore[reportPrivateUsage]
+    assert admission._woken is False
 
 
 def test_wake_with_nothing_in_flight_is_ignored() -> None:
@@ -701,7 +701,7 @@ def test_wake_with_nothing_in_flight_is_ignored() -> None:
 
     admission.wake()
 
-    assert admission._woken is False  # pyright: ignore[reportPrivateUsage]
+    assert admission._woken is False
 
 
 @pytest.mark.anyio
@@ -728,7 +728,7 @@ async def test_admitted_probe_keeps_a_wake_for_a_dispatch_in_flight(
         result = results.pop(0)
         if parse_not_admitted(result) is not None:
             admission.wake()  # a release wakes the run ...
-            admission._on_progress()  # pyright: ignore[reportPrivateUsage]
+            admission._on_progress()
             # ... then another probe's admission lands, before this busy result.
         return result
 

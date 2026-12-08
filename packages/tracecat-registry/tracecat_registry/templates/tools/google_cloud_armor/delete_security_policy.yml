@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: Delete security policy
+  description: >-
+    Deletes the specified policy.
+  display_group: Google Cloud Armor
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/delete
+  namespace: tools.google_cloud_armor
+  name: delete_security_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    securityPolicy:
+      type: str
+      description: Name of the security policy to delete.
+    requestId:
+      type: str | None
+      description: >-
+        An optional request ID to identify requests. Specify a unique request ID so that if you
+        must retry your request, the server will know to ignore the request if it has already
+        been completed. The request ID must be a valid UUID with the exception that zero UUID is
+        not supported (00000000-0000-0000-0000-000000000000).
+      default: null
+  steps:
+    - ref: delete_security_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: securityPolicies
+        method_name: delete
+        params:
+          project: ${{ inputs.project }}
+          securityPolicy: ${{ inputs.securityPolicy }}
+          requestId: ${{ inputs.requestId }}
+  returns: ${{ steps.delete_security_policy.result }}

@@ -22,7 +22,6 @@ from starlette.status import (
 from tracecat import config
 from tracecat.auth.dependencies import ExecutorWorkspaceRole
 from tracecat.auth.schemas import UserRead
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.service import (
     read_case_task,
@@ -43,12 +42,7 @@ from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.errors import CASE_REQUEST_ERRORS, case_http_error
 from tracecat.cases.event_schemas import (
-    AssigneeChangedEventRead,
-    CaseEventRead,
     CaseEventsWithUsers,
-    CommentDeletedEventRead,
-    CommentReplyDeletedEventRead,
-    TaskAssigneeChangedEventRead,
 )
 from tracecat.cases.filters import parse_assignee_filter, resolve_tag_ids
 from tracecat.cases.hierarchy import (
@@ -887,55 +881,10 @@ async def list_events_with_users(
     case_id: ExecutorCaseIDPath,
 ) -> CaseEventsWithUsers:
     service = CasesService(session, role)
-    case = await service.get_case(case_id)
-    if case is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND,
-            detail=f"Case with ID {case_id} not found",
-        )
-    db_events = await service.events.list_events(case)
-    user_ids: set[uuid.UUID] = set()
-    events: list[CaseEventRead] = []
-
-    for db_evt in db_events:
-        evt = CaseEventRead.model_validate(
-            {
-                "type": db_evt.type,
-                "user_id": db_evt.user_id,
-                "created_at": db_evt.created_at,
-                **db_evt.data,
-            }
-        )
-        root_evt = evt.root
-        if isinstance(root_evt, AssigneeChangedEventRead):
-            if root_evt.old is not None:
-                user_ids.add(root_evt.old)
-            if root_evt.new is not None:
-                user_ids.add(root_evt.new)
-        if isinstance(root_evt, TaskAssigneeChangedEventRead):
-            if root_evt.old is not None:
-                user_ids.add(root_evt.old)
-            if root_evt.new is not None:
-                user_ids.add(root_evt.new)
-        if (
-            isinstance(root_evt, CommentDeletedEventRead | CommentReplyDeletedEventRead)
-            and root_evt.author_id is not None
-        ):
-            user_ids.add(root_evt.author_id)
-        if root_evt.user_id is not None:
-            user_ids.add(root_evt.user_id)
-        events.append(evt)
-
-    users = (
-        [
-            UserRead.model_validate(u, from_attributes=True)
-            for u in await search_users(session=session, user_ids=user_ids)
-        ]
-        if user_ids
-        else []
-    )
-
-    return CaseEventsWithUsers(events=events, users=users)
+    try:
+        return await service.events.list_events_with_users(case_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e
 
 
 class CaseMetricsRequest(Schema):
@@ -1149,26 +1098,33 @@ async def _run_response_action(
     response_action: ResponseAction,
     inputs: dict[str, Any] | None,
 ) -> CaseTaskRunResponse:
-    """Run a task's registry action as a one-step workflow run."""
+    """Run a task's registry action or agent as a one-step workflow run."""
     inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
     run_text = await render_case_task_run_text(session, role, task)
     try:
-        target = await ResponseActionsService(session, role=role).build_run_target(
-            response_action
+        response_actions = ResponseActionsService(session, role=role)
+        target = await response_actions.build_run_target(
+            response_action, case_id=task.case_id
         )
-        exec_service = await WorkflowExecutionsService.connect(
-            role=role, session=session
-        )
-        response = await exec_service.create_workflow_execution_wait_for_start(
-            dsl=target.dsl,
-            wf_id=target.wf_id,
-            payload={**inputs, "case_id": str(task.case_id), "task_id": str(task.id)},
-            registry_lock=target.registry_lock,
-            correlation_id=build_case_task_correlation_id(task.id),
-            trigger_chain=await current_trigger_chain(session, role.workspace_id),
-        )
+        async with response_actions.starting(target):
+            exec_service = await WorkflowExecutionsService.connect(
+                role=role, session=session
+            )
+            response = await exec_service.create_workflow_execution_wait_for_start(
+                dsl=target.dsl,
+                wf_id=target.wf_id,
+                payload={
+                    **inputs,
+                    "case_id": str(task.case_id),
+                    "task_id": str(task.id),
+                },
+                registry_lock=target.registry_lock,
+                correlation_id=build_case_task_correlation_id(task.id),
+                trigger_chain=await current_trigger_chain(session, role.workspace_id),
+            )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    await response_actions.record_agent_run(target, response["wf_exec_id"])
     await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     return CaseTaskRunResponse(
         task_id=task.id,
@@ -1200,7 +1156,7 @@ async def run_task(
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
     if (
         response_action := task.response_action
-    ) is not None and response_action.action_name:
+    ) is not None and response_action.workflow_id is None:
         return await _run_response_action(
             session=session,
             role=role,

@@ -149,7 +149,7 @@ async def search_user(
         select(User)
         .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
         .where(
-            User.email == email,  # pyright: ignore[reportArgumentType]
+            User.email == email,  # ty: ignore[invalid-argument-type]
             OrganizationMembership.organization_id == role.organization_id,
         )
     )

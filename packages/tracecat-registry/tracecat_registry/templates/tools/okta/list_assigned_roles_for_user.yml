@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: List roles assigned to a user
+  description: >-
+    Lists all roles assigned to a user (identified by `userId`)
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/roleassignmentauser/#tag/RoleAssignmentAUser/operation/listAssignedRolesForUser
+  namespace: tools.okta
+  name: list_assigned_roles_for_user
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    userId:
+      type: str
+      description: >-
+        ID of an existing Okta user.
+    expand:
+      type: str | None
+      description: >-
+        An optional parameter used to return targets configured for the standard role assignment
+        in the `embedded` property. Supported values: `targets/groups` or `targets/catalog/apps`
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/roles
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+        params:
+          expand: ${{ inputs.expand }}
+  returns: ${{ steps.request.result }}

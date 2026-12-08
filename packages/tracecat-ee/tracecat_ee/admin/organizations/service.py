@@ -48,6 +48,7 @@ from tracecat.pagination import (
     CursorPaginationParams,
 )
 from tracecat.service import BasePlatformService
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat_ee.admin.organizations.schemas import (
     AdminOrgInvitationCreate,
     AdminOrgInvitationCreateResponse,
@@ -162,6 +163,7 @@ class AdminOrgService(BasePlatformService):
             operator_user_id=self.role.user_id,
         )
         await self.session.commit()
+        invalidate_org_entitlement_cache(org_id)
 
     # Org Invitation Methods
 

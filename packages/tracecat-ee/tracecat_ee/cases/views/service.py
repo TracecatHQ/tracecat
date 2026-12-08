@@ -218,7 +218,7 @@ class CaseViewsService(BaseWorkspaceService):
         read = self._custom_read(view, await self._pin_position(view.id))
         cleaned = await self._clean_query(read.query)
         return CaseViewDetail(
-            **(dict(read) | {"query": cleaned.query}),
+            **(dict(read) | {"query": cleaned.query}),  # ty: ignore[invalid-argument-type]
             stale_refs=cleaned.stale_refs,
             empty_rules=cleaned.empty_rules,
         )

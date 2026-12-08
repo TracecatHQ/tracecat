@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import errno
 import io
+import threading
 from pathlib import Path
-from typing import NoReturn, cast
+from typing import Any, BinaryIO, NoReturn, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -530,3 +533,358 @@ async def test_package_install_preserves_structural_failure_attribution(
             ["synthetic-package==1.0.0"],
             "deadbeef",
         )
+
+
+@pytest.mark.anyio
+async def test_invoke_nsjail_offloads_file_prep_scan_and_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """nsjail invocation prep, log scan, and cleanup all run off the event loop."""
+    loop_thread_id = threading.get_ident()
+    observed: dict[str, tuple[int, str]] = {}
+    real_temp = nsjail_protocol.tempfile.TemporaryFile
+    real_write_text = Path.write_text
+    real_chmod = Path.chmod
+    real_scan = nsjail_protocol.scan_nsjail_log
+    real_cleanup = nsjail_protocol._cleanup_executor_file
+
+    def _record(stage: str) -> None:
+        observed[stage] = (
+            threading.get_ident(),
+            threading.current_thread().name,
+        )
+
+    class _TrackedLogProxy:
+        def __init__(self, inner: BinaryIO) -> None:
+            self._inner = inner
+
+        def fileno(self) -> int:
+            return self._inner.fileno()
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            return self._inner.seek(offset, whence)
+
+        def read(self, size: int = -1) -> bytes:
+            return self._inner.read(size)
+
+        def __iter__(self):
+            return iter(self._inner)
+
+        def close(self) -> None:
+            _record("log_close")
+            self._inner.close()
+
+    def tracked_temp():
+        _record("temp_file")
+        return _TrackedLogProxy(cast(BinaryIO, real_temp()))
+
+    def tracked_write_text(
+        path: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        if path.name in {"nsjail.cfg", _WORKLOAD_LAUNCHER_NAME}:
+            _record(f"write:{path.name}")
+        return real_write_text(
+            path, data, encoding=encoding, errors=errors, newline=newline
+        )
+
+    def tracked_chmod(path: Path, mode: int, *, follow_symlinks: bool = True) -> None:
+        if path.name in {"nsjail.cfg", _WORKLOAD_LAUNCHER_NAME}:
+            _record(f"chmod:{path.name}")
+        real_chmod(path, mode, follow_symlinks=follow_symlinks)
+
+    def tracked_scan(log: BinaryIO):
+        _record("scan")
+        return real_scan(log)
+
+    def tracked_cleanup(path: Path) -> None:
+        if path.name in {"nsjail.cfg", _WORKLOAD_LAUNCHER_NAME}:
+            _record(f"cleanup:{path.name}")
+        real_cleanup(path)
+
+    class _FakeProcess:
+        returncode = 0
+
+    async def fake_spawn(*_args: object, **_kwargs: object) -> _FakeProcess:
+        assert (tmp_path / "nsjail.cfg").is_file()
+        assert (tmp_path / _WORKLOAD_LAUNCHER_NAME).is_file()
+        return _FakeProcess()
+
+    async def fake_communicate(
+        *_args: object, **_kwargs: object
+    ) -> tuple[bytes, bytes]:
+        return b"out", _WORKLOAD_STARTED_MARKER + b"err"
+
+    monkeypatch.setattr(nsjail_protocol.tempfile, "TemporaryFile", tracked_temp)
+    monkeypatch.setattr(Path, "write_text", tracked_write_text)
+    monkeypatch.setattr(Path, "chmod", tracked_chmod)
+    monkeypatch.setattr(nsjail_protocol, "scan_nsjail_log", tracked_scan)
+    monkeypatch.setattr(nsjail_protocol, "_cleanup_executor_file", tracked_cleanup)
+    monkeypatch.setattr(nsjail_protocol.asyncio, "create_subprocess_exec", fake_spawn)
+    monkeypatch.setattr(nsjail_protocol, "communicate_process_group", fake_communicate)
+
+    completed = await invoke_nsjail(
+        nsjail_path=tmp_path / "nsjail",
+        job_dir=tmp_path,
+        config_text="mode: ONCE",
+        env={"A": "1"},
+        timeout_seconds=5,
+        timeout_message="timed out",
+        workload_launcher_name=_WORKLOAD_LAUNCHER_NAME,
+        workload_launcher_script=_WORKLOAD_LAUNCHER_SCRIPT,
+        workload_started_marker=_WORKLOAD_STARTED_MARKER,
+    )
+
+    assert completed.returncode == 0
+    assert completed.workload_started is True
+    assert completed.stderr == b"err"
+    assert not (tmp_path / "nsjail.cfg").exists()
+    assert not (tmp_path / _WORKLOAD_LAUNCHER_NAME).exists()
+    expected_stages = (
+        "temp_file",
+        f"write:{_WORKLOAD_LAUNCHER_NAME}",
+        f"chmod:{_WORKLOAD_LAUNCHER_NAME}",
+        "write:nsjail.cfg",
+        "chmod:nsjail.cfg",
+        "scan",
+        "log_close",
+        "cleanup:nsjail.cfg",
+        f"cleanup:{_WORKLOAD_LAUNCHER_NAME}",
+    )
+    for stage in expected_stages:
+        tid, name = observed[stage]
+        assert tid != loop_thread_id, f"{stage} ran on event loop thread"
+        assert name.startswith("tracecat-blocking-io")
+
+
+@pytest.mark.anyio
+async def test_invoke_nsjail_cancel_during_prep_closes_log_and_cleans_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation mid-prep joins the worker, closes log_file, and unlinks config."""
+    prep_entered = threading.Event()
+    release_prep = threading.Event()
+    opened_logs: list[object] = []
+    real_temp = nsjail_protocol.tempfile.TemporaryFile
+    real_write_text = Path.write_text
+
+    def capture_temp():
+        handle = real_temp()
+        opened_logs.append(handle)
+        return handle
+
+    def paused_write_text(
+        path: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        if path.name == "nsjail.cfg":
+            prep_entered.set()
+            release_prep.wait(timeout=5)
+        return real_write_text(
+            path, data, encoding=encoding, errors=errors, newline=newline
+        )
+
+    monkeypatch.setattr(nsjail_protocol.tempfile, "TemporaryFile", capture_temp)
+    monkeypatch.setattr(Path, "write_text", paused_write_text)
+
+    task = asyncio.create_task(
+        invoke_nsjail(
+            nsjail_path=tmp_path / "nsjail",
+            job_dir=tmp_path,
+            config_text="mode: ONCE",
+            env={},
+            timeout_seconds=5,
+            timeout_message="timed out",
+            workload_launcher_name=_WORKLOAD_LAUNCHER_NAME,
+            workload_launcher_script=_WORKLOAD_LAUNCHER_SCRIPT,
+            workload_started_marker=_WORKLOAD_STARTED_MARKER,
+        )
+    )
+    try:
+        assert await asyncio.to_thread(prep_entered.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+
+        release_prep.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release_prep.set()
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+    assert len(opened_logs) == 1
+    assert cast(io.BufferedIOBase, opened_logs[0]).closed is True
+    assert not (tmp_path / "nsjail.cfg").exists()
+    assert not (tmp_path / _WORKLOAD_LAUNCHER_NAME).exists()
+
+
+@pytest.mark.anyio
+async def test_invoke_nsjail_cancel_during_log_scan_joins_before_closing_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation during log scan waits for the scan thread before closing log_file."""
+    scan_entered = threading.Event()
+    release_scan = threading.Event()
+    scan_saw_open_file: list[bool] = []
+    real_scan = nsjail_protocol.scan_nsjail_log
+
+    def paused_scan(log: BinaryIO):
+        scan_entered.set()
+        release_scan.wait(timeout=5)
+        scan_saw_open_file.append(not log.closed)
+        return real_scan(log)
+
+    class _FakeProcess:
+        returncode = 0
+
+    async def fake_spawn(*_args: object, **_kwargs: object) -> _FakeProcess:
+        return _FakeProcess()
+
+    async def fake_communicate(
+        *_args: object, **_kwargs: object
+    ) -> tuple[bytes, bytes]:
+        return b"", b""
+
+    monkeypatch.setattr(nsjail_protocol, "scan_nsjail_log", paused_scan)
+    monkeypatch.setattr(nsjail_protocol.asyncio, "create_subprocess_exec", fake_spawn)
+    monkeypatch.setattr(nsjail_protocol, "communicate_process_group", fake_communicate)
+
+    task = asyncio.create_task(
+        invoke_nsjail(
+            nsjail_path=tmp_path / "nsjail",
+            job_dir=tmp_path,
+            config_text="mode: ONCE",
+            env={},
+            timeout_seconds=5,
+            timeout_message="timed out",
+        )
+    )
+    try:
+        assert await asyncio.to_thread(scan_entered.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+
+        release_scan.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release_scan.set()
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+    assert scan_saw_open_file == [True]
+    assert not (tmp_path / "nsjail.cfg").exists()
+
+
+@pytest.mark.parametrize("phase", ["execute", "action"])
+@pytest.mark.anyio
+async def test_nsjail_executor_decodes_result_envelope_off_event_loop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
+    """NsjailExecutor decodes result.json on the dedicated offload pool."""
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    key = "output" if phase == "execute" else "result"
+    (job_dir / "result.json").write_text(f'{{"success": true, "{key}": {{"k": 1}}}}')
+    loop_thread_id = threading.get_ident()
+    decode_threads: list[tuple[int, str]] = []
+    real_decode = executor_module.decode_result_envelope
+
+    def tracked_decode(*args: Any, **kwargs: Any):
+        decode_threads.append((threading.get_ident(), threading.current_thread().name))
+        return real_decode(*args, **kwargs)
+
+    async def fake_invoke_nsjail(**_kwargs: object) -> NsjailCompletedProcess:
+        return NsjailCompletedProcess(
+            returncode=0,
+            stdout=b"",
+            stderr=b"",
+            workload_started=True,
+            nsjail_log=b"",
+            nsjail_signaled=False,
+        )
+
+    monkeypatch.setattr(executor_module, "decode_result_envelope", tracked_decode)
+    monkeypatch.setattr(executor_module, "invoke_nsjail", fake_invoke_nsjail)
+
+    result = await _run_phase(tmp_path, job_dir, phase)
+
+    assert result.success is True
+    assert result.output == {"k": 1}
+    assert len(decode_threads) == 1
+    assert decode_threads[0][0] != loop_thread_id
+    assert decode_threads[0][1].startswith("tracecat-blocking-io")
+
+
+@pytest.mark.anyio
+async def test_nsjail_executor_cancel_during_result_decode_rejoins_worker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling execute_action during result decode rejoins the reader thread."""
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    (job_dir / "result.json").write_text('{"success": true, "result": 1}')
+    decode_entered = threading.Event()
+    release_decode = threading.Event()
+    decode_finished = threading.Event()
+    real_decode = executor_module.decode_result_envelope
+
+    def paused_decode(*args: Any, **kwargs: Any):
+        decode_entered.set()
+        release_decode.wait(timeout=5)
+        try:
+            return real_decode(*args, **kwargs)
+        finally:
+            decode_finished.set()
+
+    async def fake_invoke_nsjail(**_kwargs: object) -> NsjailCompletedProcess:
+        return NsjailCompletedProcess(
+            returncode=0,
+            stdout=b"",
+            stderr=b"",
+            workload_started=True,
+            nsjail_log=b"",
+            nsjail_signaled=False,
+        )
+
+    monkeypatch.setattr(executor_module, "decode_result_envelope", paused_decode)
+    monkeypatch.setattr(executor_module, "invoke_nsjail", fake_invoke_nsjail)
+
+    task = asyncio.create_task(_run_phase(tmp_path, job_dir, "action"))
+    try:
+        assert await asyncio.to_thread(decode_entered.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert not decode_finished.is_set()
+
+        release_decode.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release_decode.set()
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+    assert decode_finished.is_set()

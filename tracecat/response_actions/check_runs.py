@@ -7,15 +7,24 @@ from typing import Any
 from sqlalchemy import select
 
 from tracecat.db.models import CaseTask, ResponseAction
-from tracecat.exceptions import TracecatNotFoundError
-from tracecat.response_actions.calls import build_check_inputs
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.response_actions.calls import (
+    AGENT_PROMPT_ARG,
+    build_action_call,
+    build_call_inputs,
+    reads_run_result,
+)
 from tracecat.response_actions.enums import (
     ResponseActionCallKind,
     ResponseActionKind,
 )
+from tracecat.response_actions.finished_runs import read_finished_run
 from tracecat.response_actions.refs import ResponseActionIdentifier
-from tracecat.response_actions.schemas import ResponseActionRunCreate
-from tracecat.response_actions.service import ResponseActionsService
+from tracecat.response_actions.schemas import (
+    ResponseActionCheckRunCreate,
+    ResponseActionRunCreate,
+)
+from tracecat.response_actions.service import ResponseActionsService, call_of
 from tracecat.workflow.executions.correlation import (
     build_case_task_correlation_id,
 )
@@ -71,36 +80,96 @@ async def start_check_run(
     service: ResponseActionsService,
     executions: WorkflowExecutionsService,
     response_action_id: ResponseActionIdentifier,
-    params: ResponseActionRunCreate,
+    params: ResponseActionCheckRunCreate,
 ) -> WorkflowExecutionCreateResponse:
     """Start the check of a run of a response action, without starting the run.
 
-    The check gets the inputs the run would start with. A check action
-    reads them from ``TRIGGER`` in its arguments. A check workflow starts
-    with the check args evaluated against them, or with the inputs
-    themselves when there are none.
+    The check reads the inputs of the run from ``TRIGGER``. Started from a
+    finished run, those are the inputs of that run and ``RUN.result`` is what
+    it returned. Otherwise they are the inputs a run would start with, and
+    ``RUN.result`` is empty. A check workflow starts with the check args
+    evaluated against them, or with the inputs themselves when there are none.
 
     Raises:
-        TracecatNotFoundError: If the response action or the case task does
-            not exist.
-        TracecatValidationError: If the response action has no check, or its
-            arguments cannot be evaluated.
+        TracecatNotFoundError: If the response action, the case task or the
+            run does not exist.
+        TracecatValidationError: If the response action has no check, its
+            arguments cannot be evaluated, or the run is not a completed run
+            of the response action.
     """
     response_action = await service.get_response_action(response_action_id)
-    payload, task = await build_run_inputs(service, response_action, params)
-    target = await service.build_call_target(
-        response_action, ResponseActionCallKind.CHECK
-    )
-    if response_action.check_workflow_id is not None:
-        payload = build_check_inputs(response_action.check_args, inputs=payload)
-    response = executions.create_workflow_execution_nowait(
-        dsl=target.dsl,
-        wf_id=target.wf_id,
-        payload=payload,
-        registry_lock=target.registry_lock,
-        correlation_id=(
+    check_target = call_of(response_action, ResponseActionCallKind.CHECK)
+    if not check_target.is_set:
+        raise TracecatValidationError("The response action has no check")
+    check_args = check_target.args
+    if check_target.agent_preset_id is not None:
+        # An agent's prompt is evaluated the way an action's arguments are
+        if check_target.prompt is None:
+            raise TracecatValidationError("The check agent has no prompt")
+        check_args = {AGENT_PROMPT_ARG: check_target.prompt}
+    result: Any = None
+    if params.wf_exec_id is None:
+        inputs, task = await build_run_inputs(service, response_action, params)
+        case_id = task.case_id if task is not None else None
+        correlation_id = (
             build_case_task_correlation_id(task.id) if task is not None else None
-        ),
-    )
+        )
+    else:
+        of_run = await service.response_action_of_run(params.wf_exec_id)
+        if of_run.id != response_action.id:
+            raise TracecatValidationError("The run is not of this response action")
+        run = await read_finished_run(
+            service,
+            executions,
+            params.wf_exec_id,
+            with_result=reads_run_result(check_args),
+        )
+        inputs, result = run.inputs, run.result
+        # The check runs on the same case task as the run it checks
+        case_id, correlation_id = run.case_id, run.correlation_id
+    action_args: dict[str, Any] | None = None
+    payload: Any
+    if check_target.runs_as_action:
+        action_args, payload = build_action_call(
+            check_args, call=ResponseActionCallKind.CHECK, inputs=inputs, result=result
+        )
+    else:
+        payload = build_call_inputs(
+            check_args, call=ResponseActionCallKind.CHECK, inputs=inputs, result=result
+        )
+        if (
+            correlation_id is not None
+            and isinstance(inputs, dict)
+            and isinstance(payload, dict)
+        ):
+            # The check runs on the same case task as the run it checks
+            payload = {
+                **payload,
+                **{key: inputs[key] for key in ("case_id", "task_id") if key in inputs},
+            }
+    if check_target.agent_preset_id is not None:
+        assert action_args is not None
+        target = await service.build_call_target(
+            response_action,
+            ResponseActionCallKind.CHECK,
+            prompt=action_args[AGENT_PROMPT_ARG],
+            case_id=case_id,
+        )
+    else:
+        target = await service.build_call_target(
+            response_action, ResponseActionCallKind.CHECK, action_args=action_args
+        )
+    async with service.starting(target):
+        response = executions.create_workflow_execution_nowait(
+            dsl=target.dsl,
+            wf_id=target.wf_id,
+            payload=payload,
+            registry_lock=target.registry_lock,
+            correlation_id=correlation_id,
+            on_start_failed=service.background_start_cleanup(target),
+        )
     await service.record_check(response["wf_exec_id"])
+    await service.record_agent_run(target, response["wf_exec_id"])
+    if target.agent_session_id is not None:
+        response["agent_session_id"] = target.agent_session_id
     return response

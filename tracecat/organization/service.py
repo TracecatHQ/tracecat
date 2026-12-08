@@ -77,6 +77,7 @@ from tracecat.organization.schemas import (
     OrgMemberWorkspaceRead,
 )
 from tracecat.service import BaseOrgService
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.tiers.enums import Entitlement
 
 
@@ -907,12 +908,14 @@ class OrgService(BaseOrgService):
         validate_organization_delete_confirmation(
             organization, confirmation=confirmation
         )
+        org_id = organization.id
         await delete_organization_with_cleanup(
             self.session,
             organization=organization,
             operator_user_id=self.role.user_id,
         )
         await self.session.commit()
+        invalidate_org_entitlement_cache(org_id)
 
     # === Manage settings ===
     async def get_settings(self) -> dict[str, str]:

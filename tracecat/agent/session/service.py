@@ -30,8 +30,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import defer
 from tracecat_ee.workspace_chat.policy import is_workspace_chat_entitled
-from tracecat_registry._internal.exceptions import SecretNotFoundError
 
 import tracecat.artifacts.projection as artifact_projection
 from tracecat.agent.adapter.vercel import is_text_ui_part
@@ -51,7 +51,6 @@ from tracecat.agent.approvals.types import (
 from tracecat.agent.backends.access import (
     missing_backend_entitlement,
     require_backend_entitlement,
-    require_session_backend_entitlement,
     session_backend_not_entitled,
 )
 from tracecat.agent.backends.base import AgentBackend, workflow_context
@@ -62,6 +61,7 @@ from tracecat.agent.backends.registry import (
 from tracecat.agent.backends.selection import select_backend_id
 from tracecat.agent.backends.types import (
     AgentControlRejected,
+    AgentControlUncertain,
     SessionCleanup,
     SessionDeleteContext,
     SessionDispatchUncertain,
@@ -70,12 +70,14 @@ from tracecat.agent.backends.types import (
     SessionTurnActiveError,
     SessionTurnContext,
     SessionWorkflowContext,
+    SteerAlreadyDeliveredError,
     TurnAlreadyStarted,
 )
 from tracecat.agent.channels.messages import ChannelMessage
 from tracecat.agent.channels.types import ChannelIdentity
 from tracecat.agent.channels.users.service import linked_members
 from tracecat.agent.common.types import MCPServerConfig
+from tracecat.agent.control.enums import CommandState
 from tracecat.agent.control.schemas import (
     AgentCancelControl,
     AgentControlReceipt,
@@ -84,8 +86,17 @@ from tracecat.agent.control.schemas import (
     AgentSteerControl,
     AgentWithdrawControl,
 )
-from tracecat.agent.llm import LLMCompletionError
+from tracecat.agent.control.store import find_delivered_steer
 from tracecat.agent.mcp.metadata import sanitize_message_tool_inputs
+from tracecat.agent.peers.roster import AgentPeerRosterService
+from tracecat.agent.peers.types import (
+    PeerAccessError,
+    PeerBusyError,
+    PeerDelivery,
+    PeerDeliveryResult,
+    PeerInfo,
+    PeerTicket,
+)
 from tracecat.agent.preset.prompts import AgentPresetBuilderPrompt
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.references.prompts import artifact_mention_prompt
@@ -101,6 +112,14 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     session_line_uuid,
 )
 from tracecat.agent.service import AgentManagementService
+from tracecat.agent.session.auto_title import (
+    AUTO_TITLE_EXPECTED_ERRORS,
+    AutoTitlePlan,
+    build_auto_title_service_role,
+    persist_auto_title,
+    resolve_auto_title_plan,
+    resolve_final_auto_title,
+)
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.history import (
     SessionHistoryContent,
@@ -132,8 +151,8 @@ from tracecat.agent.session.schemas import (
 )
 from tracecat.agent.session.title_generator import (
     TITLE_PROMPT_MAX_CHARS,
-    fallback_session_title,
     generate_session_title,
+    generate_session_title_with_target,
     is_broken_session_title,
 )
 from tracecat.agent.session.types import (
@@ -164,7 +183,6 @@ from tracecat.artifacts.schemas import Artifact, ArtifactAdapter, ArtifactType
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
-from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.authz.service import query_effective_scopes
 from tracecat.cases.prompts import CaseCopilotPrompts
 from tracecat.chat.constants import CHANNEL_MESSAGE_DATA_PART_TYPE
@@ -189,6 +207,7 @@ from tracecat.chat.tools import (
     get_default_tools,
 )
 from tracecat.concurrency import rejoin_future_on_cancel
+from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentSession,
     AgentSessionHistory,
@@ -217,7 +236,6 @@ from tracecat.workspaces.prompts import WorkspaceCopilotPrompts, form_page_conte
 if TYPE_CHECKING:
     from tracecat.agent.executor.schemas import ToolExecutionResult
 
-AUTO_TITLE_SERVICE_ID = "tracecat-api"
 # Past the submit timeout plus a queued turn, a marker-only continuation is lost.
 _UNANSWERED_CONTINUATION_SECONDS = 30
 AGENT_SESSION_EXECUTION_SCOPES: frozenset[str] = frozenset(
@@ -232,6 +250,13 @@ AGENT_SESSION_EXECUTION_SCOPES: frozenset[str] = frozenset(
 _background_tasks: set[asyncio.Task[None]] = set()
 # Caps both the attempts a message's run lookup walks and a start's retries.
 _MESSAGE_ADMISSION_TRIES = 5
+# Base wait before retrying a peer message whose recipient's turn is settling.
+_PEER_SETTLE_BACKOFF_SECONDS = 0.5
+# Base wait before retrying start_message after a closing turn rejects a steer.
+_STEER_SETTLE_BACKOFF_SECONDS = 0.25
+
+# How a peer message joins a busy session; see ``_peer_join``.
+type _PeerJoin = Literal["steer", "queue", "wait"]
 # Session kinds a service may start with no owning user. Without an owner,
 # anyone in the workspace who may run agents may act on them.
 _SHARED_WHEN_OWNERLESS = frozenset(
@@ -239,11 +264,15 @@ _SHARED_WHEN_OWNERLESS = frozenset(
 )
 
 
+class SubagentSessionReadOnlyError(ValueError):
+    """A direct turn or steer targeted a spawned subagent session."""
+
+
 def _require_parent_session(agent_session: AgentSession) -> None:
     # Only the parent's runtime executes a spawned child; a direct turn would
     # target a harness binding it does not own.
     if agent_session.spawned_by_session_id is not None:
-        raise ValueError(
+        raise SubagentSessionReadOnlyError(
             "Subagent sessions are read-only; message the parent session instead"
         )
 
@@ -257,6 +286,68 @@ def message_run_id(session_id: uuid.UUID, request_id: str, attempt: int) -> uuid
     return run_id if attempt == 0 else uuid.uuid5(run_id, f"attempt:{attempt}")
 
 
+async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
+    """Run the outbound auto-title LLM call with no DB session held, then persist.
+
+    Opens a short-lived DB session only if a new title is produced and needs to
+    be persisted via compare-and-set update.
+
+    Returns:
+        The persisted new title when the compare-and-set update succeeded, or
+        ``None`` when generation failed, was skipped, or lost a concurrent rename.
+    """
+    log = logger.bind(
+        session_id=str(plan.session_id),
+        entity_type=plan.entity_type,
+        prompt_length=len(plan.prompt),
+        old_title_length=len(plan.expected_title),
+    )
+    try:
+        generated_title = await generate_session_title_with_target(
+            user_prompt=plan.prompt,
+            target=plan.target,
+            role=plan.service_role,
+            agent_session_id=plan.session_id,
+        )
+    except AUTO_TITLE_EXPECTED_ERRORS as e:
+        log.warning(
+            "session_auto_title_failure",
+            error=str(e),
+            error_type=type(e).__name__,
+        )
+        return None
+
+    resolved = resolve_final_auto_title(
+        session_id=plan.session_id,
+        entity_type=plan.entity_type,
+        prompt=plan.prompt,
+        expected_title=plan.expected_title,
+        generated_title=generated_title,
+    )
+    if resolved is None:
+        return None
+
+    new_title, used_fallback = resolved
+    try:
+        async with AgentSessionService.with_session(role=plan.role) as service:
+            return await service.persist_auto_title(
+                session_id=plan.session_id,
+                entity_type=plan.entity_type,
+                prompt_length=len(plan.prompt),
+                expected_title=plan.expected_title,
+                new_title=new_title,
+                used_fallback=used_fallback,
+            )
+    except (SQLAlchemyError, TimeoutError) as e:
+        log.warning(
+            "session_auto_title_failure",
+            new_title_length=len(new_title),
+            error=str(e),
+            error_type=type(e).__name__,
+        )
+        return None
+
+
 async def _auto_title_session(
     *,
     session_id: uuid.UUID,
@@ -264,11 +355,13 @@ async def _auto_title_session(
     expected_title: str,
     role: Role,
 ) -> None:
-    """Best-effort auto-title using a fresh database session.
+    """Best-effort auto-title using short-lived database sessions.
 
-    Expected generation errors are handled inside
-    ``auto_title_session_on_first_prompt``; anything else propagates to the
-    task's done callback so programming/database faults surface in logs.
+    Resolves model/credentials and releases the initial database session before
+    awaiting the outbound LLM request, then opens a short session only to
+    persist the generated title. Expected generation errors are handled
+    internally; anything else propagates to the task's done callback so
+    programming/database faults surface in logs.
     """
     async with AgentSessionService.with_session(role=role) as service:
         agent_session = await service.get_session(session_id)
@@ -280,11 +373,14 @@ async def _auto_title_session(
                 reason="session_not_found",
             )
             return
-        await service.auto_title_session_on_first_prompt(
+        plan = await service.prepare_auto_title(
             agent_session,
             user_prompt,
             expected_title=expected_title,
         )
+
+    if plan is not None:
+        await complete_auto_title(plan)
 
 
 def _finalize_auto_title_task(
@@ -324,6 +420,17 @@ def refuse_channel_envelope(prompt: str) -> None:
         )
 
 
+def refuse_peer_text(text: str) -> None:
+    """Refuse peer text the agent runtime would read as a command or a channel message.
+
+    A root prompt whose first word is ``/compact`` compacts the session instead
+    of reaching the model, and the runtime's queue accepts it; a peer must not.
+    """
+    if text.split(maxsplit=1)[:1] == ["/compact"]:
+        raise TracecatValidationError("A peer message can't be a /compact command")
+    refuse_channel_envelope(text)
+
+
 def _extract_vercel_user_prompt(ui_message: Any) -> str | None:
     # A retried channel message resends its envelope, not just its text.
     if (retried := _retried_channel_message(ui_message)) is not None:
@@ -344,7 +451,11 @@ class SessionHistoryData:
 def _session_history_content(
     entry: AgentSessionHistory,
 ) -> SessionHistoryContent | None:
-    """Load exact raw content when available, else clone the JSONB projection."""
+    """Load exact raw content when available, else return the JSONB projection.
+
+    Callers must treat the returned ``content`` dict as read-only and
+    copy-on-write before mutating any keys.
+    """
     raw_session_line = entry.raw_session_line
     if isinstance(raw_session_line, (bytes, bytearray, memoryview)):
         try:
@@ -362,11 +473,11 @@ def _session_history_content(
             raw_type=type(raw_session_line).__name__,
         )
 
-    content = orjson.loads(orjson.dumps(entry.content))
+    content = entry.content
     if not isinstance(content, dict):
         return None
     return SessionHistoryContent(
-        content=cast(dict[str, Any], content),
+        content=content,
         raw_line=None,
     )
 
@@ -407,6 +518,18 @@ class MessageAdmission:
             raise session_backend_not_entitled(
                 self.missing_entitlement, entity_type=self.entity_type
             )
+
+
+def _peer_message_text(from_session_id: uuid.UUID, text: str) -> str:
+    """A peer agent's message as its recipient reads it: who sent it, then the text.
+
+    It names the sender by ID only: its title is shown only to those who may act
+    on it, and the recipient's readers may not.
+    """
+    return (
+        f"Message from peer agent session {from_session_id}. Reply by sending a"
+        f" peer message to session {from_session_id} if a reply is needed.\n\n{text}"
+    )
 
 
 def _display_text(text: str, *, origin: UserMessageOrigin | None) -> str:
@@ -881,39 +1004,41 @@ class AgentSessionService(BaseWorkspaceService):
         entity_type = AgentSessionEntity(agent_session.entity_type)
         match entity_type:
             case AgentSessionEntity.CASE:
-                stmt = select(Case).where(
+                stmt = select(Case.id, Case.summary, Case.severity, Case.status).where(
                     Case.id == agent_session.entity_id,
                     Case.workspace_id == self.workspace_id,
                 )
                 result = await self.session.execute(stmt)
-                case = result.scalar_one_or_none()
-                if case is None:
+                case_row = result.tuples().one_or_none()
+                if case_row is None:
                     return None
+                case_id, summary, severity, status = case_row
                 return ArtifactAdapter.validate_python(
                     {
                         "type": "case",
-                        "id": str(case.id),
-                        "title": case.summary,
-                        "severity": case.severity.value,
-                        "status": case.status.value,
+                        "id": str(case_id),
+                        "title": summary,
+                        "severity": severity.value,
+                        "status": status.value,
                     }
                 )
             case AgentSessionEntity.WORKFLOW:
-                stmt = select(Workflow).where(
+                stmt = select(Workflow.id, Workflow.title, Workflow.status).where(
                     Workflow.id == agent_session.entity_id,
                     Workflow.workspace_id == self.workspace_id,
                 )
                 result = await self.session.execute(stmt)
-                workflow = result.scalar_one_or_none()
-                if workflow is None:
+                workflow_row = result.tuples().one_or_none()
+                if workflow_row is None:
                     return None
+                workflow_id, title, status = workflow_row
                 return ArtifactAdapter.validate_python(
                     {
                         "type": "workflow",
-                        "id": str(workflow.id),
-                        "title": workflow.title,
+                        "id": str(workflow_id),
+                        "title": title,
                         "color": "#64748b",
-                        "isPublished": workflow.status == "online",
+                        "isPublished": status == "online",
                     }
                 )
             case _:
@@ -1673,7 +1798,7 @@ class AgentSessionService(BaseWorkspaceService):
                 and parent_uuid not in included_uuids
                 and last_visible_uuid is not None
             ):
-                content["parentUuid"] = last_visible_uuid
+                content = {**content, "parentUuid": last_visible_uuid}
                 raw_line = None
 
             if (line_uuid := session_line_uuid(content)) is not None:
@@ -1688,6 +1813,11 @@ class AgentSessionService(BaseWorkspaceService):
             )
 
         for entry in history_entries:
+            # Cancelled markers are UI-only timeline rows, not SDK transcript
+            # lines - feeding one into the rebuilt JSONL would corrupt resume.
+            if entry.kind == MessageKind.CANCELLED.value:
+                continue
+
             history_content = _session_history_content(entry)
             if history_content is None:
                 continue
@@ -1713,11 +1843,6 @@ class AgentSessionService(BaseWorkspaceService):
                     continue
                 if line_uuid is not None:
                     dropped_uuids.add(line_uuid)
-                continue
-
-            # Cancelled markers are UI-only timeline rows, not SDK transcript
-            # lines - feeding one into the rebuilt JSONL would corrupt resume.
-            if entry.kind == MessageKind.CANCELLED.value:
                 continue
 
             # A held meta prompt that no assistant row answers is dropped before
@@ -1831,171 +1956,46 @@ class AgentSessionService(BaseWorkspaceService):
         user = result.scalar_one_or_none()
         return user.id if user else None
 
-    async def auto_title_session_on_first_prompt(
+    async def prepare_auto_title(
         self,
         agent_session: AgentSession,
         user_prompt: str,
         *,
         expected_title: str,
-    ) -> None:
-        """Best-effort auto-title on the first prompt, as people read it."""
-        entity_type = agent_session.entity_type
-        prompt = user_prompt.strip()
-        old_title = expected_title
+    ) -> AutoTitlePlan | None:
+        """Check auto-title eligibility and resolve the LLM target using ``self.session``.
 
-        if agent_session.title != expected_title:
-            logger.info(
-                "session_auto_title_skip",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(agent_session.title),
-                reason="title_changed_since_scheduling",
-            )
-            return
-
-        if not prompt:
-            logger.info(
-                "session_auto_title_skip",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=0,
-                old_title_length=len(old_title),
-                new_title_length=0,
-                reason="empty_prompt",
-            )
-            return
-
-        logger.info(
-            "session_auto_title_attempt",
-            session_id=str(agent_session.id),
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(old_title),
+        Callers should exit their ``with_session`` block to release the database
+        connection before passing the returned plan to ``complete_auto_title``.
+        """
+        return await resolve_auto_title_plan(
+            session=self.session,
+            role=self.role,
+            agent_session=agent_session,
+            user_prompt=user_prompt,
+            expected_title=expected_title,
         )
 
-        try:
-            service_role = self.role.model_copy(
-                update={
-                    "type": "service",
-                    "service_id": AUTO_TITLE_SERVICE_ID,
-                    "scopes": SERVICE_PRINCIPAL_SCOPES.get(
-                        AUTO_TITLE_SERVICE_ID,
-                        frozenset(),
-                    ),
-                }
-            )
-            new_title = await generate_session_title(
-                user_prompt=prompt,
-                session=self.session,
-                role=service_role,
-                agent_session_id=agent_session.id,
-            )
-        except (
-            LLMCompletionError,
-            SecretNotFoundError,
-            TracecatNotFoundError,
-            TracecatValidationError,
-            ValueError,
-        ) as e:
-            logger.warning(
-                "session_auto_title_failure",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                error=str(e),
-                error_type=type(e).__name__,
-            )
-            return
-
-        used_fallback = False
-        if not new_title:
-            new_title = fallback_session_title(prompt)
-            if not new_title:
-                logger.info(
-                    "session_auto_title_skip",
-                    session_id=str(agent_session.id),
-                    entity_type=entity_type,
-                    prompt_length=len(prompt),
-                    old_title_length=len(old_title),
-                    new_title_length=0,
-                    reason="generation_failed_or_empty",
-                )
-                return
-            used_fallback = True
-            logger.info(
-                "session_auto_title_fallback",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                reason="generation_empty",
-            )
-
-        if new_title == old_title:
-            logger.info(
-                "session_auto_title_skip",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                reason="title_unchanged",
-            )
-            return
-
-        try:
-            result = await self.session.execute(
-                update(AgentSession)
-                .where(
-                    AgentSession.id == agent_session.id,
-                    AgentSession.workspace_id == self.workspace_id,
-                    AgentSession.title == old_title,
-                )
-                .values(title=new_title)
-                .returning(AgentSession.id)
-            )
-            await self.session.commit()
-        except SQLAlchemyError as e:
-            await self.session.rollback()
-            logger.warning(
-                "session_auto_title_failure",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                error=str(e),
-                error_type=type(e).__name__,
-            )
-            return
-
-        updated_session_id = result.scalar_one_or_none()
-        if updated_session_id is not None:
-            agent_session.title = new_title
-            logger.info(
-                "session_auto_title_success",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(old_title),
-                new_title_length=len(new_title),
-                used_fallback=used_fallback,
-            )
-            return
-
-        await self.session.refresh(agent_session)
-        logger.info(
-            "session_auto_title_skip",
-            session_id=str(agent_session.id),
+    async def persist_auto_title(
+        self,
+        *,
+        session_id: uuid.UUID,
+        entity_type: str,
+        prompt_length: int,
+        expected_title: str,
+        new_title: str,
+        used_fallback: bool,
+    ) -> str | None:
+        """Persist ``new_title`` with a compare-and-set guard on ``expected_title``."""
+        return await persist_auto_title(
+            session=self.session,
+            workspace_id=self.workspace_id,
+            session_id=session_id,
             entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(old_title),
-            new_title_length=len(agent_session.title),
-            reason="compare_and_set_guard_failed",
+            prompt_length=prompt_length,
+            expected_title=expected_title,
+            new_title=new_title,
+            used_fallback=used_fallback,
         )
 
     def _is_workspace_admin(self) -> bool:
@@ -2147,16 +2147,7 @@ class AgentSessionService(BaseWorkspaceService):
         if not prompt:
             return "skipped"
 
-        service_role = self.role.model_copy(
-            update={
-                "type": "service",
-                "service_id": AUTO_TITLE_SERVICE_ID,
-                "scopes": SERVICE_PRINCIPAL_SCOPES.get(
-                    AUTO_TITLE_SERVICE_ID,
-                    frozenset(),
-                ),
-            }
-        )
+        service_role = build_auto_title_service_role(self.role)
         try:
             new_title = await generate_session_title(
                 user_prompt=prompt,
@@ -2164,13 +2155,7 @@ class AgentSessionService(BaseWorkspaceService):
                 role=service_role,
                 agent_session_id=session_id,
             )
-        except (
-            LLMCompletionError,
-            SecretNotFoundError,
-            TracecatNotFoundError,
-            TracecatValidationError,
-            ValueError,
-        ) as e:
+        except AUTO_TITLE_EXPECTED_ERRORS as e:
             logger.warning(
                 "session_retitle_failure",
                 session_id=str(session_id),
@@ -2533,11 +2518,16 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None = None,
         prompt_run_id: uuid.UUID | None = None,
         trigger_id: uuid.UUID | None = None,
+        from_session_id: uuid.UUID | None = None,
+        hop_count: int | None = None,
+        steer_request_id: str | None = None,
     ) -> None:
         """Build the turn's config and start it as ``run_id`` on a validated session.
 
         ``prompt_run_id``: the run that first sent a retried prompt.
         ``trigger_id``: the trigger that sent the prompt, if any.
+        ``from_session_id`` and ``hop_count``: the peer agent session that sent
+        the prompt and its hop count; None for a person's prompt.
         """
         session_id = agent_session.id
         # Titling eligibility must be decided before the workflow spawns: the
@@ -2586,6 +2576,9 @@ class AgentSessionService(BaseWorkspaceService):
                     author_id=author_id,
                     prompt_run_id=prompt_run_id,
                     trigger_id=trigger_id,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
+                    steer_request_id=steer_request_id,
                 )
             )
 
@@ -2956,15 +2949,20 @@ class AgentSessionService(BaseWorkspaceService):
         text: str,
         request_id: str,
         instructions: str | None = None,
+        page_context: ChatPageContext | None = None,
         author_id: uuid.UUID | None = None,
         origin: UserMessageOrigin = UserMessageOrigin.CHANNEL,
         trigger_id: uuid.UUID | None = None,
+        from_session_id: uuid.UUID | None = None,
+        hop_count: int | None = None,
+        steer_request_id: str | None = None,
     ) -> RunStarted:
         """Start a turn for the message, recording ``author_id`` as its author.
 
         ``origin`` is where the message entered: channel ingress by default, or
         ``TRACECAT`` for a caller inside Tracecat, such as a trigger.
         ``trigger_id`` is that trigger, set on the turn as ``TracecatTriggerId``.
+        ``from_session_id`` and ``hop_count`` attribute a peer agent's message.
 
         A retry of the same ``request_id`` returns the run the first attempt
         started and re-issues a start whose outcome was lost. Recovery may
@@ -3005,13 +3003,16 @@ class AgentSessionService(BaseWorkspaceService):
                     agent_session,
                     user_prompt=text,
                     request_instructions=instructions,
-                    page_context=None,
+                    page_context=page_context,
                     is_first_prompt=None,
                     run_id=run_id,
                     origin=origin,
                     author_id=author_id,
                     stream_id=uuid.uuid4(),
                     trigger_id=trigger_id,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
+                    steer_request_id=steer_request_id,
                 )
                 return RunStarted(run_id=run_id)
             except TurnAlreadyStarted:
@@ -3234,6 +3235,394 @@ class AgentSessionService(BaseWorkspaceService):
             RunSteered(run_id=curr_run_id) if steered else RunBusy(run_id=curr_run_id)
         )
 
+    async def list_peer_sessions(
+        self, session_id: uuid.UUID, *, sender_user_id: UserID | None
+    ) -> list[PeerInfo]:
+        """The peers a session may message: the other sessions in its group that
+        the person running its turn may act on.
+
+        Raises:
+            PeerAccessError: If the session is in no group, no person runs its
+                turn, or that person no longer holds ``agent:execute`` here.
+        """
+        roster = AgentPeerRosterService(self.session, self.role)
+        peers = await roster.list_peers(session_id)
+        acting = await self._peer_sender_service(sender_user_id)
+        peer_sessions = await self.session.scalars(
+            select(AgentSession).where(
+                AgentSession.workspace_id == self.workspace_id,
+                AgentSession.id.in_([peer.session_id for peer in peers]),
+            )
+        )
+        access = await acting.sessions_access(peer_sessions.all())
+        return [
+            peer
+            for peer in peers
+            if (peer_access := access.get(peer.session_id)) is not None
+            and peer_access.act
+        ]
+
+    async def deliver_peer_message(
+        self,
+        *,
+        from_session_id: uuid.UUID,
+        to_session_id: uuid.UUID,
+        text: str,
+        interrupt: bool = False,
+        sender_user_id: UserID | None,
+    ) -> PeerDeliveryResult:
+        """Deliver one agent session's message to a peer in its group; never waits.
+
+        Both sessions must be in the same peer group, and the group's hop and
+        turn budgets must allow the message. The message acts as
+        ``sender_user_id``, the person running the sending turn as its signed
+        token says: they must hold ``agent:execute`` and be able to act on the
+        peer's session, as the chat API requires, and the peer's turn runs with
+        their access. It has no person author: authorship would grant them
+        participation in the peer's session.
+
+        An idle peer starts a turn with it. A busy peer gets it queued behind
+        its running turn, or steered into that turn when ``interrupt`` is set;
+        a queue that refuses it because the turn is settling sends it as a new
+        turn instead. A queued message's turn runs as the sender, its role and
+        config resolved when it starts, so any busy peer can queue it. A steered
+        message runs on the running turn's identity, so the message steers only
+        a turn that can only be the sender's, and is queued otherwise. An outcome
+        that is lost is reported as ``UNCERTAIN`` rather than raised, so the
+        sender does not send it again. Replies come back the same way, as new
+        messages to the sender.
+
+        Raises:
+            TracecatValidationError: If the sender messages itself, or the text
+                is a ``/compact`` command or a channel message.
+            PeerAccessError: If both sessions are not in the same group, checked
+                again before every start, queue and steer; if no person runs the
+                sending turn; or if they may not message the peer's session.
+            PeerBudgetExceededError: If the hop or turn budget is spent.
+            PeerBusyError: If the peer is busy and can neither queue nor steer,
+                or stayed busy with a turn the message can't join.
+            SessionAwaitingApprovalsError: If the peer waits for approvals.
+        """
+        refuse_peer_text(text)
+        roster = AgentPeerRosterService(self.session, self.role)
+        await roster.shared_group(
+            from_session_id=from_session_id, to_session_id=to_session_id
+        )
+        # Act as the person running the sending turn, so the peer's turn gets
+        # that person's tools and access, never more.
+        acting = await self._peer_sender_service(sender_user_id)
+        await acting._require_actable_session(to_session_id)
+        ticket = await roster.admit(
+            from_session_id=from_session_id, to_session_id=to_session_id
+        )
+        try:
+            body = _peer_message_text(from_session_id, text)
+            # Scope checks read the context role: make it the sender's, not the
+            # gateway's, for the whole dispatch and the tasks it spawns.
+            role_token = ctx_role.set(acting.role)
+            try:
+                delivery, run_id = await acting._dispatch_peer_message(
+                    to_session_id,
+                    ticket=ticket,
+                    from_session_id=from_session_id,
+                    body=body,
+                    interrupt=interrupt,
+                )
+            finally:
+                ctx_role.reset(role_token)
+        except (SessionDispatchUncertain, AgentControlUncertain):
+            # The peer may have the message: keep its ledger entry, and say so
+            # instead of failing, so the sender doesn't send it again under a
+            # new ID.
+            return PeerDeliveryResult(
+                message_id=ticket.message_id,
+                delivery=PeerDelivery.UNCERTAIN,
+                run_id=None,
+                hop_count=ticket.hop_count,
+            )
+        except Exception:
+            await self.session.rollback()
+            await roster.withdraw(ticket.message_id)
+            raise
+        return PeerDeliveryResult(
+            message_id=ticket.message_id,
+            delivery=delivery,
+            run_id=run_id,
+            hop_count=ticket.hop_count,
+        )
+
+    async def _dispatch_peer_message(
+        self,
+        session_id: uuid.UUID,
+        *,
+        ticket: PeerTicket,
+        from_session_id: uuid.UUID,
+        body: str,
+        interrupt: bool,
+    ) -> tuple[PeerDelivery, uuid.UUID]:
+        """Start a turn with the message, or queue or steer it into the running one."""
+        # The ledger entry's ID keys every attempt, so a retry never delivers twice.
+        request_id = str(ticket.message_id)
+        # How to join a busy peer, picked once, so one ID never both steers and queues.
+        join: _PeerJoin | None = None
+        for attempt in range(_MESSAGE_ADMISSION_TRIES):
+            if attempt:
+                # A refused queue means the running turn is settling; let it finish.
+                await asyncio.sleep(_PEER_SETTLE_BACKOFF_SECONDS * attempt)
+            await self._require_peers(from_session_id, session_id)
+            try:
+                started = await self.start_message(
+                    session_id,
+                    text=body,
+                    request_id=request_id,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
+                    origin=UserMessageOrigin.TRACECAT,
+                    from_session_id=from_session_id,
+                    hop_count=ticket.hop_count,
+                )
+                return PeerDelivery.STARTED, started.run_id
+            except SessionTurnActiveError:
+                pass
+            delivered, join = await self._peer_into_running_turn(
+                session_id,
+                request_id=request_id,
+                from_session_id=from_session_id,
+                hop_count=ticket.hop_count,
+                body=body,
+                interrupt=interrupt,
+                join=join,
+            )
+            if delivered is not None:
+                return delivered
+        raise PeerBusyError(
+            f"Session {session_id} stayed busy; send the message again later"
+        )
+
+    async def _peer_into_running_turn(
+        self,
+        session_id: uuid.UUID,
+        *,
+        request_id: str,
+        from_session_id: uuid.UUID,
+        hop_count: int,
+        body: str,
+        interrupt: bool,
+        join: _PeerJoin | None,
+    ) -> tuple[tuple[PeerDelivery, uuid.UUID] | None, _PeerJoin | None]:
+        """Queue or steer the message into the running turn.
+
+        Returns the delivery, or None to start a turn instead, and how this
+        delivery joins a busy peer, once picked.
+        """
+        agent_session, backend, admission = await self._load_message_session(
+            session_id, request_id
+        )
+        # This message's own turn may have started since the refused start.
+        message_run = await self._message_run(backend, session_id, request_id)
+        if isinstance(message_run, RunStarted):
+            return (PeerDelivery.STARTED, message_run.run_id), join
+        admission.raise_if_refused()
+        await self._reload_current_run(agent_session)
+        if agent_session.curr_run_id == message_run:
+            if await backend.turn_start_state(message_run) == "started":
+                return (PeerDelivery.STARTED, message_run), join
+            raise SessionDispatchUncertain(
+                "This message's run is reserved but its start is unconfirmed"
+            )
+        lifecycle, curr_run_id = await self.get_turn_lifecycle(agent_session)
+        if lifecycle is not TurnLifecycle.RUNNING or curr_run_id is None:
+            return None, join
+        if join is None:
+            join = await self._peer_join(agent_session, backend, interrupt=interrupt)
+        if join == "wait":
+            return None, join
+
+        steer = join == "steer"
+        await self._require_peers(from_session_id, session_id)
+        try:
+            if steer:
+                # The message's run id doubles as its steer id, deduplicated per session.
+                accepted = await backend.steer(
+                    curr_run_id,
+                    message_run,
+                    body,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
+                    origin=UserMessageOrigin.TRACECAT,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
+                )
+            else:
+                # A queued message starts the next turn as this run id.
+                accepted = await backend.enqueue(
+                    curr_run_id,
+                    message_run,
+                    body,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
+                    origin=UserMessageOrigin.TRACECAT,
+                    # The queued turn re-resolves the sender's role when it starts.
+                    run_as_user_id=self.role.user_id,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
+                )
+        except AgentControlRejected:
+            accepted = False
+        if not accepted:
+            return None, join
+        if steer:
+            return (PeerDelivery.STEERED, curr_run_id), join
+        return (PeerDelivery.QUEUED, message_run), join
+
+    async def _peer_join(
+        self,
+        agent_session: AgentSession,
+        backend: AgentBackend[Any, Any],
+        *,
+        interrupt: bool,
+    ) -> _PeerJoin:
+        """How a peer message joins a busy session: steer, queue, or wait for the turn.
+
+        A queued message's turn re-resolves the sender's role when it starts, so
+        queueing is safe for any peer. A steered message runs on the running
+        turn's identity, so it steers only a turn that can only be the sender's;
+        an interrupt into any other turn is queued instead.
+
+        Raises:
+            PeerBusyError: If the peer's agent runtime can neither queue nor steer.
+        """
+        if not backend.enqueuing and not backend.steering:
+            raise PeerBusyError(
+                "The peer is busy and its agent runtime cannot queue messages"
+            )
+        if (interrupt or not backend.enqueuing) and backend.steering:
+            if await self._only_owner_runs_turns(agent_session):
+                return "steer"
+        return "queue" if backend.enqueuing else "wait"
+
+    async def _peer_sender_service(
+        self, sender_user_id: UserID | None
+    ) -> AgentSessionService:
+        """This service acting as the person running the sending turn."""
+        return AgentSessionService(
+            self.session, role=await self._peer_sender_role(sender_user_id)
+        )
+
+    async def _peer_sender_role(self, sender_user_id: UserID | None) -> Role:
+        """The role a peer message acts as: the sending turn's person, in this workspace.
+
+        Raises:
+            PeerAccessError: If no person runs the sending turn, they or their
+                organization are inactive, or they no longer hold
+                ``agent:execute`` here.
+        """
+        if sender_user_id is None:
+            raise PeerAccessError(
+                "Only a turn a person runs can message peers; this one runs as a service"
+            )
+        if self.role.organization_id is None:
+            raise PeerAccessError("Peer messages need an organization")
+        # A suspension keeps role assignments, so scopes alone would still pass.
+        user = await self.session.get(User, sender_user_id)
+        organization_active = await self.session.scalar(
+            select(Organization.is_active).where(
+                Organization.id == self.role.organization_id
+            )
+        )
+        if user is None or not user.is_active or not organization_active:
+            raise PeerAccessError(
+                "The person running this session, or their organization, is inactive"
+            )
+        # Live, not cached: a revoked role stops delivery at once.
+        scopes = await query_effective_scopes(
+            self.session,
+            sender_user_id,
+            self.role.organization_id,
+            self.workspace_id,
+        )
+        if not has_scope(scopes, "agent:execute"):
+            raise PeerAccessError(
+                "The person running this session can no longer run agents in this workspace"
+            )
+        return Role(
+            type="user",
+            user_id=sender_user_id,
+            workspace_id=self.workspace_id,
+            organization_id=self.role.organization_id,
+            service_id="tracecat-mcp",
+            scopes=scopes,
+        )
+
+    async def _require_actable_session(self, session_id: uuid.UUID) -> None:
+        """Refuse a session this role may not run a turn in, as the chat API would.
+
+        The role must be able to act on it, a preset builder needs
+        ``agent:update``, and a Workspace Chat session needs the entitlement.
+
+        Raises:
+            TracecatAuthorizationError: If any of these fails.
+        """
+        target = await self.get_session(session_id)
+        if target is None or not (await self.session_access(target)).act:
+            raise TracecatAuthorizationError(
+                f"This person cannot act on session {session_id}"
+            )
+        if target.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER and not (
+            self.role.scopes is not None and has_scope(self.role.scopes, "agent:update")
+        ):
+            raise TracecatAuthorizationError(
+                f"Session {session_id} edits an agent, which needs agent:update"
+            )
+        if target.id in await self.get_workspace_chat_session_ids(
+            [target.id]
+        ) and not await is_workspace_chat_entitled(self.session, self.role):
+            raise TracecatAuthorizationError(
+                f"Session {session_id} needs Workspace Chat, which isn't available"
+            )
+
+    async def _only_owner_runs_turns(self, agent_session: AgentSession) -> bool:
+        """Whether every turn in the session runs as this role's user.
+
+        True only for a session the user owns that nobody else can start a turn
+        in: not a workflow's (shared with every agent runner), not linked to a
+        channel thread, and with no message from another person.
+        """
+        if (
+            agent_session.created_by is None
+            or agent_session.created_by != self.role.user_id
+            or agent_session.entity_type == AgentSessionEntity.WORKFLOW
+        ):
+            return False
+        if await self.channel_linked_session_ids([agent_session.id]):
+            return False
+        other_author = await self.session.scalar(
+            select(
+                exists().where(
+                    AgentSessionHistory.session_id == agent_session.id,
+                    AgentSessionHistory.author_id.is_not(None),
+                    AgentSessionHistory.author_id != agent_session.created_by,
+                )
+            )
+        )
+        await self.session.commit()
+        return not other_author
+
+    async def _require_peers(
+        self, from_session_id: uuid.UUID, to_session_id: uuid.UUID
+    ) -> None:
+        """Re-check both sessions share a group and this role may still message the
+        peer, then commit before any control call."""
+        roster = AgentPeerRosterService(self.session, self.role)
+        await roster.shared_group(
+            from_session_id=from_session_id, to_session_id=to_session_id
+        )
+        await self._require_actable_session(to_session_id)
+        await self.session.commit()
+
     async def _load_message_session(
         self, session_id: uuid.UUID, request_id: str
     ) -> tuple[AgentSession, AgentBackend[Any, Any], MessageAdmission]:
@@ -3406,14 +3795,24 @@ class AgentSessionService(BaseWorkspaceService):
     async def control(
         self, session_id: uuid.UUID, request: AgentControlRequest
     ) -> AgentControlReceipt:
-        """Dispatch a control request to the session's running turn.
+        """Dispatch a control request to the session's running turn (or start one for steer).
 
         Raises:
             TracecatNotFoundError: If no session exists with this ID.
-            TracecatConflictError: If the session has no running turn or its
-                backend is unavailable or does not support the control.
+            TracecatValidationError: If a steer carries a forged channel envelope.
+            SessionAwaitingApprovalsError: If a steer fallback tries to start a
+                new turn while the session waits for approval decisions.
+            SubagentSessionReadOnlyError: If a steer fallback tries to start a
+                new turn on a spawned subagent session.
+            EntitlementRequired: If the workspace lacks a required entitlement.
+            TracecatConflictError: If ``withdraw`` or ``cancel`` finds no running
+                turn, the backend is unavailable or lacks the control, or a steer
+                kept racing concurrent turns.
             AgentControlRejected: If the turn refused the control outright.
-            AgentControlUncertain: If the outcome is unknown; retry with the same ID.
+            AgentControlUncertain: If the outcome is unknown or a closing turn
+                still holds the session past the settle wait; retry with the same ID.
+            SessionDispatchUncertain: If a fallback turn start's outcome is
+                unknown; retry with the same ID.
         """
         match request:
             case AgentSteerControl():
@@ -3433,28 +3832,244 @@ class AgentSessionService(BaseWorkspaceService):
                     status="accepted",
                 )
 
+    @staticmethod
+    def _steer_status_for_command_state(state: CommandState) -> AgentControlStatus:
+        if state is CommandState.REJECTED:
+            return "rejected"
+        if state is CommandState.WITHDRAWN:
+            return "withdrawn"
+        return "accepted"
+
+    async def _delivered_steer(
+        self, session_id: uuid.UUID, request_id: str
+    ) -> tuple[uuid.UUID, AgentControlStatus] | None:
+        """Return the first turn and status of a steer already recorded by a backend."""
+        delivered = await find_delivered_steer(
+            self.session,
+            session_id=session_id,
+            workspace_id=self.workspace_id,
+            request_id=request_id,
+        )
+        if delivered is None:
+            return None
+        return delivered.turn_id, self._steer_status_for_command_state(delivered.state)
+
+    async def _start_steer_fallback(
+        self,
+        agent_session: AgentSession,
+        *,
+        backend: AgentBackend[Any, Any],
+        request: AgentSteerControl,
+        author_id: uuid.UUID | None,
+        closing_run_id: uuid.UUID | None,
+    ) -> tuple[AgentControlReceipt | None, uuid.UUID | None]:
+        """Start a turn for a steer, waiting briefly if a closing turn is releasing.
+
+        Returns ``(receipt, None)`` once a turn starts or an earlier delivery is
+        observed, or ``(None, holder_run_id)`` if an active turn still holds the
+        session.
+        """
+        session_id = agent_session.id
+        request_id = str(request.id)
+        max_tries = _MESSAGE_ADMISSION_TRIES if closing_run_id is not None else 1
+        for settle_attempt in range(max_tries):
+            if settle_attempt > 0:
+                await asyncio.sleep(_STEER_SETTLE_BACKOFF_SECONDS * settle_attempt)
+                delivered = await self._delivered_steer(session_id, request_id)
+                if delivered is not None:
+                    await self.session.commit()
+                    delivered_run_id, delivered_status = delivered
+                    return (
+                        AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=delivered_run_id,
+                            status=delivered_status,
+                        ),
+                        None,
+                    )
+                await self._reload_current_run(agent_session)
+                message_run = await self._message_run(backend, session_id, request_id)
+                if isinstance(message_run, RunStarted):
+                    return (
+                        AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=message_run.run_id,
+                            status="started",
+                        ),
+                        None,
+                    )
+            try:
+                started = await self.start_message(
+                    session_id,
+                    text=request.text,
+                    request_id=request_id,
+                    page_context=request.page_context,
+                    author_id=author_id,
+                    origin=UserMessageOrigin.TRACECAT,
+                    steer_request_id=request_id,
+                )
+            except SteerAlreadyDeliveredError as e:
+                return (
+                    AgentControlReceipt(
+                        id=request.id,
+                        type=request.type,
+                        run_id=e.turn_id,
+                        status=self._steer_status_for_command_state(e.state),
+                    ),
+                    None,
+                )
+            except SessionTurnActiveError as e:
+                if closing_run_id is not None and e.run_id == closing_run_id:
+                    continue
+                return None, e.run_id
+            return (
+                AgentControlReceipt(
+                    id=request.id,
+                    type=request.type,
+                    run_id=started.run_id,
+                    status="started",
+                ),
+                None,
+            )
+        return None, closing_run_id
+
     async def steer(
         self, session_id: uuid.UUID, request: AgentSteerControl
     ) -> AgentControlReceipt:
-        """Deliver a steering message to the session's running turn.
+        """Deliver a steering message to the running turn, or start a turn if none runs.
 
-        The backend deduplicates ``request.id`` across the session, so a retry
-        never reaches a later turn.
+        When the session has no running turn, or the running turn is closing and
+        refuses the steer, starts a new turn keyed by ``request.id`` through
+        ``start_message`` so retries return the first outcome and reach at most
+        one turn. ``request.page_context`` applies only when a new turn starts
+        and is ignored when steering a running turn.
         """
         refuse_channel_envelope(request.text)
-        backend, run_id = await self._get_control_turn(session_id, "steer")
-        accepted = await backend.steer(
-            run_id,
-            request.id,
-            request.text,
-            author_id=self.role.user_id if self.role.type == "user" else None,
-            origin=UserMessageOrigin.TRACECAT,
+        request_id = str(request.id)
+        author_id = self.role.user_id if self.role.type == "user" else None
+
+        agent_session, backend = await self._resolve_control_backend(
+            session_id, "steer"
         )
-        return AgentControlReceipt(
-            id=request.id,
-            type=request.type,
-            run_id=run_id,
-            status="accepted" if accepted else "rejected",
+        entity_type = AgentSessionEntity(agent_session.entity_type)
+
+        for _ in range(_MESSAGE_ADMISSION_TRIES):
+            # Checked before any refusal or fallback: a retry of a steer a turn
+            # already admitted returns that first outcome and never starts a
+            # second turn once that turn finishes.
+            delivered = await self._delivered_steer(session_id, request_id)
+            if delivered is not None:
+                await self.session.commit()
+                delivered_run_id, delivered_status = delivered
+                return AgentControlReceipt(
+                    id=request.id,
+                    type=request.type,
+                    run_id=delivered_run_id,
+                    status=delivered_status,
+                )
+            # A steer is new user input whether it joins a running turn or
+            # starts a new one, so it requires the backend entitlement.
+            # Pending-approval and subagent checks apply only when starting a
+            # new turn (inside `start_message`), so approval-paused and running
+            # subagent turns stay steerable.
+            missing_entitlement = await missing_backend_entitlement(
+                self.session,
+                self.organization_id,
+                agent_session.backend_id,
+                entity_type=entity_type,
+            )
+            # Refresh curr_run_id and close the DB transaction BEFORE querying
+            # Temporal for our fallback run. Observing `observed_run_id` first
+            # establishes a happens-before barrier: any fallback run that
+            # finished before `observed_run_id` started is already visible in
+            # `_message_run`, so this request can never steer a later turn
+            # after its fallback already executed.
+            await self._reload_current_run(agent_session)
+            observed_run_id = agent_session.curr_run_id
+
+            # Looked up after `observed_run_id` and before entitlement refusal:
+            # a retry of a steer that already started its own turn returns that
+            # run and never steers into it or any later turn.
+            message_run = await self._message_run(backend, session_id, request_id)
+            if isinstance(message_run, RunStarted):
+                return AgentControlReceipt(
+                    id=request.id,
+                    type=request.type,
+                    run_id=message_run.run_id,
+                    status="started",
+                )
+            if missing_entitlement is not None:
+                raise session_backend_not_entitled(
+                    missing_entitlement, entity_type=entity_type
+                )
+
+            steered_run_id: uuid.UUID | None = None
+            # Only ever steer the run observed before `_message_run`, never a
+            # later turn and never this message's own reserved run.
+            if observed_run_id is not None and observed_run_id != message_run:
+                lifecycle = await backend.get_turn_lifecycle(observed_run_id)
+                if lifecycle is TurnLifecycle.RUNNING:
+                    steered_run_id = observed_run_id
+                    try:
+                        accepted = await backend.steer(
+                            observed_run_id,
+                            request.id,
+                            request.text,
+                            author_id=author_id,
+                            origin=UserMessageOrigin.TRACECAT,
+                        )
+                    except AgentControlRejected:
+                        accepted = False
+                    if accepted:
+                        return AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=observed_run_id,
+                            status="accepted",
+                        )
+                    # If the backend recorded a command row (e.g. rejected or
+                    # already admitted by an earlier turn), return that outcome
+                    # immediately; otherwise the turn was cancelled/closing/full
+                    # and we wait for it to release below.
+                    delivered = await self._delivered_steer(session_id, request_id)
+                    if delivered is not None:
+                        await self.session.commit()
+                        delivered_run_id, delivered_status = delivered
+                        return AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=delivered_run_id,
+                            status=delivered_status,
+                        )
+                    # Reload curr_run_id before start_message's pre-check so a
+                    # turn that just released the session isn't read as stale.
+                    await self._reload_current_run(agent_session)
+
+            started, active_holder = await self._start_steer_fallback(
+                agent_session,
+                backend=backend,
+                request=request,
+                author_id=author_id,
+                closing_run_id=steered_run_id,
+            )
+            if started is not None:
+                return started
+            if steered_run_id is not None and active_holder == steered_run_id:
+                # The refusing turn still holds ownership past the settle wait.
+                # Report uncertain (503) so the client retries safely with the
+                # same request ID instead of losing the follow-up to a 409.
+                raise AgentControlUncertain(
+                    "Turn is still releasing the session; retry with the same ID"
+                )
+            # Another turn now holds the session (either started while idle
+            # or replaced the closing turn); retry to steer it or return our
+            # own run if a concurrent retry of this steer won.
+
+        raise TracecatConflictError(
+            f"Could not deliver steer {request.id} in session {session_id}: "
+            "it kept racing concurrent turns"
         )
 
     async def withdraw(
@@ -3476,15 +4091,15 @@ class AgentSessionService(BaseWorkspaceService):
             too_late=list(result.too_late),
         )
 
-    async def _get_control_turn(
+    async def _resolve_control_backend(
         self, session_id: uuid.UUID, control: Literal["steer", "withdraw"]
-    ) -> tuple[AgentBackend[Any, Any], uuid.UUID]:
-        """Resolve the backend and running turn a steer or withdraw targets.
+    ) -> tuple[AgentSession, AgentBackend[Any, Any]]:
+        """Resolve the session and backend for a control that requires a capability.
 
         Raises:
             TracecatNotFoundError: If no session exists with this ID.
             TracecatConflictError: If the backend is unavailable or lacks the
-                control, or the session has no running turn.
+                control.
         """
         agent_session = await self._controlled_session(session_id)
         try:
@@ -3496,15 +4111,6 @@ class AgentSessionService(BaseWorkspaceService):
             raise TracecatConflictError(str(e)) from e
         match control:
             case "steer":
-                # A steer is new user input and can be queued for a later turn,
-                # so it needs the entitlement like a new message. Withdrawing
-                # only takes input back and stays allowed.
-                await require_session_backend_entitlement(
-                    self.session,
-                    self.organization_id,
-                    agent_session.backend_id,
-                    entity_type=AgentSessionEntity(agent_session.entity_type),
-                )
                 supported, feature = backend.steering, "steering"
             case "withdraw":
                 supported, feature = backend.withdrawing, "withdrawing"
@@ -3512,6 +4118,21 @@ class AgentSessionService(BaseWorkspaceService):
             raise TracecatConflictError(
                 f"This agent backend does not support {feature}"
             )
+        return agent_session, backend
+
+    async def _get_control_turn(
+        self, session_id: uuid.UUID, control: Literal["withdraw"]
+    ) -> tuple[AgentBackend[Any, Any], uuid.UUID]:
+        """Resolve the backend and running turn a withdraw targets.
+
+        Raises:
+            TracecatNotFoundError: If no session exists with this ID.
+            TracecatConflictError: If the backend is unavailable or lacks the
+                control, or the session has no running turn.
+        """
+        agent_session, backend = await self._resolve_control_backend(
+            session_id, control
+        )
         lifecycle, curr_run_id = await self.get_turn_lifecycle(agent_session)
         if lifecycle is not TurnLifecycle.RUNNING or curr_run_id is None:
             raise TracecatConflictError(
@@ -3819,6 +4440,7 @@ class AgentSessionService(BaseWorkspaceService):
 
         stmt = (
             select(AgentSessionHistory)
+            .options(defer(AgentSessionHistory.raw_session_line))
             .where(history_filter)
             .order_by(AgentSessionHistory.surrogate_id)
         )
@@ -3967,9 +4589,7 @@ class AgentSessionService(BaseWorkspaceService):
         author_ids = {entry.author_id for entry in entries if entry.author_id}
         if not author_ids:
             return {}
-        users = await self.session.scalars(
-            select(User).where(User.id.in_(author_ids))  # pyright: ignore[reportAttributeAccessIssue]
-        )
+        users = await self.session.scalars(select(User).where(User.id.in_(author_ids)))  # ty: ignore[missing-attribute]
         return {user.id: MessageAuthor.model_validate(user) for user in users}
 
     async def _name_linked_channel_senders(self, messages: list[ChatMessage]) -> None:

@@ -686,8 +686,32 @@ async def test_get_workflow_execution_compact_accepts_slash_id(
     payload = response.json()
     assert payload["id"] == wf_exec_id
     assert payload["status"] == "RUNNING"
-    mock_svc.get_execution.assert_awaited_once_with(wf_exec_id)
-    mock_svc.list_workflow_execution_events_compact.assert_awaited_once_with(wf_exec_id)
+    mock_svc.get_execution.assert_awaited_once_with(wf_exec_id, run_id=None)
+    mock_svc.list_workflow_execution_events_compact.assert_awaited_once_with(
+        wf_exec_id, run_id=None
+    )
+
+    # A reset keeps the execution ID, so an earlier attempt is read by run ID
+    run_id = "0b9d3a4e-6f1c-4c59-9a3e-2f7d5b8c1e60"
+    mock_svc.reset_mock()
+    with patch.object(
+        executions_router.WorkflowExecutionsService,
+        "connect",
+        AsyncMock(return_value=mock_svc),
+    ):
+        response = client.get(
+            f"/workflow-executions/{wf_exec_id}/compact", params={"run_id": run_id}
+        )
+        invalid = client.get(
+            f"/workflow-executions/{wf_exec_id}/compact", params={"run_id": "nope"}
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    mock_svc.get_execution.assert_awaited_once_with(wf_exec_id, run_id=run_id)
+    mock_svc.list_workflow_execution_events_compact.assert_awaited_once_with(
+        wf_exec_id, run_id=run_id
+    )
+    assert invalid.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
 @pytest.mark.anyio

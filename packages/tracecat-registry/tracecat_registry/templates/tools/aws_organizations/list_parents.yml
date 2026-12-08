@@ -1,0 +1,66 @@
+type: action
+definition:
+  title: List parents
+  description: >-
+    Lists the root or organizational units (OUs) that serve as the immediate parent of the
+    specified child OU or account. This operation, along with ListChildren enables you to
+    traverse the tree structure that makes up this root.
+  display_group: AWS Organizations
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/organizations/client/list_parents.html
+  namespace: tools.aws_organizations
+  name: list_parents
+  expects:
+    ChildId:
+      type: str
+      description: >-
+        The unique identifier (ID) of the OU or account whose parent containers you want to
+        list. Don't specify a root. Organizational unit (OU) - A string that begins with "ou-"
+        followed by from 4 to 32 lowercase letters or digits (the ID of the root that contains
+        the OU).
+    NextToken:
+      type: str | None
+      description: >-
+        The parameter for receiving additional results if you receive a `NextToken` response in
+        a previous request. A `NextToken` response indicates that more output is available. Set
+        this parameter to the value of the previous call's `NextToken` response to indicate
+        where the output should continue from.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        The total number of results that you want included on each page of the response. If you
+        do not include this parameter, it defaults to a value that is specific to the operation.
+        If additional items exist beyond the maximum you specify, the `NextToken` response
+        element is present and has a value (is not null).
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_parents
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: organizations
+        method_name: list_parents
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ChildId: ${{ inputs.ChildId }}
+          NextToken: ${{ inputs.NextToken }}
+          MaxResults: ${{ inputs.MaxResults }}
+  returns: ${{ steps.list_parents.result }}

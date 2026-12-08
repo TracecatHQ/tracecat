@@ -95,7 +95,7 @@ class AfterCommitQueue:
 
 
 @event.listens_for(sqlalchemy.orm.Session, "after_commit")
-def _run_after_commit(session: sqlalchemy.orm.Session) -> None:  # pyright: ignore[reportUnusedFunction]
+def _run_after_commit(session: sqlalchemy.orm.Session) -> None:
     """Drain callbacks after a session commits."""
     queue: AfterCommitQueue | None = session.info.get(_QUEUE_KEY)
     if queue is not None:
@@ -103,7 +103,7 @@ def _run_after_commit(session: sqlalchemy.orm.Session) -> None:  # pyright: igno
 
 
 @event.listens_for(sqlalchemy.orm.Session, "after_soft_rollback")
-def _discard_after_outer_rollback(  # pyright: ignore[reportUnusedFunction]
+def _discard_after_outer_rollback(
     session: sqlalchemy.orm.Session,
     previous_transaction: sqlalchemy.orm.SessionTransaction,
 ) -> None:

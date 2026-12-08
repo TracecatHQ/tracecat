@@ -35,9 +35,8 @@ jest.mock("@/components/copy-button", () => ({
   CopyButton: () => <button type="button">Copy</button>,
 }))
 
-jest.mock("@/components/rbac/scope-category-row", () => ({
-  getScopesForLevel: () => [],
-  ScopeCategoryRow: () => <div>Scope category</div>,
+jest.mock("@/components/rbac/permissions-editor", () => ({
+  PermissionsEditor: () => <div>Permissions editor</div>,
 }))
 
 jest.mock("@/components/ui/dialog", () => ({

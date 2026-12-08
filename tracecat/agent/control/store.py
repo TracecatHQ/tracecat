@@ -13,6 +13,7 @@ import json
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from pydantic import JsonValue
@@ -340,3 +341,35 @@ def _to_row(command: AgentSessionCommand) -> SessionCommandRow:
         created_at=command.created_at,
         updated_at=command.updated_at,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveredSteer:
+    """First turn and current state of a steer command recorded for a session."""
+
+    turn_id: uuid.UUID
+    state: CommandState
+
+
+async def find_delivered_steer(
+    db: AsyncSession,
+    *,
+    session_id: uuid.UUID,
+    workspace_id: uuid.UUID | None,
+    request_id: str,
+) -> DeliveredSteer | None:
+    """Return the first turn and state of a steer recorded in ``agent_session_command``."""
+    row = (
+        await db.execute(
+            select(AgentSessionCommand.turn_id, AgentSessionCommand.state).where(
+                AgentSessionCommand.root_session_id == session_id,
+                AgentSessionCommand.session_id == session_id,
+                AgentSessionCommand.workspace_id == workspace_id,
+                AgentSessionCommand.request_id == request_id,
+                AgentSessionCommand.type == CommandType.STEER,
+            )
+        )
+    ).one_or_none()
+    if row is None or row.turn_id is None:
+        return None
+    return DeliveredSteer(turn_id=row.turn_id, state=CommandState(row.state))

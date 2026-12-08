@@ -77,6 +77,7 @@ from tracecat.agent.common.types import (
     MCPServerToolSummary,
     MCPStdioServerConfig,
     MCPToolDefinition,
+    SessionLine,
     requires_sandbox_internet_access,
 )
 from tracecat.agent.error_policy import (
@@ -106,6 +107,12 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     is_synthetic_session_line,
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
+from tracecat.agent.tool_search import (
+    ALWAYS_LOAD_MAX_TOOLS,
+    count_stdio_mcp_tools,
+    is_claude_model_family,
+    should_enable_tool_search,
+)
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
 from tracecat.logger import logger
 from tracecat.process_env import is_loader_env_var
@@ -121,6 +128,10 @@ CLAUDE_PROJECT_DIR_MAX_LENGTH = 200
 # Headroom reserved for session-envelope metadata when checking whether a
 # serialized session line still fits inside a MAX_PAYLOAD_SIZE socket frame.
 _SESSION_FRAME_MARGIN = 4096
+# Send a batch once it reaches either bound, so a large session file isn't
+# held in memory (and persisted) as one batch of decoded lines.
+_SESSION_BATCH_MAX_BYTES = 4 * 1024 * 1024
+_SESSION_BATCH_MAX_LINES = 500
 MODEL_REQUEST_FAILED_MESSAGE = (
     "The model request failed after retries. Please retry the agent execution."
 )
@@ -168,10 +179,10 @@ class RuntimeEventWriter(Protocol):
     async def send_stream_event(self, event: UnifiedStreamEvent) -> None:
         """Send a unified stream event."""
 
-    async def send_session_line(
-        self, sdk_session_id: str, line: str, *, internal: bool = False
+    async def send_session_lines(
+        self, sdk_session_id: str, lines: Sequence[SessionLine]
     ) -> None:
-        """Send a raw Claude session line."""
+        """Persist raw Claude session lines, in order, all or none."""
 
     async def send_result(
         self,
@@ -290,6 +301,71 @@ CHILD_AGENT_DISALLOWED_TOOLS = [
 ]
 
 TOOL_SEARCH_TOOL_NAME = "ToolSearch"
+
+
+def _scope_mcp_tool_count(
+    allowed_actions: dict[str, MCPToolDefinition] | None,
+    mcp_servers: list[MCPServerConfig] | None,
+) -> int | None:
+    """Return total MCP tools exposed to an agent scope, or ``None`` if unknown."""
+    stdio_count = count_stdio_mcp_tools(mcp_servers)
+    if stdio_count is None:
+        return None
+    return len(allowed_actions or ()) + stdio_count
+
+
+def _root_wants_tool_search(payload: RuntimeInitPayload) -> bool:
+    """Return whether the root agent scope itself wants tool search enabled."""
+    return should_enable_tool_search(
+        model_provider=payload.config.model_provider,
+        model_name=payload.config.model_name,
+        mcp_tool_count=_scope_mcp_tool_count(
+            payload.allowed_actions,
+            payload.config.mcp_servers,
+        ),
+    )
+
+
+def _any_subagent_wants_tool_search(payload: RuntimeInitPayload) -> bool:
+    """Return whether any explicit subagent scope wants tool search enabled."""
+    return any(
+        should_enable_tool_search(
+            model_provider=subagent.config.model_provider,
+            model_name=subagent.config.model_name,
+            mcp_tool_count=_scope_mcp_tool_count(
+                subagent.allowed_actions,
+                subagent.config.mcp_servers,
+            ),
+        )
+        for subagent in payload.subagents
+    )
+
+
+def _root_needs_server_always_load(payload: RuntimeInitPayload) -> bool:
+    """Return True when root's ``tracecat-registry`` bridge should set ``alwaysLoad``.
+
+    Applies only to non-Claude, non-Bedrock roots when process-wide
+    ``ENABLE_TOOL_SEARCH=true`` stays on:
+    - Small root (<=100 registry tools, no stdio) delegating to a subagent that
+      needs tool search (e.g. >100-tool or Claude subagent).
+    - Root with an attached stdio MCP server (which keeps tool search on as a
+      drift fail-safe) whose own registry tool count fits within
+      ``ALWAYS_LOAD_MAX_TOOLS`` (80), so registry/HTTP-MCP tools still load
+      eagerly on turn 1 while leaving >=33 slots for ``ToolSearch``.
+    """
+    if payload.config.model_provider == "bedrock" or is_claude_model_family(
+        payload.config.model_provider, payload.config.model_name
+    ):
+        return False
+    if not _root_wants_tool_search(payload) and _any_subagent_wants_tool_search(
+        payload
+    ):
+        return True
+    return (
+        count_stdio_mcp_tools(payload.config.mcp_servers) is None
+        and len(payload.allowed_actions or ()) <= ALWAYS_LOAD_MAX_TOOLS
+    )
+
 
 # Tools that require internet access (these bypass sandbox network isolation
 # because they're executed server-side by Anthropic, not in the sandbox)
@@ -776,17 +852,21 @@ class ClaudeAgentRuntime:
     async def _write_session_file(
         self,
         sdk_session_id: str,
-        sdk_session_data: str,
+        sdk_session_data: str | bytes,
     ) -> Path:
         """Write session data to local filesystem for SDK resume."""
         session_root, relative_path = self._get_session_file_location(sdk_session_id)
         session_file_path = session_root / relative_path
-        sdk_session_data = self._session_data_for_disk(sdk_session_data)
+        session_bytes = (
+            sdk_session_data
+            if isinstance(sdk_session_data, bytes)
+            else self._session_data_for_disk(sdk_session_data).encode("utf-8")
+        )
         await asyncio.to_thread(
             atomic_write_file_beneath,
             session_root,
             relative_path,
-            sdk_session_data.encode("utf-8"),
+            session_bytes,
         )
         logger.debug("Wrote session file", path=str(session_file_path))
         return session_file_path
@@ -801,25 +881,33 @@ class ClaudeAgentRuntime:
         resume_session_id: str | None = None
         fork_session = False
         mcp_servers: dict[str, McpServerConfig] = {}
+        session_bytes: bytes | None = None
 
         if payload.sdk_session_id and payload.sdk_session_data:
             resume_session_id = payload.sdk_session_id
             fork_session = payload.is_fork
-            if not fork_session:
-                session_data = self._session_data_for_disk(payload.sdk_session_data)
-                self._last_seen_byte_offset = len(session_data.encode("utf-8"))
+            if not fork_session or write_session_file:
+                session_bytes = self._session_data_for_disk(
+                    payload.sdk_session_data
+                ).encode("utf-8")
+            if not fork_session and session_bytes is not None:
+                self._last_seen_byte_offset = len(session_bytes)
                 self._sdk_session_id = resume_session_id
 
         # Await directly: a TaskGroup would wrap typed failures in an ExceptionGroup.
-        if write_session_file and payload.sdk_session_id and payload.sdk_session_data:
-            await self._write_session_file(
-                payload.sdk_session_id, payload.sdk_session_data
-            )
+        if write_session_file and payload.sdk_session_id and session_bytes is not None:
+            await self._write_session_file(payload.sdk_session_id, session_bytes)
 
         if self.registry_tools:
-            mcp_servers[REGISTRY_MCP_SERVER_NAME] = self._trusted_mcp_server_config(
+            registry_server_config = self._trusted_mcp_server_config(
                 payload.mcp_auth_token
             )
+            if _root_needs_server_always_load(payload):
+                registry_server_config = cast(
+                    McpHttpServerConfig,
+                    {**registry_server_config, "alwaysLoad": True},
+                )
+            mcp_servers[REGISTRY_MCP_SERVER_NAME] = registry_server_config
 
         return _PreparedResumeAndMCP(
             resume_session_id=resume_session_id,
@@ -1059,12 +1147,16 @@ class ClaudeAgentRuntime:
                 if not tail:
                     return
 
+                # Persist every complete line in this read together, so a turn
+                # costs one database transaction per flush instead of one per line.
+                batch: list[SessionLine] = []
+                batch_bytes = 0
                 line_offset = start_offset
+                incomplete = False
                 for raw_line in tail.splitlines(keepends=True):
                     next_offset = line_offset + len(raw_line)
                     line_bytes = raw_line.rstrip(b"\r\n")
                     if not line_bytes.strip():
-                        self._last_seen_byte_offset = next_offset
                         line_offset = next_offset
                         continue
 
@@ -1077,7 +1169,8 @@ class ClaudeAgentRuntime:
                             "Stopping at incomplete session line, will retry",
                             byte_offset=line_offset,
                         )
-                        return
+                        incomplete = True
+                        break
 
                     # The line parsed as JSON, so re-escaping it into the session
                     # envelope grows it at most ~2x. Reject a line whose
@@ -1088,6 +1181,9 @@ class ClaudeAgentRuntime:
                         and len(orjson.dumps(line)) + _SESSION_FRAME_MARGIN
                         > MAX_PAYLOAD_SIZE
                     ):
+                        await self._send_session_lines(
+                            sdk_session_id, batch, end_offset=line_offset
+                        )
                         raise SandboxFileSafetyError(
                             "Session line exceeds the socket frame limit"
                         )
@@ -1096,15 +1192,38 @@ class ClaudeAgentRuntime:
                         is_approval_continuation
                         and is_approval_continuation_prompt_line(line_data)
                     )
-
-                    await self._event_writer.send_session_line(
-                        sdk_session_id, line, internal=internal
-                    )
-
-                    # Only advance the offset after successfully sending the line,
-                    # so a failed send never causes duplicate re-sends on retry.
-                    self._last_seen_byte_offset = next_offset
+                    batch.append(SessionLine(line=line, internal=internal))
+                    batch_bytes += len(line_bytes)
                     line_offset = next_offset
+                    if (
+                        batch_bytes >= _SESSION_BATCH_MAX_BYTES
+                        or len(batch) >= _SESSION_BATCH_MAX_LINES
+                    ):
+                        await self._send_session_lines(
+                            sdk_session_id, batch, end_offset=line_offset
+                        )
+                        batch = []
+                        batch_bytes = 0
+
+                await self._send_session_lines(
+                    sdk_session_id, batch, end_offset=line_offset
+                )
+                if incomplete:
+                    return
+
+    async def _send_session_lines(
+        self,
+        sdk_session_id: str,
+        batch: Sequence[SessionLine],
+        *,
+        end_offset: int,
+    ) -> None:
+        """Send a batch of lines, then advance the read offset past them."""
+        if batch:
+            await self._event_writer.send_session_lines(sdk_session_id, batch)
+        # Only advance the offset after a successful send, so a failed send
+        # re-sends the same lines on retry instead of skipping them.
+        self._last_seen_byte_offset = end_offset
 
     async def _handle_approval_request(
         self,
@@ -1474,7 +1593,14 @@ class ClaudeAgentRuntime:
             )
 
             disallowed_tools = list(CHILD_AGENT_DISALLOWED_TOOLS)
-            if subagent.config.model_provider == "bedrock":
+            if not should_enable_tool_search(
+                model_provider=subagent.config.model_provider,
+                model_name=subagent.config.model_name,
+                mcp_tool_count=_scope_mcp_tool_count(
+                    subagent.allowed_actions,
+                    subagent.config.mcp_servers,
+                ),
+            ):
                 disallowed_tools.append(TOOL_SEARCH_TOOL_NAME)
             if not self._runtime_internet_access_enabled:
                 disallowed_tools.extend(INTERNET_TOOLS)
@@ -1630,17 +1756,28 @@ class ClaudeAgentRuntime:
         # non-Anthropic providers, so turn it off there.
         if payload.config.model_provider != "anthropic":
             env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
-        # Bedrock does not consistently support tool search across APIs, models,
-        # and opaque inference profiles. Explicitly disable it for Bedrock roots
-        # so the CLI sends full tool definitions without tool_reference blocks.
-        # Bedrock subagents are handled through their per-agent disallowed tools.
-        env["ENABLE_TOOL_SEARCH"] = (
-            "false" if payload.config.model_provider == "bedrock" else "true"
-        )
+        # Defer MCP tools via ToolSearch for Claude models (excluding Bedrock
+        # per #3257) and for non-Claude models when the scope's MCP tool count
+        # exceeds the eager-loading budget (or is unknown due to unprobed stdio
+        # servers). Keep process-wide tool search enabled when any subagent
+        # needs it (for non-Bedrock roots) so large subagents never breach the
+        # 128-tool cap; the small root marks its own MCP servers alwaysLoad=True
+        # so its tools still load eagerly on turn 1.
+        if payload.config.model_provider == "bedrock":
+            enable_tool_search = False
+        else:
+            enable_tool_search = _root_wants_tool_search(
+                payload
+            ) or _any_subagent_wants_tool_search(payload)
+        env["ENABLE_TOOL_SEARCH"] = "true" if enable_tool_search else "false"
         # The CLI backgrounds subagents and Bash by default, ending the turn
         # before results arrive. The sandbox never re-invokes the agent, so
         # force synchronous execution.
         env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
+        # Skip the CLI's own update checks, Statsig telemetry and error
+        # reporting, which add boot and exit time every turn. Our OTel export
+        # below is separate and keeps working.
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         # Sandbox-safe Claude OTel env (no headers, no tenant endpoint — the
         # shim points the SDK at its OtelBridge).
         if payload.agent_otel_sandbox_env:
@@ -1851,6 +1988,23 @@ class ClaudeAgentRuntime:
 
         session_flush_task: asyncio.Task[None] | None = None
         transport: Transport | None = None
+        exit_flush_done = False
+
+        async def flush_best_effort(reason: str) -> None:
+            nonlocal exit_flush_done
+            if exit_flush_done or not self._sdk_session_id:
+                return
+            try:
+                await self._emit_new_session_lines(
+                    is_approval_continuation=payload.is_approval_continuation
+                )
+            except Exception as flush_err:
+                logger.warning(
+                    "Failed to flush session lines",
+                    reason=reason,
+                    error=str(flush_err),
+                )
+            exit_flush_done = True
 
         # Stable per-session working directory for the Claude Code CLI.
         # IMPORTANT: Must be deterministic per session_id. The CLI indexes
@@ -2005,8 +2159,8 @@ class ClaudeAgentRuntime:
                                 first_stream_event_logged = True
                                 log_benchmark_phase("runtime_first_stream_event")
 
+                            event_type = message.event.get("type")
                             if message.parent_tool_use_id is None:
-                                event_type = message.event.get("type")
                                 if event_type == "message_start":
                                     self._root_message_done.clear()
                                 elif event_type == "message_stop":
@@ -2014,10 +2168,11 @@ class ClaudeAgentRuntime:
 
                             # Partial streaming delta - forward to UI.
                             # ping events are upstream keep-alives with no content
-                            if message.event.get("type") != "ping":
+                            if event_type != "ping":
                                 unified = self._stream_adapter.to_unified_event(message)
                                 await self._event_writer.send_stream_event(unified)
-                            self._session_flush_event.set()
+                            if event_type in ("message_start", "message_stop"):
+                                self._session_flush_event.set()
 
                         elif isinstance(message, ResultMessage):
                             log_benchmark_phase(
@@ -2049,12 +2204,18 @@ class ClaudeAgentRuntime:
                         pass
 
             # CLI has exited — session file is fully flushed.
-            await self._emit_new_session_lines(
-                is_approval_continuation=payload.is_approval_continuation
-            )
+            try:
+                await self._emit_new_session_lines(
+                    is_approval_continuation=payload.is_approval_continuation
+                )
+            except Exception:
+                exit_flush_done = True
+                raise
+            exit_flush_done = True
             log_benchmark_phase("runtime_complete")
 
         except Exception as e:
+            await flush_best_effort("runtime_error")
             # The SDK reports a dead sandbox process as a plain Exception, so
             # recover the exit code the transport recorded before attributing.
             error: Exception = _sandbox_process_exit_error(transport) or e
@@ -2084,5 +2245,6 @@ class ClaudeAgentRuntime:
                 session_flush_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await session_flush_task
+            await flush_best_effort("runtime_cleanup")
             self.client = None
             await self._event_writer.send_done()

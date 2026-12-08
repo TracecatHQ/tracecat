@@ -42,6 +42,7 @@ from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases.dropdowns.service import CaseDropdownDefinitionsService
 from tracecat.cases.durations.service import CaseDurationDefinitionService
+from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.service import CaseFieldsService
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.db.models import (
@@ -1819,6 +1820,7 @@ async def _delete_resource(session: AsyncSession, role: Role, row: _RowRef) -> N
                 pass
         case SyncResourceType.TABLE:
             if table := await session.scalar(select(Table).where(Table.id == local_id)):
+                await CaseTableRowsService(session, role).record_table_deleted(table)
                 await TablesService(session, role=role).delete_table(table)
         case SyncResourceType.CASE_TAG:
             if tag := await session.scalar(

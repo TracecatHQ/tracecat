@@ -27,6 +27,8 @@ from tracecat.agent.executor.activity import (
 from tracecat.agent.preset.activities import (
     AgentConfigPayload,
     AgentPresetVersionRef,
+    PrepareAgentRunActivityInput,
+    PrepareAgentRunResult,
     ResolveAgentConfigActivityInput,
     ResolveAgentPresetVersionRefActivityInput,
 )
@@ -127,6 +129,33 @@ def create_mock_load_session_activity() -> Callable[..., Any]:
         )
 
     return mock_load_session_activity
+
+
+def create_mock_prepare_agent_run_activity() -> Callable[..., Any]:
+    @activity.defn(name="prepare_agent_run_activity")
+    async def mock_prepare_agent_run(
+        input: PrepareAgentRunActivityInput,
+    ) -> PrepareAgentRunResult:
+        config_payload = (
+            input.source
+            if isinstance(input.source, AgentConfigPayload)
+            else AgentConfigPayload(
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                retries=3,
+            )
+        )
+        return PrepareAgentRunResult(
+            config=config_payload,
+            session=LoadSessionResult(
+                found=False,
+                sdk_session_id=None,
+                sdk_session_data=None,
+                is_fork=False,
+            ),
+        )
+
+    return mock_prepare_agent_run
 
 
 def create_mock_load_session_messages_activity() -> Callable[..., Any]:
@@ -277,6 +306,7 @@ class TestDSLAgentWiring:
         for replacement in (
             create_mock_create_session_activity(),
             create_mock_load_session_activity(),
+            create_mock_prepare_agent_run_activity(),
             create_mock_load_session_messages_activity(),
             create_mock_build_tool_definitions_activity(),
         ):
@@ -352,6 +382,7 @@ class TestDSLAgentWiring:
         for replacement in (
             create_mock_create_session_activity(),
             create_mock_load_session_activity(),
+            create_mock_prepare_agent_run_activity(),
             create_mock_load_session_messages_activity(),
             create_mock_build_tool_definitions_activity(),
         ):
@@ -433,6 +464,7 @@ class TestDSLAgentWiring:
         for replacement in (
             create_mock_create_session_activity(captured_inputs),
             create_mock_load_session_activity(),
+            create_mock_prepare_agent_run_activity(),
             create_mock_load_session_messages_activity(),
             create_mock_build_tool_definitions_activity(),
         ):
@@ -535,6 +567,7 @@ class TestDSLAgentWiring:
         for replacement in (
             create_mock_create_session_activity(),
             create_mock_load_session_activity(),
+            create_mock_prepare_agent_run_activity(),
             create_mock_load_session_messages_activity(),
             create_mock_build_tool_definitions_activity(),
         ):

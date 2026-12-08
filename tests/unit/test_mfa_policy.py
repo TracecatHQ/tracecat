@@ -22,6 +22,7 @@ from tracecat.db.models import (
     OrganizationMembership,
     OrganizationSetting,
     User,
+    WebAuthnCredential,
 )
 from tracecat.settings import service as settings_service
 
@@ -84,12 +85,12 @@ async def test_org_policy_requires_mfa_uses_single_query_for_multi_org_user() ->
     mfa_policy.clear_mfa_policy_cache()
     try:
         # None of the 10 orgs require MFA: must execute 1 query in 1 auth checkout.
-        assert await mfa_policy._org_policy_requires_mfa(user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(user_id) is False
         assert len(checkouts) == 1
         assert len(queries) == 1
 
         # Cached hit runs zero additional queries.
-        assert await mfa_policy._org_policy_requires_mfa(user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(user_id) is False
         assert len(checkouts) == 1
         assert len(queries) == 1
 
@@ -110,7 +111,7 @@ async def test_org_policy_requires_mfa_uses_single_query_for_multi_org_user() ->
         queries.clear()
         checkouts.clear()
 
-        assert await mfa_policy._org_policy_requires_mfa(user_id) is True  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(user_id) is True
         assert len(checkouts) == 1
         assert len(queries) == 1
     finally:
@@ -192,10 +193,10 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
     mfa_policy.clear_mfa_policy_cache()
     try:
         # 1. User with no memberships returns False.
-        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False
 
         # 2. Stored string "true" and bool False both evaluate to False (strict `is True`).
-        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False
 
         # 3. Superuser break-glass bypasses admin MFA when no org requires MFA.
         monkeypatch.setattr(
@@ -221,8 +222,8 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
             lambda key: "true" if key == ORG_MFA_REQUIRED_KEY else None,
         )
         mfa_policy.clear_mfa_policy_cache()
-        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is True  # pyright: ignore[reportPrivateUsage]
-        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is True
+        assert await mfa_policy._org_policy_requires_mfa(orphan_user_id) is False
 
         # Superuser break-glass still enforces org MFA when an org requires it.
         async with get_async_session_bypass_rls_context_manager() as db:
@@ -256,7 +257,7 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
             lambda key: "false" if key == ORG_MFA_REQUIRED_KEY else None,
         )
         mfa_policy.clear_mfa_policy_cache()
-        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False  # pyright: ignore[reportPrivateUsage]
+        assert await mfa_policy._org_policy_requires_mfa(member_user_id) is False
     finally:
         mfa_policy.clear_mfa_policy_cache()
         async with get_async_session_bypass_rls_context_manager() as db:
@@ -268,4 +269,108 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
                     cast(Any, User.id).in_([member_user_id, orphan_user_id])
                 )
             )
+            await db.commit()
+
+
+@pytest.mark.anyio
+async def test_read_token_checks_webauthn_enrollment_in_user_query_without_staleness() -> (
+    None
+):
+    """read_token loads User + WebAuthn enrollment in one query with zero staleness."""
+    from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyAccessTokenDatabase
+
+    from tracecat.auth.users import (
+        SessionMetadataDatabaseStrategy,
+        TracecatSQLAlchemyUserDatabase,
+        UserManager,
+    )
+    from tracecat.db.engine import get_async_engine
+
+    user_id = uuid.uuid4()
+    token_value = f"tok-{uuid.uuid4().hex}"
+
+    async with get_async_session_bypass_rls_context_manager() as db:
+        db.add(
+            User(
+                id=user_id,
+                email=f"mfa-readtok-{uuid.uuid4().hex[:8]}@example.com",
+                hashed_password="x",
+                is_active=True,
+                is_superuser=False,
+                is_verified=True,
+            )
+        )
+        await db.flush()
+        db.add(
+            AccessToken(
+                token=token_value,
+                user_id=user_id,
+                mfa_verified_at=None,
+            )
+        )
+        await db.commit()
+
+    main_engine = get_async_engine()
+    statements: list[str] = []
+
+    def _on_execute(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _ctx: Any,
+        _execmany: bool,
+    ) -> None:
+        if "set_config(" not in statement and "UPDATE access_token" not in statement:
+            statements.append(statement)
+
+    mfa_policy.clear_mfa_policy_cache()
+    event.listen(main_engine.sync_engine, "before_cursor_execute", _on_execute)
+    try:
+        # Warm org-policy cache once so we isolate the user + webauthn read_token SQL.
+        await mfa_policy._org_policy_requires_mfa(user_id)
+
+        # 1. Non-MFA user: read_token runs only 2 SELECTs (access_token + combined user/webauthn).
+        statements.clear()
+        async with get_async_session_bypass_rls_context_manager() as db:
+            strategy = SessionMetadataDatabaseStrategy(
+                SQLAlchemyAccessTokenDatabase(db, AccessToken),
+                lifetime_seconds=3600,
+            )
+            manager = UserManager(TracecatSQLAlchemyUserDatabase(db, User))
+            authed = await strategy.read_token(token_value, manager)
+            assert authed is not None
+            assert authed.id == user_id
+        assert len(statements) == 2, statements
+        assert sum(1 for s in statements if "webauthn_credential" in s) == 1
+        assert sum(1 for s in statements if 'FROM "user"' in s) == 1
+
+        # 2. Enrolling a key on another connection/worker is observed IMMEDIATELY
+        # without any process-local cache invalidation (zero cross-worker bypass window).
+        async with get_async_session_bypass_rls_context_manager() as db:
+            db.add(
+                WebAuthnCredential(
+                    user_id=user_id,
+                    credential_id=uuid.uuid4().bytes,
+                    public_key=b"pk",
+                    sign_count=0,
+                    aaguid=uuid.UUID(int=0),
+                    name="Key A",
+                )
+            )
+            await db.commit()
+
+        async with get_async_session_bypass_rls_context_manager() as db:
+            strategy = SessionMetadataDatabaseStrategy(
+                SQLAlchemyAccessTokenDatabase(db, AccessToken),
+                lifetime_seconds=3600,
+            )
+            manager = UserManager(TracecatSQLAlchemyUserDatabase(db, User))
+            # Unverified password session is immediately rejected (CHALLENGE_REQUIRED).
+            assert await strategy.read_token(token_value, manager) is None
+    finally:
+        event.remove(main_engine.sync_engine, "before_cursor_execute", _on_execute)
+        mfa_policy.clear_mfa_policy_cache()
+        async with get_async_session_bypass_rls_context_manager() as db:
+            await db.execute(delete(User).where(cast(Any, User.id) == user_id))
             await db.commit()

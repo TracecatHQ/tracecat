@@ -28,7 +28,7 @@ User ID, login, or email of the user to activate
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -72,7 +72,7 @@ User ID, login, or email to add to the group
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -108,7 +108,7 @@ Group ID to assign to the application
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -146,7 +146,37 @@ User ID, login, or email of the user whose sessions to clear
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## Create OAuth 2.0 client secret
+
+Action ID: `tools.okta.create_oauth2_client_secret`
+
+Creates an OAuth 2.0 Client Secret object with a new active client secret. You can create up to two Secret objects.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/createOAuth2ClientSecret](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/createOAuth2ClientSecret)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="appId" type="string" required>
+
+Application ID.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -204,7 +234,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -213,6 +243,116 @@ Default: `null`.
 <ParamField path="login" type="string | null">
 
 Login for the user (defaults to email if not provided)
+
+Default: `null`.
+
+</ParamField>
+
+## Deactivate OAuth 2.0 client secret
+
+Action ID: `tools.okta.deactivate_oauth2_client_secret`
+
+Deactivates an OAuth 2.0 Client Secret by `secretId`. You can't deactivate a secret if it's the only secret of the client.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/deactivateOAuth2ClientSecret](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/deactivateOAuth2ClientSecret)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="appId" type="string" required>
+
+Application ID.
+
+</ParamField>
+
+<ParamField path="secretId" type="string" required>
+
+Unique `id` of the OAuth 2.0 Client Secret.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## Deactivate user
+
+Action ID: `tools.okta.deactivate_user`
+
+Deactivates a user. Perform this operation only on users that do not have a `DEPROVISIONED` status. * The user's `transitioningToStatus` property is `DEPROVISIONED` during deactivation to indicate that the user hasn't completed the asynchronous operation. * The user's status is `DEPROVISIONED` when the deactivation process is complete. > Important: Deactivating a user is a destructive operation.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userlifecycle/#tag/UserLifecycle/operation/deactivateUser](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userlifecycle/#tag/UserLifecycle/operation/deactivateUser)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="id" type="string" required>
+
+An ID, login, or login shortname (as long as the shortname is unambiguous) of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="sendEmail" type="boolean | null">
+
+Sends a deactivation email to the admin if `true`
+
+Default: `null`.
+
+</ParamField>
+
+## Delete OAuth 2.0 client secret
+
+Action ID: `tools.okta.delete_oauth2_client_secret`
+
+Deletes an OAuth 2.0 Client Secret by `secretId`. You can only delete an inactive Secret.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/deleteOAuth2ClientSecret](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/deleteOAuth2ClientSecret)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="appId" type="string" required>
+
+Application ID.
+
+</ParamField>
+
+<ParamField path="secretId" type="string" required>
+
+Unique `id` of the OAuth 2.0 Client Secret.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -242,7 +382,7 @@ ID of an existing user.
 
 <ParamField path="base_url" type="string | null">
 
-Okta organization URL.
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -280,7 +420,7 @@ ID of an existing user.
 
 <ParamField path="base_url" type="string | null">
 
-Okta organization URL.
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -291,6 +431,36 @@ Default: `null`.
 Revoke all sessions for the user.
 
 Default: `false`.
+
+</ParamField>
+
+## Get API token
+
+Action ID: `tools.okta.get_api_token`
+
+Retrieves the metadata for an active API token by `apiTokenId`
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/apitoken/#tag/ApiToken/operation/getApiToken](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/apitoken/#tag/ApiToken/operation/getApiToken)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiTokenId" type="string" required>
+
+id of the API Token.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
 
 </ParamField>
 
@@ -326,7 +496,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -372,7 +542,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -410,7 +580,61 @@ User ID, login, or email of the user to retrieve
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## List API tokens
+
+Action ID: `tools.okta.list_api_tokens`
+
+Lists all the metadata of the active API tokens.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/apitoken/#tag/ApiToken/operation/listApiTokens](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/apitoken/#tag/ApiToken/operation/listApiTokens)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## List enrolled factors
+
+Action ID: `tools.okta.list_factors`
+
+Lists all enrolled factors for the specified user that are included in the highest priority authenticator enrollment policy that applies to the user.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userfactor/#tag/UserFactor/operation/listFactors](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userfactor/#tag/UserFactor/operation/listFactors)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -442,7 +666,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -459,6 +683,246 @@ Default: `200`.
 <ParamField path="search" type="string | null">
 
 Search expression for filtering groups
+
+Default: `null`.
+
+</ParamField>
+
+## List OAuth 2.0 client secrets
+
+Action ID: `tools.okta.list_oauth2_client_secrets`
+
+Lists all client secrets for an OAuth 2.0 client app.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/listOAuth2ClientSecrets](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationssopublickeys/#tag/ApplicationSSOPublicKeys/operation/listOAuth2ClientSecrets)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="appId" type="string" required>
+
+Application ID.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## List roles assigned to a user
+
+Action ID: `tools.okta.list_assigned_roles_for_user`
+
+Lists all roles assigned to a user (identified by `userId`)
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/roleassignmentauser/#tag/RoleAssignmentAUser/operation/listAssignedRolesForUser](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/roleassignmentauser/#tag/RoleAssignmentAUser/operation/listAssignedRolesForUser)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="expand" type="string | null">
+
+An optional parameter used to return targets configured for the standard role assignment in the `embedded` property. Supported values: `targets/groups` or `targets/catalog/apps`
+
+Default: `null`.
+
+</ParamField>
+
+## List System Log events
+
+Action ID: `tools.okta.list_log_events`
+
+Lists all System Log events See System Log query for further details and examples, and System Log filters and search for common use cases. By default, 100 System Log events are returned.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog/#tag/SystemLog/operation/listLogEvents](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog/#tag/SystemLog/operation/listLogEvents)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="after" type="string | null">
+
+Retrieves the next page of results. Okta returns a link in the HTTP Header (`rel=next`) that includes the after query parameter.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="filter" type="string | null">
+
+Filter expression that filters the results. All operators except [ ] are supported. See Filter and Operators.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="limit" type="integer | null">
+
+Sets the number of results that are returned in the response.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="q" type="string | null">
+
+Filters log events results by one or more case insensitive keywords.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="since" type="string | null">
+
+Filters the lower time bound of the log events `published` property for bounded queries or persistence time for polling queries.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="sortOrder" type="string | null">
+
+The order of the returned events that are sorted by the `published` property. Valid values: `ASCENDING`, `DESCENDING`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="until" type="string | null">
+
+Filters the upper time bound of the log events `published` property for bounded queries or persistence time for polling queries.
+
+Default: `null`.
+
+</ParamField>
+
+## List user clients
+
+Action ID: `tools.okta.list_user_clients`
+
+Lists all client resources for which the specified user has grants or tokens. > Note: To list all client resources for which a specified authorization server has tokens, use the List all client resources for an authorization server in the Authorization Servers API.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userresources/#tag/UserResources/operation/listUserClients](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userresources/#tag/UserResources/operation/listUserClients)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## List user grants
+
+Action ID: `tools.okta.list_user_grants`
+
+Lists all grants for the specified user.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/usergrant/#tag/UserGrant/operation/listUserGrants](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/usergrant/#tag/UserGrant/operation/listUserGrants)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="after" type="string | null">
+
+The cursor to use for pagination. It is an opaque string that specifies your current location in the list and is obtained from the `Link` response header. See Pagination.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="expand" type="string | null">
+
+Valid value: `scope`. If specified, scope details are included in the `_embedded` attribute.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="limit" type="integer | null">
+
+Specifies the number of grants to return. Maximum 200.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="scopeId" type="string | null">
+
+The scope ID to filter on.
 
 Default: `null`.
 
@@ -490,7 +954,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -536,7 +1000,7 @@ Email of an existing user.
 
 <ParamField path="base_url" type="string | null">
 
-Okta organization URL.
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -572,7 +1036,37 @@ User ID, login, or email to remove from the group
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## Reset all factors
+
+Action ID: `tools.okta.reset_factors`
+
+Resets all factors for the specified user. All MFA factor enrollments return to the unenrolled state.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userlifecycle/#tag/UserLifecycle/operation/resetFactors](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userlifecycle/#tag/UserLifecycle/operation/resetFactors)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="id" type="string" required>
+
+An ID, login, or login shortname (as long as the shortname is unambiguous) of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -602,7 +1096,7 @@ ID of an existing user.
 
 <ParamField path="base_url" type="string | null">
 
-Okta organization URL.
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -621,6 +1115,102 @@ Default: `false`.
 Sends a OTT link email to the user, if false returns password reset link.
 
 Default: `true`.
+
+</ParamField>
+
+## Revoke all refresh tokens for a user and client
+
+Action ID: `tools.okta.revoke_tokens_for_user_and_client`
+
+Revokes all refresh tokens issued for the specified user and client.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/useroauth/#tag/UserOAuth/operation/revokeTokensForUserAndClient](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/useroauth/#tag/UserOAuth/operation/revokeTokensForUserAndClient)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="clientId" type="string" required>
+
+`client_id` of the app.
+
+</ParamField>
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## Revoke all user grants
+
+Action ID: `tools.okta.revoke_user_grants`
+
+Revokes all grants for a specified user.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/usergrant/#tag/UserGrant/operation/revokeUserGrants](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/usergrant/#tag/UserGrant/operation/revokeUserGrants)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## Revoke API token
+
+Action ID: `tools.okta.revoke_api_token`
+
+Revokes an API token by `apiTokenId`
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/apitoken/#tag/ApiToken/operation/revokeApiToken](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/apitoken/#tag/ApiToken/operation/revokeApiToken)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiTokenId" type="string" required>
+
+id of the API Token.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
 
 </ParamField>
 
@@ -648,7 +1238,7 @@ ID of an existing user.
 
 <ParamField path="base_url" type="string | null">
 
-Okta organization URL.
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -686,7 +1276,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-Okta domain base URL (e.g., 'https://your-org.okta.com')
+Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -724,7 +1314,87 @@ ID of an existing user.
 
 <ParamField path="base_url" type="string | null">
 
-Okta organization URL.
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## Unassign a role from a user
+
+Action ID: `tools.okta.unassign_role_from_user`
+
+Unassigns a role assignment (identified by `roleAssignmentId`) from a user (identified by `userId`)
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/roleassignmentauser/#tag/RoleAssignmentAUser/operation/unassignRoleFromUser](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/roleassignmentauser/#tag/RoleAssignmentAUser/operation/unassignRoleFromUser)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="roleAssignmentId" type="string" required>
+
+The `id` of the role assignment.
+
+</ParamField>
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+## Unenroll a factor
+
+Action ID: `tools.okta.unenroll_factor`
+
+Unenrolls an existing factor for the specified user. You can't unenroll a factor from a deactivated user.
+
+Reference: [https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userfactor/#tag/UserFactor/operation/unenrollFactor](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userfactor/#tag/UserFactor/operation/unenrollFactor)
+
+### Secrets
+
+Required secrets:
+
+- `okta`: required values `OKTA_API_TOKEN`.
+
+### Input fields
+
+<ParamField path="factorId" type="string" required>
+
+ID of an existing user factor.
+
+</ParamField>
+
+<ParamField path="userId" type="string" required>
+
+ID of an existing Okta user.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="removeRecoveryEnrollment" type="boolean | null">
+
+If `true`, removes the phone number as both a recovery method and a factor. This parameter is only used for the `sms` and `call` factors.
 
 Default: `null`.
 
@@ -754,7 +1424,7 @@ ID of the user to unsuspend.
 
 <ParamField path="base_url" type="string | null">
 
-Okta organization URL.
+Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
 
 Default: `null`.
 

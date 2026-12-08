@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: Activate firewall draft
+  description: >-
+    Publishes a project's draft firewall configuration to production. Calls POST /v1/security/firewall/config/draft/activate directly.
+  display_group: Vercel Security
+  doc_url: https://vercel.com/docs/rest-api/security/returns-activated-waf-config-2
+  namespace: tools.vercel_security
+  name: activate_firewall_draft
+  secrets:
+    - name: vercel
+      keys: ["VERCEL_API_TOKEN"]
+  expects:
+    projectId:
+      type: str
+      description: Project ID.
+    teamId:
+      type: str | None
+      description: The Team identifier to perform the request on behalf of.
+      default: null
+    slug:
+      type: str | None
+      description: The Team slug to perform the request on behalf of.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.vercel.com/v1/security/firewall/config/draft/activate
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.vercel.VERCEL_API_TOKEN }}
+        params:
+          projectId: ${{ inputs.projectId }}
+          teamId: ${{ inputs.teamId }}
+          slug: ${{ inputs.slug }}
+        payload: {}
+  returns: ${{ steps.request.result }}

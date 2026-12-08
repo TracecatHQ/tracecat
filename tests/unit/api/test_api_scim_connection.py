@@ -43,7 +43,7 @@ async def test_issue_returns_the_raw_token_once(
     org_id = test_admin_role.organization_id
     assert org_id is not None
     raw = f"{SCIM_API_KEY_PREFIX}{uuid.uuid4().hex[:12]}_{uuid.uuid4().hex}"
-    issued = IssuedScimConnection(connection=_connection(org_id), token=raw)  # pyright: ignore[reportArgumentType]
+    issued = IssuedScimConnection(connection=_connection(org_id), token=raw)  # ty: ignore[invalid-argument-type]
 
     with (
         patch(

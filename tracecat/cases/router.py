@@ -20,7 +20,6 @@ from starlette.status import (
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.auth.schemas import UserRead
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.service import read_case_task, read_case_tasks
 from tracecat.case_types.store import read_case_type_ref
@@ -33,15 +32,12 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.errors import CASE_REQUEST_ERRORS, case_http_error
 from tracecat.cases.event_schemas import (
-    AssigneeChangedEventRead,
-    CaseEventRead,
     CaseEventsWithUsers,
-    CommentDeletedEventRead,
-    CommentReplyDeletedEventRead,
-    TaskAssigneeChangedEventRead,
+    CaseStateRead,
 )
 from tracecat.cases.filters import parse_assignee_filter, resolve_tag_ids
 from tracecat.cases.hierarchy import TOP_LEVEL, CaseHierarchyService
+from tracecat.cases.replay import CaseStateService
 from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.schemas import (
     CaseBatchClearParent,
@@ -1116,59 +1112,51 @@ async def list_events_with_users(
     session: AsyncDBSession,
     case_id: uuid.UUID,
 ) -> CaseEventsWithUsers:
-    """List all users for a case."""
+    """List a case's events, newest first, with the users they name.
+
+    A deleted case's events stay readable by its ID.
+    """
     service = CasesService(session, role)
-    case = await service.get_case(case_id)
-    if case is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND,
-            detail=f"Case with ID {case_id} not found",
-        )
-    db_events = await service.events.list_events(case)
-    # Get user ids
-    user_ids: set[uuid.UUID] = set()
-    events: list[CaseEventRead] = []
+    try:
+        return await service.events.list_events_with_users(case_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e
 
-    for db_evt in db_events:
-        evt = CaseEventRead.model_validate(
-            {
-                "type": db_evt.type,
-                "user_id": db_evt.user_id,
-                "created_at": db_evt.created_at,
-                **db_evt.data,
-            }
-        )
-        root_evt = evt.root
-        if isinstance(root_evt, AssigneeChangedEventRead):
-            if root_evt.old is not None:
-                user_ids.add(root_evt.old)
-            if root_evt.new is not None:
-                user_ids.add(root_evt.new)
-        if isinstance(root_evt, TaskAssigneeChangedEventRead):
-            if root_evt.old is not None:
-                user_ids.add(root_evt.old)
-            if root_evt.new is not None:
-                user_ids.add(root_evt.new)
-        if (
-            isinstance(root_evt, CommentDeletedEventRead | CommentReplyDeletedEventRead)
-            and root_evt.author_id is not None
-        ):
-            user_ids.add(root_evt.author_id)
-        if root_evt.user_id is not None:
-            user_ids.add(root_evt.user_id)
-        events.append(evt)
 
-    # Get users
-    users = (
-        [
-            UserRead.model_validate(u, from_attributes=True)
-            for u in await search_users(session=session, user_ids=user_ids)
-        ]
-        if user_ids
-        else []
-    )
+@cases_router.get("/{case_id}/state", status_code=HTTP_200_OK)
+@require_scope("case:read")
+async def get_case_state(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    case_id: uuid.UUID,
+    at: datetime | None = Query(
+        None,
+        description=(
+            "The moment to rebuild the case at (ISO 8601). Defaults to now; "
+            "a time without a zone is UTC."
+        ),
+    ),
+) -> CaseStateRead:
+    """Rebuild a case as it was at a moment from its change lines.
 
-    return CaseEventsWithUsers(events=events, users=users)
+    Starts from the snapshot taken when the case was created and applies each
+    later recorded change of a field in it (fixed fields, custom fields, tags,
+    dropdowns, payload) up to ``at``, in order. Tags and dropdowns are
+    matched by ID, so a rename doesn't split one in two. A case deleted by then reads as
+    ``deleted`` with its last state. Works for deleted cases, by ID.
+
+    Returns 404 when the case has no history or was created after ``at``, and
+    409 when its history can't be rebuilt: the case was created before change
+    lines were recorded, or its snapshot was too large to store.
+    """
+    service = CaseStateService(session, role=role)
+    try:
+        return await service.state_at(case_id, at)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except TracecatConflictError as e:
+        raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(e)) from e
 
 
 # Case Tasks

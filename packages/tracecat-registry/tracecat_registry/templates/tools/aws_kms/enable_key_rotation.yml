@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: Enable key rotation
+  description: >-
+    Enables automatic rotation of the key material of the specified symmetric encryption KMS
+    key. By default, when you enable automatic rotation of a customer managed KMS key, KMS
+    rotates the key material of the KMS key one year (approximately 365 days) from the enable
+    date and every year thereafter.
+  display_group: AWS KMS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/kms/client/enable_key_rotation.html
+  namespace: tools.aws_kms
+  name: enable_key_rotation
+  expects:
+    KeyId:
+      type: str
+      description: >-
+        Identifies a symmetric encryption KMS key. You cannot enable automatic rotation of
+        asymmetric KMS keys, HMAC KMS keys, KMS keys with imported key material, or KMS keys in
+        a custom key store. To enable or disable automatic rotation of a set of related
+        multi-Region keys, set the property on the primary key.
+    RotationPeriodInDays:
+      type: int | None
+      description: >-
+        Use this parameter to specify a custom period of time between each rotation date. If no
+        value is specified, the default value is 365 days. The rotation period defines the
+        number of days after you enable automatic key rotation that KMS will rotate your key
+        material, and the number of days between each automatic rotation thereafter.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: enable_key_rotation
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: kms
+        method_name: enable_key_rotation
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          KeyId: ${{ inputs.KeyId }}
+          RotationPeriodInDays: ${{ inputs.RotationPeriodInDays }}
+  returns: ${{ steps.enable_key_rotation.result }}

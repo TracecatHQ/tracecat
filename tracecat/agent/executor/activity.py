@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import shutil
 import tempfile
 import uuid
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
@@ -77,6 +78,7 @@ from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
+    PEER_INTERNAL_TOOL_NAMES,
 )
 from tracecat.agent.mcp.stdio_probe_types import (
     StdioMCPProbeInput,
@@ -121,15 +123,22 @@ from tracecat.agent.sandbox.otel_relay import (
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
-from tracecat.agent.skill.builtin import (
-    PLATFORM_SKILL_PLUGIN_DIR,
+from tracecat.agent.skill.builtin import PLATFORM_SKILL_PLUGIN_DIR
+from tracecat.agent.skill.builtin.staging import (
+    cached_platform_skill_plugin,
+    stage_platform_skill_plugin,
 )
-from tracecat.agent.skill.builtin.staging import stage_platform_skill_plugin
 from tracecat.agent.skill.service import SkillService
+from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
 from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
+from tracecat.concurrency import (
+    gather_or_cancel,
+    get_blocking_io_executor,
+    run_blocking_rejoin_on_cancel,
+)
 from tracecat.config import (
     TRACECAT__AGENT_SKILL_CACHE_DIR,
     TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS,
@@ -158,6 +167,10 @@ from .schemas import (
     DeniedToolCall,
     ToolExecutionResult,
 )
+
+if TYPE_CHECKING:
+    from tracecat.db.models import SkillBlob
+
 
 BROKER_TASK_CANCEL_TIMEOUT_SECONDS = 5.0
 GRACEFUL_CANCEL_TIMEOUT_SECONDS = 30.0
@@ -244,6 +257,8 @@ class AgentExecutorInput(BaseModel):
     origin: UserMessageOrigin | None = None
     # The prompt's author when it is not the role's user: a linked channel sender.
     author_id: uuid.UUID | None = None
+    # The agent session that sent the prompt, for a peer agent's message.
+    from_session_id: uuid.UUID | None = None
     config: AgentConfig
     # Role for context
     role: Role
@@ -339,8 +354,14 @@ def prompt_author_id(input: AgentExecutorInput) -> uuid.UUID | None:
     """The prompt's author: a linked channel sender, else the role's user.
 
     A channel message never falls back to the role: its sender may be unlinked.
+    Nor does a peer agent's message: no person wrote it, and authorship would
+    grant the role's user participation in the session.
     """
-    if input.author_id is not None or input.origin == UserMessageOrigin.CHANNEL:
+    if (
+        input.author_id is not None
+        or input.origin == UserMessageOrigin.CHANNEL
+        or input.from_session_id is not None
+    ):
         return input.author_id
     return input.role.user_id if input.role.type == "user" else None
 
@@ -542,6 +563,7 @@ class SandboxedAgentExecutor:
 
     # Internal state
     _job_dir: Path | None = field(default=None, init=False, repr=False)
+    _platform_plugin_dir: Path | None = field(default=None, init=False, repr=False)
     _llm_proxy: LLMSocketProxy | None = field(default=None, init=False, repr=False)
     _otel_receiver: OtelSocketReceiver | None = field(
         default=None, init=False, repr=False
@@ -679,12 +701,16 @@ class SandboxedAgentExecutor:
             llm_gateway_auth_token=self.input.llm_gateway_auth_token,
             allowed_actions=self.input.allowed_actions,
             subagents=self.input.subagents,
-            # Plugin tools are root-only; named without loading plugins so a broken one fails closed.
+            # Plugin and peer tools are root-only; plugin tools are named without
+            # loading plugins so a broken one fails closed.
             root_only_actions=sorted(
                 name
                 for name in self.input.allowed_actions or {}
                 if name.startswith(INTERNAL_TOOL_PREFIX)
-                and name not in INTERNAL_TOOL_HANDLERS
+                and (
+                    name not in INTERNAL_TOOL_HANDLERS
+                    or name in PEER_INTERNAL_TOOL_NAMES
+                )
             ),
             sdk_session_id=self.input.sdk_session_id,
             sdk_session_data=self.input.sdk_session_data,
@@ -932,6 +958,7 @@ class SandboxedAgentExecutor:
             enable_internet_access=init_payload.config.enable_internet_access,
             artifact_working_set=artifact_working_set,
             skills_dir=self._skills_dir(),
+            platform_plugin_dir=self._platform_plugin_dir,
             hydrate_work_dir=self._hydrate_agent_filesystem
             if _agent_fs_persistence_enabled()
             else None,
@@ -1201,7 +1228,7 @@ class SandboxedAgentExecutor:
             socket_dir.mkdir(mode=0o700)
             skills_dir = job_dir / "home" / ".claude" / "skills"
             skills_dir.mkdir(parents=True, exist_ok=True)
-            await self._stage_builtin_skills(job_dir / PLATFORM_SKILL_PLUGIN_DIR)
+            self._platform_plugin_dir = await self._stage_builtin_skills(job_dir)
             await self._stage_resolved_skills(skills_dir)
 
             # Note: The MCP socket directory is mounted directly into NSJail at /mcp-sockets
@@ -1228,6 +1255,10 @@ class SandboxedAgentExecutor:
         if (
             self.input.role.organization_id is None
             or self.input.role.workspace_id is None
+            or (
+                self.input.entity_type is not None
+                and self.input.entity_type != AgentSessionEntity.WORKSPACE_CHAT
+            )
         ):
             return None
 
@@ -1256,8 +1287,7 @@ class SandboxedAgentExecutor:
     async def _stage_resolved_skills(self, skills_dir: Path) -> None:
         """Stage workspace skills independently of the platform plugin."""
 
-        config = cast(Any, self.input.config)
-        resolved_skills = config.resolved_skills or []
+        resolved_skills = self.input.config.resolved_skills or []
         if not resolved_skills:
             return
         duplicate_names = sorted(
@@ -1272,38 +1302,92 @@ class SandboxedAgentExecutor:
                 f"Resolved preset contains duplicate skill names: {duplicate_names}"
             )
 
-        async with SkillService.with_session(role=self.input.role) as service:
-            for resolved_skill in resolved_skills:
-                cached_dir = await self._ensure_cached_skill_dir(
-                    service=service,
-                    manifest_sha256=resolved_skill.manifest_sha256,
-                    skill_version_id=resolved_skill.skill_version_id,
-                )
-                await asyncio.to_thread(
-                    shutil.copytree,
-                    cached_dir,
-                    skills_dir / resolved_skill.skill_name,
-                    dirs_exist_ok=True,
+        cache_root = Path(TRACECAT__AGENT_SKILL_CACHE_DIR)
+        skills_by_sha: dict[str, list[ResolvedSkillRef]] = {}
+        for resolved_skill in resolved_skills:
+            skills_by_sha.setdefault(resolved_skill.manifest_sha256, []).append(
+                resolved_skill
+            )
+
+        cached_dirs: dict[str, Path] = {}
+        uncached_version_ids: list[uuid.UUID] = []
+        for sha, group in skills_by_sha.items():
+            cache_dir = cache_root / sha
+            if cache_dir.exists():
+                cached_dirs[sha] = cache_dir
+            else:
+                uncached_version_ids.append(group[0].skill_version_id)
+
+        materializations: dict[uuid.UUID, list[tuple[str, SkillBlob]]] = {}
+        if uncached_version_ids:
+            async with SkillService.with_session(role=self.input.role) as service:
+                materializations = await service.get_versions_file_materializations(
+                    uncached_version_ids
                 )
 
-    async def _stage_builtin_skills(self, plugin_dir: Path) -> None:
-        """Stage platform guidance outside the workspace skill directory."""
+        download_semaphore = asyncio.Semaphore(
+            max(1, TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS)
+        )
+        io_executor = get_blocking_io_executor()
+
+        async def _copy_skill(cached_dir: Path, skill: ResolvedSkillRef) -> None:
+            await run_blocking_rejoin_on_cancel(
+                functools.partial(
+                    shutil.copytree,
+                    cached_dir,
+                    skills_dir / skill.skill_name,
+                    dirs_exist_ok=True,
+                ),
+                executor=io_executor,
+            )
+
+        async def _stage_sha(sha: str, group: list[ResolvedSkillRef]) -> None:
+            if (cached_dir := cached_dirs.get(sha)) is None:
+                cached_dir = await self._ensure_cached_skill_dir(
+                    manifest_sha256=sha,
+                    version_files=materializations.get(group[0].skill_version_id, ()),
+                    download_semaphore=download_semaphore,
+                )
+            await gather_or_cancel(*(_copy_skill(cached_dir, skill) for skill in group))
+
+        await gather_or_cancel(
+            *(_stage_sha(sha, group) for sha, group in skills_by_sha.items())
+        )
+
+    async def _stage_builtin_skills(self, job_dir: Path) -> Path | None:
+        """Return the platform plugin for this run's skills, outside workspace skills.
+
+        Under nsjail, runs on this worker that select the same platform skills
+        share one copy, mounted read-only. Without a jail the runtime can write
+        the worker's files, so a shared copy could carry one run's edits into
+        other workspaces' runs: each run gets its own copy in its job directory.
+        """
         config = self.input.config
         if not config.builtin_skills:
-            return
+            return None
+        vendored_root = Path(app_config.TRACECAT__COPILOT_SKILLS_DIR)
+        if TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
+            return await asyncio.to_thread(
+                cached_platform_skill_plugin,
+                asset_names=config.builtin_skills,
+                vendored_root=vendored_root,
+                cache_root=Path(TRACECAT__AGENT_SKILL_CACHE_DIR),
+            )
+        plugin_dir = job_dir / PLATFORM_SKILL_PLUGIN_DIR
         await asyncio.to_thread(
             stage_platform_skill_plugin,
-            asset_names=config.builtin_skills or [],
-            vendored_root=Path(app_config.TRACECAT__COPILOT_SKILLS_DIR),
+            asset_names=config.builtin_skills,
+            vendored_root=vendored_root,
             plugin_root=plugin_dir,
         )
+        return plugin_dir if plugin_dir.is_dir() else None
 
     async def _ensure_cached_skill_dir(
         self,
         *,
-        service: SkillService,
         manifest_sha256: str,
-        skill_version_id: uuid.UUID,
+        version_files: Sequence[tuple[str, SkillBlob]],
+        download_semaphore: asyncio.Semaphore | None = None,
     ) -> Path:
         """Populate the worker-local extracted skill cache if needed."""
 
@@ -1316,25 +1400,23 @@ class SandboxedAgentExecutor:
         temp_dir = cache_root / f".tmp-{manifest_sha256}-{uuid.uuid4().hex}"
         temp_dir.mkdir(parents=True, exist_ok=True)
         try:
-            version_files = await service.get_version_file_materialization(
-                skill_version_id
-            )
             if not version_files:
                 try:
                     temp_dir.rename(cache_dir)
                 except FileExistsError:
                     shutil.rmtree(temp_dir, ignore_errors=True)
                 return cache_dir
-            max_concurrent_downloads = max(
-                1,
-                min(
-                    len(version_files),
-                    TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS,
-                ),
+            semaphore = download_semaphore or asyncio.Semaphore(
+                max(
+                    1,
+                    min(
+                        len(version_files),
+                        TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS,
+                    ),
+                )
             )
-            semaphore = asyncio.Semaphore(max_concurrent_downloads)
 
-            async def download_version_file(path: str, blob_row: Any) -> None:
+            async def download_version_file(path: str, blob_row: SkillBlob) -> None:
                 async with semaphore:
                     await blob.download_file_to_path(
                         key=blob_row.key,
@@ -1344,14 +1426,17 @@ class SandboxedAgentExecutor:
                         max_bytes=blob_row.size_bytes,
                     )
 
-            async with asyncio.TaskGroup() as task_group:
-                for path, blob_row in version_files:
-                    task_group.create_task(download_version_file(path, blob_row))
+            await gather_or_cancel(
+                *(
+                    download_version_file(path, blob_row)
+                    for path, blob_row in version_files
+                )
+            )
             try:
                 temp_dir.rename(cache_dir)
             except FileExistsError:
                 shutil.rmtree(temp_dir, ignore_errors=True)
-        except Exception:
+        except BaseException:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
         return cache_dir

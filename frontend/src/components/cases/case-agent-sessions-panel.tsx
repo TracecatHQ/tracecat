@@ -8,13 +8,15 @@ import {
   SparklesIcon,
   XCircleIcon,
 } from "lucide-react"
-import { memo, useCallback, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   type MCPIntegrationRead,
   mcpIntegrationsListMcpIntegrations,
 } from "@/client"
 import { OverflowTooltipList } from "@/components/agents/overflow-tooltip-list"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { CASE_AGENT_SESSION_PARAM } from "@/components/cases/case-panels"
 import {
   TranscriptOutlineContext,
   type TranscriptOutlineEntry,
@@ -35,7 +37,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { useEntitlements } from "@/hooks/use-entitlements"
 import { useCaseAgentSessions } from "@/hooks/use-sessions"
 import { isLiveAgentStatus, type SessionListItem } from "@/lib/agents"
 import { useQuery } from "@/lib/query"
@@ -301,9 +302,7 @@ export function CaseAgentSessionsPanel({
   embedded = false,
 }: CaseAgentSessionsPanelProps) {
   const canReadSessions = useScopeCheck("agent:read")
-  const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
-  const entitled = hasEntitlement("case_addons")
-  const enabled = canReadSessions === true && entitled
+  const enabled = canReadSessions === true
 
   const { sessions, isLoading, error, hasMore, isLoadingMore, loadMore } =
     useCaseAgentSessions({ caseId, workspaceId, enabled })
@@ -337,7 +336,23 @@ export function CaseAgentSessionsPanel({
 
   // Only the selected transcript is mounted, so one chat stream is alive at
   // a time. Until the user picks one, the newest session is shown.
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A link to the panel can name the session to open.
+  const requestedId = useSearchParams()?.get(CASE_AGENT_SESSION_PARAM) ?? null
+  const [selectedId, setSelectedId] = useState<string | null>(requestedId)
+  useEffect(() => {
+    if (requestedId) {
+      setSelectedId(requestedId)
+    }
+  }, [requestedId])
+  // The requested session may be older than the pages loaded so far.
+  const requestedMissing =
+    requestedId !== null &&
+    !sessions.some((session) => session.id === requestedId)
+  useEffect(() => {
+    if (requestedMissing && hasMore && !isLoading && !isLoadingMore) {
+      loadMore()
+    }
+  }, [requestedMissing, hasMore, isLoading, isLoadingMore, loadMore])
   const selectedSession =
     sessions.find((session) => session.id === selectedId) ?? sessions[0]
   // The outline comes from the mounted transcript, so only the selected
@@ -410,18 +425,11 @@ export function CaseAgentSessionsPanel({
     [handleOutline, selectedSession]
   )
 
-  if (entitlementsLoading || canReadSessions === undefined || isLoading) {
+  if (canReadSessions === undefined || isLoading) {
     return (
       <div className="p-4" aria-busy="true">
         <Skeleton className="h-5 w-48" />
       </div>
-    )
-  }
-  if (!entitled) {
-    return (
-      <PanelMessage>
-        Agent sessions on cases are available on Enterprise.
-      </PanelMessage>
     )
   }
   if (!canReadSessions) {

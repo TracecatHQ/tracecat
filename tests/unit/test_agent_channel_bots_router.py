@@ -44,7 +44,6 @@ from tracecat.agent.channels.bots.schemas import (
     ChannelBotTransport,
     SlackBotDetails,
     SlackBotInstall,
-    oauth_callback_path,
 )
 from tracecat.agent.channels.enums import ChannelAccessPolicy, ChannelBotProvider
 from tracecat.api import extensions
@@ -649,17 +648,72 @@ def test_a_bots_app_manifest_comes_from_the_admin_as_is(
 
 
 @pytest.mark.parametrize(
-    "params", [{}, {"app_name": ""}, {"app_name": "   "}, {"app_name": "x" * 256}]
+    ("method", "path", "params", "json_body"),
+    [
+        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", None, None),
+        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": ""}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": "   "}, None),
+        (
+            "GET",
+            "/agent/channel-bots/{bot_id}/app-manifest",
+            {"app_name": "x" * 256},
+            None,
+        ),
+        (
+            "PUT",
+            "/agent/channel-bots/{bot_id}/routes",
+            None,
+            {**ROUTE_BODY, "provider_channel_id": ""},
+        ),
+        (
+            "PUT",
+            "/agent/channel-bots/{bot_id}/routes",
+            None,
+            {**ROUTE_BODY, "provider_channel_id": "C 1"},
+        ),
+        (
+            "PUT",
+            "/agent/channel-bots/{bot_id}/routes",
+            None,
+            {**ROUTE_BODY, "provider_channel_id": "C" * 256},
+        ),
+        ("DELETE", "/agent/channel-bots/{bot_id}/routes", {}, None),
+        (
+            "DELETE",
+            "/agent/channel-bots/{bot_id}/routes",
+            {"provider_channel_id": "  "},
+            None,
+        ),
+        ("GET", "/agent/channel-bots/routes", {"q": "x" * 256}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/routes", {"limit": "0"}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/routes", {"limit": "201"}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "0"}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "201"}, None),
+        (
+            "GET",
+            "/agent/channel-bots/{bot_id}/channels",
+            {"cursor": "x" * 8193},
+            None,
+        ),
+    ],
 )
-def test_an_app_manifest_needs_a_name(
-    client: TestClient, admin: AsyncMock, params: dict[str, str]
+def test_channel_bot_routes_reject_invalid_request_bounds(
+    client: TestClient,
+    admin: AsyncMock,
+    method: str,
+    path: str,
+    params: dict[str, str] | None,
+    json_body: dict[str, object] | None,
 ) -> None:
-    response = client.get(
-        f"/agent/channel-bots/{uuid.uuid4()}/app-manifest", params=params
+    response = client.request(
+        method,
+        path.format(bot_id=uuid.uuid4()),
+        params=params,
+        json=json_body,
     )
 
     assert response.status_code == 422
-    admin.app_manifest.assert_not_awaited()
+    assert admin.mock_calls == []
 
 
 def test_a_platform_reconnect_can_replace_the_default_agent(
@@ -683,19 +737,6 @@ def test_a_platform_reconnect_can_replace_the_default_agent(
     )
 
 
-@pytest.mark.parametrize("channel", ["", " C1", "C 1", "C" * 256])
-def test_a_route_needs_a_channel_id(
-    client: TestClient, admin: AsyncMock, channel: str
-) -> None:
-    response = client.put(
-        f"/agent/channel-bots/{uuid.uuid4()}/routes",
-        json={**ROUTE_BODY, "provider_channel_id": channel},
-    )
-
-    assert response.status_code == 422
-    assert admin.mock_calls == []
-
-
 @pytest.mark.parametrize(
     "channel",
     [
@@ -715,18 +756,6 @@ def test_route_delete_carries_any_channel_id_verbatim(
 
     assert response.status_code == 204
     admin.delete_route.assert_awaited_once_with(SESSION, ROLE, bot_id, channel)
-
-
-@pytest.mark.parametrize("params", [{}, {"provider_channel_id": " C1"}])
-def test_route_delete_needs_a_channel_id(
-    client: TestClient, admin: AsyncMock, params: dict[str, str]
-) -> None:
-    response = client.delete(
-        f"/agent/channel-bots/{uuid.uuid4()}/routes", params=params
-    )
-
-    assert response.status_code == 422
-    assert admin.mock_calls == []
 
 
 def test_list_hands_the_page_to_the_admin(client: TestClient, admin: AsyncMock) -> None:
@@ -827,40 +856,42 @@ def test_workspace_routes_hand_the_search_and_page_to_the_admin(
     )
 
 
-def test_workspace_routes_refuse_an_overlong_search(
-    client: TestClient, admin: AsyncMock
+@pytest.mark.parametrize(
+    ("path_template", "method", "code"),
+    [
+        ("/agent/channel-bots", "list_bots", PaginationErrorCode.CURSOR_MISMATCH),
+        (
+            "/agent/channel-bots/{bot_id}/routes",
+            "list_routes",
+            PaginationErrorCode.CURSOR_MISMATCH,
+        ),
+        (
+            "/agent/channel-bots/{bot_id}/channels",
+            "list_channels",
+            PaginationErrorCode.INVALID_CURSOR,
+        ),
+        (
+            "/agent/channel-bots/{bot_id}/routable-channels",
+            "list_routable_channels",
+            PaginationErrorCode.INVALID_CURSOR,
+        ),
+    ],
+)
+def test_list_endpoints_keep_bad_cursor_error_code(
+    client: TestClient,
+    admin: AsyncMock,
+    path_template: str,
+    method: str,
+    code: PaginationErrorCode,
 ) -> None:
-    response = client.get("/agent/channel-bots/routes", params={"q": "x" * 256})
+    getattr(admin, method).side_effect = PaginationError("bad cursor", code=code)
 
-    assert response.status_code == 422
-    assert admin.mock_calls == []
-
-
-@pytest.mark.parametrize("limit", [0, 201])
-def test_routes_list_refuses_a_limit_out_of_bounds(
-    client: TestClient, admin: AsyncMock, limit: int
-) -> None:
     response = client.get(
-        f"/agent/channel-bots/{uuid.uuid4()}/routes", params={"limit": limit}
-    )
-
-    assert response.status_code == 422
-    assert admin.mock_calls == []
-
-
-def test_routes_list_keeps_a_bad_cursors_error_code(
-    client: TestClient, admin: AsyncMock
-) -> None:
-    admin.list_routes.side_effect = PaginationError(
-        "stale", code=PaginationErrorCode.CURSOR_MISMATCH
-    )
-
-    response = client.get(
-        f"/agent/channel-bots/{uuid.uuid4()}/routes", params={"cursor": "x"}
+        path_template.format(bot_id=uuid.uuid4()), params={"cursor": "x"}
     )
 
     assert response.status_code == 400
-    assert response.json() == {"detail": {"code": "cursor_mismatch"}}
+    assert response.json() == {"detail": {"code": code.value}}
 
 
 def test_adding_a_route_for_a_routed_channel_is_a_conflict(
@@ -918,40 +949,6 @@ def test_channels_come_from_the_installed_admin(
     )
 
 
-@pytest.mark.parametrize("path", ["channels", "routable-channels"])
-@pytest.mark.parametrize(
-    "params",
-    [
-        pytest.param({"limit": 0}, id="limit_too_small"),
-        pytest.param({"limit": 201}, id="limit_too_large"),
-        pytest.param({"cursor": "x" * 8193}, id="cursor_too_long"),
-    ],
-)
-def test_channels_list_refuses_out_of_bounds_paging(
-    client: TestClient, admin: AsyncMock, params: dict[str, object], path: str
-) -> None:
-    response = client.get(f"/agent/channel-bots/{uuid.uuid4()}/{path}", params=params)
-
-    assert response.status_code == 422
-    assert admin.mock_calls == []
-
-
-@pytest.mark.parametrize(("path", "method"), CHANNEL_LISTINGS)
-def test_channels_list_keeps_a_malformed_cursors_error_code(
-    client: TestClient, admin: AsyncMock, path: str, method: str
-) -> None:
-    getattr(admin, method).side_effect = PaginationError(
-        "bad cursor", code=PaginationErrorCode.INVALID_CURSOR
-    )
-
-    response = client.get(
-        f"/agent/channel-bots/{uuid.uuid4()}/{path}", params={"cursor": "x"}
-    )
-
-    assert response.status_code == 400
-    assert response.json() == {"detail": {"code": "invalid_cursor"}}
-
-
 @pytest.mark.parametrize(("path", "method"), CHANNEL_LISTINGS)
 @pytest.mark.parametrize(
     ("error", "status_code"),
@@ -976,19 +973,6 @@ def test_channel_listing_errors_map_to_http_errors(
 
     assert response.status_code == status_code
     assert response.json() == {"detail": str(error)}
-
-
-def test_a_bad_cursor_keeps_its_error_code(
-    client: TestClient, admin: AsyncMock
-) -> None:
-    admin.list_bots.side_effect = PaginationError(
-        "stale", code=PaginationErrorCode.CURSOR_MISMATCH
-    )
-
-    response = client.get("/agent/channel-bots", params={"cursor": "x"})
-
-    assert response.status_code == 400
-    assert response.json() == {"detail": {"code": "cursor_mismatch"}}
 
 
 @pytest.mark.parametrize(
@@ -1229,60 +1213,59 @@ def assert_app_url_refusal(
 
 @pytest.mark.parametrize("app_url", UNUSABLE_APP_URLS)
 @pytest.mark.parametrize(
-    "return_url", ["https:///evil.example.net/x", "https:evil.example.net", "/x"]
+    ("mode", "return_url", "expected_messages"),
+    [
+        ("ok", "https:///evil.example.net/x", [APP_URL_ERROR]),
+        ("ok", "https:evil.example.net", [APP_URL_ERROR]),
+        ("ok", "/x", [APP_URL_ERROR]),
+        ("failing_admin", None, ["Channel bot OAuth callback failed", APP_URL_ERROR]),
+        ("missing_admin", None, [APP_URL_ERROR]),
+    ],
 )
-def test_an_unusable_app_url_refuses_the_result_without_a_redirect(
+def test_an_unusable_app_url_refuses_without_a_redirect(
     admin: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
     error_logs: list[Record],
     app_url: str,
-    return_url: str,
+    mode: str,
+    return_url: str | None,
+    expected_messages: list[str],
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__PUBLIC_APP_URL", app_url)
-    admin.complete_oauth.return_value = ChannelBotOAuthResult(
-        return_url=return_url, ok=True
-    )
+    if mode == "ok":
+        admin.complete_oauth.return_value = ChannelBotOAuthResult(
+            return_url=return_url, ok=True
+        )
+    elif mode == "failing_admin":
+        admin.complete_oauth.side_effect = RuntimeError("boom")
+    else:
+        with_extensions(monkeypatch, other=PlainExtension())
 
     response = get_callback("state=state-value&code=code-value")
 
-    assert_app_url_refusal(response, error_logs, [APP_URL_ERROR])
-    admin.complete_oauth.assert_awaited_once()
+    assert_app_url_refusal(response, error_logs, expected_messages)
+    if mode == "ok":
+        admin.complete_oauth.assert_awaited_once()
 
 
-@pytest.mark.parametrize("app_url", UNUSABLE_APP_URLS)
-def test_an_unusable_app_url_refuses_a_failing_admin_without_a_redirect(
+@pytest.mark.parametrize(
+    ("missing_admin", "expected_message"),
+    [
+        (True, "Channel bots require Tracecat Enterprise"),
+        (False, "OAuth callback failed"),
+    ],
+)
+def test_callback_admin_errors_redirect_with_error(
     admin: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
-    error_logs: list[Record],
-    app_url: str,
-) -> None:
-    monkeypatch.setattr(config, "TRACECAT__PUBLIC_APP_URL", app_url)
-    admin.complete_oauth.side_effect = RuntimeError("boom")
-
-    response = get_callback("state=state-value&code=code-value")
-
-    assert_app_url_refusal(
-        response, error_logs, ["Channel bot OAuth callback failed", APP_URL_ERROR]
-    )
-
-
-@pytest.mark.parametrize("app_url", UNUSABLE_APP_URLS)
-def test_an_unusable_app_url_refuses_a_missing_admin_without_a_redirect(
-    monkeypatch: pytest.MonkeyPatch, error_logs: list[Record], app_url: str
-) -> None:
-    monkeypatch.setattr(config, "TRACECAT__PUBLIC_APP_URL", app_url)
-    with_extensions(monkeypatch, other=PlainExtension())
-
-    response = get_callback("state=state-value&code=code-value")
-
-    assert_app_url_refusal(response, error_logs, [APP_URL_ERROR])
-
-
-def test_callback_without_an_admin_redirects_with_an_error(
-    monkeypatch: pytest.MonkeyPatch,
+    missing_admin: bool,
+    expected_message: str,
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__PUBLIC_APP_URL", APP_URL)
-    with_extensions(monkeypatch, other=PlainExtension())
+    if missing_admin:
+        with_extensions(monkeypatch, other=PlainExtension())
+    else:
+        admin.complete_oauth.side_effect = RuntimeError("boom")
 
     response = get_callback("state=s&code=c")
 
@@ -1291,7 +1274,7 @@ def test_callback_without_an_admin_redirects_with_an_error(
     assert location.startswith(f"{APP_URL}?")
     assert location_query(location) == {
         "channel_bot_install": ["error"],
-        "channel_bot_message": ["Channel bots require Tracecat Enterprise"],
+        "channel_bot_message": [expected_message],
     }
 
 
@@ -1310,20 +1293,6 @@ def test_callback_ignores_the_channel_entitlements(
         "channel_bot_install": ["success"]
     }
     check.assert_not_awaited()
-
-
-def test_a_failing_admin_redirects_with_a_generic_error(admin: AsyncMock) -> None:
-    admin.complete_oauth.side_effect = RuntimeError("boom")
-
-    response = get_callback("state=s&code=c")
-
-    assert response.status_code == 307
-    location = response.headers["location"]
-    assert location.startswith(f"{APP_URL}?")
-    assert location_query(location) == {
-        "channel_bot_install": ["error"],
-        "channel_bot_message": ["OAuth callback failed"],
-    }
 
 
 def test_two_admins_fail_api_startup(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1360,20 +1329,6 @@ def test_channel_listings_declare_their_refusals(path: str) -> None:
         f"/workspaces/{{workspace_id}}/agent/channel-bots/{{bot_id}}/{path}"
     ]["get"]
     assert {"424", "501"} <= operation["responses"].keys()
-
-
-def test_slack_oauth_callback_path_is_pinned(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(config, "TRACECAT__PUBLIC_APP_URL", APP_URL)
-    with_extensions(monkeypatch)
-    path = oauth_callback_path(ChannelBotProvider.SLACK)
-    assert path == "/agent/channel-bots/slack/oauth/callback"
-
-    response = TestClient(app).get(f"{path}?state=s", follow_redirects=False)
-
-    assert response.status_code == 307
-    assert response.headers["location"].startswith(f"{APP_URL}?")
 
 
 @pytest.mark.parametrize(

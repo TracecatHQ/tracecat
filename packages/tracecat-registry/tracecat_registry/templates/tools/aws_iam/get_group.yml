@@ -1,0 +1,61 @@
+type: action
+definition:
+  title: Get group
+  description: >-
+    Returns a list of IAM users that are in the specified IAM group. You can paginate the
+    results using the `MaxItems` and `Marker` parameters.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/get_group.html
+  namespace: tools.aws_iam
+  name: get_group
+  expects:
+    GroupName:
+      type: str
+      description: >-
+        The name of the group. You can also include any of the following characters: _+=,.@-.
+    Marker:
+      type: str | None
+      description: >-
+        Use this parameter only when paginating results and only after you receive a response
+        indicating that the results are truncated. Set it to the value of the `Marker` element
+        in the response that you received to indicate where the next call should start.
+      default: null
+    MaxItems:
+      type: int | None
+      description: >-
+        Use this only when paginating results to indicate the maximum number of items you want
+        in the response. If additional items exist beyond the maximum you specify, the
+        `IsTruncated` response element is `true`. If you do not include this parameter, the
+        number of items defaults to 100.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_group
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: get_group
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          GroupName: ${{ inputs.GroupName }}
+          Marker: ${{ inputs.Marker }}
+          MaxItems: ${{ inputs.MaxItems }}
+  returns: ${{ steps.get_group.result }}

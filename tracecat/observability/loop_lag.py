@@ -78,9 +78,18 @@ class LoopLagSampler:
         last_tick = self._last_tick
         if task.done() or last_tick is None:
             return None
+        loop = task.get_loop()
+        if loop.is_closed():
+            return None
         # ``loop.time()`` is a clock read, safe from the exporter thread too.
-        overdue = task.get_loop().time() - last_tick - self._tick
+        overdue = loop.time() - last_tick - self._tick
         return max(self._window_max, overdue, 0.0)
+
+    def current_lag_seconds(self) -> float | None:
+        """Largest lag over the window from any thread, or ``None`` if stopped."""
+        if (task := self._task) is None:
+            return None
+        return self._current(task)
 
     def max_lag_seconds(self) -> float | None:
         """Largest lag over the window, or ``None`` when not sampling on this loop."""
@@ -91,7 +100,7 @@ class LoopLagSampler:
 
     def _observe(self, _options: CallbackOptions) -> Iterable[Observation]:
         # Runs on the exporter thread, where a stalled loop can't update samples.
-        if (task := self._task) is None or (lag := self._current(task)) is None:
+        if (lag := self.current_lag_seconds()) is None:
             return []
         return [Observation(lag)]
 

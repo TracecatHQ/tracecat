@@ -1,0 +1,28 @@
+type: action
+definition:
+  title: Get zone
+  description: >-
+    Retrieves detailed information about a specific zone identified by its zone ID. Returns zone
+    configuration, status, nameservers, and associated metadata.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/zones/methods/get/
+  namespace: tools.cloudflare_zones
+  name: get_zone
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    zone_id:
+      type: str
+      description: >-
+        Identifier.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones/${{ FN.url_encode(inputs.zone_id) }}
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

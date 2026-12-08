@@ -1,6 +1,11 @@
 "use client"
 
-import { Check, MousePointerClickIcon, WorkflowIcon } from "lucide-react"
+import {
+  Check,
+  MousePointerClickIcon,
+  TriangleAlertIcon,
+  WorkflowIcon,
+} from "lucide-react"
 import { useState } from "react"
 import type { TriggerBindingCreate, TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -45,6 +50,7 @@ interface PickerOption {
   id: string
   label: string
   detail?: string | null
+  unpublished?: boolean
 }
 
 /**
@@ -98,6 +104,7 @@ export function AddTargetDialog({
       id: workflow.id,
       label: workflow.title,
       detail: workflow.alias,
+      unpublished: workflow.version == null,
     }))
     loading = workflowsLoading
     canRead = canReadWorkflows
@@ -145,11 +152,20 @@ export function AddTargetDialog({
     }
     setFormError(null)
     try {
-      await createBinding.mutateAsync({
+      const created = await createBinding.mutateAsync({
         triggerId: trigger.id,
         requestBody: { target: buildTarget(targetId) },
       })
-      toast({ title: "Target added" })
+      if (created?.health === "cannot_start") {
+        toast({
+          title: "Target added, but can't start yet",
+          description:
+            created.health_reason ??
+            "Publish this workflow before events can start it.",
+        })
+      } else {
+        toast({ title: "Target added" })
+      }
       reset()
       onOpenChange(false)
     } catch (error) {
@@ -237,6 +253,22 @@ export function AddTargetDialog({
                 }}
               />
             )}
+            {targetType === "workflow" &&
+            options.find((option) => option.id === targetId)?.unpublished ? (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-md border border-amber-500/40 px-3 py-2 text-xs text-amber-600 dark:text-amber-500"
+              >
+                <TriangleAlertIcon
+                  className="mt-0.5 size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  This workflow has not been published yet. You can add it now,
+                  but events won&apos;t start it until you publish it.
+                </span>
+              </div>
+            ) : null}
             {targetType === "agent" ? (
               <div className="space-y-2">
                 <Label htmlFor="trigger-target-instruction" className="text-xs">
@@ -312,6 +344,20 @@ function TargetPicker({
         {options.map((option) => {
           const bound = boundIds.has(option.id)
           const selected = value === option.id
+          let statusNote: React.ReactNode = null
+          if (bound) {
+            statusNote = (
+              <span className="shrink-0 text-muted-foreground">
+                Already a target
+              </span>
+            )
+          } else if (option.unpublished) {
+            statusNote = (
+              <span className="shrink-0 text-amber-600 dark:text-amber-500">
+                Unpublished
+              </span>
+            )
+          }
           return (
             <CommandItem
               key={option.id}
@@ -327,11 +373,7 @@ function TargetPicker({
               <span className="min-w-0 flex-1 truncate" title={option.label}>
                 {option.label}
               </span>
-              {bound ? (
-                <span className="shrink-0 text-muted-foreground">
-                  Already a target
-                </span>
-              ) : null}
+              {statusNote}
               <Check
                 className={cn(
                   "size-3.5 shrink-0",

@@ -897,7 +897,7 @@ export function ActionNodeToolbar({
             )}
             <CommandItem
               onSelect={() => {
-                sidebarRef.current?.setOpen(true)
+                sidebarRef.current?.expand()
                 sidebarRef.current?.setActiveTab("action-input")
                 setSelectedActionEventRef(slugifyActionRef(action.title))
               }}
@@ -907,7 +907,7 @@ export function ActionNodeToolbar({
             </CommandItem>
             <CommandItem
               onSelect={() => {
-                sidebarRef.current?.setOpen(true)
+                sidebarRef.current?.expand()
                 sidebarRef.current?.setActiveTab("action-result")
                 setSelectedActionEventRef(slugifyActionRef(action.title))
               }}

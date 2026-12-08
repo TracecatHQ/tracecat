@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Get background query status
+  description: Check the execution status of a previously submitted DataPrime background query. Calls POST /api/v1/dataprime/background-query/status.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/dataprime/API/direct-archive-query-http/#get-background-query-status
+  namespace: tools.coralogix
+  name: get_background_query_status
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    queryId:
+      type: str
+      description: Background query UUID returned by `submit_background_query`.
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/api/v1/dataprime/background-query/status
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        queryId: ${{ inputs.queryId }}
+  returns: ${{ steps.request.result }}

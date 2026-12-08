@@ -536,7 +536,7 @@ async def seed_system_scopes(session: AsyncSession) -> int:
     result = await session.execute(stmt)
     await session.commit()
 
-    inserted_count = result.rowcount or 0  # pyright: ignore[reportAttributeAccessIssue]
+    inserted_count = result.rowcount or 0  # ty: ignore[missing-attribute]
     logger.info(
         "System scopes seeded",
         inserted=inserted_count,
@@ -625,7 +625,7 @@ async def _upsert_registry_scope_rows(
         stmt = stmt.on_conflict_do_nothing(index_elements=["organization_id", "name"])
 
     result = await session.execute(stmt)
-    inserted_count = result.rowcount or 0  # pyright: ignore[reportAttributeAccessIssue]
+    inserted_count = result.rowcount or 0  # ty: ignore[missing-attribute]
 
     logger.info(
         "Registry scopes seeded",

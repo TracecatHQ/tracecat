@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: List API keys
+  description: >-
+    Lists the API keys owned by a project. The key string of the API key isn't included in the
+    response.
+  display_group: Google Cloud API Keys
+  doc_url: https://cloud.google.com/api-keys/docs/reference/rest/v2/projects.locations.keys/list
+  namespace: tools.google_cloud_api_keys
+  name: list_keys
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        Required. Lists all API keys associated with this project. The parent field must be in
+        format of "projects//locations/global".
+    pageSize:
+      type: int | None
+      description: >-
+        Optional. Specifies the maximum number of results to be returned at a time.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        Optional. Requests a specific page of results.
+      default: null
+    showDeleted:
+      type: bool | None
+      description: >-
+        Optional. Indicate that keys deleted in the past 30 days should also be returned.
+      default: null
+  steps:
+    - ref: list_keys
+      action: tools.google_api.call_api
+      args:
+        service_name: apikeys
+        version: v2
+        resource: projects.locations.keys
+        method_name: list
+        params:
+          parent: ${{ inputs.parent }}
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+          showDeleted: ${{ inputs.showDeleted }}
+  returns: ${{ steps.list_keys.result }}

@@ -1,0 +1,65 @@
+type: action
+definition:
+  title: List case events
+  description: Retrieve timeline events and comments associated with a Coralogix case. Calls GET /mgmt/openapi/5/cases/cases/v1/{case_id}/events.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/case-events-service/list-events-for-a-case/
+  namespace: tools.coralogix
+  name: list_case_events
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    case_id:
+      type: str
+      description: Case UUID or readable identifier (e.g. `CASE-123`).
+    include_children_events:
+      type: bool | None
+      description: When true, include events from all child cases linked to this case.
+      default: null
+    filters_event_types:
+      type: list[str] | None
+      description: Optional list of `CaseEventType` values to return (e.g. `CASE_EVENT_TYPE_COMMENT`, `CASE_EVENT_TYPE_STATUS_CHANGED`). Sent as `filters.event_types`.
+      default: null
+    filters_time_range_from:
+      type: str | None
+      description: Optional ISO 8601 start timestamp for events. Sent as `filters.time_range.from`.
+      default: null
+    filters_time_range_to:
+      type: str | None
+      description: Optional ISO 8601 end timestamp for events. Sent as `filters.time_range.to`.
+      default: null
+    pagination_page_size:
+      type: int | None
+      description: Number of events to return per page. Sent as `pagination.page_size`.
+      default: null
+    pagination_page_token:
+      type: str | None
+      description: Page token from a previous response. Sent as `pagination.page_token`.
+      default: null
+    pagination_skip:
+      type: int | None
+      description: Number of events to skip before collecting results. Sent as `pagination.skip`.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/cases/cases/v1/${{ FN.url_encode(inputs.case_id) }}/events
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      params:
+        include_children_events: ${{ inputs.include_children_events }}
+        filters.event_types: ${{ inputs.filters_event_types }}
+        filters.time_range.from: ${{ inputs.filters_time_range_from }}
+        filters.time_range.to: ${{ inputs.filters_time_range_to }}
+        pagination.page_size: ${{ inputs.pagination_page_size }}
+        pagination.page_token: ${{ inputs.pagination_page_token }}
+        pagination.skip: ${{ inputs.pagination_skip }}
+  returns: ${{ steps.request.result }}

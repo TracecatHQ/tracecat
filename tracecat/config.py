@@ -592,6 +592,10 @@ SESSION_LAST_SEEN_UPDATE_INTERVAL_SECONDS = int(
     os.environ.get("SESSION_LAST_SEEN_UPDATE_INTERVAL_SECONDS") or 300
 )
 """Minimum interval between ``last_seen_at`` writes for an active session."""
+CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS = int(
+    os.environ.get("CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS") or 60
+)
+"""Minimum interval between ``last_used_at`` writes for API keys, webhooks, MCP PATs, and SCIM."""
 TRACECAT__AUTH_ALLOWED_DOMAINS = set(
     ((domains := os.getenv("TRACECAT__AUTH_ALLOWED_DOMAINS")) and domains.split(","))
     or []
@@ -1698,6 +1702,26 @@ TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT = max(
 
 A write made by a run whose chain already holds this many triggers queues
 nothing. Values above the chain's maximum length (10) act as 10.
+"""
+
+TRACECAT__TABLE_ROW_AUDIT_ENABLED = env_bool(
+    "TRACECAT__TABLE_ROW_AUDIT_ENABLED", default=True
+)
+"""Record every workspace table row change in ``table_row_change``. Defaults to true.
+
+An operator kill switch: when false, row writes record no history for any
+table, whatever the table's own ``audit_enabled`` setting. Set it on every
+service that writes table rows (API, executor, MCP server, workers).
+"""
+
+TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS = max(
+    1, int(os.environ.get("TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS") or 365)
+)
+"""Days of table row history to keep. Defaults to 365.
+
+History is stored in monthly partitions. The background worker's daily job
+drops a month once all of it is older than this, so up to a month more than
+this is kept.
 """
 
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(

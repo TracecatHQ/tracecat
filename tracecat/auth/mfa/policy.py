@@ -22,7 +22,7 @@ from tracecat.auth.mfa.constants import (
     ORG_MFA_REQUIRED_KEY,
     PLATFORM_ADMIN_MFA_REQUIRED_KEY,
 )
-from tracecat.db.engine import get_async_session_auth_context_manager
+from tracecat.db.engine import SupportsExecute, get_async_session_auth_context_manager
 from tracecat.db.models import (
     AccessToken,
     PlatformSetting,
@@ -102,7 +102,13 @@ def platform_admin_mfa_bypassed(user: User) -> bool:
     return user.is_superuser and config.TRACECAT__PLATFORM_ADMIN_MFA_BYPASS
 
 
-async def user_has_credentials(session: AsyncSession, user_id: uuid.UUID) -> bool:
+async def user_has_credentials(session: SupportsExecute, user_id: uuid.UUID) -> bool:
+    """Whether ``user_id`` has at least one enrolled WebAuthn security key.
+
+    Always reads committed database state directly (never process-locally cached)
+    so enrolling a first key on one API worker enforces MFA immediately on every
+    other worker, including step-up and recovery-code endpoints.
+    """
     result = await session.execute(
         select(exists().where(WebAuthnCredential.user_id == user_id))
     )
@@ -110,7 +116,11 @@ async def user_has_credentials(session: AsyncSession, user_id: uuid.UUID) -> boo
 
 
 async def get_session_mfa_state(
-    session: AsyncSession, user: User, access_token: AccessToken
+    session: AsyncSession,
+    user: User,
+    access_token: AccessToken,
+    *,
+    has_credentials: bool | None = None,
 ) -> SessionMfaState:
     if access_token.mfa_verified_at is not None:
         return SessionMfaState.VERIFIED
@@ -120,7 +130,12 @@ async def get_session_mfa_state(
         user.id
     ):
         return SessionMfaState.NOT_REQUIRED
-    if await user_has_credentials(session, user.id):
+    enrolled = (
+        has_credentials
+        if has_credentials is not None
+        else await user_has_credentials(session, user.id)
+    )
+    if enrolled:
         return SessionMfaState.CHALLENGE_REQUIRED
     if await mfa_required_by_policy(user):
         return SessionMfaState.ENROLLMENT_REQUIRED

@@ -1,18 +1,25 @@
 import asyncio
+import contextvars
 import random
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
 
 from tracecat.concurrency import (
     GatheringTaskGroup,
+    _reset_blocking_io_executor_after_fork,
     apartial,
     cooperative,
     cooperative_every,
     drain_future_through_cancellation,
+    gather_or_cancel,
+    get_blocking_io_executor,
     map_bounded,
     rejoin_future_through_cancellation,
+    run_blocking_rejoin_on_cancel,
 )
 
 
@@ -400,3 +407,175 @@ async def test_map_bounded_propagates_caller_cancellation_to_workers() -> None:
         await task
 
     assert cancelled == 4
+
+
+@pytest.mark.anyio
+async def test_run_blocking_rejoin_on_cancel_uses_dedicated_pool_and_preserves_context() -> (
+    None
+):
+    """Explicit executor runs off-loop on the named pool and copies contextvars."""
+    var: contextvars.ContextVar[str] = contextvars.ContextVar("test_var", default="")
+    token = var.set("propagated")
+    loop_thread_id = threading.get_ident()
+    pool = get_blocking_io_executor()
+
+    try:
+
+        def _capture() -> tuple[int, str, str]:
+            return (
+                threading.get_ident(),
+                threading.current_thread().name,
+                var.get(),
+            )
+
+        worker_id, worker_name, seen_var = await run_blocking_rejoin_on_cancel(
+            _capture,
+            executor=pool,
+        )
+    finally:
+        var.reset(token)
+
+    assert worker_id != loop_thread_id
+    assert worker_name.startswith("tracecat-blocking-io")
+    assert seen_var == "propagated"
+    assert 4 <= pool._max_workers <= 8
+
+
+@pytest.mark.anyio
+async def test_run_blocking_rejoin_on_cancel_waits_for_worker_on_repeated_cancel() -> (
+    None
+):
+    """Caller cancellation joins the worker thread before propagating."""
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def _blocking() -> None:
+        started.set()
+        release.wait(timeout=5)
+        finished.set()
+
+    task = asyncio.create_task(
+        run_blocking_rejoin_on_cancel(_blocking, executor=get_blocking_io_executor())
+    )
+    assert await asyncio.to_thread(started.wait, 5)
+
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    assert not finished.is_set()
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished.is_set()
+
+
+@pytest.mark.anyio
+async def test_blocking_io_executor_resets_after_fork() -> None:
+    """After-fork reset drops any inherited pool so a child spawns a fresh one."""
+    before = get_blocking_io_executor()
+    _reset_blocking_io_executor_after_fork()
+    after = get_blocking_io_executor()
+
+    assert after is not before
+    result = await run_blocking_rejoin_on_cancel(lambda: 42, executor=after)
+    assert result == 42
+    before.shutdown(wait=False)
+
+
+@pytest.mark.anyio
+async def test_run_blocking_aborts_queued_work_if_thread_start_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A queued item whose Thread.start() fails must never run on a later worker."""
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-abort")
+    abandoned_ran: list[bool] = []
+    real_start = threading.Thread.start
+
+    def fail_once(self: threading.Thread) -> None:
+        monkeypatch.setattr(threading.Thread, "start", real_start)
+        raise RuntimeError("can't start new thread")
+
+    try:
+        monkeypatch.setattr(threading.Thread, "start", fail_once)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            await run_blocking_rejoin_on_cancel(
+                lambda: abandoned_ran.append(True),
+                executor=pool,
+            )
+
+        # Restore thread creation and submit harmless work so a worker drains
+        # the pool's queue; the abandoned submission must be skipped.
+        assert await run_blocking_rejoin_on_cancel(lambda: "ok", executor=pool) == "ok"
+        assert abandoned_ran == []
+    finally:
+        pool.shutdown(wait=True)
+
+
+@pytest.mark.anyio
+async def test_gather_or_cancel_returns_results_in_input_order() -> None:
+    """Results preserve coroutine input order regardless of completion order."""
+    release_first = asyncio.Event()
+
+    async def first() -> str:
+        await asyncio.wait_for(release_first.wait(), timeout=1.0)
+        return "first"
+
+    async def second() -> int:
+        release_first.set()
+        return 2
+
+    assert await gather_or_cancel() == ()
+    a, b = await gather_or_cancel(first(), second())
+    assert (a, b) == ("first", 2)
+
+
+@pytest.mark.anyio
+async def test_gather_or_cancel_cancels_siblings_and_propagates_original_error() -> (
+    None
+):
+    """A failing sibling cancels and drains other tasks without ExceptionGroup wrapping."""
+    sibling_started = asyncio.Event()
+    sibling_cleaned_up = asyncio.Event()
+
+    async def failing() -> str:
+        await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+        raise ValueError("boom")
+
+    async def slow_sibling() -> str:
+        sibling_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            sibling_cleaned_up.set()
+        return "unreachable"
+
+    with pytest.raises(ValueError, match="^boom$"):
+        await gather_or_cancel(failing(), slow_sibling())
+
+    assert sibling_cleaned_up.is_set()
+
+
+@pytest.mark.anyio
+async def test_gather_or_cancel_drains_children_on_outer_cancellation() -> None:
+    """Cancelling the caller cancels and awaits all child tasks before returning."""
+    child_started = asyncio.Event()
+    child_cleaned_up = asyncio.Event()
+
+    async def child() -> None:
+        child_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            child_cleaned_up.set()
+
+    parent = asyncio.create_task(gather_or_cancel(child(), child()))
+    await asyncio.wait_for(child_started.wait(), timeout=1.0)
+    parent.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await parent
+
+    assert child_cleaned_up.is_set()

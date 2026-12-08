@@ -19,6 +19,7 @@ from tracecat.agent.executor_worker import (
 )
 from tracecat.agent.mcp.activities import persist_stdio_mcp_connection_activity
 from tracecat.agent.preset.activities import (
+    prepare_agent_run_activity,
     resolve_agent_config_activity,
     resolve_agent_preset_config_activity,
     resolve_agent_preset_version_ref_activity,
@@ -30,6 +31,7 @@ from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities as get_dsl_worker_activities
 from tracecat.search import indexing_schedule
 from tracecat.search.indexing_workflow import SearchIndexDispatcher
+from tracecat.tables import row_change_partitions
 from tracecat.triggers import dispatcher as trigger_event_dispatcher
 from tracecat.triggers.dispatcher import TriggerEventDispatcher
 
@@ -77,7 +79,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
 
     def _started(name: str) -> None:
         started.add(name)
-        if started == {"search", "case_triggers", "trigger_events"}:
+        if started == {"search", "case_triggers", "trigger_events", "partitions"}:
             shutdown_event.set()
 
     schedule = AsyncMock(side_effect=lambda *_: _started("search"))
@@ -92,6 +94,9 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
         "ensure_trigger_event_dispatcher",
         event_dispatcher,
     )
+    # Partition maintenance is a plain task, not a Temporal workflow.
+    partitions = AsyncMock(side_effect=lambda *_: _started("partitions"))
+    monkeypatch.setattr(row_change_partitions, "run_partition_maintenance", partitions)
     captured: dict[str, object] = {}
 
     class _FakeWorker:
@@ -123,6 +128,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     event_dispatcher.assert_awaited_once()
     assert event_dispatcher.await_args is not None
     assert event_dispatcher.await_args.args[1] == "test-bg-queue"
+    partitions.assert_awaited_once()
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows
@@ -139,6 +145,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
 
 def test_agent_worker_registers_preset_resolution_activities() -> None:
     names = _activity_names(get_agent_worker_activities())
+    assert _activity_name(prepare_agent_run_activity) in names
     assert _activity_name(resolve_agent_config_activity) in names
     assert _activity_name(resolve_agent_preset_config_activity) in names
     assert _activity_name(resolve_agent_preset_version_ref_activity) in names

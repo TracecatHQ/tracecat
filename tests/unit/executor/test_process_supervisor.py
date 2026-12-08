@@ -76,10 +76,12 @@ outer_pid = int(
         if line.startswith("PPid:")
     )
 )
+tmp_pid_file = pid_file.with_suffix(".tmp")
 if mode == "stop-monitor-kill-supervisor":
-    pid_file.write_text(f"{os.getpid()} {child.pid} {monitor_pid} {outer_pid}")
+    tmp_pid_file.write_text(f"{os.getpid()} {child.pid} {monitor_pid} {outer_pid}")
 else:
-    pid_file.write_text(f"{os.getpid()} {child.pid}")
+    tmp_pid_file.write_text(f"{os.getpid()} {child.pid}")
+os.replace(tmp_pid_file, pid_file)
 if mode == "failure":
     raise SystemExit(23)
 if mode == "kill-monitor":

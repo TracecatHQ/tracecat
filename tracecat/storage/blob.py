@@ -740,7 +740,7 @@ async def upload_file(
             if content_type:
                 kwargs["ContentType"] = content_type
 
-            await s3_client.put_object(**kwargs)
+            await s3_client.put_object(**kwargs)  # ty: ignore[invalid-argument-type]
             logger.info(
                 "File uploaded successfully",
                 key=log_key,
@@ -882,7 +882,7 @@ async def copy_file(
                 kwargs["ContentType"] = content_type
                 kwargs["MetadataDirective"] = "REPLACE"
 
-            await s3_client.copy_object(**kwargs)
+            await s3_client.copy_object(**kwargs)  # ty: ignore[invalid-argument-type]
             logger.info(
                 "File copied successfully",
                 source_key=log_source_key,

@@ -12,7 +12,7 @@ definition:
   expects:
     base_url:
       type: str | None
-      description: Okta domain base URL (e.g., 'https://your-org.okta.com')
+      description: Okta domain base URL (e.g., 'https://your-org.okta.com'). Used only when the `okta.base_url` workspace variable is not set.
       default: null
     app_id:
       type: str
@@ -45,7 +45,7 @@ definition:
       action: core.http_request
       args:
         method: PUT
-        url: ${{ inputs.base_url || VARS.okta.base_url }}/api/v1/apps/${{ inputs.app_id }}/groups/${{ inputs.group_id }}
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/apps/${{ inputs.app_id }}/groups/${{ inputs.group_id }}
         headers:
           Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
           Accept: "application/json"

@@ -4,6 +4,7 @@ import datetime
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from tracecat.dsl.common import DSLInput
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -20,14 +21,44 @@ class ResponseActionRunTarget:
     registry_lock: RegistryLock | None
     title: str
     alias: str | None
+    agent_session_id: uuid.UUID | None = None
+    """The session an agent target runs in, created before the run starts."""
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseActionTarget:
+    """What a response action runs, or what its revert or check runs."""
+
+    workflow_id: uuid.UUID | None = None
+    action_name: str | None = None
+    agent_preset_id: uuid.UUID | None = None
+    prompt: str | None = None
+    args: dict[str, Any] | None = None
+
+    @property
+    def is_set(self) -> bool:
+        return (
+            self.workflow_id is not None
+            or self.action_name is not None
+            or self.agent_preset_id is not None
+        )
+
+    @property
+    def runs_as_action(self) -> bool:
+        """Whether it runs as a one-step workflow, as an action or an agent does."""
+        return self.workflow_id is None
 
 
 @dataclass(slots=True)
 class RunRevertState:
     """How a run relates to reverts."""
 
+    response_action_id: uuid.UUID | None = None
+    """The response action it is a run, a revert or a check of."""
     has_revert: bool = False
     """Whether its response action has a revert that applies to it."""
+    has_check: bool = False
+    """Whether its response action has a check that applies to it."""
     is_check: bool = False
     """Whether it checks a run."""
     revert_started_at: datetime.datetime | None = None
@@ -41,10 +72,23 @@ class RunRevertState:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentRunSession:
+    """The session an agent ran in for a run of a response action."""
+
+    session_id: uuid.UUID
+    awaiting_approval: bool
+    """Whether a tool call of the session waits to be approved."""
+    agent_preset_id: uuid.UUID | None = None
+    """The agent the run ran, which may differ from the one it runs today."""
+    agent_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CommentRunTarget:
     """The run a comment command starts, as the comment records it.
 
-    ``id`` is the workflow ID, or the response action ID for a registry action.
+    ``id`` is the workflow ID, or the response action ID for a registry action
+    or an agent, which ``action_response_action_id`` then repeats.
     """
 
     id: uuid.UUID

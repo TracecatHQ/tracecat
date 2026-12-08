@@ -915,8 +915,8 @@ async def test_post_event_uses_custom_payload_headers_and_verify_ssl(
         timeout=10.0, verify=audit_service_module._delivery_ssl_context(False)
     )
     assert client_mock.post.await_count == 1
-    args = client_mock.post.await_args.args
-    kwargs = client_mock.post.await_args.kwargs
+    args = client_mock.post.await_args.args  # ty: ignore[missing-union-attribute]
+    kwargs = client_mock.post.await_args.kwargs  # ty: ignore[missing-union-attribute]
     assert args[0] == webhook_url
     assert kwargs["headers"] == {"X-Custom-Header": "custom-value"}
     assert kwargs["json"]["custom"] == "yes"
@@ -987,7 +987,7 @@ async def test_post_event_wraps_payload_when_attribute_configured(
     async_client_ctor.assert_called_once_with(
         timeout=10.0, verify=audit_service_module._delivery_ssl_context(True)
     )
-    kwargs = client_mock.post.await_args.kwargs
+    kwargs = client_mock.post.await_args.kwargs  # ty: ignore[missing-union-attribute]
     wrapped_payload = kwargs["json"]
     assert set(wrapped_payload.keys()) == {"event"}
     assert wrapped_payload["event"]["custom"] == "yes"
@@ -1783,3 +1783,17 @@ def test_sanitize_audit_metadata_drops_non_string_id_list_items():
     # Deliberately ill-typed items to exercise the runtime guard.
     data = cast(AuditMetadata, {"case_ids": [id_a, 42, None]})
     assert sanitize_audit_metadata(data) == {"case_ids": [id_a]}
+
+
+def test_sanitize_audit_metadata_keeps_secret_and_variable_names():
+    data = {
+        "secret_name": "slack",
+        "variable_name": "thresholds",
+        "key_names": ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"],
+        "value": "raw value must be dropped",
+    }
+    assert sanitize_audit_metadata(data) == {
+        "secret_name": "slack",
+        "variable_name": "thresholds",
+        "key_names": ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"],
+    }

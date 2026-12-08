@@ -32,6 +32,20 @@ def main():
         text=True,
     )
     assert output.strip() == '42'
+    for command in (
+        ['/usr/local/bin/rg', '--version'],
+        ['/usr/local/bin/yq', '--version'],
+        ['/usr/bin/file', '--version'],
+        ['/usr/bin/ssdeep', '-V'],
+        ['/usr/local/bin/7z', 'i'],
+        ['/usr/bin/xxd', '-l', '16', str(probe)],
+        [
+            '/usr/local/bin/yr', 'scan', '-C',
+            '/usr/local/share/yara-forge/yara-rules-core.yarc', str(probe),
+        ],
+        ['/usr/local/bin/betterleaks', 'dir', '--no-banner', str(probe)],
+    ):
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     return {'uid': os.getuid(), 'result': 42}
 """
 

@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Create list items
+  description: >-
+    Appends new items to the list. This operation is asynchronous: poll the returned
+    `operation_id` with get_bulk_operation. There is a limit of 1 pending bulk operation per
+    account.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rules/subresources/lists/subresources/items/methods/create/
+  namespace: tools.cloudflare_waf
+  name: create_list_items
+  expects:
+    list_id:
+      type: str
+      description: >-
+        The unique ID of the list.
+    account_id:
+      type: str
+      description: >-
+        The Account ID for this resource.
+    body:
+      type: list[dict[str, Any]]
+      description: >-
+        The items to append. Each item sets one of `ip` (an IPv4 address, an IPv4 CIDR,
+        an IPv6 address, or an IPv6 CIDR), `asn`, `hostname` or `redirect`, plus an
+        optional `comment`.
+  steps:
+    - ref: create_list_items
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rules.lists.items
+        method_name: create
+        params:
+          list_id: ${{ inputs.list_id }}
+          account_id: ${{ inputs.account_id }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.create_list_items.result }}

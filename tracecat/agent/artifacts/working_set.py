@@ -31,7 +31,7 @@ class ArtifactWorkingSetEntry(ArtifactWorkingSetSchema):
     path: str
     capabilities: list[Literal["read", "scratch_edit"]] = Field(
         default_factory=lambda: ["read", "scratch_edit"]
-    )
+    )  # ty: ignore[invalid-assignment]
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

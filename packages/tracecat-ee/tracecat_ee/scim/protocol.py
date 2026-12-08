@@ -227,7 +227,7 @@ async def _linked_user(
     """
     stmt = (
         select(ExternalUser, User)
-        .join(User, User.id == ExternalUser.user_id)  # pyright: ignore[reportArgumentType]
+        .join(User, User.id == ExternalUser.user_id)  # ty: ignore[invalid-argument-type]
         .where(
             ExternalUser.id == resource_id,
             ExternalUser.organization_id == organization_id,
@@ -263,11 +263,11 @@ async def list_users(
     if username is not None:
         conditions.append(func.lower(User.email) == username)
 
-    base = select(ExternalUser, User).join(User, User.id == ExternalUser.user_id)  # pyright: ignore[reportArgumentType]
+    base = select(ExternalUser, User).join(User, User.id == ExternalUser.user_id)  # ty: ignore[invalid-argument-type]
     total = await session.scalar(
         select(func.count())
         .select_from(ExternalUser)
-        .join(User, User.id == ExternalUser.user_id)  # pyright: ignore[reportArgumentType]
+        .join(User, User.id == ExternalUser.user_id)  # ty: ignore[invalid-argument-type]
         .where(*conditions)
     )
     rows = (

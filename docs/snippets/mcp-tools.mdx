@@ -191,6 +191,12 @@
   Use this to see run history, check which runs succeeded or failed, and find execution IDs for deeper inspection with `get_workflow_execution`.
 </ResponseField>
 
+<ResponseField name="list_workflow_activity" type="tool">
+  List who did what to a workflow in the last 7 days, newest first.
+
+  Covers who created, updated, published or deleted the workflow (updates keep old and new settings, schedules and case trigger, and the refs of changed actions), who started each run (with its trigger type and status), and who viewed a run in the UI. Works for a deleted workflow too.
+</ResponseField>
+
 <ResponseField name="rerun_workflow_execution" type="tool">
   Rerun a past execution against the draft or a published version.
 
@@ -236,7 +242,7 @@
 
   Only the arguments you pass change; the rest keep their saved values. A status-only call keeps the saved `event_types` and `tag_filters`: `"offline"` always works, and `"online"` works when the saved event types are non-empty and the workflow is published. Pass an empty list to clear `event_types` or `tag_filters`.
 
-  Valid `event_types` values: case_created, case_updated, case_closed, case_reopened, case_viewed, priority_changed, severity_changed, verdict_changed, status_changed, fields_changed, assignee_changed, attachment_created, attachment_deleted, tag_added, tag_removed, payload_changed, task_created, task_deleted, task_status_changed, task_priority_changed, task_workflow_changed, task_assignee_changed, dropdown_value_changed, table_row_linked, table_row_unlinked, comment_created, comment_updated, comment_deleted, comment_reply_created, comment_reply_updated, comment_reply_deleted, parent_changed, sub_cases_added, sub_cases_removed.
+  Valid `event_types` values: case_created, case_updated, case_closed, case_reopened, case_viewed, priority_changed, severity_changed, verdict_changed, status_changed, fields_changed, assignee_changed, attachment_created, attachment_deleted, tag_added, tag_removed, payload_changed, task_created, task_deleted, task_status_changed, task_priority_changed, task_workflow_changed, task_assignee_changed, dropdown_value_changed, table_row_linked, table_row_unlinked, comment_created, comment_updated, comment_deleted, comment_reply_created, comment_reply_updated, comment_reply_deleted, parent_changed, sub_cases_added, sub_cases_removed, case_deleted, description_changed, task_updated, duration_changed.
 </ResponseField>
 
 <ResponseField name="list_forms" type="tool">
@@ -288,11 +294,13 @@
 <ResponseField name="list_triggers" type="tool">
   List triggers with their config and bindings, newest first by default.
 
-  A trigger is a rule over events; its bindings start a Workflow or an Agent for each matching event. Kind `object_storage` fires once per object created in its source whose key starts with `config.key_prefix`. Kind `schedule` is a workflow schedule (the same one a workflow's `schedules` holds): it runs its own workflow on `config.cron` or `config.every`, and, with the `trigger_targets` plan feature, its other online bindings too. Kind `webhook` is a workflow's webhook (the one `get_webhook` shows), listed once it has been turned on: it runs its one bound workflow for each request to `config.url`. Kind `case_trigger` is a workflow's case trigger (the one `get_case_trigger` shows), listed once it has been turned on or made a trigger with `create_trigger`, or a case trigger with no workflow of its own (`config.workflow_id` null): it starts its online bindings for each case event in `config.event_types`. Kind `table` fires once for each row of `config.table_id` that is inserted or updated (`config.operations`) and matches `config.filter`. Forms are not listed here, though an online form starts its workflow on each submission: `list_forms` lists them, and they are managed with the form tools only.
+  A trigger is a rule over events; its bindings start a Workflow or an Agent for each matching event. Kind `object_storage` fires once per object created in its source whose key starts with `config.key_prefix`. Kind `schedule` is a workflow schedule (the same one a workflow's `schedules` holds): it runs its own workflow on `config.cron` or `config.every`, and, with the `trigger_targets` plan feature, its other online bindings too. Kind `webhook` is a workflow's webhook (the one `get_webhook` shows), listed once it has been turned on: it runs its one bound workflow for each request to `config.url`. Kind `case_trigger` is a workflow's case trigger (the one `get_case_trigger` shows), listed once it has been turned on or made a trigger with `create_trigger`, or a case trigger with no workflow of its own (`config.workflow_id` null): it starts its online bindings for each case event in `config.event_types`. Kind `table` fires once for each row of `config.table_id` that is inserted or updated (`config.operations`) and matches `config.filter`. Forms are not listed here, though an online form starts its workflow on each submission: `list_forms` lists them, and they are managed with the form tools only. Each binding carries `health` (`ok` or `cannot_start`) and a plain-language `health_reason` when its target cannot start (for example, an unpublished or invalid workflow definition, or a deleted workflow or agent preset).
 </ResponseField>
 
 <ResponseField name="get_trigger" type="tool">
   Get a trigger with its config and bindings.
+
+  Each binding carries `health` (`ok` or `cannot_start`) and a plain-language `health_reason` when its target cannot start.
 </ResponseField>
 
 <ResponseField name="list_trigger_runs" type="tool">
@@ -338,7 +346,7 @@
 <ResponseField name="create_trigger_binding" type="tool">
   Bind a trigger to a Workflow or an Agent, so each event starts it.
 
-  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `schedule` trigger always starts its own workflow, and with the `trigger_targets` plan feature also every other online target, once per fire (an agent gets the scheduled time and the schedule's inputs as data); without the feature it takes no other target. A `webhook` trigger always keeps its own workflow; other targets need the `trigger_targets` plan feature and wait mode off (`awaitable` false, set with `update_trigger`). A webhook target gets the request as today's webhook run does; an agent gets the request body only, as data. A `case_trigger` trigger takes other targets with the `trigger_targets` plan feature, and each case event starts every online one once; its own workflow's binding cannot be changed or removed. Its binding also needs `case:read`, since each case event reaches the target. A `table` trigger's binding also needs `table:read`, since each row reaches the target.
+  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `schedule` trigger always starts its own workflow, and with the `trigger_targets` plan feature also every other online target, once per fire (an agent gets the scheduled time and the schedule's inputs as data); without the feature it takes no other target. A `webhook` trigger always keeps its own workflow; other targets need the `trigger_targets` plan feature and wait mode off (`awaitable` false, set with `update_trigger`). A webhook target gets the request as today's webhook run does; an agent gets the request body only, as data. A `case_trigger` trigger takes other targets with the `trigger_targets` plan feature, and each case event starts every online one once; its own workflow's binding cannot be changed or removed. Its binding also needs `case:read`, since each case event reaches the target. A `table` trigger's binding also needs `table:read`, since each row reaches the target. Binding an unpublished workflow still succeeds and returns `health: "cannot_start"` with a plain-language `health_reason` warning.
 </ResponseField>
 
 <ResponseField name="update_trigger_binding" type="tool">
@@ -433,6 +441,34 @@
   Needs the custom views entitlement. Built-in views cannot be changed.
 </ResponseField>
 
+<ResponseField name="list_agent_peer_groups" type="tool">
+  List the workspace's agent peer groups, newest first.
+
+  A peer group lets its root agent sessions find each other and send each other messages. Each group has loop budgets within a rolling hour: ``max_turns`` caps how many peer messages the group delivers, and ``max_hops`` refuses a reply chain once its hop count reaches it. Hops count replies to peer messages, so an agent that keeps sending without receiving is bounded by ``max_turns`` alone.
+</ResponseField>
+
+<ResponseField name="create_agent_peer_group" type="tool">
+  Create an empty agent peer group. Needs ``agent:create``.
+
+  Add sessions with add_agent_peer_group_member; agents in the group then get tools to list their peers and send them messages.
+</ResponseField>
+
+<ResponseField name="list_agent_peer_group_members" type="tool">
+  List the agent sessions in a peer group, oldest member first.
+</ResponseField>
+
+<ResponseField name="add_agent_peer_group_member" type="tool">
+  Add a root agent session you can act on to a peer group you own.
+
+  Needs ``agent:execute``. Only the group's owner can add sessions to it. A session is in at most one group, and subagent sessions cannot join. Adding a session to its own group again is a no-op. The session's next turn gets the peer messaging tools.
+</ResponseField>
+
+<ResponseField name="remove_agent_peer_group_member" type="tool">
+  Remove an agent session from a peer group.
+
+  Needs ``agent:execute``. The group's owner can remove any member, and a session's owner can take their own session out. The session stays; it can no longer message the group, and the group can no longer message it. Add it back with add_agent_peer_group_member.
+</ResponseField>
+
 <ResponseField name="list_workflow_run_views" type="tool">
   List saved views of the Runs page you can see.
 
@@ -521,6 +557,14 @@
   List activity events for a case. Events are system-generated audit entries that track every change to a case — status changes, priority changes, assignee changes, comments, tasks, tags, field changes, etc.
 </ResponseField>
 
+<ResponseField name="get_case_state_at" type="tool">
+  Rebuild a case as it was at a moment from its recorded changes.
+
+  Starts from the snapshot taken when the case was created and applies each later recorded change up to ``at``, in order: status, priority, severity, verdict, assignee, summary, description, payload, parent, custom ``fields``, ``tags`` (each ``id`` and ``ref``) and ``dropdowns`` (by definition ID, each ``ref`` and ``option_id``). Tags and dropdowns are matched by ID, so renames don't split them. Custom fields are matched by name and field renames are not recorded, so a field renamed since keeps its old name in the result. Comments, tasks and attachments are not part of the state. Works for deleted cases by ID; a case deleted by ``at`` has ``deleted`` true and its last state. ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
+
+  Fails when the case was created after ``at``, or when its history can't be rebuilt: cases created before change lines were recorded, or whose snapshot was too large to store.
+</ResponseField>
+
 <ResponseField name="list_case_types" type="tool">
   List the workspace's case types by ref.
 
@@ -550,17 +594,19 @@
 </ResponseField>
 
 <ResponseField name="list_response_actions" type="tool">
-  List response actions: the workflows and registry actions that case tasks and comment slash commands may run.
+  List response actions: the workflows, registry actions and agents that case tasks and comment slash commands may run.
 </ResponseField>
 
 <ResponseField name="create_response_action" type="tool">
-  Add a workflow or registry action to the workspace's response actions.
+  Add a workflow, registry action or agent to the workspace's response actions.
 
-  Only response actions can be attached to case tasks or run from comment slash commands. Provide exactly one of ``workflow_id`` or ``action_name``.
+  Only response actions can be attached to case tasks or run from comment slash commands. Provide exactly one of ``workflow_id``, ``action_name`` or ``agent``.
+
+  An agent is an agent preset, which holds its instructions, skills, tools and the tools that need approval. A run of it starts a session of the agent with the ``prompt``, listed in the case's Agent sessions when a case task started it. The run returns what ``ai.preset_agent`` returns in a workflow: the agent's answer is in ``output``, next to ``session_id``, ``duration`` and ``usage``. A tool call that needs approval pauses the run until it is approved or denied in the session.
 </ResponseField>
 
 <ResponseField name="update_response_action" type="tool">
-  Update a response action's ref, title, description, default arguments, icon, security framework classification, revert or check.
+  Update a response action's ref, title, description, default arguments, agent, prompt, icon, security framework classification, revert or check.
 
   Fields left out keep their current value. Changing the ref fails while a case type or case task uses the response action.
 </ResponseField>
@@ -568,13 +614,15 @@
 <ResponseField name="check_response_action_run" type="tool">
   Check a run of a response action by running its check.
 
-  The check is the workflow or action the response action names as its ``check``, such as a check that the target exists. It gets the inputs the run would start with and the run itself is not started. Read what the check found from its execution. A check is advisory: a later run is not bound to what it saw.
+  The check is the workflow, action or agent the response action names as its ``check``, such as a check that the target exists. Its ``args`` or ``prompt`` read the inputs of the run from ``TRIGGER`` and what a finished run returned from ``RUN.result``. Read what the check found from its execution. A check is advisory: a later run is not bound to what it saw.
+
+  Without ``execution_id`` the check runs before a run: ``TRIGGER`` is the inputs the run would start with, ``RUN.result`` is empty, and the run itself is not started. With ``execution_id`` the check runs after that completed run: ``TRIGGER`` is the inputs it started with and ``RUN.result`` is what it returned.
 </ResponseField>
 
 <ResponseField name="revert_response_action_run" type="tool">
   Revert a completed run of a response action by running its revert.
 
-  The revert is the workflow or action the response action names as its ``revert``. Its ``args`` read the run: ``RUN.inputs`` is what the run was started with and ``RUN.result`` is what it returned. A revert workflow without args starts with the run's inputs. A run started from a case task is reverted on that task. A run can be reverted once; a revert that failed can be retried.
+  The revert is the workflow, action or agent the response action names as its ``revert``. Its ``args`` or ``prompt`` read the run: ``TRIGGER`` is what the run was started with and ``RUN.result`` is what it returned. A revert workflow without args starts with the run's inputs. A run started from a case task is reverted on that task. A run can be reverted once; a revert that failed can be retried.
 </ResponseField>
 
 <ResponseField name="list_defend_techniques" type="tool">
@@ -679,6 +727,45 @@
 
 <ResponseField name="update_table" type="tool">
   Update table metadata.
+</ResponseField>
+
+<ResponseField name="list_table_row_history" type="tool">
+  List a table row's recorded changes, newest first. Needs `table:read`.
+
+  Each change has `operation` (insert, update or delete), `old`, `new`, `created_at` and `actor`:
+
+  -> an insert has `old` null and `new` the whole row;
+  -> a delete has `old` the whole row and `new` null;
+  -> an update has the changed columns in both, except that `old` is null when another write changed the row at the same moment and its previous values couldn't be read;
+  -> a value over 64 KB, or nested too deeply to serialize, reads as `{"truncated": true, "sha256": ..., "bytes": ...}`.
+
+  `actor` says who made the change (user, agent, service account or system) and how (`via`: workflow, MCP, or null for directly). It is null when the change has no recorded change set, and `actor_type` is `unknown` when the change set no longer says who. `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while retention keeps their history; a dropped column's values stay in earlier changes until retention removes them. Changes are recorded only while both the table's `audit_enabled` setting and the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are on.
+</ResponseField>
+
+<ResponseField name="get_table_row_state_at" type="tool">
+  Rebuild a table row as it was at a moment from its history. Needs `table:read`.
+
+  Starts from the row's latest insert up to `at` and applies each later update's new values in order. A row deleted by `at` has `deleted` true and its last values. `row` holds the visible columns; `updated_at` is the time of the last history line applied. `applied_change_ids` lists the history lines used. Works for deleted rows and rows of deleted tables while retention keeps their history.
+
+  Fails when the row was inserted after `at`, when its insert isn't in its history (the row predates history, history was off for the table, or retention removed it), or when a column was added, dropped, renamed or retyped, the table's history setting changed, or the table was deleted between its insert and `at`.
+</ResponseField>
+
+<ResponseField name="list_overrides" type="tool">
+  List overrides, newest first.
+
+  An override is a person's direct change (not through a workflow or an MCP client) to a case field or a table row value that an agent (including an MCP client) or a workflow set. Each item has `kind` (`case` or `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and `overridden`: the replaced change (`old`, `value`, `created_at`, `actor`). `users` holds the people the actors name. Case overrides need `case:read` and table row overrides `table:read`. Without one, that kind is left out of an unfiltered list, and filtering by `case_id` or `table_id` without its scope fails.
+</ResponseField>
+
+<ResponseField name="export_overrides" type="tool">
+  Export overrides as flat dataset records, newest first, one page at a time.
+
+  The same overrides, filters and scopes as `list_overrides`, as records for feedback and evaluation datasets (`GET /overrides/export` streams the same records as NDJSON). Each record has `kind`, `override_id`, `overridden_id`, `case_id` and `field_key` or `table_id`, `row_id` and `columns`; `before_value` (before the agent's change), `agent_value` and `human_value` (for a table row, only the overridden columns); `agent_changed_at` and `human_changed_at`; the overridden change's `agent_actor_type`, `agent_via`, `agent_preset_id`, `agent_preset_version_id`, `agent_session_id`, `tool_call_id` and `wf_exec_id`; `transcript_url`, an app-relative link to the agent session (null without one, as for MCP clients and workflows); and `human_user_id`. For a change made via a workflow, `agent_actor_type` is whoever the workflow ran as and `agent_via` is `workflow`.
+</ResponseField>
+
+<ResponseField name="list_table_schema_events" type="tool">
+  List a table's schema changes, newest first. Needs ``table:read``.
+
+  Each event has a ``type``: ``table_created``, ``table_updated``, ``table_deleted``, ``column_created``, ``column_updated`` or ``column_deleted``. ``data`` holds the table or column definition, or the ``old`` and ``new`` values of the settings that changed: a table's ``name`` and ``audit_enabled``, and a column's ``name``, ``type``, ``nullable``, ``default``, ``options`` and ``is_index`` (a unique index created or dropped). A ``column_updated`` event's ``data`` also has ``column_id`` and ``column_name`` (the name after the change). Row values are never recorded here: dropping a column deletes its current values, and values already in row history (see ``list_table_row_history``) stay there until retention removes them. A deleted table's history stays readable by its ID. ``actor`` has the same shape as on case events (see ``list_case_events``), and ``users`` holds the people the actors name.
 </ResponseField>
 
 <ResponseField name="list_table_tree" type="tool">

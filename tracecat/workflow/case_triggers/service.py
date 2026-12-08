@@ -28,8 +28,10 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
+from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
@@ -53,10 +55,13 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
 from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig, CaseTriggerUpdate
+from tracecat.workflow.events.enums import WorkflowUpdateSection
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workspace_sync.enums import SyncResourceType
 
 # The trigger name column is 255 characters; leave room for the suffix.
 _TITLE_IN_NAME_MAX = 255 - len(" case trigger")
+_CASE_TRIGGER_SECTIONS = frozenset({WorkflowUpdateSection.CASE_TRIGGER})
 
 
 def default_trigger_name(workflow_title: str | None) -> str:
@@ -84,6 +89,10 @@ class CaseTriggersService(BaseWorkspaceService):
     """Manage workflow case trigger configuration."""
 
     service_name = "case_triggers"
+
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
 
     def _case_trigger_upsert_audit_details(
         self,
@@ -330,17 +339,20 @@ class CaseTriggersService(BaseWorkspaceService):
                 check_targets=check_targets,
             )
         except TracecatNotFoundError:
-            resolved_tags = await self._resolve_tag_filters(
-                params.tag_filters, create_missing=create_missing_tags
-            )
-            case_trigger = CaseTrigger(
-                workspace_id=self.workspace_id,
-                workflow_id=WorkflowUUID.new(workflow_id),
-                status=params.status,
-                event_types=[evt.value for evt in params.event_types],
-                tag_filters=resolved_tags,
-            )
-            self.session.add(case_trigger)
+            async with self.events.recording_update(
+                WorkflowUUID.new(workflow_id), _CASE_TRIGGER_SECTIONS
+            ):
+                resolved_tags = await self._resolve_tag_filters(
+                    params.tag_filters, create_missing=create_missing_tags
+                )
+                case_trigger = CaseTrigger(
+                    workspace_id=self.workspace_id,
+                    workflow_id=WorkflowUUID.new(workflow_id),
+                    status=params.status,
+                    event_types=[evt.value for evt in params.event_types],
+                    tag_filters=resolved_tags,
+                )
+                self.session.add(case_trigger)
             if commit:
                 await self.session.commit()
                 await self.session.refresh(case_trigger)
@@ -401,63 +413,68 @@ class CaseTriggersService(BaseWorkspaceService):
                 matches. On by default; only Git sync turns it off.
         """
         title = await self._lock_workflow(workflow_id)
-        updates = params.model_dump(exclude_unset=True)
-        # Tags first, before the case trigger row is locked: resolving can
-        # insert a missing tag, and a tag rename holds its new ref while it
-        # waits to rewrite case triggers' filters. Waiting on that insert
-        # while holding a case trigger row could close a cycle.
-        # Not committed here, so the workflow lock holds until the write below.
-        current = await self._ensure_case_trigger_exists(workflow_id, commit=False)
-        tags_given = "tag_filters" in updates
-        tag_filters = updates["tag_filters"] if tags_given else current.tag_filters
-        if tag_filters is None:
-            resolved_tags = []
-        else:
-            resolved_tags = await self._resolve_tag_filters(
-                tag_filters, create_missing=create_missing_tags
+        async with self.events.recording_update(
+            WorkflowUUID.new(workflow_id), _CASE_TRIGGER_SECTIONS
+        ):
+            updates = params.model_dump(exclude_unset=True)
+            # Tags first, before the case trigger row is locked: resolving can
+            # insert a missing tag, and a tag rename holds its new ref while it
+            # waits to rewrite case triggers' filters. Waiting on that insert
+            # while holding a case trigger row could close a cycle.
+            # Not committed here, so the workflow lock holds until the write below.
+            current = await self._ensure_case_trigger_exists(workflow_id, commit=False)
+            tags_given = "tag_filters" in updates
+            tag_filters = updates["tag_filters"] if tags_given else current.tag_filters
+            if tag_filters is None:
+                resolved_tags = []
+            else:
+                resolved_tags = await self._resolve_tag_filters(
+                    tag_filters, create_missing=create_missing_tags
+                )
+            case_trigger = await self._ensure_case_trigger_exists(
+                workflow_id, commit=False, lock=True
             )
-        case_trigger = await self._ensure_case_trigger_exists(
-            workflow_id, commit=False, lock=True
-        )
-        if not tags_given:
-            # The row's filters were resolved above only to check them, as
-            # every write always has: a deleted tag's ref still refuses (or,
-            # with create_missing_tags, comes back). The value written is the
-            # locked row's: a rename that committed meanwhile rewrote it.
-            resolved_tags = list(case_trigger.tag_filters or [])
+            if not tags_given:
+                # The row's filters were resolved above only to check them, as
+                # every write always has: a deleted tag's ref still refuses (or,
+                # with create_missing_tags, comes back). The value written is the
+                # locked row's: a rename that committed meanwhile rewrote it.
+                resolved_tags = list(case_trigger.tag_filters or [])
 
-        status = updates.get("status", case_trigger.status)
-        event_types = updates.get("event_types", case_trigger.event_types)
-        if isinstance(event_types, list):
-            event_types = [
-                evt.value if hasattr(evt, "value") else evt for evt in event_types
-            ]
-        if status == "online" and not event_types:
-            raise TracecatValidationError(
-                "event_types must be non-empty when status is online"
+            status = updates.get("status", case_trigger.status)
+            event_types = updates.get("event_types", case_trigger.event_types)
+            if isinstance(event_types, list):
+                event_types = [
+                    evt.value if hasattr(evt, "value") else evt for evt in event_types
+                ]
+            if status == "online" and not event_types:
+                raise TracecatValidationError(
+                    "event_types must be non-empty when status is online"
+                )
+            if status == "online":
+                await self._ensure_workflow_has_runnable_definition(workflow_id)
+            makes_live = status == "online" and (
+                case_trigger.status != "online"
+                or "event_types" in updates
+                or "tag_filters" in updates
             )
-        if status == "online":
-            await self._ensure_workflow_has_runnable_definition(workflow_id)
-        makes_live = status == "online" and (
-            case_trigger.status != "online"
-            or "event_types" in updates
-            or "tag_filters" in updates
-        )
-        if check_targets and makes_live:
-            await self._check_can_run_other_targets(case_trigger)
+            if check_targets and makes_live:
+                await self._check_can_run_other_targets(case_trigger)
 
-        case_trigger.status = status
-        case_trigger.event_types = list(event_types) if event_types is not None else []
-        case_trigger.tag_filters = resolved_tags
+            case_trigger.status = status
+            case_trigger.event_types = (
+                list(event_types) if event_types is not None else []
+            )
+            case_trigger.tag_filters = resolved_tags
 
-        self.session.add(case_trigger)
-        await self._write_trigger_row(
-            case_trigger,
-            status_set="status" in updates,
-            name=trigger_name,
-            default_name=default_trigger_name(title),
-            as_trigger=as_trigger,
-        )
+            self.session.add(case_trigger)
+            await self._write_trigger_row(
+                case_trigger,
+                status_set="status" in updates,
+                name=trigger_name,
+                default_name=default_trigger_name(title),
+                as_trigger=as_trigger,
+            )
         if commit:
             await self.session.commit()
             await self.session.refresh(case_trigger)
@@ -693,12 +710,13 @@ class CaseTriggersService(BaseWorkspaceService):
             TracecatNotFoundError: If no case trigger belongs to the trigger.
         """
         workflow_id = await self._lock_trigger_case_trigger(trigger_id)
-        case_trigger = await self._ensure_case_trigger_exists(
-            workflow_id, commit=False, lock=True
-        )
-        case_trigger.status = TriggerStatus.OFFLINE.value
-        self.session.add(case_trigger)
-        await self.session.flush()
+        async with self.events.recording_update(workflow_id, _CASE_TRIGGER_SECTIONS):
+            case_trigger = await self._ensure_case_trigger_exists(
+                workflow_id, commit=False, lock=True
+            )
+            case_trigger.status = TriggerStatus.OFFLINE.value
+            self.session.add(case_trigger)
+            await self.session.flush()
         # The key nulls case_trigger.trigger_id; the binding goes by cascade.
         await self.session.execute(
             delete(Trigger).where(

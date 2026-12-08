@@ -90,11 +90,13 @@ async def temporary_ssh_agent(
             raise RuntimeError("Failed to start ssh-agent") from e
 
         try:
-            ssh_auth_sock = stdout.split("SSH_AUTH_SOCK=", maxsplit=1)[1].split(
-                ";", maxsplit=1
+            ssh_auth_sock = stdout.split("SSH_AUTH_SOCK=", maxsplit=1)[1].split(  # ty: ignore[invalid-argument-type]
+                ";",  # ty: ignore[invalid-argument-type]
+                maxsplit=1,
             )[0]
-            ssh_agent_pid = stdout.split("SSH_AGENT_PID=", maxsplit=1)[1].split(
-                ";", maxsplit=1
+            ssh_agent_pid = stdout.split("SSH_AGENT_PID=", maxsplit=1)[1].split(  # ty: ignore[invalid-argument-type]
+                ";",  # ty: ignore[invalid-argument-type]
+                maxsplit=1,
             )[0]
         except IndexError as exc:
             raise RuntimeError("ssh-agent returned an invalid environment") from exc
@@ -105,8 +107,8 @@ async def temporary_ssh_agent(
             SSH_AGENT_PID=ssh_agent_pid,
         )
         env = SshEnv(
-            ssh_auth_sock=ssh_auth_sock,
-            ssh_agent_pid=ssh_agent_pid,
+            ssh_auth_sock=ssh_auth_sock,  # ty: ignore[invalid-argument-type]
+            ssh_agent_pid=ssh_agent_pid,  # ty: ignore[invalid-argument-type]
         )
         yield env
     finally:
@@ -319,7 +321,7 @@ async def add_ssh_key_to_agent(
 
 async def get_ssh_command(git_url: GitUrl, role: Role, session: AsyncSession) -> str:
     """Get an SSH command for the given Git URL and SSH key."""
-    role = role or ctx_role.get()
+    role = role or ctx_role.get()  # ty: ignore[invalid-assignment]
     service = SecretsService(session=session, role=role)
     ssh_key = await service.get_ssh_key()
     ssh_cmd = await prepare_ssh_key_file(git_url=git_url, ssh_key=ssh_key)

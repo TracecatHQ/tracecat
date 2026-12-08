@@ -34,6 +34,7 @@ from tracecat.response_actions.schemas import (
     DEFEND_TECHNIQUE_ID_MAX_LENGTH,
     DEFEND_TECHNIQUE_ID_PATTERN,
     DefendCatalogRead,
+    ResponseActionCheckRunCreate,
     ResponseActionCreate,
     ResponseActionRead,
     ResponseActionRevertRunCreate,
@@ -196,24 +197,33 @@ async def create_response_action_run(
     try:
         response_action = await service.get_response_action(response_action_id)
         payload, task = await build_run_inputs(service, response_action, params)
-        target = await service.build_run_target(response_action)
-        run_text = (
-            await render_case_task_run_text(session, role, task)
-            if task is not None
-            else None
+        target = await service.build_run_target(
+            response_action, case_id=task.case_id if task is not None else None
         )
-        executions = await WorkflowExecutionsService.connect(role=role)
-        response = executions.create_workflow_execution_nowait(
-            dsl=target.dsl,
-            wf_id=target.wf_id,
-            payload=payload,
-            registry_lock=target.registry_lock,
-            correlation_id=(
-                build_case_task_correlation_id(task.id) if task is not None else None
-            ),
-        )
+        async with service.starting(target):
+            run_text = (
+                await render_case_task_run_text(session, role, task)
+                if task is not None
+                else None
+            )
+            executions = await WorkflowExecutionsService.connect(role=role)
+            response = executions.create_workflow_execution_nowait(
+                dsl=target.dsl,
+                wf_id=target.wf_id,
+                payload=payload,
+                registry_lock=target.registry_lock,
+                correlation_id=(
+                    build_case_task_correlation_id(task.id)
+                    if task is not None
+                    else None
+                ),
+                on_start_failed=service.background_start_cleanup(target),
+            )
         if task is not None:
             await record_case_task_run(session, task, response["wf_exec_id"], run_text)
+        await service.record_agent_run(target, response["wf_exec_id"])
+        if target.agent_session_id is not None:
+            response["agent_session_id"] = target.agent_session_id
         return response
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
@@ -234,17 +244,23 @@ async def create_response_action_check_run(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
     response_action_id: ResponseActionPathIdentifier,
-    params: ResponseActionRunCreate,
+    params: ResponseActionCheckRunCreate,
 ) -> WorkflowExecutionCreateResponse:
     """Start the check of a run of a response action.
 
-    The check is the workflow or action the response action names as its
-    check, such as a check that the target exists. It gets the inputs the
-    run would start with: a check action reads them from `TRIGGER` in its
-    arguments, and a check workflow starts with its arguments evaluated
-    against them, or with the inputs themselves when it has none. The run
-    itself is not started. With `case_task_id`, the check is listed under
-    that case task.
+    The check is the workflow, action or agent the response action names as
+    its check, such as a check that the target exists. Its arguments or prompt
+    read the inputs of the run from `TRIGGER` and what a finished run returned
+    from `RUN.result`. A check workflow without arguments starts with the
+    inputs of the run.
+
+    Without `wf_exec_id`, the check runs before a run: `TRIGGER` is the
+    inputs a run would start with, `RUN.result` is empty, and the run itself
+    is not started. With `case_task_id`, the check is listed under that case
+    task. With `wf_exec_id`, the check runs after that completed run:
+    `TRIGGER` is the inputs it started with, `RUN.result` is what it
+    returned, and the check is listed under the case task the run was started
+    from.
     """
     service = ResponseActionsService(session, role=role)
     try:
@@ -272,9 +288,9 @@ async def create_response_action_revert_run(
 ) -> WorkflowExecutionCreateResponse:
     """Revert a completed run of a response action by running its revert.
 
-    The revert is the workflow or action the response action names as its
-    revert. Its arguments read the run: `RUN.inputs` is what it was started
-    with and `RUN.result` is what it returned. A revert workflow without
+    The revert is the workflow, action or agent the response action names as
+    its revert. Its arguments or prompt read the run: `TRIGGER` is what it was
+    started with and `RUN.result` is what it returned. A revert workflow without
     arguments starts with the run's inputs. A run
     started from a case task is reverted on that task. Returns 409 when the
     run is already reverted or being reverted.

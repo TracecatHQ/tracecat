@@ -166,11 +166,11 @@ async def list_my_pending_invitations(
         select(Invitation, Organization, User)
         .join(
             Organization,
-            Organization.id == Invitation.organization_id,  # pyright: ignore[reportArgumentType]
+            Organization.id == Invitation.organization_id,
         )
         .outerjoin(
             User,
-            User.id == Invitation.invited_by,  # pyright: ignore[reportArgumentType]
+            User.id == Invitation.invited_by,  # ty: ignore[invalid-argument-type]
         )
         .where(
             func.lower(Invitation.email) == user.email.lower(),
@@ -235,7 +235,7 @@ async def get_invitation_by_token(
     inviter_email: str | None = None
     if invitation.invited_by:
         inviter_result = await session.execute(
-            select(User).where(User.id == invitation.invited_by)  # pyright: ignore[reportArgumentType]
+            select(User).where(User.id == invitation.invited_by)  # ty: ignore[invalid-argument-type]
         )
         inviter = inviter_result.scalar_one_or_none()
         inviter_name, inviter_email = _get_user_display_name_and_email(inviter)

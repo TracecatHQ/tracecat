@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: Delete API key
+  description: >-
+    Deletes an API key. Deleted key can be retrieved within 30 days of deletion.
+  display_group: Google Cloud API Keys
+  doc_url: https://cloud.google.com/api-keys/docs/reference/rest/v2/projects.locations.keys/delete
+  namespace: tools.google_cloud_api_keys
+  name: delete_key
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Required. The resource name of the API key to be deleted.
+    etag:
+      type: str | None
+      description: >-
+        Optional. The etag known to the client for the expected state of the key. This is to be
+        used for optimistic concurrency.
+      default: null
+  steps:
+    - ref: delete_key
+      action: tools.google_api.call_api
+      args:
+        service_name: apikeys
+        version: v2
+        resource: projects.locations.keys
+        method_name: delete
+        params:
+          name: ${{ inputs.name }}
+          etag: ${{ inputs.etag }}
+  returns: ${{ steps.delete_key.result }}

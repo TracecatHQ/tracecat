@@ -722,6 +722,7 @@ export type AgentControlRequest =
 export type AgentControlStatus =
   | "accepted"
   | "rejected"
+  | "started"
   | "withdrawn"
   | "too_late"
 
@@ -937,6 +938,56 @@ export type AgentOutput = {
   duration: number
   usage?: RunUsage | null
   session_id: string
+}
+
+/**
+ * A new peer group and its loop budgets.
+ */
+export type AgentPeerGroupCreate = {
+  name: string
+  description?: string | null
+  /**
+   * Hop limit for one agent-to-agent reply chain in the budget window: a message whose hop count reaches it is refused. A message's hop count is one more than the highest hop its sender received, so max_turns alone bounds an agent that sends without receiving.
+   */
+  max_hops?: number
+  /**
+   * Most peer messages the group may deliver in the budget window.
+   */
+  max_turns?: number
+}
+
+/**
+ * A root agent session to add to a peer group.
+ */
+export type AgentPeerGroupMemberCreate = {
+  session_id: string
+}
+
+/**
+ * A session in a peer group.
+ */
+export type AgentPeerGroupMemberRead = {
+  group_id: string
+  session_id: string
+  /**
+   * The session's title; null unless you may act on the session.
+   */
+  title?: string | null
+  created_at: string
+}
+
+/**
+ * A peer group.
+ */
+export type AgentPeerGroupRead = {
+  id: string
+  name: string
+  description: string | null
+  max_hops: number
+  max_turns: number
+  created_by: string | null
+  created_at: string
+  updated_at: string
 }
 
 /**
@@ -1986,7 +2037,7 @@ export type AgentSettingsUpdate = {
 }
 
 /**
- * A message for the running turn to take into account before it answers.
+ * A message for the running turn, or to start a new turn if none runs.
  */
 export type AgentSteerControl = {
   type: "steer"
@@ -1995,6 +2046,10 @@ export type AgentSteerControl = {
    */
   id: string
   text: string
+  /**
+   * The page the chat is docked on. Used only when no turn is running and this steer starts a new turn; ignored when steering a running turn.
+   */
+  page_context?: ChatPageContext | null
 }
 
 /**
@@ -2230,13 +2285,25 @@ export type AssigneeChangedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type AssistantMessage = {
@@ -2292,13 +2359,25 @@ export type AttachmentCreatedEventRead = {
   content_type: string
   size: number
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -2312,14 +2391,28 @@ export type AttachmentDeletedEventRead = {
   type?: "attachment_deleted"
   attachment_id: string
   file_name: string
+  content_type?: string | null
+  size?: number | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -3273,6 +3366,41 @@ export type CaseCriteria_Output = {
 }
 
 /**
+ * Event for when a case is deleted. Kept with the case's other events.
+ */
+export type CaseDeletedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "case_deleted"
+  /**
+   * The case just before deletion.
+   */
+  snapshot: CaseSnapshot
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+/**
  * Create a new dropdown definition with initial options.
  */
 export type CaseDropdownDefinitionCreate = {
@@ -3559,6 +3687,18 @@ export type CaseDurationRead = {
 }
 
 /**
+ * A per-case duration record's values.
+ */
+export type CaseDurationSnapshot = {
+  definition_id: string
+  start_event_id?: string | null
+  end_event_id?: string | null
+  started_at?: string | null
+  ended_at?: string | null
+  duration?: string | null
+}
+
+/**
  * Patch payload for case duration records.
  */
 export type CaseDurationUpdate = {
@@ -3608,6 +3748,10 @@ export type CaseEventRead =
   | ParentChangedEventRead
   | SubCasesAddedEventRead
   | SubCasesRemovedEventRead
+  | CaseDeletedEventRead
+  | DescriptionChangedEventRead
+  | TaskUpdatedEventRead
+  | DurationChangedEventRead
 
 /**
  * Start the trigger's targets for each case event of the chosen types.
@@ -3706,6 +3850,10 @@ export type CaseEventType =
   | "parent_changed"
   | "sub_cases_added"
   | "sub_cases_removed"
+  | "case_deleted"
+  | "description_changed"
+  | "task_updated"
+  | "duration_changed"
 
 export type CaseEventsWithUsers = {
   /**
@@ -4205,6 +4353,128 @@ export type CaseSeverity =
   | "other"
 
 /**
+ * A case's state at one moment, as a case created or deleted event records it.
+ *
+ * Tags and dropdowns are identified by ID, the same IDs the ``tag:<tag_id>``
+ * and ``dropdown:<definition_id>`` change lines use, so a snapshot still
+ * matches its lines after a tag or definition is renamed. Each also keeps
+ * its ref at the time, for display.
+ */
+export type CaseSnapshot = {
+  id: string
+  /**
+   * Null when the case is created: it is numbered later.
+   */
+  case_number?: number | null
+  status: CaseStatus
+  priority: CasePriority
+  severity: CaseSeverity
+  verdict?: CaseVerdict | null
+  assignee_id?: string | null
+  parent_id?: string | null
+  case_type_version_id?: string | null
+  /**
+   * The payload, or a truncation stub if too large.
+   */
+  payload?: unknown
+  fields?: {
+    [key: string]: unknown
+  }
+  tags?: Array<CaseSnapshotTag>
+  /**
+   * Each dropdown's value, by definition ID.
+   */
+  dropdowns?: {
+    [key: string]: CaseSnapshotDropdown
+  }
+  summary: string
+  description: string
+}
+
+/**
+ * A dropdown's value on a case, with the definition's ref at the time.
+ */
+export type CaseSnapshotDropdown = {
+  ref: string
+  option_id?: string | null
+}
+
+/**
+ * A tag on a case: its ID, which never changes, and its ref at the time.
+ */
+export type CaseSnapshotTag = {
+  id: string
+  ref: string
+}
+
+/**
+ * A case rebuilt from its change lines: a ``CaseSnapshot`` at a past moment.
+ *
+ * The same values, except that a summary or description over 64 KB was
+ * stored as a truncation stub, so it reads as one here. Each tag and
+ * dropdown has the ref recorded when it was last set (by the creation
+ * snapshot or its last change line).
+ */
+export type CaseState = {
+  id: string
+  /**
+   * Null when the case is created: it is numbered later.
+   */
+  case_number?: number | null
+  status: CaseStatus
+  priority: CasePriority
+  severity: CaseSeverity
+  verdict?: CaseVerdict | null
+  assignee_id?: string | null
+  parent_id?: string | null
+  case_type_version_id?: string | null
+  /**
+   * The payload, or a truncation stub if too large.
+   */
+  payload?: unknown
+  fields?: {
+    [key: string]: unknown
+  }
+  tags?: Array<CaseSnapshotTag>
+  /**
+   * Each dropdown's value, by definition ID.
+   */
+  dropdowns?: {
+    [key: string]: CaseSnapshotDropdown
+  }
+  summary: string | TruncatedValue
+  description: string | TruncatedValue
+}
+
+/**
+ * A case as it was at a moment, rebuilt from its change lines.
+ */
+export type CaseStateRead = {
+  case_id: string
+  /**
+   * The moment the state is for.
+   */
+  as_of: string
+  /**
+   * The case had been deleted by as_of; case is its last state.
+   */
+  deleted: boolean
+  case: CaseState
+  /**
+   * When the case was created. Null for a deleted case created before change lines were recorded.
+   */
+  created_at?: string | null
+  /**
+   * When the case was deleted, if by as_of.
+   */
+  deleted_at?: string | null
+  /**
+   * The change lines the state was built from, oldest first: the creation snapshot then each later line of a field in it up to as_of, or for a deleted case the deletion's last state.
+   */
+  applied_change_ids: Array<string>
+}
+
+/**
  * Case status values aligned with OCSF Incident Finding status.
  */
 export type CaseStatus =
@@ -4271,6 +4541,10 @@ export type CaseTableRowRead = {
     [key: string]: unknown
   } | null
   is_row_available?: boolean
+  /**
+   * Other cases in the workspace linked to the same row. Set when listing one case's linked rows; None elsewhere.
+   */
+  related_case_count?: number | null
   created_at: string
   updated_at: string
 }
@@ -4352,6 +4626,22 @@ export type CaseTaskRead = {
    * Case type task group the task belongs to.
    */
   group?: CaseTaskGroupRead | null
+}
+
+/**
+ * A task's state when it was created or deleted.
+ */
+export type CaseTaskSnapshot = {
+  title: string
+  description?: string | null
+  priority: CasePriority
+  status: CaseTaskStatus
+  assignee_id?: string | null
+  workflow_id?: string | null
+  response_action_id?: string | null
+  default_trigger_values?: {
+    [key: string]: unknown
+  } | null
 }
 
 /**
@@ -4931,13 +5221,25 @@ export type CaseViewedEventRead = {
   wf_exec_id?: string | null
   type?: "case_viewed"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type CatalogMappingAffectedPreset = {
@@ -4986,6 +5288,74 @@ export type CatalogMappingSelection = {
   source_catalog_id: string
   target_catalog_id: string
 }
+
+/**
+ * Who made a change. Every change has one of these actors.
+ *
+ * Workflows and MCP clients are not actors: they are how an actor made the
+ * change (see ``ChangeVia``).
+ */
+export type ChangeActorType =
+  | "user"
+  | "agent"
+  | "service_account"
+  | "system"
+  | "unknown"
+
+/**
+ * Who made a change, and how.
+ */
+export type ChangeSetRead = {
+  /**
+   * Who made the change: user, agent, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown; via is workflow when they recorded a run.
+   */
+  actor_type: ChangeActorType
+  /**
+   * User, agent session or service account ID. Null for system and for agents with no Tracecat session (MCP clients).
+   */
+  actor_id?: string | null
+  /**
+   * Current name of an agent (preset name, or session title for the session's owner) or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read or service account read access.
+   */
+  actor_name?: string | null
+  /**
+   * For an agent, the person whose authority it acted under.
+   */
+  on_behalf_of_user_id?: string | null
+  /**
+   * How the actor made the change: workflow (a workflow action running as the actor), mcp (an external MCP client), or null for directly.
+   */
+  via?: ChangeVia | null
+  /**
+   * Workflow the change was made via.
+   */
+  wf_id?: string | null
+  /**
+   * Current title of that workflow, looked up when read. Null without workflow:read.
+   */
+  wf_title?: string | null
+  /**
+   * Execution of the run the change was made via, or for an agent the run that started its session.
+   */
+  wf_exec_id?: string | null
+  /**
+   * Agent preset the session used at the time.
+   */
+  agent_preset_id?: string | null
+  /**
+   * Agent preset version the session used at the time.
+   */
+  agent_preset_version_id?: string | null
+  /**
+   * The agent tool call that made the change.
+   */
+  tool_call_id?: string | null
+}
+
+/**
+ * How the actor made a change, when not directly.
+ */
+export type ChangeVia = "workflow" | "mcp"
 
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.
@@ -5440,13 +5810,25 @@ export type ClosedEventRead = {
   old: CaseStatus
   new: CaseStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type Code = {
@@ -5486,6 +5868,13 @@ export type CollectionObject = {
 export type element_kind = "value" | "stored_object"
 
 /**
+ * A column's definition, as column created and deleted events record it.
+ */
+export type ColumnSnapshot = {
+  column: TableColumnRead
+}
+
+/**
  * Event for when a top-level comment is created.
  */
 export type CommentCreatedEventRead = {
@@ -5498,13 +5887,25 @@ export type CommentCreatedEventRead = {
   thread_root_id: string
   type?: "comment_created"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5525,13 +5926,25 @@ export type CommentDeletedEventRead = {
    */
   author_id?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5547,13 +5960,25 @@ export type CommentReplyCreatedEventRead = {
   thread_root_id: string
   type?: "comment_reply_created"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5574,13 +5999,25 @@ export type CommentReplyDeletedEventRead = {
    */
   author_id?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5596,13 +6033,25 @@ export type CommentReplyUpdatedEventRead = {
   thread_root_id: string
   type?: "comment_reply_updated"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5618,13 +6067,25 @@ export type CommentUpdatedEventRead = {
   thread_root_id: string
   type?: "comment_updated"
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type CommitInfo = {
@@ -5720,13 +6181,29 @@ export type CreatedEventRead = {
   wf_exec_id?: string | null
   type?: "case_created"
   /**
-   * The user who performed the action.
+   * The case as created. Tags and dropdowns set in the same request follow as their own events. Null on events recorded before snapshots.
+   */
+  snapshot?: CaseSnapshot | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type CursorPaginatedResponse_AdminOrgInvitationRead_ = {
@@ -6859,6 +7336,45 @@ export type DeferredToolUse = {
 }
 
 /**
+ * Event for when a case description is edited or restored.
+ */
+export type DescriptionChangedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "description_changed"
+  /**
+   * The case version this change wrote.
+   */
+  version_id?: string | null
+  /**
+   * The version restored, if this was a restore.
+   */
+  restored_from_version_id?: string | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+/**
  * The copy a detach created.
  */
 export type DetachedCopy = {
@@ -6915,13 +7431,66 @@ export type DropdownValueChangedEventRead = {
   new_option_id?: string | null
   new_option_label?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+/**
+ * Event for when a case's duration record is added, edited or removed.
+ */
+export type DurationChangedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "duration_changed"
+  duration_id: string
+  definition_name?: string | null
+  /**
+   * Null when the duration was added.
+   */
+  old?: CaseDurationSnapshot | null
+  /**
+   * Null when the duration was removed.
+   */
+  new?: CaseDurationSnapshot | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type DynamicToolUIPartInputAvailable = {
@@ -7555,13 +8124,25 @@ export type FieldChangedEventRead = {
   type?: "fields_changed"
   changes: Array<FieldDiff>
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type FieldDiff = {
@@ -8954,6 +9535,30 @@ export type IssuedServiceAccountApiKey = {
 }
 
 export type JoinStrategy = "any" | "all"
+
+/**
+ * One JSON Patch operation.
+ *
+ * Used for workflow edits (MCP and the internal API) and for the payload
+ * changes case events record.
+ */
+export type JsonPatchOperation = {
+  op: "add" | "remove" | "replace" | "move" | "copy" | "test"
+  path: string
+  from?: string | null
+  value?: JsonPatchValue | null
+}
+
+export type op = "add" | "remove" | "replace" | "move" | "copy" | "test"
+
+export type JsonPatchScalar = boolean | number | string | null
+
+export type JsonPatchValue =
+  | JsonPatchScalar
+  | Array<JsonPatchValue>
+  | {
+      [key: string]: JsonPatchValue
+    }
 
 export type JsonValue = unknown
 
@@ -10441,6 +11046,113 @@ export type OutputType =
     }
 
 /**
+ * The change an override replaced, made by an agent or via a workflow.
+ */
+export type OverriddenChangeRead = {
+  /**
+   * The replaced change line.
+   */
+  id: string
+  /**
+   * The value before it, in the same shape as value. Null when there was none, for example when it created the case or inserted the row.
+   */
+  old?: unknown
+  /**
+   * The value it set: the field's value for a case, or the values of the overridden columns for a table row. Null if it cleared it.
+   */
+  value?: unknown
+  created_at: string
+  /**
+   * Who made it, and how.
+   */
+  actor: ChangeSetRead
+}
+
+/**
+ * What a person overrode.
+ */
+export type OverrideKind = "case" | "table_row"
+
+/**
+ * A page of overrides, newest first, with the people they name.
+ */
+export type OverrideListRead = {
+  items: Array<OverrideRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
+}
+
+/**
+ * A person's direct change that replaced a value an agent or a workflow set.
+ */
+export type OverrideRead = {
+  /**
+   * The person's change line.
+   */
+  id: string
+  kind: OverrideKind
+  /**
+   * For a case.
+   */
+  case_id?: string | null
+  /**
+   * For a case, the field: status, severity, field:<ref>, tag:<tag_id> and so on (the keys of case change lines).
+   */
+  field_key?: string | null
+  /**
+   * For a table row.
+   */
+  table_id?: string | null
+  /**
+   * For a table row.
+   */
+  row_id?: string | null
+  /**
+   * For a table row, the columns the person changed (for a delete, every column) whose previous change was the replaced one.
+   */
+  columns?: Array<string> | null
+  /**
+   * Value before the person's change: the field's value, or for a table row the changed columns (the whole row for a delete).
+   */
+  old?: unknown
+  /**
+   * Value after it: the field's value, or for a table row the changed columns (null for a delete).
+   */
+  new?: unknown
+  /**
+   * When the person changed it.
+   */
+  created_at: string
+  /**
+   * The person who changed it.
+   */
+  actor: ChangeSetRead
+  overridden: OverriddenChangeRead
+}
+
+/**
  * A custom registry repository version that a package's actions need.
  */
 export type PackageRegistryRequirement = {
@@ -10477,6 +11189,30 @@ export type PackageResourceEntry = {
 }
 
 export type PackageResourceStatus = "explicit" | "implied" | "excluded"
+
+export type Page_AgentPeerGroupMemberRead_ = {
+  items: Array<AgentPeerGroupMemberRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_AgentPeerGroupRead_ = {
+  items: Array<AgentPeerGroupRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
 
 export type Page_CaseTypeReadMinimal_ = {
   items: Array<CaseTypeReadMinimal>
@@ -10670,13 +11406,25 @@ export type ParentChangedEventRead = {
   old?: CaseRef | null
   new?: CaseRef | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type PasswordChange = {
@@ -10694,13 +11442,29 @@ export type PayloadChangedEventRead = {
   wf_exec_id?: string | null
   type?: "payload_changed"
   /**
-   * The user who performed the action.
+   * JSON Patch (RFC 6902) from the old payload to the new one, or a truncation stub if too large. Null on events recorded before patches.
+   */
+  patch?: Array<JsonPatchOperation> | TruncatedValue | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -10910,13 +11674,25 @@ export type PriorityChangedEventRead = {
   old: CasePriority
   new: CasePriority
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -11578,13 +12354,25 @@ export type ReopenedEventRead = {
   old: CaseStatus
   new: CaseStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -11678,7 +12466,7 @@ export type ResourceRef = {
 }
 
 /**
- * A workflow or registry action to call, and the arguments to call it with.
+ * A workflow, registry action or agent to call, and what to call it with.
  */
 export type ResponseActionCall = {
   /**
@@ -11689,6 +12477,14 @@ export type ResponseActionCall = {
    * Registry action to run, for example `core.http_request`.
    */
   action_name?: string | null
+  /**
+   * Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.
+   */
+  agent?: string | null
+  /**
+   * What the agent is asked to do. Required with `agent`.
+   */
+  prompt?: string | null
   /**
    * An action's arguments, or a workflow's trigger inputs.
    */
@@ -11702,9 +12498,28 @@ export type ResponseActionCallRead = {
   workflow_alias?: string | null
   workflow_title?: string | null
   action_name?: string | null
+  /**
+   * Slug of the agent. Null when the agent was deleted.
+   */
+  agent?: string | null
+  agent_preset_id?: string | null
+  agent_name?: string | null
+  prompt?: string | null
   args?: {
     [key: string]: unknown
   } | null
+}
+
+export type ResponseActionCheckRunCreate = {
+  inputs?: unknown | null
+  /**
+   * Case task that started this run; the run is listed under it.
+   */
+  case_task_id?: string | null
+  /**
+   * Completed run of this response action to check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`, and is listed under the case task the run was started from. Leave out to check a run before it starts, with `inputs`.
+   */
+  wf_exec_id?: string | null
 }
 
 /**
@@ -11731,7 +12546,7 @@ export type ResponseActionClassificationRead = {
 }
 
 /**
- * Add a workflow or a registry action to the workspace's response actions.
+ * Add a workflow, a registry action or an agent to the workspace's response actions.
  */
 export type ResponseActionCreate = {
   workflow_id?: string | null
@@ -11739,6 +12554,14 @@ export type ResponseActionCreate = {
    * Registry action name, for example `tools.slack.post_message`.
    */
   action_name?: string | null
+  /**
+   * Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals.
+   */
+  agent?: string | null
+  /**
+   * What the agent is asked to do. Required with `agent`. It may read the inputs the task or comment runs it with from `TRIGGER`, for example `${{ TRIGGER.host }}`.
+   */
+  prompt?: string | null
   /**
    * Inputs the response action runs with. For an action they are its arguments, and values may be expressions over `TRIGGER`, the inputs the task or comment runs it with. For a workflow they are the base of its trigger payload.
    */
@@ -11770,11 +12593,11 @@ export type ResponseActionCreate = {
    */
   classification?: ResponseActionClassification | null
   /**
-   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.
    */
   revert?: ResponseActionCall | null
   /**
-   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.
+   * The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run.
    */
   check?: ResponseActionCall | null
 }
@@ -11782,10 +12605,10 @@ export type ResponseActionCreate = {
 /**
  * What a response action runs.
  */
-export type ResponseActionKind = "workflow" | "action"
+export type ResponseActionKind = "workflow" | "action" | "agent"
 
 /**
- * A workflow or registry action that case tasks and comment commands may run.
+ * A workflow, registry action or agent that case tasks and comment commands may run.
  */
 export type ResponseActionRead = {
   id: string
@@ -11809,9 +12632,19 @@ export type ResponseActionRead = {
   action_type?: string | null
   action_group?: string | null
   /**
-   * False when the action is no longer in the registry.
+   * False when the action is no longer in the registry, or the agent was deleted.
    */
   available?: boolean
+  /**
+   * Slug of the agent. Null unless it runs an agent.
+   */
+  agent?: string | null
+  agent_preset_id?: string | null
+  agent_name?: string | null
+  /**
+   * What the agent is asked to do.
+   */
+  prompt?: string | null
   args?: {
     [key: string]: unknown
   } | null
@@ -11828,15 +12661,15 @@ export type ResponseActionRead = {
    */
   classification?: ResponseActionClassificationRead
   /**
-   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.
    */
   revert?: ResponseActionCallRead | null
   /**
-   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.
+   * The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Null when it has none.
    */
   check?: ResponseActionCallRead | null
   /**
-   * Whether it has a revert workflow or action.
+   * Whether it has a revert workflow, action or agent.
    */
   revertible?: boolean
   /**
@@ -11849,7 +12682,7 @@ export type ResponseActionRead = {
 
 export type ResponseActionRevertRunCreate = {
   /**
-   * Completed run to revert. It must be a run of a response action that has a revert workflow or action.
+   * Completed run to revert. It must be a run of a response action that has a revert.
    */
   wf_exec_id: string
 }
@@ -11884,6 +12717,14 @@ export type ResponseActionUpdate = {
     [key: string]: unknown
   } | null
   /**
+   * Slug of the agent to run, for example `rds-operator`. The agent keeps its own instructions, skills, tools and tool approvals. Applies to a response action that runs an agent.
+   */
+  agent?: string | null
+  /**
+   * What the agent is asked to do. Applies to a response action that runs an agent.
+   */
+  prompt?: string | null
+  /**
    * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
    */
   icon?: string | null
@@ -11896,11 +12737,11 @@ export type ResponseActionUpdate = {
    */
   classification?: ResponseActionClassification | null
   /**
-   * The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.
    */
   revert?: ResponseActionCall | null
   /**
-   * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.
+   * The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Replaces the current one as a whole. Null removes it.
    */
   check?: ResponseActionCall | null
 }
@@ -12203,6 +13044,11 @@ export type RolloutRegistryPlan = {
 }
 
 /**
+ * What a table row history line records.
+ */
+export type RowChangeOperation = "insert" | "update" | "delete"
+
+/**
  * This object contains all the information needed to execute an action.
  */
 export type RunActionInput = {
@@ -12212,6 +13058,7 @@ export type RunActionInput = {
   stream_id?: string
   session_id?: string | null
   agent_session_id?: string | null
+  tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
   registry_lock: RegistryLock
@@ -12246,6 +13093,45 @@ export type RunContext = {
 }
 
 /**
+ * A run read from Temporal. Its actor is the user who started it, else Tracecat.
+ */
+export type RunStartedActivity = {
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+  type?: "run_started"
+  /**
+   * The workflow execution ID.
+   */
+  wf_exec_id: string
+  /**
+   * The current status of the run.
+   */
+  status?:
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED"
+    | "CANCELED"
+    | "TERMINATED"
+    | "CONTINUED_AS_NEW"
+    | "TIMED_OUT"
+    | null
+  /**
+   * How the run was started.
+   */
+  trigger_type: TriggerType
+  /**
+   * When the run finished, if it has.
+   */
+  close_time?: string | null
+}
+
+/**
  * LLM usage associated with an agent run.
  */
 export type RunUsage = {
@@ -12253,6 +13139,22 @@ export type RunUsage = {
   tool_calls?: number
   input_tokens?: number
   output_tokens?: number
+}
+
+export type RunViewedActivity = {
+  type?: "run_viewed"
+  /**
+   * The workflow execution that was viewed.
+   */
+  wf_exec_id: string
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
 }
 
 /**
@@ -12703,7 +13605,7 @@ export type ScimPatchOperation = {
   value?: unknown
 }
 
-export type op = "add" | "remove" | "replace"
+export type op2 = "add" | "remove" | "replace"
 
 /**
  * A counted list of people; ``items`` is a preview unless ``full`` was asked.
@@ -13469,13 +14371,25 @@ export type SeverityChangedEventRead = {
   old: CaseSeverity
   new: CaseSeverity
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14033,13 +14947,25 @@ export type StatusChangedEventRead = {
   old: CaseStatus
   new: CaseStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14080,13 +15006,25 @@ export type SubCasesAddedEventRead = {
   type?: "sub_cases_added"
   sub_cases: Array<CaseRef>
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14100,13 +15038,25 @@ export type SubCasesRemovedEventRead = {
   type?: "sub_cases_removed"
   sub_cases: Array<CaseRef>
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14413,6 +15363,10 @@ export type TableRead = {
   id: string
   name: string
   columns: Array<TableColumnRead>
+  /**
+   * The table's row history setting: whether its row writes are recorded. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
+   */
+  audit_enabled?: boolean
 }
 
 /**
@@ -14458,6 +15412,70 @@ export type TableRowBatchUpdateResponse = {
 }
 
 /**
+ * One change to a table row: an insert, an update or a delete.
+ */
+export type TableRowChangeRead = {
+  id: string
+  operation: RowChangeOperation
+  /**
+   * Values before the change: the whole row for a delete, the changed columns for an update, null for an insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
+   */
+  old?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Values after the change: the whole row for an insert, the changed columns for an update, null for a delete.
+   */
+  new?: {
+    [key: string]: unknown
+  } | null
+  created_at: string
+  /**
+   * Who made the change, and how. Null if it was not recorded.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * For a change an agent made, or one made via a workflow: the first person whose direct change replaced one of its values, meaning that change was the next one to that column (a delete replaces every column). Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+/**
+ * A page of a row's history, newest first, with the people it names.
+ */
+export type TableRowHistoryRead = {
+  items: Array<TableRowChangeRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
+}
+
+/**
  * Insert model for a table row.
  */
 export type TableRowInsert = {
@@ -14497,13 +15515,25 @@ export type TableRowLinkedEventRead = {
   table_name?: string | null
   row_id: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14514,6 +15544,40 @@ export type TableRowRead = {
   created_at: string
   updated_at: string
   [key: string]: unknown | string
+}
+
+/**
+ * A table row as it was at a moment, rebuilt from its history.
+ */
+export type TableRowStateRead = {
+  table_id: string
+  row_id: string
+  /**
+   * The moment the state is for.
+   */
+  as_of: string
+  /**
+   * The row had been deleted by as_of; row is its last values.
+   */
+  deleted: boolean
+  /**
+   * The row's visible columns. updated_at is the time of the last history line applied (the insert, if no update followed). A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
+   */
+  row: {
+    [key: string]: unknown
+  }
+  /**
+   * When the row was inserted.
+   */
+  inserted_at: string
+  /**
+   * When the row was deleted, if by as_of.
+   */
+  deleted_at?: string | null
+  /**
+   * The history lines the state was built from, oldest first: the insert, then each update and the delete up to as_of.
+   */
+  applied_change_ids: Array<string>
 }
 
 /**
@@ -14529,13 +15593,25 @@ export type TableRowUnlinkedEventRead = {
   table_name?: string | null
   row_id: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14545,6 +15621,97 @@ export type TableRowUpdate = {
   data: {
     [key: string]: unknown
   }
+}
+
+/**
+ * The settings a table or column update changed, before and after.
+ *
+ * Only settings whose value changed are kept. A rename is a ``name``
+ * change, a retype a ``type`` change, and a unique index change an
+ * ``is_index`` change.
+ */
+export type TableSchemaChange = {
+  /**
+   * The column changed; absent for a table update.
+   */
+  column_id?: string | null
+  /**
+   * The column's name after the change; absent for a table update.
+   */
+  column_name?: string | null
+  old: {
+    [key: string]: unknown
+  }
+  new: {
+    [key: string]: unknown
+  }
+}
+
+export type TableSchemaEventData =
+  | TableSnapshot
+  | ColumnSnapshot
+  | TableSchemaChange
+
+/**
+ * One change to a table's schema, with who made it.
+ */
+export type TableSchemaEventRead = {
+  id: string
+  type: TableSchemaEventType
+  /**
+   * What changed; the shape depends on `type`: a `TableSnapshot` for `table_created` and `table_deleted`, a `ColumnSnapshot` for `column_created` and `column_deleted`, and a `TableSchemaChange` for `table_updated` and `column_updated`. Row values are never recorded.
+   */
+  data: TableSchemaEventData
+  created_at: string
+  /**
+   * Who made the change and how. Null if it was not recorded.
+   */
+  actor?: ChangeSetRead | null
+}
+
+/**
+ * Kinds of change to a table's schema, recorded in ``table_schema_event``.
+ *
+ * Stored as text with a CHECK constraint, so a new kind needs no enum
+ * migration, only a new constraint.
+ */
+export type TableSchemaEventType =
+  | "table_created"
+  | "table_updated"
+  | "table_deleted"
+  | "column_created"
+  | "column_updated"
+  | "column_deleted"
+
+/**
+ * A page of a table's schema history, newest first, with the people it names.
+ */
+export type TableSchemaEventsRead = {
+  items: Array<TableSchemaEventRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
 }
 
 /**
@@ -14638,6 +15805,14 @@ export type TableSearchSelectionErrorResponse = {
 }
 
 /**
+ * A table's definition, as table created and deleted events record it.
+ */
+export type TableSnapshot = {
+  name: string
+  columns: Array<TableColumnRead>
+}
+
+/**
  * Fire once for each inserted or updated row of a table that matches.
  *
  * Needs the ``table_triggers`` plan feature, and ``table:read``. The table
@@ -14696,6 +15871,10 @@ export type TableUpdate = {
    * The name of the table
    */
   name?: string | null
+  /**
+   * The table's row history setting: record every row insert, update and delete. Turning it off stops new history lines; existing ones are kept. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
+   */
+  audit_enabled?: boolean | null
 }
 
 /**
@@ -14711,13 +15890,25 @@ export type TagAddedEventRead = {
   tag_ref: string
   tag_name: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14764,13 +15955,25 @@ export type TagRemovedEventRead = {
   tag_ref: string
   tag_name: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14798,13 +16001,25 @@ export type TaskAssigneeChangedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14819,13 +16034,25 @@ export type TaskCreatedEventRead = {
   task_id: string
   title: string
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14840,13 +16067,25 @@ export type TaskDeletedEventRead = {
   task_id: string
   title?: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14863,13 +16102,25 @@ export type TaskPriorityChangedEventRead = {
   old: CasePriority
   new: CasePriority
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14901,13 +16152,65 @@ export type TaskStatusChangedEventRead = {
   old: CaseTaskStatus
   new: CaseTaskStatus
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
+}
+
+/**
+ * Event for when a task's title, description or action inputs change.
+ */
+export type TaskUpdatedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "task_updated"
+  task_id: string
+  /**
+   * The task's title after the change.
+   */
+  title: string
+  /**
+   * Changed task attributes: title, description, response_action_id or default_trigger_values.
+   */
+  changes: Array<FieldDiff>
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14924,13 +16227,25 @@ export type TaskWorkflowChangedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type TemplateAction = {
@@ -15257,6 +16572,11 @@ export type TriggerBindingCreate = {
   status?: TriggerStatus
 }
 
+/**
+ * Whether a binding's target can start when an event arrives.
+ */
+export type TriggerBindingHealth = "ok" | "cannot_start"
+
 export type TriggerBindingRead = {
   id: string
   trigger_id: string
@@ -15271,6 +16591,14 @@ export type TriggerBindingRead = {
   target_name: string
   instruction: string | null
   status: TriggerStatus
+  /**
+   * Whether the target can start when an event arrives (`ok` or `cannot_start`).
+   */
+  health?: TriggerBindingHealth
+  /**
+   * Plain-language explanation when `health` is `cannot_start`; null when `ok`.
+   */
+  health_reason?: string | null
   created_at: string
   updated_at: string
 }
@@ -15553,6 +16881,15 @@ export type TriggerUpdate = {
 }
 
 /**
+ * The stub ``cap_value`` stores in place of a value that is too large.
+ */
+export type TruncatedValue = {
+  truncated: true
+  sha256: string
+  bytes: number
+}
+
+/**
  * Whether this deployment can run tunnel gateways.
  */
 export type TunnelAvailabilityRead = {
@@ -15729,13 +17066,33 @@ export type UpdatedEventRead = {
   old: string | null
   new: string | null
   /**
-   * The user who performed the action.
+   * The case version this change wrote.
+   */
+  version_id?: string | null
+  /**
+   * The version restored, if this was a restore.
+   */
+  restored_from_version_id?: string | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type UserCreate = {
@@ -16059,13 +17416,25 @@ export type VerdictChangedEventRead = {
   old: CaseVerdict | null
   new: CaseVerdict | null
   /**
-   * The user who performed the action.
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
   user_id?: string | null
   /**
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -16403,6 +17772,48 @@ export type WebhookWaitFailureDetail = {
   message?: string
 }
 
+/**
+ * A page of workflow activity in the window, newest first, with its people.
+ */
+export type WorkflowActivityPage = {
+  items: Array<
+    | WorkflowCreatedActivity
+    | WorkflowUpdatedActivity
+    | WorkflowPublishedActivity
+    | WorkflowDeletedActivity
+    | RunViewedActivity
+    | RunStartedActivity
+  >
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people this page's actors name, by user ID.
+   */
+  users: Array<UserRead>
+  /**
+   * Start of the activity window.
+   */
+  since: string
+}
+
 export type WorkflowAlias = {
   component_id?: "workflow-alias"
 }
@@ -16439,6 +17850,40 @@ export type WorkflowCommitResponse = {
 
 export type status12 = "success" | "failure"
 
+export type WorkflowCreatedActivity = {
+  type?: "workflow_created"
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+}
+
+/**
+ * What changed in the draft definition, by action ref. Values are not kept.
+ */
+export type WorkflowDefinitionChange = {
+  /**
+   * Refs of the actions added.
+   */
+  actions_added?: Array<string>
+  /**
+   * Refs of the actions removed.
+   */
+  actions_removed?: Array<string>
+  /**
+   * Refs of the actions edited.
+   */
+  actions_edited?: Array<string>
+  /**
+   * Other definition settings that changed: entrypoint, expects, returns or config.
+   */
+  settings?: Array<string>
+}
+
 /**
  * API response model for persisted workflow definitions.
  */
@@ -16461,6 +17906,22 @@ export type WorkflowDefinitionRead = {
 export type WorkflowDefinitionReadMinimal = {
   id: string
   version: number
+  created_at: string
+}
+
+export type WorkflowDeletedActivity = {
+  type?: "workflow_deleted"
+  /**
+   * The workflow's title when deleted.
+   */
+  title: string
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
   created_at: string
 }
 
@@ -16662,6 +18123,10 @@ export type WorkflowExecutionCollectionPageRequest = {
    * Temporal history event ID
    */
   event_id: number
+  /**
+   * Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+   */
+  run_id?: string | null
   field?: WorkflowExecutionObjectField
   /**
    * Page start index (0-indexed)
@@ -16715,6 +18180,7 @@ export type WorkflowExecutionCreateResponse = {
   wf_exec_id: string
   trace_id?: string
   payload?: unknown
+  agent_session_id?: string
 }
 
 export type WorkflowExecutionEvent = {
@@ -16830,6 +18296,10 @@ export type WorkflowExecutionObjectRequest = {
    * Temporal history event ID
    */
   event_id: number
+  /**
+   * Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+   */
+  run_id?: string | null
   field?: WorkflowExecutionObjectField
   /**
    * Optional index into a CollectionObject result. When omitted, operates on the top-level object result.
@@ -17103,6 +18573,22 @@ export type WorkflowMoveToFolder = {
   folder_path?: string | null
 }
 
+export type WorkflowPublishedActivity = {
+  type?: "workflow_published"
+  /**
+   * The published definition version.
+   */
+  version: number
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+}
+
 export type WorkflowRead = {
   id: string
   title: string
@@ -17271,6 +18757,14 @@ export type WorkflowRunReadMinimal = {
    */
   revertible?: boolean
   /**
+   * The response action this is a run, a revert or a check of. Start a check of a checkable run on it.
+   */
+  response_action_id?: string | null
+  /**
+   * Whether the run can be checked: it completed, its response action has a check, and it is not itself a revert or a check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`.
+   */
+  checkable?: boolean
+  /**
    * The run that reverts this run.
    */
   reverted_by_wf_exec_id?: string | null
@@ -17286,6 +18780,22 @@ export type WorkflowRunReadMinimal = {
    * Whether the run checks a run of a response action.
    */
   check?: boolean
+  /**
+   * Name of the agent the run ran, when a response action ran, reverted or checked with an agent.
+   */
+  agent_name?: string | null
+  /**
+   * ID of the agent the run ran.
+   */
+  agent_preset_id?: string | null
+  /**
+   * The session the agent ran in. Null until the agent starts. The session holds the agent's messages, tool calls and approval requests.
+   */
+  agent_session_id?: string | null
+  /**
+   * Whether the agent waits for a tool call to be approved in its session.
+   */
+  awaiting_approval?: boolean
 }
 
 export type WorkflowRunViewOrder = "start_time" | "close_time"
@@ -17351,6 +18861,49 @@ export type WorkflowSchedule = {
   start_at?: string | null
   end_at?: string | null
   timeout?: number
+}
+
+/**
+ * One schedule added, removed or changed.
+ */
+export type WorkflowScheduleChange = {
+  /**
+   * The schedule.
+   */
+  schedule_id: string
+  /**
+   * Its changed settings before, or every setting of a removed schedule. Null when it was added.
+   */
+  old?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Its changed settings after, or every setting of an added schedule. Null when it was removed.
+   */
+  new?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
+ * The settings that changed, each before and after.
+ *
+ * Settings are keyed by name; the values are whatever JSON the setting
+ * holds, which is why these are plain dictionaries.
+ */
+export type WorkflowSettingsChange = {
+  /**
+   * Each changed setting before.
+   */
+  old: {
+    [key: string]: unknown
+  }
+  /**
+   * Each changed setting after.
+   */
+  new: {
+    [key: string]: unknown
+  }
 }
 
 /**
@@ -17437,6 +18990,34 @@ export type WorkflowUpdate = {
   config?: DSLConfig_Input | null
   alias?: string | null
   error_handler?: string | null
+}
+
+export type WorkflowUpdatedActivity = {
+  type?: "workflow_updated"
+  /**
+   * Changed settings: title, description, status, alias, error_handler, icon_url or version.
+   */
+  metadata?: WorkflowSettingsChange | null
+  /**
+   * Changes to the draft definition.
+   */
+  definition?: WorkflowDefinitionChange | null
+  /**
+   * Schedules added, removed or changed.
+   */
+  schedules?: Array<WorkflowScheduleChange>
+  /**
+   * Changed case trigger settings: status, event_types or tag_filters.
+   */
+  case_trigger?: WorkflowSettingsChange | null
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
 }
 
 /**
@@ -19056,6 +20637,63 @@ export type DisableModelData = {
 
 export type DisableModelResponse = void
 
+export type AgentPeerGroupsListAgentPeerGroupsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type AgentPeerGroupsListAgentPeerGroupsResponse =
+  Page_AgentPeerGroupRead_
+
+export type AgentPeerGroupsCreateAgentPeerGroupData = {
+  requestBody: AgentPeerGroupCreate
+  workspaceId: string
+}
+
+export type AgentPeerGroupsCreateAgentPeerGroupResponse = AgentPeerGroupRead
+
+export type AgentPeerGroupsGetAgentPeerGroupData = {
+  groupId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsGetAgentPeerGroupResponse = AgentPeerGroupRead
+
+export type AgentPeerGroupsDeleteAgentPeerGroupData = {
+  groupId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsDeleteAgentPeerGroupResponse = void
+
+export type AgentPeerGroupsListAgentPeerGroupMembersData = {
+  cursor?: string | null
+  groupId: string
+  limit?: number
+  workspaceId: string
+}
+
+export type AgentPeerGroupsListAgentPeerGroupMembersResponse =
+  Page_AgentPeerGroupMemberRead_
+
+export type AgentPeerGroupsAddAgentPeerGroupMemberData = {
+  groupId: string
+  requestBody: AgentPeerGroupMemberCreate
+  workspaceId: string
+}
+
+export type AgentPeerGroupsAddAgentPeerGroupMemberResponse =
+  AgentPeerGroupMemberRead
+
+export type AgentPeerGroupsRemoveAgentPeerGroupMemberData = {
+  groupId: string
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsRemoveAgentPeerGroupMemberResponse = void
+
 export type AgentPresetsListAgentPresetsData = {
   useInChat?: boolean | null
   workspaceId: string
@@ -20648,6 +22286,17 @@ export type CasesListEventsWithUsersData = {
 
 export type CasesListEventsWithUsersResponse = CaseEventsWithUsers
 
+export type CasesGetCaseStateData = {
+  /**
+   * The moment to rebuild the case at (ISO 8601). Defaults to now; a time without a zone is UTC.
+   */
+  at?: string | null
+  caseId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseStateResponse = CaseStateRead
+
 export type CasesListTasksData = {
   caseId: string
   workspaceId: string
@@ -21592,6 +23241,78 @@ export type OrganizationSecretsDeleteOrgSecretByIdData = {
 
 export type OrganizationSecretsDeleteOrgSecretByIdResponse = void
 
+export type OverridesListOverridesData = {
+  /**
+   * Only overrides of changes an agent made with this preset version.
+   */
+  agentPresetVersionId?: string | null
+  /**
+   * Only this case's overrides. Needs case:read.
+   */
+  caseId?: string | null
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  /**
+   * Only this row's overrides. Needs table_id.
+   */
+  rowId?: string | null
+  /**
+   * Only overrides made at or after this time. UTC if it has no zone.
+   */
+  since?: string | null
+  /**
+   * Only this table's row overrides. Needs table:read.
+   */
+  tableId?: string | null
+  /**
+   * Only overrides made before this time. UTC if it has no zone.
+   */
+  until?: string | null
+  workspaceId: string
+}
+
+export type OverridesListOverridesResponse = OverrideListRead
+
+export type OverridesExportOverridesData = {
+  /**
+   * Only overrides of changes an agent made with this preset version.
+   */
+  agentPresetVersionId?: string | null
+  /**
+   * Only this case's overrides. Needs case:read.
+   */
+  caseId?: string | null
+  /**
+   * Resume an export cut short: the next_cursor of its last line. Pass the same filters.
+   */
+  cursor?: string | null
+  /**
+   * Only this row's overrides. Needs table_id.
+   */
+  rowId?: string | null
+  /**
+   * Only overrides made at or after this time. UTC if it has no zone.
+   */
+  since?: string | null
+  /**
+   * Only this table's row overrides. Needs table:read.
+   */
+  tableId?: string | null
+  /**
+   * Only overrides made before this time. UTC if it has no zone.
+   */
+  until?: string | null
+  workspaceId: string
+}
+
+export type OverridesExportOverridesResponse = unknown
+
 export type ProvidersCreateCustomProviderData = {
   requestBody: CustomOAuthProviderCreate
   workspaceId: string
@@ -22043,7 +23764,7 @@ export type ResponseActionsCreateResponseActionRunResponse =
   WorkflowExecutionCreateResponse
 
 export type ResponseActionsCreateResponseActionCheckRunData = {
-  requestBody: ResponseActionRunCreate
+  requestBody: ResponseActionCheckRunCreate
   /**
    * The response action's ref or ID.
    */
@@ -22995,6 +24716,49 @@ export type TablesGetTableSearchProgressData = {
 
 export type TablesGetTableSearchProgressResponse = TableSearchProgressPage
 
+export type TablesListTableSchemaEventsData = {
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListTableSchemaEventsResponse = TableSchemaEventsRead
+
+export type TablesListRowHistoryData = {
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListRowHistoryResponse = TableRowHistoryRead
+
+export type TablesGetRowStateData = {
+  /**
+   * The moment to rebuild the row at (ISO 8601). Defaults to now; a time without a zone is UTC.
+   */
+  at?: string | null
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetRowStateResponse = TableRowStateRead
+
 export type TagsListTagsData = {
   workspaceId: string
 }
@@ -23614,6 +25378,14 @@ export type WorkflowExecutionsGetWorkflowExecutionResponse =
 
 export type WorkflowExecutionsGetWorkflowExecutionCompactData = {
   executionId: string
+  /**
+   * Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+   */
+  runId?: string | null
+  /**
+   * Record that the current user viewed this run.
+   */
+  trackView?: boolean
   workspaceId: string
 }
 
@@ -23853,6 +25625,15 @@ export type WorkflowsMoveWorkflowToFolderData = {
 }
 
 export type WorkflowsMoveWorkflowToFolderResponse = void
+
+export type WorkflowsGetWorkflowActivityData = {
+  cursor?: string | null
+  limit?: number
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetWorkflowActivityResponse = WorkflowActivityPage
 
 export type WorkflowsListTagsData = {
   workflowId: string
@@ -26158,6 +27939,105 @@ export type $OpenApiTs = {
   "/organization/agent-model-access/{access_id}": {
     delete: {
       req: DisableModelData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups": {
+    get: {
+      req: AgentPeerGroupsListAgentPeerGroupsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentPeerGroupRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentPeerGroupsCreateAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentPeerGroupRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}": {
+    get: {
+      req: AgentPeerGroupsGetAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPeerGroupRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentPeerGroupsDeleteAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members": {
+    get: {
+      req: AgentPeerGroupsListAgentPeerGroupMembersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentPeerGroupMemberRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentPeerGroupsAddAgentPeerGroupMemberData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentPeerGroupMemberRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members/{session_id}": {
+    delete: {
+      req: AgentPeerGroupsRemoveAgentPeerGroupMemberData
       res: {
         /**
          * Successful Response
@@ -28659,6 +30539,21 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/cases/{case_id}/state": {
+    get: {
+      req: CasesGetCaseStateData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseStateRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/cases/{case_id}/tasks": {
     get: {
       req: CasesListTasksData
@@ -30387,6 +32282,36 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/overrides": {
+    get: {
+      req: OverridesListOverridesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OverrideListRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/overrides/export": {
+    get: {
+      req: OverridesExportOverridesData
+      res: {
+        /**
+         * One OverrideRecord JSON object per line, newest first. An export cut short ends with {"_export": {"complete": false, "next_cursor": "..."}}; a complete one has no such line.
+         */
+        200: unknown
         /**
          * Validation Error
          */
@@ -33175,6 +35100,51 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/tables/{table_id}/schema-events": {
+    get: {
+      req: TablesListTableSchemaEventsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableSchemaEventsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history": {
+    get: {
+      req: TablesListRowHistoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowHistoryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/state": {
+    get: {
+      req: TablesGetRowStateData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowStateRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/tags": {
     get: {
       req: TagsListTagsData
@@ -34795,6 +36765,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/activity": {
+    get: {
+      req: WorkflowsGetWorkflowActivityData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowActivityPage
         /**
          * Validation Error
          */

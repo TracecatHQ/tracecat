@@ -1,0 +1,54 @@
+type: action
+definition:
+  title: List alert events
+  description: Return a list of triggered alert events matching the specified timestamp range and filters. Calls GET /mgmt/openapi/5/alerts/events/v3.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/events-service/list-events/
+  namespace: tools.coralogix
+  name: list_events
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    filter_timestamp_from:
+      type: str
+      description: Start of the event timestamp range in ISO 8601 format. Sent as `filter.timestamp.from`.
+    filter_timestamp_to:
+      type: str
+      description: End of the event timestamp range in ISO 8601 format. Sent as `filter.timestamp.to`.
+    filter_cx_event_keys:
+      type: list[str] | None
+      description: Optional list of event attribute keys to filter by. Sent as `filter.cx_event_keys`.
+      default: null
+    filter_cx_event_types:
+      type: list[str] | None
+      description: Optional list of event type identifiers to filter by. Sent as `filter.cx_event_types`.
+      default: null
+    pagination_page_size:
+      type: int
+      description: Number of events to return per page (required by Coralogix). Sent as `pagination.page_size`.
+    pagination_page_token:
+      type: str | None
+      description: Page token from a previous response. Sent as `pagination.page_token`.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/events/v3
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      params:
+        filter.timestamp.from: ${{ inputs.filter_timestamp_from }}
+        filter.timestamp.to: ${{ inputs.filter_timestamp_to }}
+        filter.cx_event_keys: ${{ inputs.filter_cx_event_keys }}
+        filter.cx_event_types: ${{ inputs.filter_cx_event_types }}
+        pagination.page_size: ${{ inputs.pagination_page_size }}
+        pagination.page_token: ${{ inputs.pagination_page_token }}
+  returns: ${{ steps.request.result }}

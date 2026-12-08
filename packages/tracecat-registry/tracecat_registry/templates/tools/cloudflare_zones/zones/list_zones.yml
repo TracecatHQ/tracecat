@@ -1,0 +1,95 @@
+type: action
+definition:
+  title: List zones
+  description: >-
+    Lists, searches, sorts, and filters your zones. Listing zones across more than 500 accounts
+    is currently not allowed.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/zones/methods/list/
+  namespace: tools.cloudflare_zones
+  name: list_zones
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    name:
+      type: str | None
+      description: >-
+        A domain name. Optional filter operators can be provided to extend refine the search: *
+        `equal` (default) * `not_equal` * `starts_with` * `ends_with` * `contains` *
+        `starts_with_case_sensitive` * `ends_with_case_sensitive` * `contains_case_sensitive`
+      default: null
+    status:
+      type: str | None
+      description: >-
+        Specify a zone status to filter by. Valid values: `initializing`, `pending`, `active`,
+        `moved`.
+      default: null
+    type:
+      type: str | None
+      description: >-
+        Zone types to filter by. Multiple types can be specified as a comma-separated list
+        (e.g., ?type=full,partial,secondary). When this parameter is not provided, zones with
+        type "internal" are excluded from the results. Valid values: `full`, `partial`,
+        `secondary`, `internal`.
+      default: null
+    account_id:
+      type: str | None
+      description: >-
+        Filter by an account ID.
+      default: null
+    account_name:
+      type: str | None
+      description: >-
+        An account Name. Optional filter operators can be provided to extend refine the search:
+        * `equal` (default) * `not_equal` * `starts_with` * `ends_with` * `contains` *
+        `starts_with_case_sensitive` * `ends_with_case_sensitive` * `contains_case_sensitive`
+      default: null
+    page:
+      type: int | None
+      description: >-
+        Page number of paginated results.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        Number of zones per page. Maximum 50.
+      default: null
+    order:
+      type: str | None
+      description: >-
+        Field to order zones by. Valid values: `name`, `status`, `account.id`, `account.name`,
+        `plan.id`.
+      default: null
+    direction:
+      type: str | None
+      description: >-
+        Direction to order zones. Valid values: `asc`, `desc`.
+      default: null
+    match:
+      type: str | None
+      description: >-
+        Whether to match all search requirements or at least one (any). Valid values: `any`,
+        `all`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          name: ${{ inputs.name }}
+          status: ${{ inputs.status }}
+          type: ${{ inputs.type }}
+          account.id: ${{ inputs.account_id }}
+          account.name: ${{ inputs.account_name }}
+          page: ${{ inputs.page }}
+          per_page: ${{ inputs.per_page }}
+          order: ${{ inputs.order }}
+          direction: ${{ inputs.direction }}
+          match: ${{ inputs.match }}
+  returns: ${{ steps.request.result }}

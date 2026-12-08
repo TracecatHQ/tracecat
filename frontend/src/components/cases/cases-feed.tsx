@@ -1,16 +1,23 @@
 "use client"
 
-import {
-  AlertCircle,
-  Clock,
-  ExternalLinkIcon,
-  Link2,
-  PlusIcon,
-  Unlink2,
-} from "lucide-react"
-import Link from "next/link"
-import { useMemo } from "react"
+import { AlertCircle, Clock, Link2, PlusIcon, Unlink2 } from "lucide-react"
+import { useMemo, useState } from "react"
 import type { CaseEventRead, CaseFieldRead } from "@/client"
+import {
+  ActorVia,
+  EventActor,
+  getFeedActor,
+  getOnBehalfOf,
+  isOverrideEvent,
+  OverriddenByBadge,
+  usersById,
+} from "@/components/audit/change-actor"
+import {
+  CaseDeletedEvent,
+  DescriptionChangedEvent,
+  DurationChangedEvent,
+  TaskUpdatedEvent,
+} from "@/components/cases/cases-feed-change-events"
 import {
   AssigneeChangedEvent,
   AttachmentCreatedEvent,
@@ -26,7 +33,6 @@ import {
   CommentReplyUpdatedEvent,
   CommentUpdatedEvent,
   DropdownValueChangedEvent,
-  EventActor,
   EventIcon,
   FieldsChangedEvent,
   ParentChangedEvent,
@@ -54,18 +60,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
-import { SYSTEM_USER, User } from "@/lib/auth"
+import { Switch } from "@/components/ui/switch"
+import type { User } from "@/lib/auth"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
-import { executionId, getWorkflowExecutionUrl } from "@/lib/event-history"
-import { useAppInfo, useCaseEvents } from "@/lib/hooks"
-import { useWorkspaceId } from "@/providers/workspace-id"
+import { useCaseEvents } from "@/lib/hooks"
 
 import { InlineDotSeparator } from "../separator"
 
@@ -104,6 +104,10 @@ const HANDLED_FEED_EVENT_TYPES = new Set([
   "parent_changed",
   "sub_cases_added",
   "sub_cases_removed",
+  "case_deleted",
+  "description_changed",
+  "task_updated",
+  "duration_changed",
 ])
 
 function CaseFeedEvent({
@@ -115,7 +119,8 @@ function CaseFeedEvent({
   users: Record<string, User>
   caseFieldDisplayNameById: ReadonlyMap<string, string>
 }) {
-  const actor = event.user_id ? users[event.user_id] : SYSTEM_USER
+  const actor = getFeedActor(event.actor, users)
+  const onBehalfOf = getOnBehalfOf(event.actor, users)
 
   return (
     <div className="relative">
@@ -175,6 +180,18 @@ function CaseFeedEvent({
           <CaseUpdatedEvent event={event} actor={actor} />
         )}
 
+        {event.type === "description_changed" && (
+          <DescriptionChangedEvent event={event} actor={actor} />
+        )}
+
+        {event.type === "case_deleted" && (
+          <CaseDeletedEvent event={event} actor={actor} />
+        )}
+
+        {event.type === "duration_changed" && (
+          <DurationChangedEvent event={event} actor={actor} />
+        )}
+
         {/* Assignee events */}
         {event.type === "assignee_changed" && (
           <AssigneeChangedEvent event={event} actor={actor} userMap={users} />
@@ -195,6 +212,9 @@ function CaseFeedEvent({
         )}
         {event.type === "task_workflow_changed" && (
           <TaskWorkflowChangedEvent event={event} actor={actor} />
+        )}
+        {event.type === "task_updated" && (
+          <TaskUpdatedEvent event={event} actor={actor} />
         )}
         {event.type === "task_assignee_changed" && (
           <TaskAssigneeChangedEvent
@@ -301,45 +321,17 @@ function CaseFeedEvent({
         <InlineDotSeparator />
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
           <CreatedAtTimestamp createdAt={event.created_at} />
-          {event.wf_exec_id && (
-            <WorkflowExecutionInfo wfExecId={event.wf_exec_id} />
+          {onBehalfOf && (
+            <span>
+              for <EventActor user={onBehalfOf} />
+            </span>
           )}
+          <ActorVia actor={event.actor} />
         </div>
+        {event.overridden_by && (
+          <OverriddenByBadge overriddenBy={event.overridden_by} users={users} />
+        )}
       </div>
-    </div>
-  )
-}
-
-function WorkflowExecutionInfo({ wfExecId }: { wfExecId: string }) {
-  const workspaceId = useWorkspaceId()
-  const { appInfo } = useAppInfo()
-  const baseUrl = appInfo?.public_app_url
-  const { wf, exec } = executionId(wfExecId)
-  const url = baseUrl
-    ? getWorkflowExecutionUrl(baseUrl, workspaceId, wf, exec)
-    : null
-  return (
-    <div className="text-xs text-muted-foreground">
-      {url ? (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Link
-                href={url}
-                className="hover:text-foreground hover:underline"
-                target="_blank"
-              >
-                via workflow
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent className="flex items-center gap-2">
-              Open workflow execution <ExternalLinkIcon className="size-3" />
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      ) : (
-        <span>via workflow</span>
-      )}
     </div>
   )
 }
@@ -386,16 +378,11 @@ export function CaseFeed({
     caseId,
     workspaceId,
   })
-  const events = caseEvents?.events ?? []
-  const users = useMemo(() => {
-    if (!caseEvents || !Array.isArray(caseEvents.users)) {
-      return {}
-    }
-    return caseEvents.users.reduce((acc: Record<string, User>, userRead) => {
-      acc[userRead.id] = new User(userRead)
-      return acc
-    }, {})
-  }, [caseEvents])
+  const [overridesOnly, setOverridesOnly] = useState(false)
+  const allEvents = caseEvents?.events ?? []
+  const hasOverrides = allEvents.some(isOverrideEvent)
+  const events = overridesOnly ? allEvents.filter(isOverrideEvent) : allEvents
+  const users = useMemo(() => usersById(caseEvents?.users ?? []), [caseEvents])
   const caseFieldDisplayNameById = useMemo(
     () => createCaseFieldDisplayNameMap(caseFields),
     [caseFields]
@@ -431,18 +418,38 @@ export function CaseFeed({
     )
   }
 
+  // Rendered above the empty state too, and kept while checked, so it can be
+  // unchecked when the filter leaves no events.
+  const overridesToggle = (hasOverrides || overridesOnly) && (
+    <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+      <Switch
+        id="case-feed-overrides-only"
+        checked={overridesOnly}
+        onCheckedChange={setOverridesOnly}
+      />
+      <Label htmlFor="case-feed-overrides-only" className="text-xs font-normal">
+        Overrides only
+      </Label>
+    </div>
+  )
+
   if (events.length === 0) {
     return (
       <div className="mx-auto w-full">
+        {overridesToggle}
         <div>
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <Clock className="size-6" />
               </EmptyMedia>
-              <EmptyTitle>No events yet</EmptyTitle>
+              <EmptyTitle>
+                {overridesOnly ? "No overrides" : "No events yet"}
+              </EmptyTitle>
               <EmptyDescription>
-                Events will appear here when changes are made to the case.
+                {overridesOnly
+                  ? "No one has overridden an agent's or a workflow's change on this case."
+                  : "Events will appear here when changes are made to the case."}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -455,6 +462,7 @@ export function CaseFeed({
 
   return (
     <div className="mx-auto w-full">
+      {overridesToggle}
       <div className="space-y-4">
         {groupedEvents.map(({ date, events: dateEvents }) => (
           <div key={date.toISOString()} className="space-y-2">

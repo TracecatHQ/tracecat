@@ -151,12 +151,15 @@ def _build_action_impl(
             origin=origin,
         )
     if impl.type == "template":
-        return ActionImplementation(
+        definition = impl.template_action.definition
+        action_impl = ActionImplementation(
             type="template",
             action_name=action_name,
-            template_definition=impl.template_action.definition.model_dump(mode="json"),
+            template_definition=definition.model_dump(mode="json"),
             origin=origin,
         )
+        action_impl.cache_template_action(definition)
+        return action_impl
     raise ValueError(f"Unknown implementation type: {impl}")
 
 
@@ -582,4 +585,4 @@ async def clear_cache() -> None:
     _org_version_ids.clear()
     _get_platform_manifest_entry.cache_clear()
     _get_org_manifest_entry.cache_clear()
-    await _has_custom_registry_entitlement.cache.clear()  # pyright: ignore[reportAttributeAccessIssue]
+    await _has_custom_registry_entitlement.cache.clear()

@@ -65,7 +65,7 @@ def _make_metadata(**overrides) -> RefreshTokenMetadata:
         "scope": "openid profile email offline_access",
         "resource": "https://app.example.com/mcp",
     }
-    return RefreshTokenMetadata(**(defaults | overrides))
+    return RefreshTokenMetadata(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------

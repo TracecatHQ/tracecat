@@ -38,104 +38,128 @@ def test_gateway_provider_classification() -> None:
     assert not is_gateway_provider("openai")
 
 
-def test_resolve_ollama_defaults() -> None:
-    runtime = resolve_gateway_provider_config("ollama", {})
+@pytest.mark.parametrize(
+    (
+        "provider",
+        "credentials",
+        "expected_base_url",
+        "expected_passthrough",
+        "expected_key",
+    ),
+    [
+        ("ollama", {}, OLLAMA_DEFAULT_BASE_URL, False, None),
+        (
+            "openrouter",
+            {"OPENROUTER_API_KEY": "sk-or"},
+            OPENROUTER_DEFAULT_BASE_URL,
+            False,
+            "sk-or",
+        ),
+        (
+            "openrouter",
+            {
+                "OPENROUTER_API_KEY": "sk-or",
+                "OPENROUTER_BASE_URL": "https://router.example.com/api/v1",
+            },
+            "https://router.example.com/api/v1",
+            False,
+            "sk-or",
+        ),
+        (
+            "litellm",
+            {"LITELLM_BASE_URL": "http://litellm:4000"},
+            "http://litellm:4000",
+            True,
+            None,
+        ),
+        (
+            "litellm",
+            {"LITELLM_BASE_URL": "http://litellm:4000", "LITELLM_PASSTHROUGH": "false"},
+            "http://litellm:4000",
+            False,
+            None,
+        ),
+    ],
+)
+def test_resolve_gateway_provider_config(
+    provider: str,
+    credentials: dict[str, str],
+    expected_base_url: str,
+    expected_passthrough: bool,
+    expected_key: str | None,
+) -> None:
+    runtime = resolve_gateway_provider_config(provider, credentials)
     assert runtime is not None
-    assert runtime.base_url == OLLAMA_DEFAULT_BASE_URL
-    assert runtime.passthrough is False
-    assert runtime.api_key is None
-
-
-def test_resolve_openrouter_default_and_override() -> None:
-    default = resolve_gateway_provider_config(
-        "openrouter", {"OPENROUTER_API_KEY": "sk-or"}
-    )
-    assert default is not None
-    assert default.base_url == OPENROUTER_DEFAULT_BASE_URL
-    assert default.api_key == "sk-or"
-
-    override = resolve_gateway_provider_config(
-        "openrouter",
-        {
-            "OPENROUTER_API_KEY": "sk-or",
-            "OPENROUTER_BASE_URL": "https://router.example.com/api/v1",
-        },
-    )
-    assert override is not None
-    assert override.base_url == "https://router.example.com/api/v1"
-
-
-def test_resolve_litellm_defaults_to_passthrough() -> None:
-    runtime = resolve_gateway_provider_config(
-        "litellm", {"LITELLM_BASE_URL": "http://litellm:4000"}
-    )
-    assert runtime is not None
-    assert runtime.passthrough is True
-
-    disabled = resolve_gateway_provider_config(
-        "litellm",
-        {"LITELLM_BASE_URL": "http://litellm:4000", "LITELLM_PASSTHROUGH": "false"},
-    )
-    assert disabled is not None
-    assert disabled.passthrough is False
-
-
-def test_resolve_returns_none_for_non_gateway_provider() -> None:
+    assert runtime.base_url == expected_base_url
+    assert runtime.passthrough is expected_passthrough
+    assert runtime.api_key == expected_key
     assert resolve_gateway_provider_config("openai", {}) is None
 
 
 @pytest.mark.parametrize(
-    ("provider", "model", "expected"),
+    ("provider", "model", "passthrough", "expected"),
     [
-        ("ollama", "llama3.1", "ollama_chat/llama3.1"),
-        ("vllm", "meta-llama/Llama-3-8b", "hosted_vllm/meta-llama/Llama-3-8b"),
-        ("litellm", "gpt-4o", "litellm_proxy/gpt-4o"),
+        ("ollama", "llama3.1", False, "ollama_chat/llama3.1"),
+        ("vllm", "meta-llama/Llama-3-8b", False, "hosted_vllm/meta-llama/Llama-3-8b"),
+        ("litellm", "gpt-4o", False, "litellm_proxy/gpt-4o"),
+        ("litellm", "gpt-4o", True, "gpt-4o"),
         (
             "openrouter",
             "anthropic/claude-sonnet-4",
+            False,
             "openrouter/anthropic/claude-sonnet-4",
         ),
-        ("openrouter", "openrouter/openai/gpt-4o", "openrouter/openai/gpt-4o"),
+        ("openrouter", "openrouter/openai/gpt-4o", False, "openrouter/openai/gpt-4o"),
     ],
 )
-def test_managed_route_prefixes(provider: str, model: str, expected: str) -> None:
-    assert (
-        get_litellm_route_model(model_provider=provider, model_name=model) == expected
-    )
-
-
-def test_passthrough_route_preserves_model_id() -> None:
+def test_managed_route_prefixes(
+    provider: str, model: str, passthrough: bool, expected: str
+) -> None:
     assert (
         get_litellm_route_model(
-            model_provider="litellm", model_name="gpt-4o", passthrough=True
+            model_provider=provider, model_name=model, passthrough=passthrough
         )
-        == "gpt-4o"
+        == expected
     )
 
 
-def test_ollama_gateway_injection_strips_v1_and_uses_placeholder_key() -> None:
-    data = {"model": "llama3.1"}
+@pytest.mark.parametrize(
+    ("provider", "model", "creds", "expected_base", "expected_key", "expected_model"),
+    [
+        (
+            "ollama",
+            "llama3.1",
+            {},
+            "http://localhost:11434",
+            "sk-no-auth",
+            "ollama_chat/llama3.1",
+        ),
+        (
+            "openrouter",
+            "anthropic/claude-sonnet-4",
+            {"OPENROUTER_API_KEY": "sk-or"},
+            OPENROUTER_DEFAULT_BASE_URL,
+            "sk-or",
+            "openrouter/anthropic/claude-sonnet-4",
+        ),
+    ],
+)
+def test_gateway_credential_injection(
+    provider: str,
+    model: str,
+    creds: dict[str, str],
+    expected_base: str,
+    expected_key: str,
+    expected_model: str,
+) -> None:
+    data = {"model": model}
+    _inject_provider_credentials(data, provider, creds)
+    assert data["api_base"] == expected_base
+    assert data["api_key"] == expected_key
+    assert data["model"] == expected_model
 
-    _inject_provider_credentials(data, "ollama", {})
 
-    assert data["api_base"] == "http://localhost:11434"
-    assert data["api_key"] == "sk-no-auth"
-    assert data["model"] == "ollama_chat/llama3.1"
-
-
-def test_vllm_gateway_injection_requires_base_url() -> None:
+@pytest.mark.parametrize("provider", ["vllm", "openrouter"])
+def test_gateway_injection_requires_credentials(provider: str) -> None:
     with pytest.raises(ProxyException):
-        _inject_provider_credentials({"model": "x"}, "vllm", {})
-
-
-def test_openrouter_gateway_injection_requires_api_key() -> None:
-    with pytest.raises(ProxyException):
-        _inject_provider_credentials(
-            {"model": "anthropic/claude-sonnet-4"}, "openrouter", {}
-        )
-
-    data = {"model": "anthropic/claude-sonnet-4"}
-    _inject_provider_credentials(data, "openrouter", {"OPENROUTER_API_KEY": "sk-or"})
-    assert data["api_key"] == "sk-or"
-    assert data["api_base"] == OPENROUTER_DEFAULT_BASE_URL
-    assert data["model"] == "openrouter/anthropic/claude-sonnet-4"
+        _inject_provider_credentials({"model": "x"}, provider, {})

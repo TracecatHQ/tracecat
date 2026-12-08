@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: Associate web ACL
+  description: >-
+    Associates a web ACL with a resource, to protect the resource. Use this for all resource
+    types except for Amazon CloudFront distributions. For Amazon CloudFront, call
+    UpdateDistribution for the distribution and provide the Amazon Resource Name (ARN) of
+    the web ACL in the web ACL ID.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/associate_web_acl.html
+  namespace: tools.aws_waf
+  name: associate_web_acl
+  expects:
+    WebACLArn:
+      type: str
+      description: >-
+        The Amazon Resource Name (ARN) of the web ACL that you want to associate with
+        the resource.
+    ResourceArn:
+      type: str
+      description: >-
+        The Amazon Resource Name (ARN) of the resource to associate with the web ACL.
+        The ARN must be in one of the following formats: Application Load Balancer
+        `arn:partition:elasticloadbalancing:region:account-id:loadbalancer/app/load-
+        balancer-name/load-balancer-id`, Amazon API Gateway REST API
+        `arn:partition:apigateway:region::/restapis/api-id/stages/stage-name`, AppSync
+        GraphQL API `arn:partition:appsync:region:account-id:apis/GraphQLApiId`, Amazon
+        Cognito user pool `arn:partition:cognito-idp:region:account-id:userpool/user-
+        pool-id`, App Runner service `arn:partition:apprunner:region:account-
+        id:service/apprunner-service-name/apprunner-service-id`, Amazon Web Services
+        Verified Access instance `arn:partition:ec2:region:account-id:verified-access-
+        instance/instance-id`, Amplify application
+        `arn:partition:amplify:region:account-id:apps/app-id`.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: associate_web_acl
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: associate_web_acl
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          WebACLArn: ${{ inputs.WebACLArn }}
+          ResourceArn: ${{ inputs.ResourceArn }}
+  returns: ${{ steps.associate_web_acl.result }}

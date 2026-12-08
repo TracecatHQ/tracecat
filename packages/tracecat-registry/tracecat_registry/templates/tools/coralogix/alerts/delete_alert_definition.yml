@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Delete alert definition
+  description: Delete a Coralogix alert definition by ID. Calls DELETE /mgmt/openapi/5/alerts/alerts/v3/{id}.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/alert-definitions-service/deletealertdef/
+  namespace: tools.coralogix
+  name: delete_alert_definition
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    id:
+      type: str
+      description: Alert definition ID (UUID) to delete.
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/alerts/v3/${{ FN.url_encode(inputs.id) }}
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+  returns: ${{ steps.request.result }}

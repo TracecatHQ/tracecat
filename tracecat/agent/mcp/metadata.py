@@ -121,46 +121,75 @@ def sanitize_message_tool_inputs(message: dict[str, Any]) -> dict[str, Any]:
     Strips proxy tool metadata, defaults null thinking signatures, and drops
     block types the SDK parser cannot represent (e.g. LiteLLM redacted_thinking).
 
+    Uses shallow copy-on-write so unchanged blocks (such as large ``text`` or
+    ``tool_result`` payloads) are not deep-copied.
+
     Args:
         message: Raw persisted message payload.
 
     Returns:
-        A deep-copied, normalized message.
+        A normalized message dict without mutating ``message`` or its nested
+        containers.
     """
-    sanitized = copy.deepcopy(message)
+    sanitized = dict(message)
 
-    if isinstance(parts := sanitized.get("parts"), list):
-        for part in parts:
+    if isinstance(parts := message.get("parts"), list):
+        new_parts: list[Any] | None = None
+        for idx, part in enumerate(parts):
             if (
                 isinstance(part, dict)
                 and part.get("part_kind") in {"tool-call", "builtin-tool-call"}
                 and isinstance(raw_args := part.get("args"), Mapping)
+                and (
+                    PROXY_TOOL_METADATA_KEY in raw_args
+                    or not isinstance(raw_args, dict)
+                )
             ):
-                part["args"] = strip_proxy_tool_metadata(raw_args)
+                if new_parts is None:
+                    new_parts = list(parts)
+                new_parts[idx] = {**part, "args": strip_proxy_tool_metadata(raw_args)}
+        if new_parts is not None:
+            sanitized["parts"] = new_parts
 
-    if isinstance(content := sanitized.get("content"), list):
-        kept: list[Any] = []
+    if isinstance(content := message.get("content"), list):
+        kept: list[Any] | None = None
         dropped: set[str] = set()
-        for block in content:
+        for idx, block in enumerate(content):
             if isinstance(block, dict):
                 block_type = block.get("type")
                 if block_type not in SDK_CONTENT_BLOCK_TYPES:
+                    if kept is None:
+                        kept = content[:idx]
                     dropped.add(str(block_type))
                     continue
+                new_block: dict[str, Any] | None = None
                 match block_type:
                     case "tool_use" if isinstance(
                         raw_input := block.get("input"), Mapping
+                    ) and (
+                        PROXY_TOOL_METADATA_KEY in raw_input
+                        or not isinstance(raw_input, dict)
                     ):
-                        block["input"] = strip_proxy_tool_metadata(raw_input)
+                        new_block = {
+                            **block,
+                            "input": strip_proxy_tool_metadata(raw_input),
+                        }
                     case "thinking" if not isinstance(block.get("signature"), str):
-                        block["signature"] = ""
-            kept.append(block)
+                        new_block = {**block, "signature": ""}
+                if new_block is not None:
+                    if kept is None:
+                        kept = content[:idx]
+                    kept.append(new_block)
+                    continue
+            if kept is not None:
+                kept.append(block)
         if dropped:
             logger.warning(
                 "Dropping unsupported content blocks from persisted message",
                 block_types=sorted(dropped),
                 role=sanitized.get("role"),
             )
-        sanitized["content"] = kept
+        if kept is not None:
+            sanitized["content"] = kept
 
     return sanitized

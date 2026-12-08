@@ -1,0 +1,78 @@
+type: action
+definition:
+  title: Get audit log resource history
+  description: >-
+    Returns the chronological change history for the resource identified by the given audit log
+    entry. The endpoint first locates the source audit log entry by `id` (using `action_time` to
+    narrow the lookup window), derives identifying filters from that entry, and then returns
+    matching audit logs within the `since`/`before` window.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/accounts/subresources/logs/subresources/audit/methods/history/
+  namespace: tools.cloudflare_accounts
+  name: get_audit_log_history
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        The unique ID that identifies the account.
+    id:
+      type: str
+      description: >-
+        The ID of the audit log to fetch resource history for.
+    action_time:
+      type: str
+      description: >-
+        RFC3339 timestamp of the source audit log entry's action time. Used to narrow the
+        source-entry lookup window. Provide the `action.time` value from the audit log
+        identified by `id`.
+    since:
+      type: str
+      description: >-
+        Limits the returned results to logs newer than the specified date. This can be a date
+        string 2019-04-30 (interpreted in UTC) or an absolute timestamp that conforms to
+        RFC3339.
+    before:
+      type: str
+      description: >-
+        Limits the returned results to logs older than the specified date. This can be a date
+        string 2019-04-30 (interpreted in UTC) or an absolute timestamp that conforms to
+        RFC3339.
+    direction:
+      type: str | None
+      description: >-
+        Sets sorting order. Valid values: `desc`, `asc`.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        The number limits the objects to return. The cursor attribute may be used to iterate
+        over the next batch of objects if there are more than the limit. Maximum 1000.
+      default: null
+    cursor:
+      type: str | None
+      description: >-
+        The cursor is an opaque token used to paginate through large sets of records. It
+        indicates the position from which to continue when requesting the next set of records. A
+        valid cursor value can be obtained from the cursor object in the result_info structure
+        of a previous response.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/logs/audit/${{ FN.url_encode(inputs.id) }}/history
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          action_time: ${{ inputs.action_time }}
+          since: ${{ inputs.since }}
+          before: ${{ inputs.before }}
+          direction: ${{ inputs.direction }}
+          limit: ${{ inputs.limit }}
+          cursor: ${{ inputs.cursor }}
+  returns: ${{ steps.request.result }}

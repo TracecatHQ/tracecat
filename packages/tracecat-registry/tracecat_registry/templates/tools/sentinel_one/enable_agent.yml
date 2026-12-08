@@ -15,7 +15,7 @@ definition:
       description: ID of the agent to enable.
     base_url:
       type: str | None
-      description: SentinelOne tenant URL.
+      description: SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
       default: null
     should_reboot:
       type: bool
@@ -25,7 +25,7 @@ definition:
     - ref: enable_agent
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.sentinel_one.base_url }}/web/api/v2.1/agents/actions/enable-agent
+        url: ${{ VARS.sentinel_one.base_url || inputs.base_url }}/web/api/v2.1/agents/actions/enable-agent
         method: POST
         headers:
           Authorization: "ApiToken ${{ SECRETS.sentinel_one.SENTINEL_ONE_API_TOKEN }}"

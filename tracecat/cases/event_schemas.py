@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, Field, RootModel
+from pydantic import ConfigDict, Field, RootModel, field_validator
 
 from tracecat.auth.schemas import UserRead
 from tracecat.cases.enums import (
@@ -18,6 +18,13 @@ from tracecat.cases.enums import (
     CaseVerdict,
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
+from tracecat.change_sets.schemas import ChangeSetRead
+from tracecat.change_sets.values import (
+    TruncatedValue,
+    cap_value,
+    stub_if_unserializable,
+)
+from tracecat.core.json_patch import JsonPatchOperation
 from tracecat.core.schemas import Schema
 from tracecat.identifiers.workflow import AnyWorkflowID
 
@@ -26,9 +33,30 @@ class CaseEventReadBase(Schema):
     """Base for reading events - rich user data."""
 
     user_id: uuid.UUID | None = Field(
-        default=None, description="The user who performed the action."
+        default=None,
+        description=(
+            "The user whose authority the change ran under, which for an "
+            "agent or a workflow is not who made it. Use actor instead."
+        ),
     )
     created_at: datetime = Field(..., description="The timestamp of the event.")
+    actor: ChangeSetRead = Field(
+        ..., description="Who made the event and how it arrived."
+    )
+    overridden_by: ChangeSetRead | None = Field(
+        default=None,
+        description=(
+            "For an event an agent made, or one made via a workflow: the first "
+            "person whose direct change replaced one of the values it set, "
+            "meaning that change was the next one to that value. Null if none."
+        ),
+    )
+    is_override: bool = Field(
+        default=False,
+        description=(
+            "A person's direct change that replaced a value an agent or a workflow set."
+        ),
+    )
 
 
 class CaseEventBase(Schema):
@@ -40,9 +68,140 @@ class CaseEventBase(Schema):
     )
 
 
+class CaseSnapshotTag(Schema):
+    """A tag on a case: its ID, which never changes, and its ref at the time."""
+
+    id: uuid.UUID
+    ref: str
+
+
+class CaseSnapshotDropdown(Schema):
+    """A dropdown's value on a case, with the definition's ref at the time."""
+
+    ref: str
+    option_id: str | None = None
+
+
+class _CaseValues(Schema):
+    """The values ``CaseSnapshot`` and ``CaseState`` share: all but the summary and description."""
+
+    id: uuid.UUID
+    case_number: int | None = Field(
+        default=None,
+        description="Null when the case is created: it is numbered later.",
+    )
+    status: CaseStatus
+    priority: CasePriority
+    severity: CaseSeverity
+    verdict: CaseVerdict | None = None
+    assignee_id: uuid.UUID | None = None
+    parent_id: uuid.UUID | None = None
+    case_type_version_id: uuid.UUID | None = None
+    payload: Any = Field(
+        default=None, description="The payload, or a truncation stub if too large."
+    )
+    fields: dict[str, Any] = Field(default_factory=dict)
+    tags: list[CaseSnapshotTag] = Field(default_factory=list)
+    dropdowns: dict[str, CaseSnapshotDropdown] = Field(
+        default_factory=dict, description="Each dropdown's value, by definition ID."
+    )
+
+
+class CaseSnapshot(_CaseValues):
+    """A case's state at one moment, as a case created or deleted event records it.
+
+    Tags and dropdowns are identified by ID, the same IDs the ``tag:<tag_id>``
+    and ``dropdown:<definition_id>`` change lines use, so a snapshot still
+    matches its lines after a tag or definition is renamed. Each also keeps
+    its ref at the time, for display.
+    """
+
+    summary: str
+    description: str
+
+
+class CaseState(_CaseValues):
+    """A case rebuilt from its change lines: a ``CaseSnapshot`` at a past moment.
+
+    The same values, except that a summary or description over 64 KB was
+    stored as a truncation stub, so it reads as one here. Each tag and
+    dropdown has the ref recorded when it was last set (by the creation
+    snapshot or its last change line).
+    """
+
+    summary: str | TruncatedValue
+    description: str | TruncatedValue
+
+
+class CaseStateRead(Schema):
+    """A case as it was at a moment, rebuilt from its change lines."""
+
+    case_id: uuid.UUID
+    as_of: datetime = Field(..., description="The moment the state is for.")
+    deleted: bool = Field(
+        ...,
+        description="The case had been deleted by as_of; case is its last state.",
+    )
+    case: CaseState
+    created_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the case was created. Null for a deleted case created "
+            "before change lines were recorded."
+        ),
+    )
+    deleted_at: datetime | None = Field(
+        default=None, description="When the case was deleted, if by as_of."
+    )
+    applied_change_ids: list[uuid.UUID] = Field(
+        ...,
+        description=(
+            "The change lines the state was built from, oldest first: the "
+            "creation snapshot then each later line of a field in it up to "
+            "as_of, or for a deleted case the deletion's last state."
+        ),
+    )
+
+
+class CaseTaskSnapshot(Schema):
+    """A task's state when it was created or deleted."""
+
+    title: str
+    description: str | None = None
+    priority: CasePriority
+    status: CaseTaskStatus
+    assignee_id: uuid.UUID | None = None
+    workflow_id: uuid.UUID | None = None
+    response_action_id: uuid.UUID | None = None
+    default_trigger_values: dict[str, Any] | None = None
+
+
+class CaseDurationSnapshot(Schema):
+    """A per-case duration record's values."""
+
+    definition_id: uuid.UUID
+    start_event_id: uuid.UUID | None = None
+    end_event_id: uuid.UUID | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    duration: timedelta | None = None
+
+
 # Base Models (contains the tagged union data)
 class CreatedEvent(CaseEventBase):
     type: Literal[CaseEventType.CASE_CREATED] = CaseEventType.CASE_CREATED
+    snapshot: CaseSnapshot | None = Field(
+        default=None,
+        description=(
+            "The case as created. Tags and dropdowns set in the same request "
+            "follow as their own events. Null on events recorded before snapshots."
+        ),
+    )
+
+
+class CaseDeletedEvent(CaseEventBase):
+    type: Literal[CaseEventType.CASE_DELETED] = CaseEventType.CASE_DELETED
+    snapshot: CaseSnapshot = Field(..., description="The case just before deletion.")
 
 
 class StatusChangedEvent(CaseEventBase):
@@ -90,12 +249,43 @@ class UpdatedEvent(CaseEventBase):
     field: Literal["summary"]
     old: str | None
     new: str | None
+    version_id: uuid.UUID | None = Field(
+        default=None, description="The case version this change wrote."
+    )
+    restored_from_version_id: uuid.UUID | None = Field(
+        default=None, description="The version restored, if this was a restore."
+    )
+
+
+class DescriptionChangedEvent(CaseEventBase):
+    type: Literal[CaseEventType.DESCRIPTION_CHANGED] = CaseEventType.DESCRIPTION_CHANGED
+    # The text goes to the description change line and the case version
+    # only, not the event.
+    old: str | None = Field(default=None, exclude=True)
+    new: str | None = Field(default=None, exclude=True)
+    version_id: uuid.UUID | None = Field(
+        default=None, description="The case version this change wrote."
+    )
+    restored_from_version_id: uuid.UUID | None = Field(
+        default=None, description="The version restored, if this was a restore."
+    )
 
 
 class FieldDiff(Schema):
     field: str
     old: Any
     new: Any
+
+    @field_validator("old", "new")
+    @classmethod
+    def _servable(cls, value: Any) -> Any:
+        """Stub a value too large, or nested too deeply to serialize.
+
+        The event keeps the values whole, like its change lines, so it gets
+        the same 64 KB cap and the same stub for a value Pydantic can't
+        serialize.
+        """
+        return cap_value(stub_if_unserializable(value))
 
 
 class FieldsChangedEvent(CaseEventBase):
@@ -111,6 +301,16 @@ class AssigneeChangedEvent(CaseEventBase):
 
 class PayloadChangedEvent(CaseEventBase):
     type: Literal[CaseEventType.PAYLOAD_CHANGED] = CaseEventType.PAYLOAD_CHANGED
+    patch: list[JsonPatchOperation] | TruncatedValue | None = Field(
+        default=None,
+        description=(
+            "JSON Patch (RFC 6902) from the old payload to the new one, or a "
+            "truncation stub if too large. Null on events recorded before patches."
+        ),
+    )
+    # The whole payloads go to the payload change line only, not the event.
+    old: Any = Field(default=None, exclude=True)
+    new: Any = Field(default=None, exclude=True)
 
 
 class ParentChangedEvent(CaseEventBase):
@@ -133,6 +333,9 @@ class CaseCommentEventBase(CaseEventBase):
     comment_id: uuid.UUID
     parent_id: uuid.UUID | None = None
     thread_root_id: uuid.UUID
+    # The text a comment was created with or had when deleted. It goes to the
+    # comment's change line only, not the event.
+    content: str | None = Field(default=None, exclude=True)
 
 
 class CommentCreatedEvent(CaseCommentEventBase):
@@ -141,6 +344,10 @@ class CommentCreatedEvent(CaseCommentEventBase):
 
 class CommentUpdatedEvent(CaseCommentEventBase):
     type: Literal[CaseEventType.COMMENT_UPDATED] = CaseEventType.COMMENT_UPDATED
+    # The text before and after the edit go to the comment's change line
+    # only, not the event, like the text of a created or deleted comment.
+    old_content: str | None = Field(default=None, exclude=True)
+    new_content: str | None = Field(default=None, exclude=True)
 
 
 class CommentDeletedEvent(CaseCommentEventBase):
@@ -161,6 +368,10 @@ class CommentReplyUpdatedEvent(CaseCommentEventBase):
     type: Literal[CaseEventType.COMMENT_REPLY_UPDATED] = (
         CaseEventType.COMMENT_REPLY_UPDATED
     )
+    # The text before and after the edit go to the comment's change line
+    # only, not the event, like the text of a created or deleted comment.
+    old_content: str | None = Field(default=None, exclude=True)
+    new_content: str | None = Field(default=None, exclude=True)
 
 
 class CommentReplyDeletedEvent(CaseCommentEventBase):
@@ -284,6 +495,8 @@ class AttachmentDeletedEvent(CaseEventBase):
     type: Literal[CaseEventType.ATTACHMENT_DELETED] = CaseEventType.ATTACHMENT_DELETED
     attachment_id: uuid.UUID
     file_name: str
+    content_type: str | None = None
+    size: int | None = None
 
 
 class AttachmentCreatedEventRead(CaseEventReadBase, AttachmentCreatedEvent):
@@ -351,12 +564,41 @@ class TaskCreatedEvent(CaseEventBase):
     type: Literal[CaseEventType.TASK_CREATED] = CaseEventType.TASK_CREATED
     task_id: uuid.UUID
     title: str
+    # The whole task goes to its change line only, not the event.
+    task: CaseTaskSnapshot | None = Field(default=None, exclude=True)
 
 
 class TaskDeletedEvent(CaseEventBase):
     type: Literal[CaseEventType.TASK_DELETED] = CaseEventType.TASK_DELETED
     task_id: uuid.UUID
     title: str | None = None
+    # The whole task goes to its change line only, not the event.
+    task: CaseTaskSnapshot | None = Field(default=None, exclude=True)
+
+
+class TaskUpdatedEvent(CaseEventBase):
+    type: Literal[CaseEventType.TASK_UPDATED] = CaseEventType.TASK_UPDATED
+    task_id: uuid.UUID
+    title: str = Field(..., description="The task's title after the change.")
+    changes: list[FieldDiff] = Field(
+        ...,
+        description=(
+            "Changed task attributes: title, description, response_action_id "
+            "or default_trigger_values."
+        ),
+    )
+
+
+class DurationChangedEvent(CaseEventBase):
+    type: Literal[CaseEventType.DURATION_CHANGED] = CaseEventType.DURATION_CHANGED
+    duration_id: uuid.UUID
+    definition_name: str | None = None
+    old: CaseDurationSnapshot | None = Field(
+        default=None, description="Null when the duration was added."
+    )
+    new: CaseDurationSnapshot | None = Field(
+        default=None, description="Null when the duration was removed."
+    )
 
 
 class TaskAssigneeChangedEvent(CaseEventBase):
@@ -421,6 +663,22 @@ class TaskWorkflowChangedEventRead(CaseEventReadBase, TaskWorkflowChangedEvent):
     """Event for when a task workflow is changed."""
 
 
+class TaskUpdatedEventRead(CaseEventReadBase, TaskUpdatedEvent):
+    """Event for when a task's title, description or action inputs change."""
+
+
+class DurationChangedEventRead(CaseEventReadBase, DurationChangedEvent):
+    """Event for when a case's duration record is added, edited or removed."""
+
+
+class CaseDeletedEventRead(CaseEventReadBase, CaseDeletedEvent):
+    """Event for when a case is deleted. Kept with the case's other events."""
+
+
+class DescriptionChangedEventRead(CaseEventReadBase, DescriptionChangedEvent):
+    """Event for when a case description is edited or restored."""
+
+
 # Type unions
 type CaseEventVariant = Annotated[
     CreatedEvent
@@ -456,7 +714,11 @@ type CaseEventVariant = Annotated[
     | TableRowUnlinkedEvent
     | ParentChangedEvent
     | SubCasesAddedEvent
-    | SubCasesRemovedEvent,
+    | SubCasesRemovedEvent
+    | CaseDeletedEvent
+    | DescriptionChangedEvent
+    | TaskUpdatedEvent
+    | DurationChangedEvent,
     Field(discriminator="type"),
 ]
 
@@ -500,6 +762,10 @@ class CaseEventRead(RootModel):
         | ParentChangedEventRead
         | SubCasesAddedEventRead
         | SubCasesRemovedEventRead
+        | CaseDeletedEventRead
+        | DescriptionChangedEventRead
+        | TaskUpdatedEventRead
+        | DurationChangedEventRead
     ) = Field(discriminator="type")
 
 

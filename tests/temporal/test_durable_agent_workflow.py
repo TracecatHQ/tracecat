@@ -61,6 +61,7 @@ from tracecat_ee.agent.workflows.durable import (
 
 from tests.shared import recorded_patch_ids
 from tests.temporal.durable_agent_failure_harness import (
+    mock_prepare_agent_run_activity,
     mock_resolve_agent_config_activity,
 )
 from tracecat import config
@@ -75,8 +76,13 @@ from tracecat.agent.executor.activity import (
 )
 from tracecat.agent.preset.activities import (
     AgentPresetRef,
+    CustomModelProviderConfigResult,
+    PrepareAgentRunActivityInput,
+    PrepareAgentRunResult,
     ResolveAgentConfigActivityInput,
+    ResolveAgentPresetConfigActivityInput,
     ResolveAgentsConfigActivityInput,
+    prepare_agent_run_activity,
 )
 from tracecat.agent.preset.resolver import (
     ResolvedAgentsRuntimeConfig,
@@ -233,7 +239,7 @@ def create_mock_build_tool_definitions_activity(
         return BuildAgentToolDefsResult(
             scopes={
                 scope.scope: BuildToolDefsResult(
-                    tool_definitions=tool_definitions,
+                    tool_definitions=tool_definitions,  # ty: ignore[invalid-argument-type]
                     registry_lock=registry_lock,
                 )
                 for scope in args.scopes
@@ -365,6 +371,7 @@ def create_activities_with_mock_executor(
     session_messages: list[ChatMessage] | None = None,
     done_inputs: list[EmitSessionDoneInputs] | None = None,
     done_call_order: list[str] | None = None,
+    load_session_activity: Callable[..., Any] | None = None,
 ) -> Sequence[Callable[..., Any]]:
     """Create a full activity list with mocked agent executor.
 
@@ -372,13 +379,14 @@ def create_activities_with_mock_executor(
         response_callback: Function for mock run_agent_activity.
         tool_exec_callback: Optional function for mock execute_action_activity.
         tool_definitions: Optional tool definitions for build_agent_tool_definitions.
+        load_session_activity: Optional replacement for the mock load_session_activity.
 
     Returns:
         List of activities including mocked activities and approval manager activities.
     """
     activities: list[Callable[..., Any]] = [
         create_mock_create_session_activity(),
-        create_mock_load_session_activity(),
+        load_session_activity or create_mock_load_session_activity(),
         create_mock_load_session_messages_activity(
             captured_inputs=message_load_inputs,
             messages=session_messages,
@@ -463,7 +471,7 @@ async def test_user(svc_role: Role) -> User:
     engine = get_async_engine()
     async with AsyncSession(engine) as session:
         # Check if user already exists
-        result = await session.execute(select(User).where(User.id == user_id))  # pyright: ignore[reportArgumentType]
+        result = await session.execute(select(User).where(User.id == user_id))  # ty: ignore[invalid-argument-type]
         existing_user = result.scalars().first()
 
         if existing_user:
@@ -567,17 +575,57 @@ async def agent_worker_factory(threadpool, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", queue_name)
         monkeypatch.setattr(config, "TRACECAT__EXECUTOR_QUEUE", queue_name)
 
+        registered_names = {
+            getattr(a, "__temporal_activity_definition").name for a in custom_activities
+        }
+        worker_activities: list[Callable[..., Any]] = [*custom_activities]
+        resolve_config_fn = next(
+            (
+                a
+                for a in custom_activities
+                if getattr(a, "__temporal_activity_definition").name
+                == "resolve_agent_config_activity"
+            ),
+            None,
+        )
+        if resolve_config_fn is None:
+            resolve_config_fn = mock_resolve_agent_config_activity(
+                replacement=model_replacement,
+                received=resolve_inputs,
+                preset_config=preset_config,
+            )
+            worker_activities.append(resolve_config_fn)
+        if "prepare_agent_run_activity" not in registered_names:
+            load_fn = next(
+                (
+                    a
+                    for a in custom_activities
+                    if getattr(a, "__temporal_activity_definition").name
+                    == "load_session_activity"
+                ),
+                None,
+            )
+            resolve_agents_fn = next(
+                (
+                    a
+                    for a in custom_activities
+                    if getattr(a, "__temporal_activity_definition").name
+                    == "resolve_agents_config_activity"
+                ),
+                None,
+            )
+            worker_activities.append(
+                mock_prepare_agent_run_activity(
+                    resolve_config=resolve_config_fn,
+                    load_session=load_fn,
+                    resolve_agents=resolve_agents_fn,
+                )
+            )
+
         return Worker(
             client=client,
             task_queue=queue_name,
-            activities=[
-                *custom_activities,
-                mock_resolve_agent_config_activity(
-                    replacement=model_replacement,
-                    received=resolve_inputs,
-                    preset_config=preset_config,
-                ),
-            ],
+            activities=worker_activities,
             workflows=[DurableAgentWorkflow],
             workflow_runner=UnsandboxedWorkflowRunner(),
             activity_executor=threadpool,
@@ -642,6 +690,57 @@ async def test_agent_workflow_simple_execution(
         assert result.message_history == session_messages
 
     assert [input.session_id for input in message_load_inputs] == [mock_session_id]
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_agent_workflow_retries_transient_session_load_failure(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    agent_workflow_args: AgentWorkflowArgs,
+    mock_session_id: uuid.UUID,
+) -> None:
+    """A transient preparation failure is retried instead of failing the turn."""
+    queue = f"test-agent-queue-{mock_session_id}"
+    load_attempts: list[int] = []
+
+    @activity.defn(name="load_session_activity")
+    async def flaky_load_session_activity(
+        input: LoadSessionInput,
+    ) -> LoadSessionResult:
+        del input
+        attempt = activity.info().attempt
+        load_attempts.append(attempt)
+        if attempt == 1:
+            raise ConnectionError("transient database failure")
+        return LoadSessionResult(found=False)
+
+    def mock_executor(
+        call_count: int, input: AgentExecutorInput
+    ) -> AgentExecutorResult:
+        return AgentExecutorResult(success=True, approval_requested=False)
+
+    activities = create_activities_with_mock_executor(
+        mock_executor, load_session_activity=flaky_load_session_activity
+    )
+
+    async with agent_worker_factory(
+        temporal_client, task_queue=queue, custom_activities=activities
+    ):
+        wf_handle = await temporal_client.start_workflow(
+            DurableAgentWorkflow.run,
+            agent_workflow_args,
+            id=AgentWorkflowID(mock_session_id),
+            task_queue=queue,
+            retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+            execution_timeout=timedelta(seconds=30),
+        )
+
+        result = await wf_handle.result()
+        assert result.session_id == mock_session_id
+
+    assert load_attempts == [1, 2]
 
 
 @pytest.mark.anyio
@@ -868,7 +967,7 @@ async def test_agent_workflow_approval_continuation_gets_fresh_timeout_window(
                 approvals={"call-timeout-boundary": True},
                 approved_by=svc_role.user_id,
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await handle.result()
 
@@ -1341,7 +1440,7 @@ async def test_approval_wait_cancellation_defers_end_until_marker_and_finalize(
         await handle.execute_update(
             DurableAgentWorkflow.request_cancel,
             WorkflowCancelRequest(reason="user_cancel"),
-        )
+        )  # ty: ignore[no-matching-overload]
         result = await handle.result()
 
     assert result.output is None
@@ -1572,15 +1671,24 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
     ]
 
     compatibility_gate = durable_workflow_module._use_per_turn_agent_bindings
+    orig_patched = temporal_workflow.patched
     if not legacy:
-        # Simulate the activation release after compatibility workers are live.
-        # The compatibility release must also replay these activated histories.
+        # Simulate a pre-BATCH_PREP_ACTIVITIES activation worker recording
+        # RESOLVE_AGENTS_PER_TURN inside _run_with_agent_executor(). The
+        # compatibility release must replay these activated histories cleanly.
+        monkeypatch.setattr(
+            temporal_workflow,
+            "patched",
+            lambda patch_id: (
+                False
+                if patch_id == DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
+                else orig_patched(patch_id)
+            ),
+        )
         monkeypatch.setattr(
             durable_workflow_module,
             "_use_per_turn_agent_bindings",
-            lambda: temporal_workflow.patched(
-                DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN
-            ),
+            lambda: orig_patched(DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN),
         )
 
     async with agent_worker_factory(
@@ -1598,6 +1706,7 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
             await asyncio.wait_for(approval_done.wait(), timeout=10)
             suspended_history = await handle.fetch_history()
             with monkeypatch.context() as rollback:
+                rollback.setattr(temporal_workflow, "patched", orig_patched)
                 rollback.setattr(
                     durable_workflow_module,
                     "_use_per_turn_agent_bindings",
@@ -1612,7 +1721,7 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
                     approvals={"call-frozen-turn": True},
                     approved_by=svc_role.user_id,
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
         result = None
         if session_activity == "previous" and not legacy:
             with pytest.raises(WorkflowFailureError) as exc_info:
@@ -1633,6 +1742,7 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
             assert DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN not in patch_ids
         # Restore the actual compatibility release before replaying either
         # compatibility or activation history (including approval continuation).
+        monkeypatch.setattr(temporal_workflow, "patched", orig_patched)
         monkeypatch.setattr(
             durable_workflow_module, "_use_per_turn_agent_bindings", compatibility_gate
         )
@@ -2025,6 +2135,7 @@ async def test_agent_workflow_routes_approved_tools_to_executor_and_reconciles_h
         activities=[
             create_session_activity,
             load_session_activity,
+            prepare_agent_run_activity,
             load_session_messages_activity,
             reconcile_tool_results_activity,
             create_legacy_finalize_turn_activity(),
@@ -2086,7 +2197,7 @@ async def test_agent_workflow_routes_approved_tools_to_executor_and_reconciles_h
                 approved_by=svc_role.user_id,
                 new_stream_id=rotated_stream_id,
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await wf_handle.result()
 
@@ -2371,6 +2482,7 @@ async def test_agent_workflow_plumbs_forked_session_through_approval_continuatio
         activities=[
             mock_create_session_activity,
             mock_load_session_activity,
+            mock_prepare_agent_run_activity(load_session=mock_load_session_activity),
             create_mock_load_session_messages_activity(),
             mock_build_tool_definitions,
             mock_record_approval_requests,
@@ -2426,7 +2538,7 @@ async def test_agent_workflow_plumbs_forked_session_through_approval_continuatio
                 approved_by=svc_role.user_id,
                 decision_metadata={"call_safe": {"source": "test"}},
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await wf_handle.result()
 
@@ -2674,7 +2786,7 @@ async def test_agent_workflow_routes_approved_user_mcp_tool_to_remote_activity(
                 approvals={"call-user-mcp": True},
                 approved_by=svc_role.user_id,
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await wf_handle.result()
         completed_history = await wf_handle.fetch_history()
@@ -2904,7 +3016,7 @@ async def test_agent_workflow_with_single_approval(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             # Wait for workflow to complete
             result = await wf_handle.result()
@@ -3019,7 +3131,7 @@ async def test_approved_action_outside_tool_policy_replays_and_is_refused(
                 WorkflowApprovalSubmission(
                     approvals={"forged": True}, approved_by=svc_role.user_id
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
             await handle.result()
         return dispatched, await handle.fetch_history()
 
@@ -3134,7 +3246,7 @@ async def test_agent_workflow_with_multiple_approvals(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             result = await wf_handle.result()
             assert result.session_id == mock_session_id
@@ -3248,7 +3360,7 @@ async def test_agent_workflow_approval_with_override_args(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             result = await wf_handle.result()
             assert result.session_id == mock_session_id
@@ -3267,7 +3379,7 @@ async def test_agent_workflow_approval_with_override_args(
                 assert decision["kind"] == "tool-approved"
                 assert "override_args" in decision
                 assert (
-                    decision["override_args"]["url"] == "https://modified.example.com"
+                    decision["override_args"]["url"] == "https://modified.example.com"  # ty: ignore[not-subscriptable]
                 )
     except Exception:
         if wf_handle:
@@ -3376,7 +3488,7 @@ async def test_agent_workflow_mixed_approvals_and_rejections(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             result = await wf_handle.result()
             assert result.session_id == mock_session_id
@@ -3408,3 +3520,748 @@ async def test_agent_workflow_mixed_approvals_and_rejections(
             except Exception:
                 pass
         raise
+
+
+def _prep_event_summary(
+    history: WorkflowHistory,
+) -> tuple[list[str], int, int]:
+    """Return remote prep activity names before run_agent_activity, local marker count, and WFT count."""
+    remote_prep: list[str] = []
+    local_prep = 0
+    workflow_tasks_before_run = 0
+    for event in history.events:
+        if event.HasField("workflow_task_completed_event_attributes"):
+            workflow_tasks_before_run += 1
+        elif event.HasField("marker_recorded_event_attributes"):
+            if (
+                event.marker_recorded_event_attributes.marker_name
+                == "core_local_activity"
+            ):
+                local_prep += 1
+        elif event.HasField("activity_task_scheduled_event_attributes"):
+            name = event.activity_task_scheduled_event_attributes.activity_type.name
+            if name == "run_agent_activity":
+                break
+            remote_prep.append(name)
+    return remote_prep, local_prep, workflow_tasks_before_run
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_agent_workflow_batch_prep_6_scope_gateway_event_history_and_replay(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fresh 6-scope gateway run cuts prep to 3 remote / 0 local activities and replays pre-RESOLVE, local-RESOLVE, and batched-prep histories."""
+    shared_catalog_id = uuid.uuid4()
+    subagent_refs = [
+        ResolvedAttachedSubagentRef(
+            preset=f"specialist-{idx}",
+            preset_version=1,
+            preset_id=uuid.uuid4(),
+            preset_version_id=uuid.uuid4(),
+        )
+        for idx in range(1, 6)
+    ]
+
+    async def run_6_scope(
+        *,
+        mode: Literal["pre_resolve_config", "local_resolve_config", "batched_prep"],
+    ) -> tuple[WorkflowHistory, AgentExecutorInput, int, str]:
+        session_id = uuid.uuid4()
+        queue = f"test-agent-batch-prep-{mode}-{session_id}"
+        gateway_calls = 0
+        captured_executor_inputs: list[AgentExecutorInput] = []
+        is_batched = mode == "batched_prep"
+
+        @activity.defn(name="resolve_agent_config_activity")
+        async def resolve_root(
+            input: ResolveAgentConfigActivityInput,
+        ) -> AgentConfigPayload:
+            assert isinstance(input.source, AgentConfigPayload)
+            if not is_batched:
+                return input.source
+            return input.source.model_copy(
+                update={
+                    "base_url": "https://gateway.example.com/v1",
+                    "passthrough": True,
+                    "model_name": "resolved-gateway-model",
+                }
+            )
+
+        @activity.defn(name="resolve_custom_model_provider_config_activity")
+        async def resolve_gateway(
+            role: Role | dict[str, object],
+            catalog_id: uuid.UUID | None = None,
+            use_workspace_credentials: bool = False,
+            model_provider: str = "custom-model-provider",
+        ) -> CustomModelProviderConfigResult:
+            del role, use_workspace_credentials, model_provider
+            nonlocal gateway_calls
+            gateway_calls += 1
+            assert catalog_id == shared_catalog_id
+            return CustomModelProviderConfigResult(
+                base_url="https://gateway.example.com/v1",
+                passthrough=True,
+                model_name="resolved-gateway-model",
+            )
+
+        def _subagent_configs(*, include_gateway: bool) -> list[ResolvedSubagentConfig]:
+            return [
+                ResolvedSubagentConfig(
+                    binding=ref,
+                    description=f"Specialist {ref.alias}",
+                    prompt=f"Handle {ref.alias}",
+                    config=AgentConfigPayload(
+                        model_name=(
+                            "resolved-gateway-model" if include_gateway else "custom"
+                        ),
+                        model_provider="custom-model-provider",
+                        catalog_id=shared_catalog_id,
+                        base_url=(
+                            "https://gateway.example.com/v1"
+                            if include_gateway
+                            else None
+                        ),
+                        passthrough=include_gateway,
+                        actions=[],
+                        retries=3,
+                    ),
+                )
+                for ref in subagent_refs
+            ]
+
+        @activity.defn(name="resolve_agents_config_activity")
+        async def resolve_agents(
+            input: ResolveAgentsConfigActivityInput,
+        ) -> ResolvedAgentsRuntimeConfig:
+            del input
+            return ResolvedAgentsRuntimeConfig(
+                subagents=_subagent_configs(include_gateway=is_batched)
+            )
+
+        @activity.defn(name="prepare_agent_run_activity")
+        async def prepare_agent_run(
+            input: PrepareAgentRunActivityInput,
+        ) -> PrepareAgentRunResult:
+            assert input.session_id == session_id
+            assert isinstance(input.source, AgentConfigPayload)
+            resolved_root = input.source.model_copy(
+                update={
+                    "base_url": "https://gateway.example.com/v1",
+                    "passthrough": True,
+                    "model_name": "resolved-gateway-model",
+                }
+            )
+            return PrepareAgentRunResult(
+                config=resolved_root,
+                session=LoadSessionResult(found=False),
+                agents=ResolvedAgentsRuntimeConfig(
+                    subagents=_subagent_configs(include_gateway=True)
+                ),
+            )
+
+        def mock_executor(
+            call_count: int, input: AgentExecutorInput
+        ) -> AgentExecutorResult:
+            del call_count
+            captured_executor_inputs.append(input)
+            return AgentExecutorResult(success=True, output={"ok": True})
+
+        activities = [
+            *create_activities_with_mock_executor(mock_executor),
+            resolve_root,
+            resolve_gateway,
+            resolve_agents,
+            prepare_agent_run,
+        ]
+        workflow_args = AgentWorkflowArgs(
+            role=svc_role,
+            agent_args=RunAgentArgs(
+                session_id=session_id,
+                user_prompt="Analyze with 5 specialists",
+                config=AgentConfig(
+                    model_name="custom",
+                    model_provider="custom-model-provider",
+                    catalog_id=shared_catalog_id,
+                    actions=[],
+                    agents=AgentSubagentsConfig(subagents=subagent_refs),
+                ),
+            ),
+            entity_type=AgentSessionEntity.WORKFLOW,
+            entity_id=uuid.uuid4(),
+        )
+
+        disabled_patches: set[DurableAgentWorkflowPatch] = set()
+        if mode == "pre_resolve_config":
+            disabled_patches = {
+                DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES,
+                DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG,
+            }
+        elif mode == "local_resolve_config":
+            disabled_patches = {DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES}
+
+        orig_patched = temporal_workflow.patched
+        with monkeypatch.context() as patch_ctx:
+            if disabled_patches:
+                patch_ctx.setattr(
+                    temporal_workflow,
+                    "patched",
+                    lambda patch_id: (
+                        False
+                        if patch_id in disabled_patches
+                        else orig_patched(patch_id)
+                    ),
+                )
+            async with agent_worker_factory(
+                temporal_client, task_queue=queue, custom_activities=activities
+            ):
+                handle = await temporal_client.start_workflow(
+                    DurableAgentWorkflow.run,
+                    workflow_args,
+                    id=AgentWorkflowID(session_id),
+                    task_queue=queue,
+                    retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                    execution_timeout=timedelta(seconds=30),
+                )
+                result = await handle.result()
+                assert result.output == {"ok": True}
+                history = await handle.fetch_history()
+        return history, captured_executor_inputs[0], gateway_calls, queue
+
+    pre_resolve_history, pre_resolve_input, pre_resolve_gw, _ = await run_6_scope(
+        mode="pre_resolve_config"
+    )
+    local_history, local_input, local_gw, local_queue = await run_6_scope(
+        mode="local_resolve_config"
+    )
+    post_history, post_input, post_gw, post_queue = await run_6_scope(
+        mode="batched_prep"
+    )
+
+    pre_resolve_remote, pre_resolve_local, _ = _prep_event_summary(pre_resolve_history)
+    local_remote, local_local, local_wfts = _prep_event_summary(local_history)
+    post_remote, post_local, post_wfts = _prep_event_summary(post_history)
+
+    assert pre_resolve_gw == 6
+    assert local_gw == 6
+    assert post_gw == 0
+    assert (
+        pre_resolve_remote.count("resolve_custom_model_provider_config_activity") == 6
+    )
+    assert local_remote.count("resolve_custom_model_provider_config_activity") == 6
+    assert post_remote.count("resolve_custom_model_provider_config_activity") == 0
+    assert len(pre_resolve_remote) == 10
+    assert pre_resolve_local == 0
+    assert len(local_remote) == 10
+    assert local_local == 1
+    assert post_remote == [
+        "prepare_agent_run_activity",
+        "create_session_activity",
+        "build_agent_tool_definitions",
+    ]
+    assert post_local == 0
+    assert post_wfts < local_wfts
+
+    # Batched prep is a regular ActivityTaskScheduled on the same task queue
+    # as the workflow's old prep path, with the rollout retry policy.
+    scheduled_attrs = {
+        event.activity_task_scheduled_event_attributes.activity_type.name: (
+            event.activity_task_scheduled_event_attributes
+        )
+        for event in post_history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    }
+    local_scheduled_attrs = {
+        event.activity_task_scheduled_event_attributes.activity_type.name: (
+            event.activity_task_scheduled_event_attributes
+        )
+        for event in local_history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    }
+    assert local_scheduled_attrs["load_session_activity"].task_queue.name == local_queue
+    assert (
+        local_scheduled_attrs["resolve_agents_config_activity"].task_queue.name
+        == local_queue
+    )
+    batched_attrs = scheduled_attrs["prepare_agent_run_activity"]
+    assert batched_attrs.task_queue.name == post_queue
+    rollout_policy = RETRY_POLICIES["activity:retry_rollout"]
+    assert (
+        batched_attrs.retry_policy.maximum_attempts == rollout_policy.maximum_attempts
+    )
+    assert (
+        batched_attrs.retry_policy.initial_interval.ToTimedelta()
+        == rollout_policy.initial_interval
+    )
+    assert (
+        batched_attrs.retry_policy.maximum_interval.ToTimedelta()
+        == rollout_policy.maximum_interval
+    )
+
+    pre_resolve_patch_ids = await recorded_patch_ids(
+        temporal_client, pre_resolve_history
+    )
+    local_patch_ids = await recorded_patch_ids(temporal_client, local_history)
+    post_patch_ids = await recorded_patch_ids(temporal_client, post_history)
+    assert DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG not in pre_resolve_patch_ids
+    assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES not in pre_resolve_patch_ids
+    assert DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG in local_patch_ids
+    assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES not in local_patch_ids
+    assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES in post_patch_ids
+    assert DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG not in post_patch_ids
+
+    # Runtime executor inputs are behaviorally identical across all 3 modes.
+    for candidate in (pre_resolve_input, local_input, post_input):
+        assert candidate.config.base_url == "https://gateway.example.com/v1"
+        assert candidate.config.passthrough is True
+        assert candidate.config.model_name == "resolved-gateway-model"
+        assert [
+            (s.alias, s.config.base_url, s.config.passthrough, s.config.model_name)
+            for s in candidate.subagents
+        ] == [
+            (s.alias, s.config.base_url, s.config.passthrough, s.config.model_name)
+            for s in post_input.subagents
+        ]
+
+    # All 3 histories replay cleanly on current workflow code.
+    await replay_durable_agent_workflow_history(temporal_client, pre_resolve_history)
+    await replay_durable_agent_workflow_history(temporal_client, local_history)
+    await replay_durable_agent_workflow_history(temporal_client, post_history)
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_agent_workflow_batch_prep_resumed_session_replay(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preset-backed resumed session with overrides and preserved gateway subagent binding replays cleanly across all 3 patch eras."""
+    shared_catalog_id = uuid.uuid4()
+    child_preset_id = uuid.uuid4()
+    pinned_ref = ResolvedAttachedSubagentRef(
+        preset="analyst",
+        preset_version=1,
+        preset_id=child_preset_id,
+        preset_version_id=uuid.uuid4(),
+    )
+    latest_ref = ResolvedAttachedSubagentRef(
+        preset="analyst",
+        preset_version=2,
+        preset_id=child_preset_id,
+        preset_version_id=uuid.uuid4(),
+    )
+    stored_binding = ResolvedAgentsConfig(subagents=[pinned_ref])
+
+    async def run_resumed(
+        *,
+        mode: Literal["pre_resolve_config", "local_resolve_config", "batched_prep"],
+    ) -> tuple[WorkflowHistory, AgentExecutorInput]:
+        session_id = uuid.uuid4()
+        queue = f"test-agent-batch-resumed-{mode}-{session_id}"
+        captured: list[AgentExecutorInput] = []
+        is_batched = mode == "batched_prep"
+
+        def _root_payload(*, include_gateway: bool) -> AgentConfigPayload:
+            return AgentConfigPayload(
+                model_name="resolved-root-model" if include_gateway else "custom",
+                model_provider="custom-model-provider",
+                catalog_id=shared_catalog_id,
+                base_url=(
+                    "https://gateway.example.com/v1" if include_gateway else None
+                ),
+                passthrough=False,
+                instructions="base preset instructions",
+                actions=[],
+                agents=AgentSubagentsConfig(subagents=[latest_ref]),
+                retries=3,
+            )
+
+        @activity.defn(name="resolve_agent_preset_config_activity")
+        async def resolve_preset_legacy(
+            input: ResolveAgentPresetConfigActivityInput,
+        ) -> AgentConfigPayload:
+            assert input.preset_slug == "triage-root"
+            return _root_payload(include_gateway=False)
+
+        @activity.defn(name="resolve_agent_config_activity")
+        async def resolve_root_local(
+            input: ResolveAgentConfigActivityInput,
+        ) -> AgentConfigPayload:
+            assert isinstance(input.source, AgentPresetRef)
+            assert input.source.preset_slug == "triage-root"
+            return _root_payload(include_gateway=is_batched)
+
+        @activity.defn(name="resolve_custom_model_provider_config_activity")
+        async def resolve_gateway(
+            role: Role | dict[str, object],
+            catalog_id: uuid.UUID | None = None,
+            use_workspace_credentials: bool = False,
+            model_provider: str = "custom-model-provider",
+        ) -> CustomModelProviderConfigResult:
+            del role, catalog_id, use_workspace_credentials, model_provider
+            return CustomModelProviderConfigResult(
+                base_url="https://gateway.example.com/v1",
+                passthrough=False,
+                model_name="resolved-root-model",
+            )
+
+        @activity.defn(name="load_session_activity")
+        async def mock_load_session(input: LoadSessionInput) -> LoadSessionResult:
+            assert input.session_id == session_id
+            return LoadSessionResult(
+                found=True,
+                sdk_session_id="sdk-resumed-1",
+                agents_binding=stored_binding,
+                has_resume_state=True,
+            )
+
+        @activity.defn(name="resolve_agents_config_activity")
+        async def mock_resolve_agents(
+            input: ResolveAgentsConfigActivityInput,
+        ) -> ResolvedAgentsRuntimeConfig:
+            assert input.follow_latest_versions is False
+            assert input.agents.subagents == [pinned_ref]
+            return ResolvedAgentsRuntimeConfig(
+                subagents=[
+                    ResolvedSubagentConfig(
+                        binding=pinned_ref,
+                        description="Pinned analyst",
+                        prompt="Pinned prompt",
+                        config=AgentConfigPayload(
+                            model_name=(
+                                "resolved-root-model" if is_batched else "custom"
+                            ),
+                            model_provider="custom-model-provider",
+                            catalog_id=shared_catalog_id,
+                            base_url=(
+                                "https://gateway.example.com/v1" if is_batched else None
+                            ),
+                            passthrough=False,
+                            actions=[],
+                            retries=3,
+                        ),
+                    )
+                ]
+            )
+
+        def mock_executor(
+            call_count: int, input: AgentExecutorInput
+        ) -> AgentExecutorResult:
+            del call_count
+            captured.append(input)
+            return AgentExecutorResult(success=True, output={"resumed": True})
+
+        activities = [
+            *create_activities_with_mock_executor(
+                mock_executor, load_session_activity=mock_load_session
+            ),
+            resolve_preset_legacy,
+            resolve_root_local,
+            resolve_gateway,
+            mock_resolve_agents,
+        ]
+        workflow_args = AgentWorkflowArgs(
+            role=svc_role,
+            agent_args=RunAgentArgs(
+                session_id=session_id,
+                user_prompt="Follow up on prior turn",
+                preset_slug="triage-root",
+                config=AgentConfig(
+                    model_name="override-ignored",
+                    model_provider="override-ignored",
+                    instructions="turn override instructions",
+                    actions=[],
+                ),
+            ),
+            entity_type=AgentSessionEntity.WORKFLOW,
+            entity_id=uuid.uuid4(),
+        )
+
+        disabled_patches: set[DurableAgentWorkflowPatch] = set()
+        if mode == "pre_resolve_config":
+            disabled_patches = {
+                DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES,
+                DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG,
+            }
+        elif mode == "local_resolve_config":
+            disabled_patches = {DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES}
+
+        orig_patched = temporal_workflow.patched
+        with monkeypatch.context() as patch_ctx:
+            if disabled_patches:
+                patch_ctx.setattr(
+                    temporal_workflow,
+                    "patched",
+                    lambda patch_id: (
+                        False
+                        if patch_id in disabled_patches
+                        else orig_patched(patch_id)
+                    ),
+                )
+            async with agent_worker_factory(
+                temporal_client, task_queue=queue, custom_activities=activities
+            ):
+                handle = await temporal_client.start_workflow(
+                    DurableAgentWorkflow.run,
+                    workflow_args,
+                    id=AgentWorkflowID(session_id),
+                    task_queue=queue,
+                    retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                    execution_timeout=timedelta(seconds=30),
+                )
+                result = await handle.result()
+                assert result.output == {"resumed": True}
+                history = await handle.fetch_history()
+        return history, captured[0]
+
+    pre_resolve_history, pre_resolve_input = await run_resumed(
+        mode="pre_resolve_config"
+    )
+    local_history, local_input = await run_resumed(mode="local_resolve_config")
+    post_history, post_input = await run_resumed(mode="batched_prep")
+
+    for candidate in (pre_resolve_input, local_input, post_input):
+        assert candidate.sdk_session_id == "sdk-resumed-1"
+        assert (
+            candidate.config.instructions
+            == "base preset instructions\nturn override instructions"
+        )
+        assert candidate.config.base_url == "https://gateway.example.com/v1"
+        assert candidate.config.model_name == "resolved-root-model"
+        assert len(candidate.subagents) == 1
+        assert (
+            candidate.subagents[0].config.base_url == "https://gateway.example.com/v1"
+        )
+        assert candidate.subagents[0].config.model_name == "resolved-root-model"
+        assert candidate.subagents[0].config.passthrough is False
+
+    pre_resolve_remote, pre_resolve_local, _ = _prep_event_summary(pre_resolve_history)
+    local_remote, local_local, _ = _prep_event_summary(local_history)
+    post_remote, post_local, _ = _prep_event_summary(post_history)
+
+    assert "resolve_agent_preset_config_activity" in pre_resolve_remote
+    assert pre_resolve_local == 0
+    assert "resolve_agent_preset_config_activity" not in local_remote
+    assert local_local == 1
+    assert post_remote == [
+        "prepare_agent_run_activity",
+        "create_session_activity",
+        "build_agent_tool_definitions",
+    ]
+    assert post_local == 0
+
+    await replay_durable_agent_workflow_history(temporal_client, pre_resolve_history)
+    await replay_durable_agent_workflow_history(temporal_client, local_history)
+    await replay_durable_agent_workflow_history(temporal_client, post_history)
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_agent_workflow_batch_prep_retries_unregistered_activity_across_rollout(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An old worker without prepare_agent_run_activity fails with retryable NotFoundError and a new worker finishes the run."""
+    session_id = uuid.uuid4()
+    queue = f"test-agent-batch-rollout-{session_id}"
+    monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", queue)
+    monkeypatch.setattr(config, "TRACECAT__EXECUTOR_QUEUE", queue)
+
+    def mock_executor(
+        call_count: int, input: AgentExecutorInput
+    ) -> AgentExecutorResult:
+        del call_count, input
+        return AgentExecutorResult(success=True, output={"rolled_out": True})
+
+    base_activities = create_activities_with_mock_executor(mock_executor)
+    old_worker_activities = [
+        *base_activities,
+        mock_resolve_agent_config_activity(),
+    ]
+    assert all(
+        getattr(a, "__temporal_activity_definition").name
+        != "prepare_agent_run_activity"
+        for a in old_worker_activities
+    )
+
+    workflow_args = AgentWorkflowArgs(
+        role=svc_role,
+        agent_args=RunAgentArgs(
+            session_id=session_id,
+            user_prompt="Survive rolling deploy",
+            config=AgentConfig(
+                model_name="claude-3-5-sonnet-20241022",
+                model_provider="anthropic",
+                actions=[],
+            ),
+        ),
+        entity_type=AgentSessionEntity.WORKFLOW,
+        entity_id=uuid.uuid4(),
+    )
+
+    # Phase 1: worker without prepare_agent_run_activity registered
+    # polls the activity task and fails attempt 1 with retryable NotFoundError.
+    with ThreadPoolExecutor(max_workers=4) as threadpool:
+        old_worker = Worker(
+            client=temporal_client,
+            task_queue=queue,
+            activities=old_worker_activities,
+            workflows=[DurableAgentWorkflow],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+            activity_executor=threadpool,
+            disable_eager_activity_execution=True,
+            max_cached_workflows=0,
+        )
+        async with old_worker:
+            handle = await temporal_client.start_workflow(
+                DurableAgentWorkflow.run,
+                workflow_args,
+                id=AgentWorkflowID(session_id),
+                task_queue=queue,
+                retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                execution_timeout=timedelta(seconds=30),
+            )
+            observed_not_found_retry = False
+            deadline = asyncio.get_running_loop().time() + 10.0
+            while asyncio.get_running_loop().time() < deadline:
+                desc = await handle.describe()
+                for pending in desc.raw_description.pending_activities:
+                    if (
+                        pending.activity_type.name == "prepare_agent_run_activity"
+                        and pending.attempt >= 2
+                        and pending.last_failure.application_failure_info.type
+                        == "NotFoundError"
+                    ):
+                        assert (
+                            pending.last_failure.application_failure_info.non_retryable
+                            is False
+                        )
+                        observed_not_found_retry = True
+                        break
+                if observed_not_found_retry:
+                    break
+                await asyncio.sleep(0.1)
+            assert observed_not_found_retry, (
+                "Expected prepare_agent_run_activity to fail with retryable "
+                "NotFoundError on the old worker and remain scheduled for retry"
+            )
+
+    # Phase 2: new worker with prepare_agent_run_activity registered
+    # picks up the retry and completes the workflow.
+    async with agent_worker_factory(
+        temporal_client, task_queue=queue, custom_activities=base_activities
+    ):
+        result = await handle.result()
+        assert result.output == {"rolled_out": True}
+        history = await handle.fetch_history()
+
+    remote_prep, local_prep, _ = _prep_event_summary(history)
+    assert "prepare_agent_run_activity" in remote_prep
+    assert local_prep == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_agent_workflow_replays_activated_per_turn_history_after_remote_gateway_config(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Activated RESOLVE_AGENTS_PER_TURN history with a remote root gateway activity in WFT 1 replays cleanly."""
+    session_id = uuid.uuid4()
+    queue = f"test-agent-per-turn-gw-replay-{session_id}"
+    catalog_id = uuid.uuid4()
+    captured: list[AgentExecutorInput] = []
+
+    @activity.defn(name="resolve_custom_model_provider_config_activity")
+    async def resolve_gateway(
+        role: Role | dict[str, object],
+        catalog_id: uuid.UUID | None = None,
+        use_workspace_credentials: bool = False,
+        model_provider: str = "custom-model-provider",
+    ) -> CustomModelProviderConfigResult:
+        del role, catalog_id, use_workspace_credentials, model_provider
+        return CustomModelProviderConfigResult(
+            base_url="https://gateway.example.com/v1",
+            passthrough=True,
+            model_name="resolved-gateway-model",
+        )
+
+    def mock_executor(
+        call_count: int, input: AgentExecutorInput
+    ) -> AgentExecutorResult:
+        del call_count
+        captured.append(input)
+        return AgentExecutorResult(success=True, output={"ok": True})
+
+    activities = [
+        *create_activities_with_mock_executor(mock_executor),
+        resolve_gateway,
+    ]
+    workflow_args = AgentWorkflowArgs(
+        role=svc_role,
+        agent_args=RunAgentArgs(
+            session_id=session_id,
+            user_prompt="Replay per-turn after remote gateway",
+            config=AgentConfig(
+                model_name="custom",
+                model_provider="custom-model-provider",
+                catalog_id=catalog_id,
+                actions=[],
+            ),
+        ),
+        entity_type=AgentSessionEntity.WORKFLOW,
+        entity_id=uuid.uuid4(),
+    )
+
+    orig_patched = temporal_workflow.patched
+    compatibility_gate = durable_workflow_module._use_per_turn_agent_bindings
+    with monkeypatch.context() as patch_ctx:
+        # Record a history like origin/main with RESOLVE_AGENTS_PER_TURN active:
+        # WFT 1 schedules remote resolve_custom_model_provider_config_activity,
+        # and WFT 2 records RESOLVE_AGENTS_PER_TURN inside _run_with_agent_executor().
+        patch_ctx.setattr(
+            temporal_workflow,
+            "patched",
+            lambda patch_id: (
+                False
+                if patch_id == DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
+                else orig_patched(patch_id)
+            ),
+        )
+        patch_ctx.setattr(
+            durable_workflow_module,
+            "_use_per_turn_agent_bindings",
+            lambda: orig_patched(DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN),
+        )
+        async with agent_worker_factory(
+            temporal_client, task_queue=queue, custom_activities=activities
+        ):
+            handle = await temporal_client.start_workflow(
+                DurableAgentWorkflow.run,
+                workflow_args,
+                id=AgentWorkflowID(session_id),
+                task_queue=queue,
+                retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                execution_timeout=timedelta(seconds=30),
+            )
+            result = await handle.result()
+            assert result.output == {"ok": True}
+            history = await handle.fetch_history()
+
+    patch_ids = await recorded_patch_ids(temporal_client, history)
+    assert DurableAgentWorkflowPatch.RESOLVE_AGENTS_PER_TURN in patch_ids
+    assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES not in patch_ids
+    assert captured[0].config.base_url == "https://gateway.example.com/v1"
+
+    # Replay on the unmodified current workflow code (compatibility_gate + orig_patched).
+    assert durable_workflow_module._use_per_turn_agent_bindings is compatibility_gate
+    await replay_durable_agent_workflow_history(temporal_client, history)

@@ -145,7 +145,7 @@ def test_cached_jsonpath_does_not_share_observers_or_re_evaluate_inputs() -> Non
     class CountingDict(dict[str, object]):
         reads = 0
 
-        def get(self, key: str, default: object = None) -> object:
+        def get(self, key: str, default: object = None) -> object:  # ty: ignore[incompatible-method-override]
             self.reads += 1
             return super().get(key, default)
 

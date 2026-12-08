@@ -781,6 +781,31 @@ def test_sysdig_row_offers_regional_oauth_and_api_token() -> None:
     }
 
 
+def test_coralogix_row_offers_regional_oauth_and_api_key() -> None:
+    """Coralogix's hosted MCP takes a regional URL with OAuth or an API key."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "coralogix-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Coralogix"
+    options = {option.id: option for option in resolver.connect_options(entry)}
+    assert set(options) == {"remote-oauth", "api-key"}
+    oauth_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["remote-oauth"].connection_spec.credentials
+    }
+    assert oauth_targets == {"CORALOGIX_MCP_ENDPOINT": ("server_uri", False)}
+    key_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["api-key"].connection_spec.credentials
+    }
+    assert key_targets == {
+        "CORALOGIX_MCP_ENDPOINT": ("server_uri", False),
+        "Authorization": ("http_header", True),
+    }
+
+
 def test_google_workspace_rows_pin_offline_consent_authorize_params() -> None:
     """Gmail, Drive and Calendar share the SecOps missing-refresh-token bug."""
     _clear_catalog_cache()

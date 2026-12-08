@@ -653,10 +653,28 @@ class CaseDurationResourceSpec(BaseModel):
     )
 
 
-class ResponseActionCallSpec(BaseModel):
-    """A workflow or registry action a response action calls, and its arguments.
+def _validate_response_action_target(
+    spec: ResponseActionCallSpec | ResponseActionResourceSpec,
+) -> None:
+    targets = [spec.action, spec.workflow_alias, spec.workflow_id, spec.agent]
+    if sum(target is not None for target in targets) != 1:
+        raise ValueError(
+            "Set exactly one of action, workflow_alias, workflow_id or agent"
+        )
+    if spec.agent is None and spec.prompt is not None:
+        raise ValueError("prompt applies to an agent only")
+    if spec.agent is not None:
+        if spec.prompt is None:
+            raise ValueError("An agent needs a prompt")
+        if spec.args:
+            raise ValueError("An agent takes a prompt, not args")
 
-    Exactly one of ``action``, ``workflow_alias`` or ``workflow_id`` names it.
+
+class ResponseActionCallSpec(BaseModel):
+    """A workflow, registry action or agent a response action calls.
+
+    Exactly one of ``action``, ``workflow_alias``, ``workflow_id`` or ``agent``
+    names it. An agent takes a ``prompt`` and the others take ``args``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -675,6 +693,19 @@ class ResponseActionCallSpec(BaseModel):
         min_length=1,
         description="Git source id of the workflow to run, for one with no alias.",
     )
+    agent: str | None = Field(
+        default=None, min_length=1, description="Slug of the agent preset to run."
+    )
+    prompt: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000),
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description="What the agent is asked to do. Required with `agent`.",
+    )
     args: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -685,19 +716,18 @@ class ResponseActionCallSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_target(self) -> ResponseActionCallSpec:
-        """Require exactly one target."""
-        targets = [self.action, self.workflow_alias, self.workflow_id]
-        if sum(target is not None for target in targets) != 1:
-            raise ValueError("Set exactly one of action, workflow_alias or workflow_id")
+        """Require exactly one target, and a prompt for an agent only."""
+        _validate_response_action_target(self)
         return self
 
 
 class ResponseActionResourceSpec(BaseModel):
     """Canonical Git-owned desired state for a response action.
 
-    Exactly one of ``action``, ``workflow_alias`` or ``workflow_id`` names what
-    the response action runs. Field names follow registry templates: ``title``
-    and ``description`` for display, ``action`` and ``args`` for the target.
+    Exactly one of ``action``, ``workflow_alias``, ``workflow_id`` or ``agent``
+    names what the response action runs. Field names follow registry
+    templates: ``title`` and ``description`` for display, ``action`` and
+    ``args`` for the target. An agent takes a ``prompt`` in place of ``args``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -743,6 +773,22 @@ class ResponseActionResourceSpec(BaseModel):
         min_length=1,
         description="Git source id of the workflow to run, for one with no alias.",
     )
+    agent: str | None = Field(
+        default=None, min_length=1, description="Slug of the agent preset to run."
+    )
+    prompt: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000),
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "What the agent is asked to do. Required with `agent`. It reads "
+            "the run's inputs from `TRIGGER`, such as `${{ TRIGGER.host }}`."
+        ),
+    )
     args: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -768,17 +814,21 @@ class ResponseActionResourceSpec(BaseModel):
     check: ResponseActionCallSpec | None = Field(
         default=None,
         description=(
-            "Workflow or action that checks a run before it starts, such as "
-            "one that looks the target up. Its `args` read the inputs the run "
-            "would start with from `TRIGGER`."
+            "Workflow, action or agent that checks a run before it starts "
+            "or after it finished, such as one that looks the target up. Its "
+            "`args` or `prompt` read the inputs of the run from `TRIGGER` and "
+            "what a finished run returned from `RUN.result`, which is empty "
+            "before the run."
         ),
     )
     revert: ResponseActionCallSpec | None = Field(
         default=None,
         description=(
-            "Workflow or action that undoes a run. Its `args` read the run "
-            "from `RUN.inputs` and `RUN.result`, such as "
-            "`${{ RUN.result.snapshot_id }}`."
+            "Workflow, action or agent that undoes a run. Its `args` or "
+            "`prompt` read the run's inputs from `TRIGGER` and what it "
+            "returned from `RUN.result`, such as "
+            "`${{ RUN.result.snapshot_id }}`. An agent's run returns its "
+            "answer in `RUN.result.output`."
         ),
     )
 
@@ -804,10 +854,10 @@ class ResponseActionResourceSpec(BaseModel):
     @model_validator(mode="after")
     def validate_target(self) -> ResponseActionResourceSpec:
         """Require exactly one target and keep the icon to workflows."""
-        targets = [self.action, self.workflow_alias, self.workflow_id]
-        if sum(target is not None for target in targets) != 1:
-            raise ValueError("Set exactly one of action, workflow_alias or workflow_id")
-        if self.action is not None and self.icon is not None:
+        _validate_response_action_target(self)
+        if (self.action is not None or self.agent is not None) and (
+            self.icon is not None
+        ):
             raise ValueError("icon applies to workflows only")
         if self.icon_color is not None and not (
             self.icon and self.icon.startswith(LUCIDE_ICON_PREFIX)

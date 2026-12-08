@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Get zone setting
+  description: >-
+    Fetch a single zone setting by name.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/zones/subresources/settings/methods/get/
+  namespace: tools.cloudflare_zones
+  name: get_zone_setting
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    zone_id:
+      type: str
+      description: >-
+        Identifier.
+    setting_id:
+      type: str
+      description: >-
+        Setting name.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones/${{ FN.url_encode(inputs.zone_id) }}/settings/${{ FN.url_encode(inputs.setting_id) }}
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,65 @@
+type: action
+definition:
+  title: Patch security policy rule
+  description: >-
+    Patches a rule at the specified priority. To clear fields in the rule, leave the fields
+    empty and specify them in the updateMask.
+  display_group: Google Cloud Armor
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/patchRule
+  namespace: tools.google_cloud_armor
+  name: patch_security_policy_rule
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    securityPolicy:
+      type: str
+      description: Name of the security policy to update.
+    priority:
+      type: int | None
+      description: >-
+        The priority of the rule to patch.
+      default: null
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `SecurityPolicyRule` request body. Only the fields you include are sent.
+        Documented fields include: `priority`, `action`, `description`, `match`, `networkMatch`,
+        `preview`, `preconfiguredWafConfig`, `rateLimitOptions`, `redirectOptions`,
+        `headerAction`.
+    updateMask:
+      type: str | None
+      description: >-
+        Indicates fields to be cleared as part of this request.
+      default: null
+    validateOnly:
+      type: bool | None
+      description: >-
+        If true, the request will not be committed.
+      default: null
+  steps:
+    - ref: patch_security_policy_rule
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: securityPolicies
+        method_name: patchRule
+        params:
+          project: ${{ inputs.project }}
+          securityPolicy: ${{ inputs.securityPolicy }}
+          priority: ${{ inputs.priority }}
+          body: ${{ inputs.body }}
+          updateMask: ${{ inputs.updateMask }}
+          validateOnly: ${{ inputs.validateOnly }}
+  returns: ${{ steps.patch_security_policy_rule.result }}

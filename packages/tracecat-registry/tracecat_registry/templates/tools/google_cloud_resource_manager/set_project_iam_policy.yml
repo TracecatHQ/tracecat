@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Set project IAM policy
+  description: >-
+    Sets the IAM access control policy for the specified project, in the format
+    `projects/{ProjectIdOrNumber}` e.g. projects/123. CAUTION: This method will replace the
+    existing policy, and cannot be used to append additional IAM settings.
+  display_group: Google Cloud Resource Manager
+  doc_url: https://cloud.google.com/resource-manager/reference/rest/v3/projects/setIamPolicy
+  namespace: tools.google_cloud_resource_manager
+  name: set_project_iam_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    resource:
+      type: str
+      description: >-
+        REQUIRED: The resource for which the policy is being specified. See Resource names for
+        the appropriate value for this field.
+    policy:
+      type: dict[str, Any]
+      description: >-
+        REQUIRED: The complete policy to be applied to the `resource`. The size of the policy is
+        limited to a few 10s of KB. An empty policy is a valid policy but certain Google Cloud
+        services (such as Projects) might reject them.
+    updateMask:
+      type: str | None
+      description: >-
+        OPTIONAL: A FieldMask specifying which fields of the policy to modify. Only the fields
+        in the mask will be modified. If no mask is provided, the following default mask is
+        used: `paths: "bindings, etag"`
+      default: null
+  steps:
+    - ref: set_project_iam_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudresourcemanager
+        version: v3
+        resource: projects
+        method_name: setIamPolicy
+        params:
+          resource: ${{ inputs.resource }}
+          body:
+            policy: ${{ inputs.policy }}
+            updateMask: ${{ inputs.updateMask }}
+  returns: ${{ steps.set_project_iam_policy.result }}

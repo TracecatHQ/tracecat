@@ -219,9 +219,9 @@ def registry_state_clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
 def action_lists(
     monkeypatch: pytest.MonkeyPatch,
     registry_state_clock: _Clock,
-) -> LRUCache[object, bytes]:
+) -> LRUCache[object, bytes]:  # ty: ignore[invalid-type-form]
     """An empty minimal action list cache for one test."""
-    cache: LRUCache[object, bytes] = LRUCache(
+    cache: LRUCache[object, bytes] = LRUCache(  # ty: ignore[invalid-type-form]
         maxsize=registry_actions_service.ACTION_LIST_CACHE_MAX_BYTES, getsizeof=len
     )
     monkeypatch.setattr(registry_actions_service, "_action_lists", cache)
@@ -238,7 +238,7 @@ def _listed_actions(payload: bytes) -> dict[str, dict]:
 async def test_minimal_action_list_is_cached_until_registry_version_changes(
     svc_role: Role,
     session: AsyncSession,
-    action_lists: LRUCache[object, bytes],
+    action_lists: LRUCache[object, bytes],  # ty: ignore[invalid-type-form]
     registry_state_clock: _Clock,
 ) -> None:
     origin = DEFAULT_REGISTRY_ORIGIN
@@ -297,7 +297,7 @@ async def test_minimal_action_list_is_cached_until_registry_version_changes(
 async def test_minimal_action_list_cache_is_keyed_by_entitlements_and_locked_flag(
     svc_role: Role,
     session: AsyncSession,
-    action_lists: LRUCache[object, bytes],
+    action_lists: LRUCache[object, bytes],  # ty: ignore[invalid-type-form]
     registry_state_clock: _Clock,
 ) -> None:
     action_name = "acme.gated.action"
@@ -346,7 +346,7 @@ async def test_minimal_action_list_cache_is_keyed_by_entitlements_and_locked_fla
 async def test_minimal_action_list_cache_misses_when_repository_origin_changes(
     svc_role: Role,
     session: AsyncSession,
-    action_lists: LRUCache[object, bytes],
+    action_lists: LRUCache[object, bytes],  # ty: ignore[invalid-type-form]
     registry_state_clock: _Clock,
 ) -> None:
     action_name = "acme.moved.action"
@@ -387,7 +387,7 @@ async def test_minimal_action_list_cache_misses_when_repository_origin_changes(
 async def test_minimal_action_list_cache_never_crosses_organizations(
     svc_role: Role,
     session: AsyncSession,
-    action_lists: LRUCache[object, bytes],
+    action_lists: LRUCache[object, bytes],  # ty: ignore[invalid-type-form]
     registry_state_clock: _Clock,
 ) -> None:
     private_action = "acme.private.listed"
@@ -448,7 +448,7 @@ async def test_minimal_action_list_cache_never_crosses_organizations(
 async def test_registry_state_cache_never_crosses_organizations(
     svc_role: Role,
     session: AsyncSession,
-    action_lists: LRUCache[object, bytes],
+    action_lists: LRUCache[object, bytes],  # ty: ignore[invalid-type-form]
     registry_state_clock: _Clock,
 ) -> None:
     """Within the TTL each organization still lists with its own state."""
@@ -670,7 +670,7 @@ async def test_org_manifest_larger_than_cache_bound_is_served_uncached(
         version="large-1.0",
         action_names=action_names,
     )
-    org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(
+    org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(  # ty: ignore[invalid-type-form]
         maxsize=64, getsizeof=lambda entry: entry.json_size
     )
     service = RegistryActionsService(session, role=svc_role)
@@ -713,7 +713,7 @@ async def test_org_manifest_with_big_integer_is_served_and_cached(
         .values(manifest=manifest)
     )
     await session.commit()
-    org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(
+    org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(  # ty: ignore[invalid-type-form]
         maxsize=4096, getsizeof=lambda entry: entry.json_size
     )
     service = RegistryActionsService(session, role=svc_role)

@@ -1,3 +1,4 @@
+import contextlib
 import json
 import uuid
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.workflow.actions.schemas import ActionControlFlow
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.management import management
 from tracecat.workflow.management.draft import (
     WorkflowEditError,
@@ -32,6 +34,12 @@ def no_managed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "tracecat.workflow.management.management.ensure_unmanaged",
         AsyncMock(return_value=None),
+    )
+    # Workflow events read and write the database; test_workflow_events covers them.
+    monkeypatch.setattr(
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
     )
 
 
@@ -1131,7 +1139,7 @@ async def test_locked_action_results_skips_unusable_locks(
             raise TracecatNotFoundError("gone")
         return sources[exec_id]
 
-    fake_exec.get_rerun_source = _get_rerun_source  # type: ignore[attr-defined]
+    fake_exec.get_rerun_source = _get_rerun_source  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     fixed = object()
     match = MagicMock(return_value=SimpleNamespace(fixed={"a": fixed}))
     monkeypatch.setattr(management, "match_rerun_actions", match)
@@ -1184,7 +1192,7 @@ async def test_list_lock_statuses_flags_only_missing_runs(
             raise RuntimeError("temporal unavailable")
         return None if exec_id == gone else object()
 
-    fake_exec.get_execution = _get_execution  # type: ignore[attr-defined]
+    fake_exec.get_execution = _get_execution  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
 
     statuses = await service.list_lock_statuses(wf_id)
 

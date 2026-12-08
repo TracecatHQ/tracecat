@@ -35,9 +35,10 @@ from fastapi_users.exceptions import (
 from fastapi_users.openapi import OpenAPIResponseType
 from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyAccessTokenDatabase
 from pydantic import EmailStr
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from tracecat_ee.cases.views.ownership import delete_personal_case_views
 from tracecat_ee.views.service import delete_personal_views
 
@@ -55,6 +56,7 @@ from tracecat.auth.schemas import UserCreate, UserUpdate
 from tracecat.auth.secrets import get_user_auth_secret
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.enums import ScimConnectionStatus
+from tracecat.cases.user_removal import record_user_unassigned
 from tracecat.contexts import ctx_request_audit, ctx_role
 from tracecat.db.engine import (
     SupportsExecute,
@@ -71,7 +73,9 @@ from tracecat.db.models import (
     OrganizationMembership,
     ScimConnection,
     User,
+    WebAuthnCredential,
 )
+from tracecat.db.rls import set_rls_context
 from tracecat.exceptions import TracecatAuthorizationError, TracecatNotFoundError
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
@@ -611,7 +615,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             return False
         return await self._any_org_saml_enforced(org_ids)
 
-    async def oauth_callback(  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def oauth_callback(
         self,
         oauth_name: str,
         access_token: str,
@@ -623,7 +627,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         *,
         associate_by_email: bool = False,
         is_verified_by_default: bool = False,
-    ) -> User:
+    ) -> User:  # ty: ignore[incompatible-method-override]
         await self.validate_email(account_email)
         if await self._is_saml_enforced_for_oauth(account_email):
             self.logger.info(
@@ -638,7 +642,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
                     "message": "SAML authentication is enforced for this organization",
                 },
             )
-        user = await super().oauth_callback(  # pyright: ignore[reportAttributeAccessIssue]
+        user = await super().oauth_callback(
             oauth_name,
             access_token,
             account_id,
@@ -648,7 +652,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             request,
             associate_by_email=associate_by_email,
             is_verified_by_default=is_verified_by_default,
-        )
+        )  # ty: ignore[invalid-argument-type]
         await self._enforce_login_ip_allowlist(user)
         return user
 
@@ -916,9 +920,19 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     ) -> None:
         # The user delete cascades to refresh tokens and memberships; lock
         # first so a concurrent MCP token rotation cannot deadlock with it.
-        await lock_mcp_refresh_token_users(self._user_db.session, [user.id])
-        await delete_personal_case_views(self._user_db.session, user.id)
-        await delete_personal_views(self._user_db.session, user.id)
+        session = self._user_db.session
+        await lock_mcp_refresh_token_users(session, [user.id])
+        # Only a platform superuser reaches this route, and the cleanup below
+        # spans every workspace. The route's session starts before its role
+        # is known, so switch it to the platform bypass for this transaction.
+        actor = ctx_role.get()
+        actor_id = actor.user_id if actor is not None else None
+        await set_rls_context(
+            session, org_id=None, workspace_id=None, user_id=actor_id, bypass=True
+        )
+        await delete_personal_case_views(session, user.id)
+        await delete_personal_views(session, user.id)
+        await record_user_unassigned(session, user.id, actor_id=actor_id)
 
     async def saml_callback(
         self,
@@ -988,8 +1002,57 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         return user
 
 
+class TracecatSQLAlchemyUserDatabase(SQLAlchemyUserDatabase[User, uuid.UUID]):
+    """User database adapter that loads ``User.oauth_accounts`` only on OAuth paths.
+
+    ``User.oauth_accounts`` uses ``lazy="select"`` so ordinary ``User`` lookups
+    (cookie auth, case assignees, comments, member lists) do not issue an extra
+    ``SELECT oauth_account.*`` query. OAuth login and account-linking paths
+    explicitly load ``oauth_accounts`` here before accessing it.
+    """
+
+    async def get_with_webauthn_status(self, id: uuid.UUID) -> tuple[User, bool] | None:
+        """Load a user and whether they have any enrolled WebAuthn key in one query."""
+        statement = select(
+            User,
+            exists().where(WebAuthnCredential.user_id == cast(Any, User.id)),
+        ).where(cast(Any, User.id) == id)
+        row = (await self.session.execute(statement)).one_or_none()
+        if row is None:
+            return None
+        return row[0], bool(row[1])
+
+    async def get_by_oauth_account(self, oauth: str, account_id: str) -> User | None:
+        if self.oauth_account_table is None:
+            raise NotImplementedError()
+
+        statement = (
+            select(User)
+            .options(selectinload(User.oauth_accounts))
+            .join(OAuthAccount)
+            .where(cast(Any, OAuthAccount.oauth_name) == oauth)
+            .where(cast(Any, OAuthAccount.account_id) == account_id)
+        )
+        return await self._get_user(statement)
+
+    async def add_oauth_account(self, user: User, create_dict: dict[str, Any]) -> User:
+        if self.oauth_account_table is None:
+            raise NotImplementedError()
+
+        await self.session.refresh(user)
+        await self.session.refresh(user, attribute_names=["oauth_accounts"])
+        oauth_account = OAuthAccount(**create_dict)
+        self.session.add(oauth_account)
+        user.oauth_accounts.append(oauth_account)
+        self.session.add(user)
+
+        await self.session.commit()
+
+        return user
+
+
 async def get_user_db(session: AsyncSession = Depends(get_async_session)):
-    yield SQLAlchemyUserDatabase(session, User, OAuthAccount)
+    yield TracecatSQLAlchemyUserDatabase(session, User, OAuthAccount)
 
 
 async def get_access_token_db(
@@ -1104,8 +1167,29 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
         if access_token is None:
             return None
 
+        has_credentials: bool | None = None
         try:
-            user = await user_manager.get(user_manager.parse_id(access_token.user_id))
+            parsed_user_id = user_manager.parse_id(access_token.user_id)
+            if (
+                access_token.mfa_verified_at is None
+                and isinstance(self.database, SQLAlchemyAccessTokenDatabase)
+                and isinstance(user_manager, UserManager)
+                and isinstance(user_manager.user_db, TracecatSQLAlchemyUserDatabase)
+                and type(user_manager).get is BaseUserManager.get
+                and "get" not in vars(user_manager)
+            ):
+                # Fetch the user row and live WebAuthn enrollment flag in one
+                # round-trip: avoids a separate query without process-local
+                # caching, so first-key enrollment takes effect immediately
+                # across all API workers.
+                user_with_mfa = await user_manager.user_db.get_with_webauthn_status(
+                    parsed_user_id
+                )
+                if user_with_mfa is None:
+                    return None
+                user, has_credentials = user_with_mfa
+            else:
+                user = await user_manager.get(parsed_user_id)
         except (UserNotExists, InvalidID):
             return None
 
@@ -1113,7 +1197,10 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
         # signed in. Only the /auth/mfa routes accept it.
         if isinstance(self.database, SQLAlchemyAccessTokenDatabase):
             mfa_state = await get_session_mfa_state(
-                self.database.session, user, access_token
+                self.database.session,
+                user,
+                access_token,
+                has_credentials=has_credentials,
             )
             if mfa_state.is_pending:
                 return None
@@ -1206,7 +1293,7 @@ class FastAPIUserWithLogoutRouter(FastAPIUsers[models.UP, models.ID]):
         @router.post(
             "/logout", name=f"auth:{backend.name}.logout", responses=logout_responses
         )
-        async def logout(  # pyright: ignore[reportUnusedFunction] - registered as FastAPI route handler
+        async def logout(
             user_token: tuple[models.UP, str] = Depends(get_current_user_token),
             strategy: Strategy[models.UP, models.ID] = Depends(backend.get_strategy),
         ) -> Response:
@@ -1253,7 +1340,7 @@ async def search_users(
 ) -> Sequence[User]:
     statement = select(User)
     if user_ids:
-        statement = statement.where(User.id.in_(user_ids))  # pyright: ignore[reportAttributeAccessIssue]
+        statement = statement.where(User.id.in_(user_ids))  # ty: ignore[missing-attribute]
     result = await session.execute(statement)
     return result.scalars().all()
 
@@ -1278,6 +1365,6 @@ async def lookup_user_by_email(*, session: AsyncSession, email: str) -> User | N
     Returns:
         User | None: The user object if found, None otherwise.
     """
-    statement = select(User).where(User.email == email)  # pyright: ignore[reportArgumentType]
+    statement = select(User).where(User.email == email)  # ty: ignore[invalid-argument-type]
     result = await session.execute(statement)
     return result.scalars().first()

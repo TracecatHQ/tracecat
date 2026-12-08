@@ -43,7 +43,7 @@ from tracecat.agent.parsers import resolve_agent_output
 from tracecat.agent.preset.activities import CustomModelProviderConfigResult
 from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.schemas import AgentSessionCreate
-from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.session.types import AgentSessionEntity, PreparedAgentTurn
 from tracecat.agent.types import (
     AgentConfig,
     apply_preset_overrides,
@@ -82,7 +82,7 @@ class InstalledTurnWorkflow:
 
 
 class InstalledBackend(AgentBackend[dict[str, Any], dict[str, Any]]):
-    workflow = InstalledTurnWorkflow
+    workflow = InstalledTurnWorkflow  # ty: ignore[invalid-assignment]
     name = "Installed"
     default_harness = "installed"
     supported_harnesses = frozenset({"installed"})
@@ -225,7 +225,7 @@ def _service(
         execution_role=role,
         get_session=AsyncMock(return_value=existing),
         get_or_create_session=AsyncMock(side_effect=get_or_create_session),
-        auto_title_session_on_first_prompt=AsyncMock(),
+        prepare_auto_title=AsyncMock(return_value=None),
         prepare_new_turn=AsyncMock(side_effect=prepare_new_turn),
         adopt_trigger_chain=AsyncMock(),
         stage_source_run=Mock(return_value=False),
@@ -322,7 +322,7 @@ async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
     assert created.backend_id == "external"
     assert created.entity_type is AgentSessionEntity.WORKFLOW
     assert created.entity_id == args.entity_id
-    service.auto_title_session_on_first_prompt.assert_awaited_once()
+    service.prepare_auto_title.assert_not_awaited()
     # The turn runs on the action's configuration, not the session's.
     assert service.prepare_new_turn.await_args.kwargs["config"] is (
         args.agent_args.config
@@ -359,8 +359,127 @@ async def test_existing_session_keeps_its_own_backend() -> None:
     select.assert_not_awaited()
     # The session the backend choice loaded is the one the turn runs in.
     service.get_or_create_session.assert_not_awaited()
-    service.auto_title_session_on_first_prompt.assert_not_awaited()
+    service.prepare_auto_title.assert_not_awaited()
     assert turn.session_id == existing.id
+
+
+@pytest.mark.anyio
+async def test_channel_action_auto_titles_after_releasing_db_session() -> None:
+    """Non-workflow turns release their DB session before running the auto-title LLM call."""
+    role = _role()
+    session_id = uuid.uuid4()
+    events: list[str] = []
+    plan = SimpleNamespace(session_id=session_id)
+
+    created = SimpleNamespace(
+        id=session_id,
+        title="Slack thread",
+        backend_id="external",
+        entity_type=AgentSessionEntity.EXTERNAL_CHANNEL.value,
+    )
+
+    async def get_or_create_session(
+        *args: object, **kwargs: object
+    ) -> tuple[object, bool]:
+        del args, kwargs
+        return created, True
+
+    async def prepare_new_turn(
+        session_id: uuid.UUID,
+        prompt: str,
+        *,
+        config: AgentConfig,
+        caller_run_id: uuid.UUID,
+        holder_ended: object,
+    ) -> PreparedAgentTurn:
+        del holder_ended
+        return PreparedAgentTurn(
+            prompt=prompt,
+            session_id=session_id,
+            run_id=caller_run_id,
+            active_stream_id=uuid.uuid4(),
+            config=config,
+            title="Slack thread",
+            entity_type=AgentSessionEntity.EXTERNAL_CHANNEL,
+            entity_id=_WORKFLOW_ID,
+            tools=None,
+            agent_preset_id=None,
+            agent_preset_version_id=None,
+            backend_id="external",
+            harness_type="installed",
+        )
+
+    async def fake_prepare_auto_title(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        events.append("prepare_auto_title")
+        return plan
+
+    service = SimpleNamespace(
+        session=AsyncMock(),
+        role=role,
+        organization_id=role.organization_id,
+        execution_role=role,
+        get_session=AsyncMock(return_value=None),
+        get_or_create_session=AsyncMock(side_effect=get_or_create_session),
+        prepare_auto_title=AsyncMock(side_effect=fake_prepare_auto_title),
+        prepare_new_turn=AsyncMock(side_effect=prepare_new_turn),
+        adopt_trigger_chain=AsyncMock(),
+        stage_source_run=Mock(return_value=False),
+    )
+
+    @contextlib.asynccontextmanager
+    async def tracked_with_session(*, role: Role) -> AsyncIterator[SimpleNamespace]:
+        del role
+        events.append("db_open")
+        try:
+            yield service
+        finally:
+            events.append("db_close")
+
+    captured_titles: list[str] = []
+
+    class _CapturingBackend(InstalledBackend):
+        async def build_workflow_args(
+            self, context: SessionWorkflowContext
+        ) -> dict[str, Any]:
+            captured_titles.append(context.title)
+            return await super().build_workflow_args(context)
+
+    async def fake_complete(received_plan: object) -> str:
+        assert received_plan is plan
+        events.append("complete_auto_title")
+        return "Triage Slack alert"
+
+    args = _args(session_id=session_id).model_copy(
+        update={
+            "title": "Slack thread",
+            "entity_type": AgentSessionEntity.EXTERNAL_CHANNEL,
+        }
+    )
+
+    with (
+        patch(f"{ACTIVITIES}.AgentSessionService.with_session", tracked_with_session),
+        patch(f"{ACTIVITIES}.select_backend_id", AsyncMock(return_value="external")),
+        patch(
+            f"{ACTIVITIES}.complete_auto_title",
+            AsyncMock(side_effect=fake_complete),
+        ) as complete_mock,
+        patch(
+            "tracecat.agent.backends.turns.get_agent_backend",
+            return_value=_CapturingBackend(),
+        ),
+        patch(f"{ACTIVITIES}.require_session_backend_entitlement", AsyncMock()),
+    ):
+        await _prepare(args)
+
+    complete_mock.assert_awaited_once_with(plan)
+    assert events == [
+        "db_open",
+        "prepare_auto_title",
+        "db_close",
+        "complete_auto_title",
+    ]
+    assert captured_titles == ["Triage Slack alert"]
 
 
 @pytest.mark.anyio

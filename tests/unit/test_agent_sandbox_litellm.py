@@ -12,12 +12,13 @@ import sys
 import tempfile
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from ipaddress import IPv4Address, IPv4Network, ip_address, ip_network
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, TypedDict, cast
+from unittest.mock import AsyncMock
 
 import orjson
 import pytest
@@ -46,6 +47,7 @@ from tracecat.agent.common.types import (
     MCPToolDefinition,
     SandboxAgentConfig,
     SandboxSubagentConfig,
+    SessionLine,
 )
 from tracecat.agent.executor.activity import (
     AgentExecutorInput,
@@ -1195,15 +1197,15 @@ async def _run_full_claude_harness_runtime_case(
         del self
         return stream_sink
 
-    async def fake_persist_session_line(
+    async def fake_persist_session_lines(
         self: LoopbackHandler,
         sdk_session_id: str,
-        session_line: str,
-        *,
-        internal: bool = False,
+        lines: Sequence[SessionLine],
     ) -> None:
         del self
-        persisted_session_lines.append((sdk_session_id, session_line, internal))
+        persisted_session_lines.extend(
+            (sdk_session_id, line.line, line.internal) for line in lines
+        )
 
     monkeypatch.setattr(
         _FakeLLMSocketProxy,
@@ -1229,8 +1231,8 @@ async def _run_full_claude_harness_runtime_case(
     )
     monkeypatch.setattr(
         LoopbackHandler,
-        "_persist_session_line",
-        fake_persist_session_line,
+        "_persist_session_lines",
+        fake_persist_session_lines,
     )
     monkeypatch.setattr(executor_activity, "get_claude_runtime_broker", lambda: broker)
     monkeypatch.setattr(
@@ -1448,7 +1450,9 @@ async def _run_stdio_mcp_startup_burst_case(
     assert len(message_requests) == 2, message_requests
     assert "Bash" in message_requests[0].get("tools", [])
     # Web tools execute provider-side, so assert that the agent can select them
-    # without miscounting them as jailed NSTUN flows.
+    # without miscounting them as jailed NSTUN flows. The burst fixture mounts
+    # unprobed stdio MCP servers (unknown tool count), so tool search remains
+    # enabled as a fail-safe and web tools are advertised as deferred tools.
     advertised_tools = json.dumps(message_requests[0].get("messages", []))
     assert "WebFetch" in advertised_tools
     assert "WebSearch" in advertised_tools
@@ -1491,14 +1495,12 @@ async def _run_mcp_compression_initialize_case(
         del self
         return stream_sink
 
-    async def fake_persist_session_line(
+    async def fake_persist_session_lines(
         self: LoopbackHandler,
         sdk_session_id: str,
-        session_line: str,
-        *,
-        internal: bool = False,
+        lines: Sequence[SessionLine],
     ) -> None:
-        del self, sdk_session_id, session_line, internal
+        del self, sdk_session_id, lines
 
     async def fake_build_claude_command(self: SandboxedCLITransport) -> list[str]:
         python_bin = sys.executable if disable_nsjail_mode else "/usr/local/bin/python3"
@@ -1624,8 +1626,8 @@ async def _run_mcp_compression_initialize_case(
     )
     monkeypatch.setattr(
         LoopbackHandler,
-        "_persist_session_line",
-        fake_persist_session_line,
+        "_persist_session_lines",
+        fake_persist_session_lines,
     )
     monkeypatch.setattr(executor_activity, "get_claude_runtime_broker", lambda: broker)
     monkeypatch.setattr(
@@ -2217,15 +2219,15 @@ async def _run_activity_with_fake_loopback_runtime(
         del self
         return stream_sink
 
-    async def fake_persist_session_line(
+    async def fake_persist_session_lines(
         self: LoopbackHandler,
         sdk_session_id: str,
-        session_line: str,
-        *,
-        internal: bool = False,
+        lines: Sequence[SessionLine],
     ) -> None:
         del self
-        persisted_session_lines.append((sdk_session_id, session_line, internal))
+        persisted_session_lines.extend(
+            (sdk_session_id, line.line, line.internal) for line in lines
+        )
 
     monkeypatch.setattr(
         SandboxedAgentExecutor,
@@ -2244,8 +2246,8 @@ async def _run_activity_with_fake_loopback_runtime(
     )
     monkeypatch.setattr(
         LoopbackHandler,
-        "_persist_session_line",
-        fake_persist_session_line,
+        "_persist_session_lines",
+        fake_persist_session_lines,
     )
     monkeypatch.setattr(executor_activity, "get_claude_runtime_broker", lambda: broker)
     monkeypatch.setattr(broker_module, "ClaudeAgentRuntime", _FakeLoopbackRuntime)
@@ -2405,7 +2407,9 @@ async def test_run_agent_activity_with_fake_runtime_plumbs_resume_flags_to_loopb
                 text="resumed",
             )
         )
-        await handler.send_session_line("child-sdk-session", session_line)
+        await handler.send_session_lines(
+            "child-sdk-session", [SessionLine(line=session_line)]
+        )
         await handler.send_result(
             usage={"input_tokens": 3, "output_tokens": 5},
             num_turns=2,
@@ -2675,17 +2679,22 @@ async def _run_attached_skills_visible_case(
     async def fake_ensure_cached_skill_dir(
         self: SandboxedAgentExecutor,
         *,
-        service: SkillService,
         manifest_sha256: str,
-        skill_version_id: uuid.UUID,
+        version_files: Sequence[tuple[str, Any]],
+        download_semaphore: asyncio.Semaphore | None = None,
     ) -> Path:
-        del self, service, manifest_sha256, skill_version_id
+        del self, manifest_sha256, version_files, download_semaphore
         return cached_dir
 
     @contextlib.asynccontextmanager
     async def fake_skill_service_context(*, role: Role) -> AsyncIterator[object]:
         del role
-        yield cast(SkillService, object())
+        yield cast(
+            SkillService,
+            SimpleNamespace(
+                get_versions_file_materializations=AsyncMock(return_value={})
+            ),
+        )
 
     async def fake_build_claude_command(self: SandboxedCLITransport) -> list[str]:
         del self
@@ -2740,6 +2749,11 @@ async def _run_attached_skills_visible_case(
         SandboxedAgentExecutor,
         "_create_job_directory",
         fake_create_job_directory,
+    )
+    monkeypatch.setattr(
+        executor_activity,
+        "TRACECAT__AGENT_SKILL_CACHE_DIR",
+        str(tmp_path / "skill-cache"),
     )
     monkeypatch.setattr(
         executor_activity.SkillService,
@@ -3239,7 +3253,7 @@ async def test_executor_classifies_revoked_passthrough_catalog_as_invalid_config
     class _RevokedCatalogService(_FakeAgentManagementService):
         async def get_catalog_credentials(
             self, requested_catalog_id: uuid.UUID
-        ) -> dict[str, str]:
+        ) -> dict[str, str]:  # ty: ignore[lost-keyword-for-regular-parameter]
             assert requested_catalog_id == catalog_id
             raise TracecatAuthorizationError("catalog access revoked")
 

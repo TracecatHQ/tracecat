@@ -110,7 +110,7 @@ class BoundRegistryAction(BaseModel):
             if not module:
                 raise RegistryActionError("UDF module not found")
             module_path = module.__name__
-            function_name = self.fn.__name__
+            function_name = self.fn.__name__  # ty: ignore[missing-attribute]
             return RegistryActionUDFImpl(
                 type="udf",
                 url=self.origin,

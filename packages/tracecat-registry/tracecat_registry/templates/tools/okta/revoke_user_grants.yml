@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Revoke all user grants
+  description: >-
+    Revokes all grants for a specified user.
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/usergrant/#tag/UserGrant/operation/revokeUserGrants
+  namespace: tools.okta
+  name: revoke_user_grants
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    userId:
+      type: str
+      description: >-
+        ID of an existing Okta user.
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/grants
+        method: DELETE
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+  returns: ${{ steps.request.result }}
