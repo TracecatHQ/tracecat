@@ -1105,6 +1105,17 @@ def test_reasoning_effort_joins_allowed_params_from_model_settings() -> None:
     }
 
 
+def test_non_claude_bedrock_drops_thinking_without_a_level() -> None:
+    data = {
+        "model": "bedrock/amazon.nova-2-lite-v1:0",
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+    }
+
+    send_reasoning_level_as_provider_parameter(data, "bedrock")
+
+    assert data == {"model": "bedrock/amazon.nova-2-lite-v1:0"}
+
+
 @pytest.mark.anyio
 async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthropic_provider(
     monkeypatch: pytest.MonkeyPatch,
