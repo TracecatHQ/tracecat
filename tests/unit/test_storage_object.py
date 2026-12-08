@@ -3,10 +3,14 @@
 Uses InlineObjectStorage as the test double - no mocks needed.
 """
 
+import threading
+
 import pytest
 from pydantic import TypeAdapter
 
+from tracecat.storage import utils as storage_utils
 from tracecat.storage.backends import InlineObjectStorage, S3ObjectStorage
+from tracecat.storage.backends import s3 as s3_module
 from tracecat.storage.object import (
     ExternalObject,
     InlineObject,
@@ -236,3 +240,104 @@ class TestS3ObjectStorageDuplicateAttempts:
 
         storage = S3ObjectStorage(bucket="b", threshold_bytes=0)
         assert await storage.retrieve(ExternalObject(ref=ref)) == {"legacy": True}
+
+    @pytest.mark.anyio
+    async def test_store_and_retrieve_offload_large_json_off_event_loop(
+        self,
+        blobs: dict[str, bytes],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Large payloads serialize/deserialize on the dedicated offload pool."""
+        del blobs
+        loop_thread_id = threading.get_ident()
+        observed: dict[str, tuple[int, str]] = {}
+        real_serialize = s3_module.serialize_object
+        real_deserialize = s3_module.deserialize_object
+
+        def tracked_serialize(data: object) -> bytes:
+            observed["serialize"] = (
+                threading.get_ident(),
+                threading.current_thread().name,
+            )
+            return real_serialize(data)
+
+        def tracked_deserialize(content: bytes) -> object:
+            observed["deserialize"] = (
+                threading.get_ident(),
+                threading.current_thread().name,
+            )
+            return real_deserialize(content)
+
+        monkeypatch.setattr(s3_module, "serialize_object", tracked_serialize)
+        monkeypatch.setattr(s3_module, "deserialize_object", tracked_deserialize)
+
+        payload = {"blob": "x" * (128 * 1024), "nested": [1, 2, 3]}
+        storage = S3ObjectStorage(bucket="b", threshold_bytes=64 * 1024)
+
+        stored = await storage.store("ws/run/large.json", payload)
+        assert isinstance(stored, ExternalObject)
+        restored = await storage.retrieve(stored)
+
+        assert restored == payload
+        for op in ("serialize", "deserialize"):
+            tid, name = observed[op]
+            assert tid != loop_thread_id
+            assert name.startswith("tracecat-blocking-io")
+
+    @pytest.mark.anyio
+    async def test_store_keeps_small_values_inline_and_offloads_multibyte_and_large_containers(
+        self,
+        blobs: dict[str, bytes],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Small scalars/containers stay inline; multibyte strings and large containers offload."""
+        loop_thread_id = threading.get_ident()
+        seen_threads: list[int] = []
+        real_serialize = s3_module.serialize_object
+
+        def tracked_serialize(data: object) -> bytes:
+            seen_threads.append(threading.get_ident())
+            return real_serialize(data)
+
+        monkeypatch.setattr(s3_module, "serialize_object", tracked_serialize)
+
+        storage = S3ObjectStorage(bucket="b", threshold_bytes=64 * 1024)
+        inline_scalar = await storage.store("ws/run/small.json", "tiny")
+        assert isinstance(inline_scalar, InlineObject)
+        assert inline_scalar.data == "tiny"
+
+        inline_dict = await storage.store(
+            "ws/run/small_dict.json", {"ok": True, "n": 3}
+        )
+        assert isinstance(inline_dict, InlineObject)
+        assert inline_dict.data == {"ok": True, "n": 3}
+        assert seen_threads == [loop_thread_id, loop_thread_id]
+
+        # Multibyte string whose char length < 64 KB but worst-case encoded size >= 64 KB offloads.
+        seen_threads.clear()
+        multibyte = "\U0001f525" * 12_000
+        stored_multibyte = await storage.store("ws/run/multibyte.json", multibyte)
+        assert isinstance(stored_multibyte, InlineObject)
+        assert len(seen_threads) == 1
+        assert seen_threads[0] != loop_thread_id
+
+        # Container exceeding the bounded item budget offloads without walking everything.
+        seen_threads.clear()
+        wide_list = list(range(100))
+        stored_wide = await storage.store("ws/run/wide.json", wide_list)
+        assert isinstance(stored_wide, InlineObject)
+        assert seen_threads[0] != loop_thread_id
+
+        # Integrity mismatch on large external object still raises ValueError.
+        large = "y" * (128 * 1024)
+        stored = await storage.store("ws/run/large_str.json", large)
+        assert isinstance(stored, ExternalObject)
+        blobs[f"{stored.ref.bucket}/{stored.ref.key}"] = b'{"corrupted": true}'
+
+        monkeypatch.setattr(
+            storage_utils,
+            "_blob_cache",
+            storage_utils.SizedMemoryCache(max_bytes=1 << 20, ttl=60),
+        )
+        with pytest.raises(ValueError, match="Integrity check failed"):
+            await storage.retrieve(stored)
