@@ -91,6 +91,7 @@ from tracecat_ee.agent.http_mcp_compile import (
     HTTPMCPCompileCoordinator,
     build_http_mcp_compile_coordinator,
     integration_updated_at,
+    resolve_http_refs_by_integration_id,
 )
 
 if TYPE_CHECKING:
@@ -700,18 +701,13 @@ class AgentActivities:
                         tool_policies_by_integration_id = svc.mcp_tool_policies(
                             integrations.values()
                         )
-                        try:
-                            refs = svc.mcp_integration_refs(
-                                [str(i) for _, i in configs_with_integration_id],
+                        http_ref_by_integration_id = (
+                            resolve_http_refs_by_integration_id(
+                                svc,
+                                [i for _, i in configs_with_integration_id],
                                 integrations,
                             )
-                        except TracecatValidationError:
-                            refs = None
-                        http_ref_by_integration_id = {
-                            ref_id: ref
-                            for ref in refs or []
-                            if is_http_mcp_server(ref) and (ref_id := ref.get("id"))
-                        }
+                        )
                         secrets_by_integration_id = {}
                         for _, integration_id in configs_with_integration_id:
                             if (
@@ -1070,23 +1066,11 @@ class AgentActivities:
         try:
             compiled = await gather_or_cancel(
                 *(
-                    (
-                        self._build_scope_tool_definitions(
-                            scope,
-                            role=args.role,
-                            plugin_grant=root_grant
-                            if scope.session_id
-                            else subagent_grant,
-                            http_mcp_coordinator=http_mcp_coordinator,
-                        )
-                        if http_mcp_coordinator is not None
-                        else self._build_scope_tool_definitions(
-                            scope,
-                            role=args.role,
-                            plugin_grant=root_grant
-                            if scope.session_id
-                            else subagent_grant,
-                        )
+                    self._build_scope_tool_definitions(
+                        scope,
+                        role=args.role,
+                        plugin_grant=root_grant if scope.session_id else subagent_grant,
+                        http_mcp_coordinator=http_mcp_coordinator,
                     )
                     for scope in args.scopes
                 )

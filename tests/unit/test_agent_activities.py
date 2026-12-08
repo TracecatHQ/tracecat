@@ -1529,6 +1529,7 @@ class TestBuildToolDefinitionsActivity:
             *,
             role: Role,
             plugin_grant: SessionPluginGrant,
+            **_kwargs: Any,
         ) -> BuildToolDefsResult:
             del role, plugin_grant
             started_scopes.append(scope.scope)
@@ -1621,6 +1622,7 @@ class TestBuildToolDefinitionsActivity:
             *,
             role: Role,
             plugin_grant: SessionPluginGrant,
+            **_kwargs: Any,
         ) -> BuildToolDefsResult:
             del role, plugin_grant
             if scope.scope == "root":

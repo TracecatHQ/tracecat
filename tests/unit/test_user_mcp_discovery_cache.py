@@ -190,6 +190,36 @@ async def test_ttl_expiry_lru_bound_and_mutation_isolation() -> None:
 
 
 @pytest.mark.anyio
+async def test_oversized_entry_is_returned_but_not_cached() -> None:
+    """Listings exceeding max_entry_bytes are returned to callers but skipped from TTL storage."""
+    cache = UserMCPDiscoveryCache(ttl_seconds=90.0, max_size=16, max_entry_bytes=512)
+    key = _make_key(workspace_id=uuid.uuid4(), server_name="huge")
+    oversized = {
+        "mcp__huge__big": MCPToolDefinition(
+            name="mcp__huge__big",
+            description="x" * 2_000,
+            parameters_json_schema={"type": "object"},
+        )
+    }
+    calls = 0
+
+    async def fetch() -> dict[str, MCPToolDefinition]:
+        nonlocal calls
+        calls += 1
+        return oversized
+
+    first = await cache.get_or_discover(key, fetch)
+    assert set(first) == {"mcp__huge__big"}
+    assert len(cache) == 0
+    assert cache.get(key) is None
+
+    second = await cache.get_or_discover(key, fetch)
+    assert calls == 2
+    assert set(second) == {"mcp__huge__big"}
+    assert len(cache) == 0
+
+
+@pytest.mark.anyio
 async def test_errors_not_cached_per_waiter_wrapper_and_cancelled_leader_replaced() -> (
     None
 ):

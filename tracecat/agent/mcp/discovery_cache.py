@@ -24,10 +24,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
+import orjson
+
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
 
 USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 90.0
 USER_MCP_DISCOVERY_CACHE_MAX_SIZE = 512
+USER_MCP_DISCOVERY_CACHE_MAX_ENTRY_BYTES = 256 * 1024
 
 # Process-local HMAC key so cache keys bind to resolved credentials without
 # storing plaintext secrets or allowing offline dictionary guesses against keys.
@@ -132,14 +135,18 @@ class UserMCPDiscoveryCache:
         *,
         ttl_seconds: float = USER_MCP_DISCOVERY_CACHE_TTL_SECONDS,
         max_size: int = USER_MCP_DISCOVERY_CACHE_MAX_SIZE,
+        max_entry_bytes: int = USER_MCP_DISCOVERY_CACHE_MAX_ENTRY_BYTES,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive")
         if max_size <= 0:
             raise ValueError("max_size must be positive")
+        if max_entry_bytes <= 0:
+            raise ValueError("max_entry_bytes must be positive")
         self._ttl_seconds = ttl_seconds
         self._max_size = max_size
+        self._max_entry_bytes = max_entry_bytes
         self._clock = clock
         self._entries: OrderedDict[UserMCPDiscoveryCacheKey, _DiscoveryCacheEntry] = (
             OrderedDict()
@@ -239,6 +246,15 @@ class UserMCPDiscoveryCache:
         key: UserMCPDiscoveryCacheKey,
         definitions: dict[str, MCPToolDefinition],
     ) -> None:
+        try:
+            serialized_size = len(
+                orjson.dumps([tool_def.to_dict() for tool_def in definitions.values()])
+            )
+        except TypeError:
+            return
+        if serialized_size > self._max_entry_bytes:
+            return
+
         now = self._clock()
         expired_keys = [
             existing_key

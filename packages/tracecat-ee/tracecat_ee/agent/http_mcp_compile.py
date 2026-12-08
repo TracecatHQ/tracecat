@@ -49,7 +49,7 @@ def integration_updated_at(integration: MCPIntegration | None) -> datetime | Non
     return updated_at if isinstance(updated_at, datetime) else None
 
 
-def _resolve_http_refs_by_integration_id(
+def resolve_http_refs_by_integration_id(
     svc: Any,
     integration_ids: Sequence[uuid.UUID],
     integrations: Mapping[uuid.UUID, MCPIntegration],
@@ -125,7 +125,7 @@ class HTTPMCPCompileCoordinator:
                 tool_policies_by_integration_id = svc.mcp_tool_policies(
                     integrations.values()
                 )
-                http_ref_by_integration_id = _resolve_http_refs_by_integration_id(
+                http_ref_by_integration_id = resolve_http_refs_by_integration_id(
                     svc, ordered_ids, integrations
                 )
 
