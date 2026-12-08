@@ -704,6 +704,7 @@ async def search_workflow_executions(
             item.reverts_run_id = state.reverts_run_id
             item.reverted_by_wf_exec_id = state.reverted_by
             item.check = state.is_check
+            item.response_action_id = state.response_action_id
             if call_title := _call_action_title(item, action_metadata):
                 item.workflow_title = item.workflow_alias = call_title
             if (agent_run := agent_runs.get(item.id)) is not None:
@@ -723,7 +724,10 @@ async def search_workflow_executions(
                 item.check or item.reverts_wf_exec_id is not None
             ):
                 item.workflow_title, item.workflow_alias = item.agent_name, None
-            if not state.has_revert or item.status != WorkflowExecutionStatus.COMPLETED:
+            if item.status != WorkflowExecutionStatus.COMPLETED:
+                continue
+            item.checkable = state.has_check
+            if not state.has_revert:
                 continue
             if state.revert_started_at is None:
                 item.revertible = True

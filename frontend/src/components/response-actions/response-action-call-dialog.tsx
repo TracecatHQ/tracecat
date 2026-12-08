@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/use-toast"
 import { useResponseActionMutations } from "@/hooks/use-response-actions"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useWorkflowManager } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -58,16 +59,16 @@ const COPY: Record<
   revert: {
     title: "Edit revert",
     description:
-      "The workflow, action or agent that undoes a run. Its inputs or prompt read the run with RUN.inputs and RUN.result expressions. A workflow with no inputs reuses the run's inputs.",
+      "The workflow, action or agent that undoes a run. Its inputs or prompt read the run's inputs with TRIGGER and its result with RUN.result expressions. A workflow with no inputs reuses the run's inputs.",
     placeholder: "host_id: ${{ RUN.result.host_id }}",
     promptPlaceholder:
-      "Release host ${{ RUN.inputs.host_id }} from isolation. The run reported: ${{ RUN.result.output }}",
+      "Release host ${{ TRIGGER.host_id }} from isolation. The run reported: ${{ RUN.result.output }}",
     saved: "Revert saved",
   },
   check: {
     title: "Edit check",
     description:
-      "The workflow, action or agent that checks a run before it starts, such as looking the target up. Its inputs or prompt read the inputs of the run with TRIGGER expressions. A workflow with no inputs gets them unchanged.",
+      "The workflow, action or agent that checks a run before it starts or after it finished, such as looking the target up. Its inputs or prompt read the run's inputs with TRIGGER and a finished run's result with RUN.result expressions, which are empty before the run. A workflow with no inputs gets the run's inputs unchanged.",
     placeholder: "host_id: ${{ TRIGGER.host_id }}",
     promptPlaceholder:
       "Confirm host ${{ TRIGGER.host_id }} exists and is online. Change nothing.",
@@ -153,7 +154,7 @@ export function ResponseActionCallDialog({
         onError: (apiError: ApiError) => {
           toast({
             title: `Failed to save ${kind}`,
-            description: apiError.message,
+            description: getApiErrorDetail(apiError) ?? apiError.message,
             variant: "destructive",
           })
         },

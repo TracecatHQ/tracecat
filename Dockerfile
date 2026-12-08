@@ -144,6 +144,101 @@ RUN set -eu; \
     duckdb --version; \
     test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"
 
+# Offline static-analysis tools, also shared by run_python and agent sandboxes.
+# The Debian packages are pinned to exact versions, so a Bookworm point release
+# that replaces one fails the build instead of changing the sandbox silently.
+# 7zip ships only 7zz on Bookworm; the 7z link matches the Trixie command name.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    file=1:5.44-3 \
+    7zip=22.01+really26.02+dfsg-0+deb12u1 \
+    xxd=2:9.0.1378-2+deb12u2 \
+    ssdeep=2.14.1+git20180629.57fcfff-3 \
+    && ln -s /usr/bin/7zz /usr/local/bin/7z \
+    && rm -rf /var/lib/apt/lists/*
+
+# Release binaries and the YARA Forge core ruleset, each pinned by sha256.
+# betterleaks and yq publish Sigstore-signed checksums; ripgrep, yara-x and
+# YARA Forge do not, so theirs are the digests of the reviewed release assets.
+# Every release cleared a one-week cooldown when pinned. The ruleset is
+# precompiled with the pinned yr, which fails the build on a rule error.
+ARG RIPGREP_VERSION=16.0.0
+ARG YARA_X_VERSION=1.25.0
+ARG BETTERLEAKS_VERSION=1.10.1
+ARG YQ_VERSION=4.54.3
+ARG YARA_FORGE_VERSION=20261129
+RUN set -eu; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "${arch}" in \
+        amd64) \
+            rg_target="x86_64-unknown-linux-musl"; rg_sha256="54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"; \
+            yr_target="x86_64-unknown-linux-gnu"; yr_sha256="d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8"; \
+            betterleaks_arch="x64"; betterleaks_sha256="c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e"; \
+            yq_sha256="129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"; \
+            ;; \
+        arm64) \
+            rg_target="aarch64-unknown-linux-musl"; rg_sha256="374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110"; \
+            yr_target="aarch64-unknown-linux-gnu"; yr_sha256="06d73202cfccaa842c883083988812fe1e484241f563f41a2c0bfcd2d33a51c4"; \
+            betterleaks_arch="arm64"; betterleaks_sha256="62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf"; \
+            yq_sha256="89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67"; \
+            ;; \
+        *) echo "Unsupported static-analysis tool architecture: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    yara_forge_sha256="071822064d3c157dc8519e33b83e799a8911a25cc7dee92748a894e8eeae9d7a"; \
+    rg="ripgrep-${RIPGREP_VERSION}-${rg_target}"; \
+    mkdir /tmp/tools; \
+    cd /tmp/tools; \
+    curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${rg}.tar.gz" -o rg.tar.gz; \
+    curl -fsSL "https://github.com/VirusTotal/yara-x/releases/download/v${YARA_X_VERSION}/yara-x-v${YARA_X_VERSION}-${yr_target}.tar.gz" -o yr.tar.gz; \
+    curl -fsSL "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_${betterleaks_arch}.tar.gz" -o betterleaks.tar.gz; \
+    curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${arch}" -o yq; \
+    curl -fsSL "https://github.com/YARAHQ/yara-forge/releases/download/${YARA_FORGE_VERSION}/yara-forge-rules-core.zip" -o yara-forge.zip; \
+    printf '%s  %s\n' \
+        "${rg_sha256}" rg.tar.gz \
+        "${yr_sha256}" yr.tar.gz \
+        "${betterleaks_sha256}" betterleaks.tar.gz \
+        "${yq_sha256}" yq \
+        "${yara_forge_sha256}" yara-forge.zip \
+        | sha256sum -c -; \
+    tar -xzf rg.tar.gz --no-same-owner "${rg}/rg"; \
+    tar -xzf yr.tar.gz --no-same-owner yr; \
+    tar -xzf betterleaks.tar.gz --no-same-owner betterleaks; \
+    install -m 0755 "${rg}/rg" betterleaks yq /usr/local/bin/; \
+    install -D -m 0755 yr /usr/local/libexec/yara-x/yr; \
+    7zz e -y -bd -o/usr/local/share/yara-forge yara-forge.zip packages/core/yara-rules-core.yar > /dev/null; \
+    chmod 0644 /usr/local/share/yara-forge/yara-rules-core.yar; \
+    /usr/local/libexec/yara-x/yr compile --disable-warnings \
+        -o /usr/local/share/yara-forge/yara-rules-core.yarc \
+        /usr/local/share/yara-forge/yara-rules-core.yar; \
+    cd /; \
+    rm -rf /tmp/tools; \
+    rg --version; betterleaks version; yq --version
+
+COPY --chmod=755 docker/sandbox/yr /usr/local/bin/yr
+
+# With no network, exercise each tool so a broken install fails the build.
+RUN --network=none set -eu; \
+    dir="$(mktemp -d)"; \
+    cd "${dir}"; \
+    # A synthetic Slack token, split so the Dockerfile itself holds no token literal.
+    printf 'slack_token = xox%s-%s-%s-%s\n' b 2846571928 3947561029384 aB3dE5gH7jK9mN1pQ3sT5vX7 > leak.ini; \
+    printf 'tracecat sandbox static analysis\n' > sample.txt; \
+    test "$(rg -c sandbox sample.txt)" = "1"; \
+    test "$(printf 'a: {b: 42}\n' | yq '.a.b')" = "42"; \
+    test "$(file -b --mime-type sample.txt)" = "text/plain"; \
+    test "$(xxd -p sample.txt | xxd -r -p)" = "tracecat sandbox static analysis"; \
+    ssdeep -s sample.txt | grep -q sample.txt; \
+    7z a -bd -pinfected sample.7z sample.txt > /dev/null; \
+    7z t -bd -pinfected sample.7z > /dev/null; \
+    if betterleaks dir --no-banner --log-level error leak.ini > /dev/null; then exit 1; fi; \
+    yr --version; \
+    yr scan -C /usr/local/share/yara-forge/yara-rules-core.yarc sample.txt > /dev/null; \
+    # The wrapper keeps a scan within a small per-user thread cap on any host.
+    chmod 0755 "${dir}"; \
+    setpriv --reuid=65534 --regid=65534 --clear-groups bash -c \
+        'ulimit -u 16 && yr scan -C /usr/local/share/yara-forge/yara-rules-core.yarc sample.txt' > /dev/null; \
+    cd /; \
+    rm -rf "${dir}"
+
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /usr/local/bin/uv
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uvx /usr/local/bin/uvx
 COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node

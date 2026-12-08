@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Get API token
+  description: >-
+    Retrieves the metadata for an active API token by `apiTokenId`
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/apitoken/#tag/ApiToken/operation/getApiToken
+  namespace: tools.okta
+  name: get_api_token
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    apiTokenId:
+      type: str
+      description: >-
+        id of the API Token.
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/api-tokens/${{ FN.url_encode(inputs.apiTokenId) }}
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+  returns: ${{ steps.request.result }}

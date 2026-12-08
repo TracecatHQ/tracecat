@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: List account permission groups
+  description: >-
+    List all the permissions groups for an account.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/iam/subresources/permission_groups/methods/list/
+  namespace: tools.cloudflare_accounts
+  name: list_permission_groups
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    id:
+      type: str | None
+      description: >-
+        ID of the permission group to be fetched.
+      default: null
+    name:
+      type: str | None
+      description: >-
+        Name of the permission group to be fetched.
+      default: null
+    label:
+      type: str | None
+      description: >-
+        Label of the permission group to be fetched.
+      default: null
+    page:
+      type: int | None
+      description: >-
+        Page number of paginated results.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        Maximum number of results per page.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/iam/permission_groups
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          id: ${{ inputs.id }}
+          name: ${{ inputs.name }}
+          label: ${{ inputs.label }}
+          page: ${{ inputs.page }}
+          per_page: ${{ inputs.per_page }}
+  returns: ${{ steps.request.result }}

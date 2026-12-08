@@ -12272,6 +12272,18 @@ export type ResponseActionCallRead = {
   } | null
 }
 
+export type ResponseActionCheckRunCreate = {
+  inputs?: unknown | null
+  /**
+   * Case task that started this run; the run is listed under it.
+   */
+  case_task_id?: string | null
+  /**
+   * Completed run of this response action to check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`, and is listed under the case task the run was started from. Leave out to check a run before it starts, with `inputs`.
+   */
+  wf_exec_id?: string | null
+}
+
 /**
  * Security framework IDs a response action maps to, one list per framework.
  *
@@ -12343,11 +12355,11 @@ export type ResponseActionCreate = {
    */
   classification?: ResponseActionClassification | null
   /**
-   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.
    */
   revert?: ResponseActionCall | null
   /**
-   * The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.
+   * The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run.
    */
   check?: ResponseActionCall | null
 }
@@ -12411,11 +12423,11 @@ export type ResponseActionRead = {
    */
   classification?: ResponseActionClassificationRead
   /**
-   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.
    */
   revert?: ResponseActionCallRead | null
   /**
-   * The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.
+   * The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Null when it has none.
    */
   check?: ResponseActionCallRead | null
   /**
@@ -12487,11 +12499,11 @@ export type ResponseActionUpdate = {
    */
   classification?: ResponseActionClassification | null
   /**
-   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.
+   * The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.
    */
   revert?: ResponseActionCall | null
   /**
-   * The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.
+   * The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Replaces the current one as a whole. Null removes it.
    */
   check?: ResponseActionCall | null
 }
@@ -18162,6 +18174,14 @@ export type WorkflowRunReadMinimal = {
    */
   revertible?: boolean
   /**
+   * The response action this is a run, a revert or a check of. Start a check of a checkable run on it.
+   */
+  response_action_id?: string | null
+  /**
+   * Whether the run can be checked: it completed, its response action has a check, and it is not itself a revert or a check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`.
+   */
+  checkable?: boolean
+  /**
    * The run that reverts this run.
    */
   reverted_by_wf_exec_id?: string | null
@@ -23045,7 +23065,7 @@ export type ResponseActionsCreateResponseActionRunResponse =
   WorkflowExecutionCreateResponse
 
 export type ResponseActionsCreateResponseActionCheckRunData = {
-  requestBody: ResponseActionRunCreate
+  requestBody: ResponseActionCheckRunCreate
   /**
    * The response action's ref or ID.
    */

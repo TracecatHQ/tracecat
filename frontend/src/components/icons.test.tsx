@@ -428,6 +428,15 @@ describe("icon source identities", () => {
     expect(secretIcons.opencti).toBeDefined()
   })
 
+  it("reuses the Coralogix catalog mark for actions, provider, and secrets", () => {
+    const catalogIcon = getIconSource("tools.coralogix")
+    expect(catalogIcon).toBe(getIconSource("tools.coralogix.query_dataprime"))
+    expect(catalogIcon).not.toBe(getIconSource("tools"))
+    expect(providerIcons.coralogix).toBeDefined()
+    expect(providerIcons.coralogix_mcp).toBeDefined()
+    expect(secretIcons.coralogix).toBeDefined()
+  })
+
   it("reuses the incident.io catalog mark for actions and secrets", () => {
     const catalogIcon = getIconSource("tools.incident_io")
     expect(catalogIcon).toBe(getIconSource("tools.incident_io.list_incidents"))

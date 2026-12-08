@@ -217,6 +217,22 @@ class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
             "it is not itself a revert or a check."
         ),
     )
+    response_action_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The response action this is a run, a revert or a check of. Start "
+            "a check of a checkable run on it."
+        ),
+    )
+    checkable: bool = Field(
+        default=False,
+        description=(
+            "Whether the run can be checked: it completed, its response "
+            "action has a check, and it is not itself a revert or a check. "
+            "The check reads its inputs from `TRIGGER` and what it returned "
+            "from `RUN.result`."
+        ),
+    )
     reverted_by_wf_exec_id: str | None = Field(
         default=None, description="The run that reverts this run."
     )

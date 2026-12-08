@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Patch project custom role
+  description: >-
+    Updates the definition of a custom Role.
+  display_group: Google Cloud IAM
+  doc_url: https://cloud.google.com/iam/docs/reference/rest/v1/projects.roles/patch
+  namespace: tools.google_cloud_iam
+  name: patch_project_role
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The `name` parameter's value depends on the target resource for the request, namely
+        projects or organizations. Each resource type's `name` value format is described below:
+        * projects.roles.patch: `projects/{PROJECT_ID}/roles/{CUSTOM_ROLE_ID}`. This method
+        updates only custom roles that have been created at the project level.
+    updateMask:
+      type: str | None
+      description: >-
+        A mask describing which fields in the Role have changed.
+      default: null
+    body:
+      # Generic: without an update mask, IAM applies every Role field in the body, so a
+      # literal map would clear unset fields with explicit nulls.
+      type: dict[str, Any]
+      description: >-
+        Role fields to change. Documented writable fields: `description`, `etag`,
+        `includedPermissions`, `stage`, `title`. Set `updateMask` to the same field names so
+        fields you omit are left unchanged.
+  steps:
+    - ref: patch_project_role
+      action: tools.google_api.call_api
+      args:
+        service_name: iam
+        version: v1
+        resource: projects.roles
+        method_name: patch
+        params:
+          name: ${{ inputs.name }}
+          updateMask: ${{ inputs.updateMask }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.patch_project_role.result }}

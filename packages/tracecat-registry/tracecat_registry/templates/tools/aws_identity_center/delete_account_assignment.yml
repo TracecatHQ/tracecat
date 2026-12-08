@@ -1,0 +1,75 @@
+type: action
+definition:
+  title: Delete account assignment
+  description: >-
+    Deletes a principal's access from a specified Amazon Web Services account using a specified
+    permission set. After a successful response, call `DescribeAccountAssignmentDeletionStatus`
+    to describe the status of an assignment deletion request.
+  display_group: AWS IAM Identity Center
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/sso-admin/client/delete_account_assignment.html
+  namespace: tools.aws_identity_center
+  name: delete_account_assignment
+  expects:
+    InstanceArn:
+      type: str
+      description: >-
+        The ARN of the IAM Identity Center instance under which the operation will be executed.
+        For more information about ARNs, see Amazon Resource Names (ARNs) and Amazon Web
+        Services Service Namespaces in the Amazon Web Services General Reference.
+    TargetId:
+      type: str
+      description: >-
+        TargetID is an Amazon Web Services account identifier, (For example, 123456789012).
+    TargetType:
+      type: str
+      description: >-
+        The entity type for which the assignment will be deleted. Valid values: `AWS_ACCOUNT`.
+    PermissionSetArn:
+      type: str
+      description: >-
+        The ARN of the permission set that will be used to remove access.
+    PrincipalType:
+      type: str
+      description: >-
+        The entity type for which the assignment will be deleted. Valid values: `USER`, `GROUP`.
+    PrincipalId:
+      type: str
+      description: >-
+        An identifier for an object in IAM Identity Center, such as a user or group.
+        PrincipalIds are GUIDs (For example, f81d4fae-7dec-11d0-a765-00a0c91e6bf6). For more
+        information about PrincipalIds in IAM Identity Center, see the IAM Identity Center
+        Identity Store API Reference.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: delete_account_assignment
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: sso-admin
+        method_name: delete_account_assignment
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          InstanceArn: ${{ inputs.InstanceArn }}
+          TargetId: ${{ inputs.TargetId }}
+          TargetType: ${{ inputs.TargetType }}
+          PermissionSetArn: ${{ inputs.PermissionSetArn }}
+          PrincipalType: ${{ inputs.PrincipalType }}
+          PrincipalId: ${{ inputs.PrincipalId }}
+  returns: ${{ steps.delete_account_assignment.result }}

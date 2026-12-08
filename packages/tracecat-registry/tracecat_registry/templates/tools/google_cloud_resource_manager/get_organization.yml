@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: Get organization
+  description: >-
+    Fetches an organization resource identified by the specified resource name.
+  display_group: Google Cloud Resource Manager
+  doc_url: https://cloud.google.com/resource-manager/reference/rest/v3/organizations/get
+  namespace: tools.google_cloud_resource_manager
+  name: get_organization
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Required. The resource name of the Organization to fetch. This is the organization's
+        relative path in the API, formatted as "organizations/[organizationId]".
+  steps:
+    - ref: get_organization
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudresourcemanager
+        version: v3
+        resource: organizations
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_organization.result }}

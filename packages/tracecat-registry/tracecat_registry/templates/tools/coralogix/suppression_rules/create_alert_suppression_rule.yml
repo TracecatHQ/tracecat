@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Create alert suppression rule
+  description: Create a new alert suppression (scheduler) rule. Calls POST /mgmt/openapi/5/alerts/suppression-rules/v1.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/alert-scheduler-rule-service/create-an-alert-scheduler-rule/
+  namespace: tools.coralogix
+  name: create_alert_suppression_rule
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    alertSchedulerRule:
+      # Contains `filter` and `schedule` discriminated unions (`oneOf`) documented in AlertSchedulerRule schema.
+      type: dict[str, Any]
+      description: AlertSchedulerRule object with required `name`, `filter` (`whatExpression` plus `alertMetaLabels` or `alertUniqueIds`), and `schedule` (`scheduleOperation` plus `oneTime` or `recurring`), plus optional `description`, `enabled`, and `metaLabels`.
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/suppression-rules/v1
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        alertSchedulerRule: ${{ inputs.alertSchedulerRule }}
+  returns: ${{ steps.request.result }}

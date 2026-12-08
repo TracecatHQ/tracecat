@@ -1,0 +1,43 @@
+type: action
+definition:
+  title: Query DataPrime
+  description: Execute a synchronous DataPrime or Lucene query against Coralogix logs, spans, or datasets. Returns NDJSON batches for streaming results. Calls POST /api/v1/dataprime/query.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/dataprime/API/direct-archive-query-http/#direct-api-query
+  namespace: tools.coralogix
+  name: query_dataprime
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    query:
+      type: str
+      description: DataPrime or Lucene query string (e.g. `source logs | limit 100`).
+    metadata:
+      # Nested query metadata object documented by DataPrime Query Service; optional subfields omitted when absent.
+      type: dict[str, Any] | None
+      description: 'Optional query metadata object. Documented fields: `tier` (`TIER_FREQUENT_SEARCH` default or `TIER_ARCHIVE`), `syntax` (`QUERY_SYNTAX_DATAPRIME` default or `QUERY_SYNTAX_LUCENE`), `startDate` (ISO 8601 inclusive), `endDate` (ISO 8601 exclusive), `defaultSource` (e.g. `logs`), `limit` (int32; default 2000, max 12000 for `TIER_FREQUENT_SEARCH` or 50000 for `TIER_ARCHIVE`), `strictFieldsValidation` (bool), `nowDate` (ISO 8601).'
+      default: null
+    executionProfile:
+      # Nested execution profile object documented by DataPrime Query Service.
+      type: dict[str, Any] | None
+      description: 'Optional execution profile controlling accuracy vs performance. Documented field: `preset` (`EXECUTION_PROFILE_PRESET_ACCURACY` default or `EXECUTION_PROFILE_PRESET_PERFORMANCE`).'
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/api/v1/dataprime/query
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        query: ${{ inputs.query }}
+        metadata: ${{ inputs.metadata }}
+        executionProfile: ${{ inputs.executionProfile }}
+  returns: ${{ steps.request.result }}

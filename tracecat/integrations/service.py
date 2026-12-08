@@ -1114,15 +1114,21 @@ class IntegrationService(BaseWorkspaceService):
         if resource_host is None:
             raise ValueError("MCP server URI is missing a hostname")
 
-        # Two-tier OAuth discovery (RFC 9728 + RFC 8414): first try the server's
-        # own .well-known metadata. If it advertises the endpoints directly we use
-        # them; otherwise it points at separate authorization servers whose
-        # .well-known metadata we fetch in the second pass below.
-        auth_server_metadata_urls: list[str] = []
+        # Two-tier OAuth discovery (RFC 9728 + RFC 8414): try the server's own
+        # .well-known metadata in order. If a document names authorization
+        # server(s), probe those issuer URLs before falling back to root
+        # .well-known paths (some hosts return 503 on root paths once
+        # path-scoped metadata succeeds), and fall through to root fallbacks if
+        # none of the advertised issuer URLs yield usable metadata.
         direct_metadata: OAuthServerMetadata | None = None
         direct_metadata_host: str | None = None
+        last_http_error: httpx.HTTPStatusError | None = None
         for metadata_url in self._mcp_oauth_metadata_urls(server_uri):
-            metadata = await self._fetch_oauth_json(metadata_url)
+            try:
+                metadata = await self._fetch_oauth_json(metadata_url)
+            except httpx.HTTPStatusError as exc:
+                last_http_error = exc
+                continue
             if not metadata:
                 continue
             # Metadata may override the canonical resource identifier we send as
@@ -1134,17 +1140,27 @@ class IntegrationService(BaseWorkspaceService):
                 direct_metadata_host = urlparse(metadata_url).hostname
                 break
             for issuer in metadata.authorization_servers:
-                auth_server_metadata_urls.extend(
-                    oauth_authorization_server_metadata_urls(issuer)
-                )
-
-        if direct_metadata is None:
-            for metadata_url in auth_server_metadata_urls:
-                metadata = await self._fetch_oauth_json(metadata_url)
-                if metadata and metadata.is_complete:
-                    direct_metadata = metadata
-                    direct_metadata_host = urlparse(metadata_url).hostname
+                for issuer_metadata_url in oauth_authorization_server_metadata_urls(
+                    issuer
+                ):
+                    try:
+                        issuer_metadata = await self._fetch_oauth_json(
+                            issuer_metadata_url
+                        )
+                    except httpx.HTTPStatusError as exc:
+                        last_http_error = exc
+                        continue
+                    if issuer_metadata and issuer_metadata.is_complete:
+                        direct_metadata = issuer_metadata
+                        direct_metadata_host = urlparse(issuer_metadata_url).hostname
+                        break
+                if direct_metadata is not None:
                     break
+            if direct_metadata is not None:
+                break
+
+        if direct_metadata is None and last_http_error is not None:
+            raise last_http_error
 
         if direct_metadata is None:
             raise ValueError(f"Could not discover OAuth endpoints from {server_uri}")

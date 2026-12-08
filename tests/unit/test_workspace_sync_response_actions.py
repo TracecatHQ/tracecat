@@ -518,15 +518,40 @@ async def test_revert_and_check_round_trip(
     with pytest.raises(TracecatValidationError, match="revert workflow"):
         await adapter.import_specs(sync, missing)
     # So do args that read a context they may not
-    with pytest.raises(TracecatValidationError, match="RUN"):
-        await adapter.import_specs(
-            sync,
-            with_call(
-                check=ResponseActionCallSpec(
-                    action="core.http_request", args={"url": "${{ RUN.inputs.url }}"}
-                )
-            ),
-        )
+    for slot in ("check", "revert"):
+        with pytest.raises(TracecatValidationError, match="RUN.inputs.url"):
+            await adapter.import_specs(
+                sync,
+                with_call(
+                    **{
+                        slot: ResponseActionCallSpec(
+                            action="core.http_request",
+                            args={"url": "${{ RUN.inputs.url }}"},
+                        )
+                    }
+                ),
+            )
+        with pytest.raises(TracecatValidationError, match="ACTIONS"):
+            await adapter.import_specs(
+                sync,
+                with_call(
+                    **{
+                        slot: ResponseActionCallSpec(
+                            workflow_alias="restore_database",
+                            args={"url": "${{ ACTIONS.a.result }}"},
+                        )
+                    }
+                ),
+            )
+    # A check reads the result of a finished run, and the inputs before one
+    fallback = {"url": "${{ RUN.result.url || TRIGGER.url }}"}
+    await adapter.import_specs(
+        sync,
+        with_call(
+            check=ResponseActionCallSpec(action="core.http_request", args=fallback)
+        ),
+    )
+    assert row.check_args == fallback
     with pytest.raises(ValueError, match="exactly one"):
         ResponseActionCallSpec(args={})
 
@@ -595,8 +620,24 @@ async def test_agent_targets_round_trip(session: AsyncSession, svc_role: Role) -
     # So does a prompt that reads a context it may not
     with pytest.raises(TracecatValidationError, match="RUN"):
         await adapter.import_specs(
-            sync, with_update(prompt="Delete ${{ RUN.inputs.db_instance_id }}.")
+            sync, with_update(prompt="Delete ${{ RUN.result.db_instance_id }}.")
         )
+    for slot in ("check", "revert"):
+        for prompt, message in (
+            ("Read ${{ RUN.inputs.db_instance_id }}.", "RUN.inputs.db_instance_id"),
+            ("Use ${{ SECRETS.aws.KEY }}.", "SECRETS"),
+        ):
+            with pytest.raises(TracecatValidationError, match=message):
+                await adapter.import_specs(
+                    sync,
+                    with_update(
+                        **{
+                            slot: ResponseActionCallSpec(
+                                agent="rds-operator", prompt=prompt
+                            )
+                        }
+                    ),
+                )
     with pytest.raises(ValueError, match="needs a prompt"):
         ResponseActionCallSpec(agent="rds-operator")
     with pytest.raises(ValueError, match="not args"):

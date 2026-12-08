@@ -39094,6 +39094,49 @@ export const $ResponseActionCallRead = {
   title: "ResponseActionCallRead",
 } as const
 
+export const $ResponseActionCheckRunCreate = {
+  properties: {
+    inputs: {
+      anyOf: [
+        {},
+        {
+          type: "null",
+        },
+      ],
+      title: "Inputs",
+    },
+    case_task_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Task Id",
+      description:
+        "Case task that started this run; the run is listed under it.",
+    },
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description:
+        "Completed run of this response action to check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`, and is listed under the case task the run was started from. Leave out to check a run before it starts, with `inputs`.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionCheckRunCreate",
+} as const
+
 export const $ResponseActionClassification = {
   properties: {
     defend: {
@@ -39312,7 +39355,7 @@ export const $ResponseActionCreate = {
         },
       ],
       description:
-        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs.",
     },
     check: {
       anyOf: [
@@ -39324,7 +39367,7 @@ export const $ResponseActionCreate = {
         },
       ],
       description:
-        "The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.",
+        "The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run.",
     },
   },
   type: "object",
@@ -39546,7 +39589,7 @@ export const $ResponseActionRead = {
         },
       ],
       description:
-        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
     },
     check: {
       anyOf: [
@@ -39558,7 +39601,7 @@ export const $ResponseActionRead = {
         },
       ],
       description:
-        "The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.",
+        "The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Null when it has none.",
     },
     revertible: {
       type: "boolean",
@@ -39777,7 +39820,7 @@ export const $ResponseActionUpdate = {
         },
       ],
       description:
-        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
+        "The workflow, registry action or agent that undoes a run of this response action, and the arguments or prompt it is called with. They may be expressions over the run being reverted: `TRIGGER` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A run of an agent returns the agent's answer under `RUN.result.output`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
     },
     check: {
       anyOf: [
@@ -39789,7 +39832,7 @@ export const $ResponseActionUpdate = {
         },
       ],
       description:
-        "The workflow, registry action or agent that checks a run of this response action before it starts, and the arguments or prompt it is called with. They may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.",
+        "The workflow, registry action or agent that checks a run of this response action, before it starts or after it finished, and the arguments or prompt it is called with. They may read the inputs of the run from `TRIGGER` and, when the check is started from a finished run, what it returned from `RUN.result`. `RUN.result` is empty before the run, so fall back to the inputs, for example `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A workflow with no arguments starts with the inputs of the run. Replaces the current one as a whole. Null removes it.",
     },
   },
   type: "object",
@@ -58267,6 +58310,27 @@ export const $WorkflowRunReadMinimal = {
       title: "Revertible",
       description:
         "Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a check.",
+      default: false,
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description:
+        "The response action this is a run, a revert or a check of. Start a check of a checkable run on it.",
+    },
+    checkable: {
+      type: "boolean",
+      title: "Checkable",
+      description:
+        "Whether the run can be checked: it completed, its response action has a check, and it is not itself a revert or a check. The check reads its inputs from `TRIGGER` and what it returned from `RUN.result`.",
       default: false,
     },
     reverted_by_wf_exec_id: {

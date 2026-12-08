@@ -53,8 +53,12 @@ class ResponseActionTarget:
 class RunRevertState:
     """How a run relates to reverts."""
 
+    response_action_id: uuid.UUID | None = None
+    """The response action it is a run, a revert or a check of."""
     has_revert: bool = False
     """Whether its response action has a revert that applies to it."""
+    has_check: bool = False
+    """Whether its response action has a check that applies to it."""
     is_check: bool = False
     """Whether it checks a run."""
     revert_started_at: datetime.datetime | None = None

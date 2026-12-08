@@ -592,13 +592,15 @@
 <ResponseField name="check_response_action_run" type="tool">
   Check a run of a response action by running its check.
 
-  The check is the workflow, action or agent the response action names as its ``check``, such as a check that the target exists. It gets the inputs the run would start with and the run itself is not started. Read what the check found from its execution. A check is advisory: a later run is not bound to what it saw.
+  The check is the workflow, action or agent the response action names as its ``check``, such as a check that the target exists. Its ``args`` or ``prompt`` read the inputs of the run from ``TRIGGER`` and what a finished run returned from ``RUN.result``. Read what the check found from its execution. A check is advisory: a later run is not bound to what it saw.
+
+  Without ``execution_id`` the check runs before a run: ``TRIGGER`` is the inputs the run would start with, ``RUN.result`` is empty, and the run itself is not started. With ``execution_id`` the check runs after that completed run: ``TRIGGER`` is the inputs it started with and ``RUN.result`` is what it returned.
 </ResponseField>
 
 <ResponseField name="revert_response_action_run" type="tool">
   Revert a completed run of a response action by running its revert.
 
-  The revert is the workflow, action or agent the response action names as its ``revert``. Its ``args`` or ``prompt`` read the run: ``RUN.inputs`` is what the run was started with and ``RUN.result`` is what it returned. A revert workflow without args starts with the run's inputs. A run started from a case task is reverted on that task. A run can be reverted once; a revert that failed can be retried.
+  The revert is the workflow, action or agent the response action names as its ``revert``. Its ``args`` or ``prompt`` read the run: ``TRIGGER`` is what the run was started with and ``RUN.result`` is what it returned. A revert workflow without args starts with the run's inputs. A run started from a case task is reverted on that task. A run can be reverted once; a revert that failed can be retried.
 </ResponseField>
 
 <ResponseField name="list_defend_techniques" type="tool">

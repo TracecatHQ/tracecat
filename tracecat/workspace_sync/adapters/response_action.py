@@ -11,10 +11,8 @@ from sqlalchemy import select
 
 from tracecat.db.models import AgentPreset, ResponseAction, Workflow
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
-from tracecat.expressions.common import ExprContext
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.response_actions.calls import (
-    call_context,
     validate_call_args,
     validate_prompt,
 )
@@ -428,7 +426,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         "an agent that does not exist in this workspace"
                     )
                 try:
-                    validate_prompt(spec.prompt or "", context=ExprContext.TRIGGER)
+                    validate_prompt(spec.prompt or "")
                 except TracecatValidationError as e:
                     raise TracecatValidationError(
                         f"Response action {self.display_name(spec)!r}: {e}"
@@ -555,7 +553,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             try:
                 validate_prompt(
                     call.prompt or "",
-                    context=call_context(kind),
+                    call=kind,
                     what=f"{kind.value} prompt",
                 )
             except TracecatValidationError as e:

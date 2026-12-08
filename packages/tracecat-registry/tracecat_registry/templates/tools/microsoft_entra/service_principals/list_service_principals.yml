@@ -1,0 +1,83 @@
+type: action
+definition:
+  title: List service principals
+  description: >-
+    Retrieve a list of servicePrincipal objects. This API also returns
+    agentIdentityBlueprintPrincipal objects, which are identified by the @odata.type property of
+    #microsoft.graph.agentIdentityBlueprintPrincipal. Least privileged Microsoft Graph
+    permission: Application.Read.All.
+  display_group: Microsoft Entra
+  doc_url: https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list?view=graph-rest-1.0
+  namespace: tools.microsoft_entra
+  name: list_service_principals
+  secrets:
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: client_credentials
+      optional: true
+  expects:
+    filter:
+      type: str | None
+      description: >-
+        Filter items by property values.
+      default: null
+    select:
+      type: str | None
+      description: >-
+        Select properties to be returned.
+      default: null
+    top:
+      type: int | None
+      description: >-
+        Show only the first n items.
+      default: null
+    skiptoken:
+      type: str | None
+      description: >-
+        Opaque continuation token from the `@odata.nextLink` of a previous response
+        ($skiptoken).
+      default: null
+    count:
+      type: bool | None
+      description: >-
+        Include count of items ($count). Set to true together with consistency_level for advanced
+        queries, such as filtering on owners/$count.
+      default: null
+    consistency_level:
+      type: str | None
+      description: >-
+        Value of the ConsistencyLevel request header. Set to eventual for advanced queries.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the workspace variable
+        `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US
+        Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: >-
+        Microsoft Graph API version.
+      default: v1.0
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/servicePrincipals
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
+          ConsistencyLevel: ${{ inputs.consistency_level }}
+        params:
+          $filter: ${{ inputs.filter }}
+          $select: ${{ inputs.select }}
+          $top: ${{ inputs.top }}
+          $skiptoken: ${{ inputs.skiptoken }}
+          $count: ${{ inputs.count }}
+  returns: ${{ steps.request.result }}

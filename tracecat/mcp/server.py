@@ -364,10 +364,10 @@ from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     DefendCatalogRead,
     ResponseActionCall,
+    ResponseActionCheckRunCreate,
     ResponseActionClassification,
     ResponseActionCreate,
     ResponseActionRead,
-    ResponseActionRunCreate,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
@@ -10466,17 +10466,20 @@ async def create_response_action(
             run of this one: exactly one of ``workflow_id`` or
             ``action_name`` plus ``args``, or ``agent`` plus ``prompt``. The
             args or the prompt may read the run being reverted:
-            ``${{ RUN.inputs.<field> }}`` is what it was started with and
+            ``${{ TRIGGER.<field> }}`` is what it was started with and
             ``${{ RUN.result.<field> }}`` what it returned. For an action
             they are its arguments; for a workflow its trigger inputs, which
             default to the reverted run's inputs. A run of an agent returns
             its answer in ``${{ RUN.result.output }}``.
         check: Optional workflow, registry action or agent that checks a run
-            of this one before it starts, such as one that looks the target
-            up: exactly one of ``workflow_id`` or ``action_name`` plus
-            ``args``, or ``agent`` plus ``prompt``. The args or the prompt may
-            read the inputs the run would start with from
-            ``${{ TRIGGER.<field> }}``.
+            of this one, before it starts or after it finished, such as one
+            that looks the target up: exactly one of ``workflow_id`` or
+            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``. The
+            args or the prompt may read the inputs of the run from
+            ``${{ TRIGGER.<field> }}`` and what a finished run returned from
+            ``${{ RUN.result.<field> }}``. ``RUN.result`` is empty in a check
+            before the run, so fall back to the inputs:
+            ``${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}``.
         agent: Slug of the agent preset to add, from ``list_agent_presets``.
             Requires ``prompt`` and takes no ``args``.
         prompt: What the agent is asked to do. It may read the inputs given
@@ -10568,13 +10571,15 @@ async def update_response_action(
         revert: Workflow, registry action or agent that undoes a run of this
             one: exactly one of ``workflow_id`` or ``action_name`` plus
             ``args``, or ``agent`` plus ``prompt``, that may read
-            ``${{ RUN.inputs.<field> }}`` and ``${{ RUN.result.<field> }}``.
+            ``${{ TRIGGER.<field> }}`` and ``${{ RUN.result.<field> }}``.
             Replaces the current one as a whole. Omit to keep the current one.
         check: Workflow, registry action or agent that checks a run of this
-            one before it starts: exactly one of ``workflow_id`` or
-            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``, that
-            may read ``${{ TRIGGER.<field> }}``. Replaces the current one as
-            a whole. Omit to keep the current one.
+            one, before it starts or after it finished: exactly one of
+            ``workflow_id`` or ``action_name`` plus ``args``, or ``agent``
+            plus ``prompt``, that may read ``${{ TRIGGER.<field> }}`` and
+            ``${{ RUN.result.<field> }}``, which is empty in a check before
+            the run. Replaces the current one as a whole. Omit to keep the
+            current one.
         remove_revert: True removes the revert. Not allowed with ``revert``.
         remove_check: True removes the check. Not allowed with
             ``check``.
@@ -10640,22 +10645,34 @@ async def check_response_action_run(
     response_action_id: uuid.UUID | str,
     inputs: dict[str, Any] | None = None,
     case_task_id: uuid.UUID | None = None,
+    execution_id: str | None = None,
 ) -> WorkflowRunStartedResponse:
     """Check a run of a response action by running its check.
 
     The check is the workflow, action or agent the response action names as
-    its ``check``, such as a check that the target exists. It gets the inputs
-    the run would start with and the run itself is not started. Read what
-    the check found from its execution. A check is advisory: a later run
-    is not bound to what it saw.
+    its ``check``, such as a check that the target exists. Its ``args`` or
+    ``prompt`` read the inputs of the run from ``TRIGGER`` and what a finished
+    run returned from ``RUN.result``. Read what the check found from its
+    execution. A check is advisory: a later run is not bound to what it saw.
+
+    Without ``execution_id`` the check runs before a run: ``TRIGGER`` is the
+    inputs the run would start with, ``RUN.result`` is empty, and the run
+    itself is not started. With ``execution_id`` the check runs after that
+    completed run: ``TRIGGER`` is the inputs it started with and
+    ``RUN.result`` is what it returned.
 
     Args:
         workspace_id: The workspace ID.
         response_action_id: Ref or ID of the response action, from
             ``list_response_actions``. It must have a ``check``.
-        inputs: Inputs the run would start with.
+        inputs: Inputs the run would start with. Not allowed with
+            ``execution_id``.
         case_task_id: Optional case task the run would be for. Its saved
-            inputs apply and the check is listed under it.
+            inputs apply and the check is listed under it. Not allowed with
+            ``execution_id``.
+        execution_id: Optional completed run of this response action to
+            check. A revert or a check cannot be checked. The check is listed
+            under the case task the run was started from.
 
     Returns JSON with the workflow ID and execution ID of the check run, and
     ``agent_session_id`` when the check is an agent.
@@ -10670,7 +10687,11 @@ async def check_response_action_run(
                 svc,
                 executions,
                 response_action_id,
-                ResponseActionRunCreate(inputs=inputs, case_task_id=case_task_id),
+                ResponseActionCheckRunCreate(
+                    inputs=inputs,
+                    case_task_id=case_task_id,
+                    wf_exec_id=execution_id,
+                ),
             )
             return WorkflowRunStartedResponse(
                 workflow_id=WorkflowUUID.new(response["wf_id"]),
@@ -10700,7 +10721,7 @@ async def revert_response_action_run(
     """Revert a completed run of a response action by running its revert.
 
     The revert is the workflow, action or agent the response action names as
-    its ``revert``. Its ``args`` or ``prompt`` read the run: ``RUN.inputs`` is what the run was
+    its ``revert``. Its ``args`` or ``prompt`` read the run: ``TRIGGER`` is what the run was
     started with and ``RUN.result`` is what it returned. A revert workflow
     without args starts with the run's inputs. A run started from a case task is reverted on that
     task. A run can be reverted once; a revert that failed can be retried.

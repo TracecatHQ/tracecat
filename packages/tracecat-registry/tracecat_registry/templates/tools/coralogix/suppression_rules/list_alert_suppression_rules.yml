@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: List alert suppression rules
+  description: Return alert suppression (scheduler) rules with optional filtering and pagination. Calls GET /mgmt/openapi/5/alerts/suppression-rules/v1.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/alert-scheduler-rule-service/get-multiple-alert-scheduler-rules/
+  namespace: tools.coralogix
+  name: list_alert_suppression_rules
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    enabled:
+      type: bool | None
+      description: Filter by whether the suppression rule is enabled.
+      default: null
+    active_timeframe_start_time:
+      type: str | None
+      description: Start time of the active timeframe window. Sent as `active_timeframe.start_time`.
+      default: null
+    active_timeframe_end_time:
+      type: str | None
+      description: End time of the active timeframe window. Sent as `active_timeframe.end_time`.
+      default: null
+    active_timeframe_timezone:
+      type: str | None
+      description: Timezone for the active timeframe window (e.g. `UTC+0`). Sent as `active_timeframe.timezone`.
+      default: null
+    next_page_token:
+      type: str | None
+      description: Token for fetching the next page of results.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/suppression-rules/v1
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      params:
+        enabled: ${{ inputs.enabled }}
+        active_timeframe.start_time: ${{ inputs.active_timeframe_start_time }}
+        active_timeframe.end_time: ${{ inputs.active_timeframe_end_time }}
+        active_timeframe.timezone: ${{ inputs.active_timeframe_timezone }}
+        next_page_token: ${{ inputs.next_page_token }}
+  returns: ${{ steps.request.result }}
