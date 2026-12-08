@@ -4495,6 +4495,60 @@ class TestMCPProviderOAuth:
             not in requested_urls
         )
 
+    async def test_discover_falls_back_to_root_when_advertised_issuer_unavailable(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Fall back to root .well-known metadata if advertised issuer URLs have no usable metadata."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if (
+                url
+                == "https://mcp.example.com/.well-known/oauth-protected-resource/api/mcp"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "resource": "https://mcp.example.com/api/mcp",
+                        "authorization_servers": [
+                            "https://mcp.example.com/custom-issuer"
+                        ],
+                    },
+                )
+            if url == "https://mcp.example.com/.well-known/oauth-authorization-server":
+                return httpx.Response(
+                    200,
+                    json={
+                        "issuer": "https://mcp.example.com",
+                        "authorization_endpoint": "https://mcp.example.com/oauth/authorize",
+                        "token_endpoint": "https://mcp.example.com/oauth/token",
+                    },
+                )
+            return httpx.Response(404)
+
+        monkeypatch.setattr(
+            integration_service_module,
+            "create_mcp_oauth_http_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            IntegrationService,
+            "_validate_mcp_oauth_endpoint_reachable",
+            AsyncMock(return_value=None),
+        )
+
+        endpoints = await integration_service._discover_mcp_oauth_endpoints(
+            server_uri="https://mcp.example.com/api/mcp"
+        )
+
+        assert (
+            endpoints.authorization_endpoint
+            == "https://mcp.example.com/oauth/authorize"
+        )
+        assert endpoints.token_endpoint == "https://mcp.example.com/oauth/token"
+
     async def test_generic_mcp_discovery_builds_path_scoped_issuer_metadata_url(
         self,
         integration_service: IntegrationService,
