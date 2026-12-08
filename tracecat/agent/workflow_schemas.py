@@ -84,9 +84,6 @@ class MCPStdioServerConfigPayload(BaseModel):
     tools: list[MCPServerToolSummaryPayload] | None = Field(default=None)
     """Latest verified stdio tool summaries. Non-secret and safe for workflow
     history."""
-    discovered_tool_count: int | None = Field(default=None)
-    """Count of all non-missing tools advertised on the latest successful probe
-    (including disabled tools filtered out of ``tools``)."""
 
 
 type MCPServerConfigPayload = Annotated[

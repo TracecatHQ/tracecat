@@ -46,10 +46,10 @@ PROVIDER_MAX_TOOLS_PER_REQUEST = 128
 _TOOL_ID_HASH_LENGTH = 8
 _TOOL_ID_PREFIX_LENGTH = OPENAI_MAX_TOOL_CALL_ID_LENGTH - _TOOL_ID_HASH_LENGTH - 1
 _SAFE_TOOL_REFERENCE_NAME_RE = re.compile(r"\A[A-Za-z0-9_.:/-]{1,128}\Z")
-# Providers whose OpenAI-format endpoints enforce a hard 128-tool cap per
-# request. Self-hosted/uncapped providers (hosted_vllm, ollama_chat, bedrock,
-# anthropic, litellm_proxy) are intentionally omitted so their tools are never
-# needlessly dropped.
+# Providers whose OpenAI-format endpoints enforce (or may proxy to backends
+# that enforce) a hard 128-tool cap per request. Self-hosted/uncapped providers
+# (hosted_vllm, ollama_chat, bedrock, anthropic) are intentionally omitted so
+# their tools are never needlessly dropped.
 _CAPPED_TOOL_PROVIDERS = frozenset(
     {
         "openai",
@@ -60,9 +60,12 @@ _CAPPED_TOOL_PROVIDERS = frozenset(
         "mistral",
         "vertex_ai",
         "openrouter",
+        "litellm_proxy",
     }
 )
-_PATCHED_ATTR = "_tracecat_litellm_compat_patched"
+_patched_chat_translate: Any = None
+_patched_responses_request: Any = None
+_patched_responses_messages: Any = None
 
 
 def truncate_tool_call_id(tool_id: str) -> str:
@@ -403,10 +406,19 @@ def _rewrite_tool_references_as_text(
 
 def apply_patch() -> None:
     """Apply monkeypatches to LiteLLM's Anthropic adapters."""
+    global \
+        _patched_chat_translate, \
+        _patched_responses_request, \
+        _patched_responses_messages
     _patch_sse_stream_errors()
 
-    original_translate = LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai
-    if not getattr(original_translate, _PATCHED_ATTR, False):
+    if (
+        LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai
+        is not _patched_chat_translate
+    ):
+        original_translate = (
+            LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai
+        )
 
         def patched_translate_anthropic_to_openai(
             self: LiteLLMAnthropicMessagesAdapter,
@@ -428,15 +440,18 @@ def apply_patch() -> None:
                 _truncate_tool_call_ids_in_messages(messages)
             return openai_request, tool_name_mapping
 
-        setattr(patched_translate_anthropic_to_openai, _PATCHED_ATTR, True)
+        _patched_chat_translate = patched_translate_anthropic_to_openai
         LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai = (
             patched_translate_anthropic_to_openai
         )
 
-    original_translate_responses_request = (
+    if (
         LiteLLMAnthropicToResponsesAPIAdapter.translate_request
-    )
-    if not getattr(original_translate_responses_request, _PATCHED_ATTR, False):
+        is not _patched_responses_request
+    ):
+        original_translate_responses_request = (
+            LiteLLMAnthropicToResponsesAPIAdapter.translate_request
+        )
 
         def patched_translate_responses_request(
             self: LiteLLMAnthropicToResponsesAPIAdapter,
@@ -450,15 +465,18 @@ def apply_patch() -> None:
             )
             return original_translate_responses_request(self, capped_request)
 
-        setattr(patched_translate_responses_request, _PATCHED_ATTR, True)
+        _patched_responses_request = patched_translate_responses_request
         LiteLLMAnthropicToResponsesAPIAdapter.translate_request = (
             patched_translate_responses_request
         )
 
-    original_translate_responses_messages = (
+    if (
         LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input
-    )
-    if not getattr(original_translate_responses_messages, _PATCHED_ATTR, False):
+        is not _patched_responses_messages
+    ):
+        original_translate_responses_messages = (
+            LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input
+        )
 
         def patched_translate_messages_to_responses_input(
             self: LiteLLMAnthropicToResponsesAPIAdapter,
@@ -467,7 +485,7 @@ def apply_patch() -> None:
             rewritten = _rewrite_tool_references_as_text(messages)
             return original_translate_responses_messages(self, rewritten)
 
-        setattr(patched_translate_messages_to_responses_input, _PATCHED_ATTR, True)
+        _patched_responses_messages = patched_translate_messages_to_responses_input
         LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input = (
             patched_translate_messages_to_responses_input
         )

@@ -42,7 +42,6 @@ def _mcp_server_to_payload(
                     if (tools := server.get("tools")) is not None
                     else None
                 ),
-                discovered_tool_count=server.get("discovered_tool_count"),
             )
         case {
             "name": str(name),
@@ -96,8 +95,6 @@ def _mcp_server_from_payload(server: MCPServerConfigPayload) -> MCPServerConfig:
                         summary["description"] = tool.description
                     tools.append(summary)
                 stdio_server["tools"] = tools
-            if server.discovered_tool_count is not None:
-                stdio_server["discovered_tool_count"] = server.discovered_tool_count
             return stdio_server
         case MCPHttpServerConfigPayload():
             http_server: MCPHttpServerConfig = {

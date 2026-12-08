@@ -1249,13 +1249,14 @@ class TestClaudeAgentRuntimeRun:
         [
             ("openai", "gpt-6-luna", 0, 0, "false"),
             ("openai", "gpt-6-luna", 100, 0, "false"),
-            ("openai", "gpt-6-luna", 90, 10, "false"),
+            # Any attached stdio server keeps ToolSearch on (drift fail-safe).
+            ("openai", "gpt-6-luna", 2, 2, "true"),
             ("openai", "gpt-6-luna", 101, 0, "true"),
-            ("openai", "gpt-6-luna", 90, 11, "true"),
             ("openai", "gpt-6-luna", 221, 0, "true"),
             ("gemini", "gemini-2.5-pro", 100, 0, "false"),
             ("gemini", "gemini-2.5-pro", 101, 0, "true"),
             ("bedrock", "us.anthropic.claude-sonnet-4-5", 221, 0, "false"),
+            ("bedrock", "us.anthropic.claude-sonnet-4-5", 2, 2, "false"),
             ("anthropic", "claude-sonnet-4-5", 0, 0, "true"),
             ("openrouter", "anthropic/claude-sonnet-4-5", 0, 0, "true"),
         ],
@@ -1660,8 +1661,11 @@ class TestClaudeAgentRuntimeRun:
 
         assert ClaudeAgentRuntime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "false"
 
-    def test_openai_root_with_unprobed_stdio_server_keeps_tool_search_enabled(
+    @pytest.mark.anyio
+    async def test_openai_root_with_stdio_server_keeps_tool_search_on_and_always_loads_small_registry(
         self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
         sample_init_payload: RuntimeInitPayload,
     ) -> None:
         payload = replace(
@@ -1673,15 +1677,26 @@ class TestClaudeAgentRuntimeRun:
                     "mcp_servers": [
                         {
                             "type": "stdio",
-                            "name": "unprobed-local",
+                            "name": "probed-local",
                             "command": "uvx",
+                            "tools": [
+                                {"name": "ping", "enabled": True, "status": "available"}
+                            ],
                         }
                     ],
                 }
             ),
         )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
 
-        assert ClaudeAgentRuntime._sdk_env(payload)["ENABLE_TOOL_SEARCH"] == "true"
+        assert captured_options
+        options = captured_options[0]
+        assert options.env["ENABLE_TOOL_SEARCH"] == "true"
+        assert options.mcp_servers["tracecat-registry"].get("alwaysLoad") is True
+        assert "alwaysLoad" not in options.mcp_servers["probed-local"]
 
     def test_explicit_subagent_without_scoped_tools_stays_toolless(
         self,

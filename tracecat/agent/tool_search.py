@@ -27,9 +27,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Sequence
-from typing import cast
 
-from tracecat.agent.common.types import MCPServerConfig, MCPStdioServerConfig
+from tracecat.agent.common.types import MCPServerConfig, has_stdio_mcp_server
 from tracecat.agent.mcp.utils import canonical_mcp_tool_name
 
 # Measured with bundled Claude Code CLI 2.1.283 + Tracecat's disallowed tools:
@@ -80,40 +79,21 @@ def is_claude_model_family(model_provider: str, model_name: str) -> bool:
 
 
 def count_stdio_mcp_tools(mcp_servers: Sequence[MCPServerConfig] | None) -> int | None:
-    """Count stdio MCP tools the CLI will receive from configured servers.
+    """Return ``0`` when no stdio MCP servers are attached, or ``None`` otherwise.
 
-    Counts every tool present in the server's saved probe (excluding tools
-    marked ``status == "missing"``), **including** tools with ``enabled=False``,
-    because the CLI connects directly to the stdio server and receives its full
-    ``tools/list`` catalog when tool search is disabled.
-
-    Returns ``None`` when any configured stdio MCP server omits saved ``tools``
-    summaries (unprobed server with unknown live tool count) so callers fail
-    safe and keep deferred tool loading enabled rather than risking a 128-tool
-    API rejection.
+    The bundled CLI spawns stdio MCP servers directly from ``--mcp-config`` and
+    receives their live ``tools/list`` catalog without re-probing. Because an
+    upstream package update or dynamic server can change the live tool count
+    after Tracecat's saved probe (potentially breaching the 128-tool cap or
+    hiding enabled tools if ``ToolSearch`` is disabled), any configured stdio
+    MCP server is treated as having an unknown live tool count so non-Bedrock
+    scopes fail safe and keep ``ToolSearch`` enabled.
     """
     if not mcp_servers:
         return 0
-    total = 0
-    for config in mcp_servers:
-        if config.get("type", "http") != "stdio":
-            continue
-        stdio_config = cast(MCPStdioServerConfig, config)
-        discovered_count = stdio_config.get("discovered_tool_count")
-        tools = stdio_config.get("tools")
-        if discovered_count is None and tools is None:
-            return None
-        tool_list_count = (
-            sum(
-                1
-                for tool in tools
-                if tool.get("name") and tool.get("status", "available") != "missing"
-            )
-            if tools is not None
-            else 0
-        )
-        total += max(discovered_count or 0, tool_list_count)
-    return total
+    if has_stdio_mcp_server(list(mcp_servers)):
+        return None
+    return 0
 
 
 def should_enable_tool_search(

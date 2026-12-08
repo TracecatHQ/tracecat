@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-import uuid
-from types import SimpleNamespace
-from typing import Any, cast
-
 import pytest
 
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
-    MCPServerConfig,
     MCPServerToolSummary,
     MCPStdioServerConfig,
-    SandboxAgentConfig,
 )
-from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.tool_search import (
     ALWAYS_LOAD_MAX_TOOLS,
     NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD,
@@ -24,14 +17,6 @@ from tracecat.agent.tool_search import (
     select_always_load_actions,
     should_enable_tool_search,
 )
-from tracecat.agent.types import AgentConfig
-from tracecat.agent.workflow_config import (
-    agent_config_from_payload,
-    agent_config_to_payload,
-)
-from tracecat.agent.workflow_schemas import AgentConfigPayload
-from tracecat.auth.types import Role
-from tracecat.integrations.schemas import MCPToolSummary
 
 NON_CLAUDE_PROVIDERS = [
     ("openai", "gpt-6-luna"),
@@ -135,7 +120,7 @@ class TestToolSearchPolicy:
             is expected
         )
 
-    def test_count_stdio_mcp_tools_counts_all_non_missing_exposed_stdio_tools(
+    def test_count_stdio_mcp_tools_is_zero_without_stdio_and_unknown_with_any_stdio(
         self,
     ) -> None:
         http_server: MCPHttpServerConfig = {
@@ -143,140 +128,37 @@ class TestToolSearchPolicy:
             "name": "remote",
             "url": "https://mcp.example.com/mcp",
         }
-        stdio_server: MCPStdioServerConfig = {
+        probed_small_stdio: MCPStdioServerConfig = {
             "type": "stdio",
-            "name": "local-a",
+            "name": "local-small",
             "command": "uvx",
             "tools": [
-                {"name": "valid_one", "enabled": True, "status": "available"},
-                {"name": "valid_two"},
-                # Disabled tools are still returned by the stdio server's
-                # tools/list and sent by the CLI when tool search is off.
-                {"name": "disabled_one", "enabled": False, "status": "available"},
-                {"name": "missing_one", "enabled": True, "status": "missing"},
-            ],
-        }
-        empty_probed_stdio: MCPStdioServerConfig = {
-            "type": "stdio",
-            "name": "local-empty",
-            "command": "uvx",
-            "tools": [],
-        }
-        servers: list[MCPServerConfig] = [http_server, stdio_server, empty_probed_stdio]
-
-        assert count_stdio_mcp_tools(servers) == 3
-        assert count_stdio_mcp_tools(None) == 0
-
-    def test_stdio_server_with_many_disabled_tools_keeps_tool_search_on(self) -> None:
-        tools: list[MCPServerToolSummary] = [
-            MCPServerToolSummary(name="enabled_tool", enabled=True, status="available"),
-            *(
                 MCPServerToolSummary(
-                    name=f"disabled_tool_{i}", enabled=False, status="available"
-                )
-                for i in range(149)
-            ),
-        ]
-        stdio_server: MCPStdioServerConfig = {
-            "type": "stdio",
-            "name": "large-stdio",
-            "command": "uvx",
-            "tools": tools,
-        }
-
-        counted = count_stdio_mcp_tools([stdio_server])
-        assert counted == 150
-        assert (
-            should_enable_tool_search(
-                model_provider="openai",
-                model_name="gpt-6-luna",
-                mcp_tool_count=counted,
-            )
-            is True
-        )
-
-    def test_preset_resolver_preserves_full_discovered_stdio_count_past_filtering(
-        self,
-    ) -> None:
-        workspace_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
-        integration_id = uuid.UUID("00000000-0000-0000-0000-000000000099")
-        stored_tools = [
-            MCPToolSummary(name="enabled_tool", enabled=True).model_dump(),
-            *[
-                MCPToolSummary(name=f"disabled_tool_{i}", enabled=False).model_dump()
-                for i in range(149)
+                    name="valid_one", enabled=True, status="available"
+                ),
+                MCPServerToolSummary(
+                    name="valid_two", enabled=True, status="available"
+                ),
             ],
-            MCPToolSummary(name="missing_tool", status="missing").model_dump(),
-        ]
-        row = SimpleNamespace(
-            id=integration_id,
-            workspace_id=workspace_id,
-            name="Large Stdio",
-            slug="large-stdio",
-            server_type="stdio",
-            stdio_command="uvx",
-            stdio_args=["large-mcp"],
-            timeout=30,
-            tools=stored_tools,
-        )
-        role = Role(
-            type="service",
-            service_id="tracecat-agent-executor",
-            workspace_id=workspace_id,
-            organization_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
-        )
-        preset_service = AgentPresetService(session=cast(Any, None), role=role)
-
-        refs = preset_service.mcp_integration_refs(
-            [str(integration_id)],
-            cast(Any, {integration_id: row}),
-        )
-
-        assert refs is not None
-        assert len(refs) == 1
-        ref = cast(MCPStdioServerConfig, refs[0])
-        assert len(ref.get("tools") or []) == 1
-        assert ref.get("discovered_tool_count") == 150
-
-        # Round-trip through the Temporal workflow payload boundary and
-        # SandboxAgentConfig to verify discovered_tool_count survives end to end.
-        resolved_cfg = AgentConfig(
-            model_provider="openai",
-            model_name="gpt-6-luna",
-            mcp_servers=refs,
-        )
-        wire_json = agent_config_to_payload(resolved_cfg).model_dump_json()
-        rehydrated_cfg = agent_config_from_payload(
-            AgentConfigPayload.model_validate_json(wire_json)
-        )
-        sandbox_cfg = SandboxAgentConfig.from_agent_config(rehydrated_cfg)
-
-        counted = count_stdio_mcp_tools(sandbox_cfg.mcp_servers)
-        assert counted == 150
-        assert (
-            should_enable_tool_search(
-                model_provider=sandbox_cfg.model_provider,
-                model_name=sandbox_cfg.model_name,
-                mcp_tool_count=counted,
-            )
-            is True
-        )
-
-    def test_unprobed_stdio_server_returns_unknown_and_keeps_tool_search_on(
-        self,
-    ) -> None:
+        }
         unprobed_stdio: MCPStdioServerConfig = {
             "type": "stdio",
             "name": "local-unprobed",
             "command": "uvx",
         }
 
+        assert count_stdio_mcp_tools(None) == 0
+        assert count_stdio_mcp_tools([]) == 0
+        assert count_stdio_mcp_tools([http_server]) == 0
+        # Any stdio server (even with a small saved probe) returns None because
+        # live stdio catalogs can drift after package updates without re-probing.
+        assert count_stdio_mcp_tools([http_server, probed_small_stdio]) is None
         assert count_stdio_mcp_tools([unprobed_stdio]) is None
         assert (
             should_enable_tool_search(
                 model_provider="openai",
                 model_name="gpt-6-luna",
-                mcp_tool_count=None,
+                mcp_tool_count=count_stdio_mcp_tools([probed_small_stdio]),
             )
             is True
         )
@@ -284,7 +166,7 @@ class TestToolSearchPolicy:
             should_enable_tool_search(
                 model_provider="bedrock",
                 model_name="bedrock-profile",
-                mcp_tool_count=None,
+                mcp_tool_count=count_stdio_mcp_tools([probed_small_stdio]),
             )
             is False
         )

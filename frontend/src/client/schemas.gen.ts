@@ -30477,10 +30477,6 @@ export const $MCPStdioServerConfig = {
       type: "array",
       title: "Tools",
     },
-    discovered_tool_count: {
-      type: "integer",
-      title: "Discovered Tool Count",
-    },
   },
   type: "object",
   required: ["type", "name", "command"],

@@ -108,7 +108,9 @@ from tracecat.agent.runtime.claude_code.session_lines import (
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
 from tracecat.agent.tool_search import (
+    ALWAYS_LOAD_MAX_TOOLS,
     count_stdio_mcp_tools,
+    is_claude_model_family,
     should_enable_tool_search,
 )
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
@@ -340,17 +342,28 @@ def _any_subagent_wants_tool_search(payload: RuntimeInitPayload) -> bool:
 
 
 def _root_needs_server_always_load(payload: RuntimeInitPayload) -> bool:
-    """Return True when root prefers eager tools but a subagent needs tool search.
+    """Return True when root's ``tracecat-registry`` bridge should set ``alwaysLoad``.
 
-    When process-wide ``ENABLE_TOOL_SEARCH=true`` is kept on for a subagent
-    (e.g. a >100-tool or Claude subagent under a small non-Claude root), mark
-    the root's own MCP servers ``alwaysLoad=True`` so the small root still gets
-    all of its tools eagerly on turn 1 without risking ToolSearch skips.
+    Applies only to non-Claude, non-Bedrock roots when process-wide
+    ``ENABLE_TOOL_SEARCH=true`` stays on:
+    - Small root (<=100 registry tools, no stdio) delegating to a subagent that
+      needs tool search (e.g. >100-tool or Claude subagent).
+    - Root with an attached stdio MCP server (which keeps tool search on as a
+      drift fail-safe) whose own registry tool count fits within
+      ``ALWAYS_LOAD_MAX_TOOLS`` (80), so registry/HTTP-MCP tools still load
+      eagerly on turn 1 while leaving >=33 slots for ``ToolSearch``.
     """
+    if payload.config.model_provider == "bedrock" or is_claude_model_family(
+        payload.config.model_provider, payload.config.model_name
+    ):
+        return False
+    if not _root_wants_tool_search(payload) and _any_subagent_wants_tool_search(
+        payload
+    ):
+        return True
     return (
-        payload.config.model_provider != "bedrock"
-        and not _root_wants_tool_search(payload)
-        and _any_subagent_wants_tool_search(payload)
+        count_stdio_mcp_tools(payload.config.mcp_servers) is None
+        and len(payload.allowed_actions or ()) <= ALWAYS_LOAD_MAX_TOOLS
     )
 
 

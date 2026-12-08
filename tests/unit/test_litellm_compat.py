@@ -480,7 +480,7 @@ def test_chat_completions_caps_only_capped_providers_and_exempts_vllm_and_bedroc
     for tool in azure_tools:
         assert "defer_loading" not in tool["function"].get("parameters", {})
 
-    # Managed vLLM, Ollama, Bedrock, and Claude-on-OpenRouter have no 128-tool cap.
+    # Managed vLLM, Ollama, Bedrock, and Claude-on-OpenRouter/LiteLLM-proxy have no 128-tool cap.
     for uncapped_provider in ("hosted_vllm", "ollama_chat", "bedrock"):
         translated_uncapped, _ = adapter.translate_anthropic_to_openai(
             request, custom_llm_provider=uncapped_provider
@@ -490,14 +490,31 @@ def test_chat_completions_caps_only_capped_providers_and_exempts_vllm_and_bedroc
         for tool in uncapped_tools:
             assert "defer_loading" not in tool["function"].get("parameters", {})
 
-    claude_openrouter_req = cast(
+    # Managed LiteLLM proxy with a non-Claude model (e.g. gpt-4o) retains the
+    # conservative 128-tool cap because its downstream backend may be OpenAI.
+    litellm_gpt_req = cast(
         AnthropicMessagesRequest,
-        {**request, "model": "openrouter/anthropic/claude-sonnet-4-5"},
+        {**request, "model": "litellm_proxy/gpt-4o"},
     )
-    translated_claude_or, _ = adapter.translate_anthropic_to_openai(
-        claude_openrouter_req, custom_llm_provider="openrouter"
+    translated_litellm_gpt, _ = adapter.translate_anthropic_to_openai(
+        litellm_gpt_req, custom_llm_provider="litellm_proxy"
     )
-    assert len(translated_claude_or.get("tools") or []) == len(all_tools)
+    assert len(translated_litellm_gpt.get("tools") or []) == (
+        PROVIDER_MAX_TOOLS_PER_REQUEST
+    )
+
+    for provider_slug, claude_model in (
+        ("openrouter", "openrouter/anthropic/claude-sonnet-4-5"),
+        ("litellm_proxy", "litellm_proxy/claude-sonnet-4-5"),
+    ):
+        claude_req = cast(
+            AnthropicMessagesRequest,
+            {**request, "model": claude_model},
+        )
+        translated_claude, _ = adapter.translate_anthropic_to_openai(
+            claude_req, custom_llm_provider=provider_slug
+        )
+        assert len(translated_claude.get("tools") or []) == len(all_tools)
 
 
 def test_oversized_single_tool_search_still_stays_within_cap(
@@ -548,3 +565,29 @@ def test_oversized_single_tool_search_still_stays_within_cap(
     assert "mcp__tracecat__core__found_0" in kept_names
     assert "mcp__tracecat__core__found_125" in kept_names
     assert "mcp__tracecat__core__found_126" not in kept_names
+
+
+def test_apply_patch_wraps_mock_even_after_prior_apply_patch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: Mock.__getattr__ must not fool apply_patch's idempotency guard."""
+    _patch_litellm_for_test(monkeypatch)
+    # Now replace the already-patched method with a Mock(wraps=...) as other
+    # unit tests do after gateway.py has imported apply_patch().
+    already_patched = LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai
+    wrapped_mock = Mock(wraps=already_patched)
+    monkeypatch.setattr(
+        LiteLLMAnthropicMessagesAdapter,
+        "translate_anthropic_to_openai",
+        wrapped_mock,
+    )
+    apply_patch()
+
+    request: AnthropicMessagesRequest = {
+        "model": "synthetic-model",
+        "max_tokens": 64,
+        "messages": [{"role": "user", "content": "hi"}],
+    }
+    adapter = LiteLLMAnthropicMessagesAdapter()
+    adapter.translate_anthropic_to_openai(request, custom_llm_provider="openai")
+    wrapped_mock.assert_called_once_with(adapter, request, custom_llm_provider="openai")
