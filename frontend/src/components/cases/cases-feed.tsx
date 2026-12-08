@@ -142,10 +142,12 @@ function CaseFeedEvent({
   event,
   users,
   caseFieldDisplayNameById,
+  unstartedResponseExecutions,
 }: {
   event: CaseEventRead
   users: Record<string, User>
   caseFieldDisplayNameById: ReadonlyMap<string, string>
+  unstartedResponseExecutions: ReadonlySet<string>
 }) {
   const actor = getFeedActor(event.actor, users)
   const onBehalfOf = getOnBehalfOf(event.actor, users)
@@ -345,7 +347,13 @@ function CaseFeedEvent({
             <EventIcon icon={PlayIcon} />
             <span>
               <EventActor user={actor} /> dispatched a{" "}
-              <WorkflowLink wfExecId={event.execution_id}>
+              <WorkflowLink
+                wfExecId={
+                  unstartedResponseExecutions.has(event.execution_id)
+                    ? null
+                    : event.execution_id
+                }
+              >
                 {RESPONSE_ACTIVITY_LABELS[event.type]}
               </WorkflowLink>
               {event.outcome && ` · ${RESPONSE_OUTCOMES[event.outcome]}`}
@@ -426,6 +434,15 @@ export function CaseFeed({
   const allEvents = caseEvents?.events ?? []
   const hasOverrides = allEvents.some(isOverrideEvent)
   const events = overridesOnly ? allEvents.filter(isOverrideEvent) : allEvents
+  const unstartedResponseExecutions = new Set(
+    allEvents.flatMap((event) =>
+      event.type === "response_action_run" &&
+      event.outcome === "failed" &&
+      !event.run_id
+        ? [event.execution_id]
+        : []
+    )
+  )
   const users = useMemo(() => usersById(caseEvents?.users ?? []), [caseEvents])
   const caseFieldDisplayNameById = useMemo(
     () => createCaseFieldDisplayNameMap(caseFields),
@@ -536,6 +553,7 @@ export function CaseFeed({
                     event={event}
                     users={users}
                     caseFieldDisplayNameById={caseFieldDisplayNameById}
+                    unstartedResponseExecutions={unstartedResponseExecutions}
                   />
                 ))}
               </div>
