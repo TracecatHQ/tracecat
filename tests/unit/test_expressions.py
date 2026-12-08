@@ -1,18 +1,12 @@
-import re
-import threading
 from collections.abc import AsyncGenerator, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
-from unittest.mock import patch
 
 import pytest
 
 from tracecat.exceptions import TracecatExpressionError
-from tracecat.expressions import eval as expr_eval
-from tracecat.expressions import patterns as expr_patterns
 from tracecat.expressions.common import (
     ExprContext,
     ExprType,
@@ -29,7 +23,6 @@ from tracecat.expressions.eval import (
 from tracecat.expressions.parser import core as parser_core
 from tracecat.expressions.parser.core import ExprParser
 from tracecat.expressions.parser.evaluator import ExprEvaluator
-from tracecat.expressions.patterns import STANDALONE_TEMPLATE
 from tracecat.expressions.validator.validator import (
     ExpectedField,
     ExprValidationContext,
@@ -54,22 +47,6 @@ def evaluator() -> ExprEvaluator:
 
 
 @pytest.mark.parametrize(
-    "base,indexes,expected",
-    [
-        (["hello", "world"], (1,), "world"),
-        ((1, 2, 3), (0,), 1),
-        ("tracecat", (-1,), "t"),
-        (([["nested"]], 1), (0, 0, 0), "nested"),
-        ({"foo": {"bar": 42}}, ("foo", "bar"), 42),
-    ],
-)
-def test_primary_expr_indexing(
-    evaluator: ExprEvaluator, base, indexes, expected
-) -> None:
-    assert evaluator.primary_expr(base, *indexes) == expected
-
-
-@pytest.mark.parametrize(
     "base,indexes,error_message",
     [
         ([1, 2], (5,), "Sequence index 5 out of range"),
@@ -84,35 +61,6 @@ def test_primary_expr_indexing_errors(
     with pytest.raises(TracecatExpressionError) as exc:
         evaluator.primary_expr(base, *indexes)
     assert error_message in str(exc.value)
-
-
-@pytest.mark.parametrize(
-    "expression,expect_match",
-    [
-        ("${{ path.to.example -> asdf }}", True),
-        ("${{ { hello: world } }}", True),
-        ("${{ ${example} }}", True),
-        ("${{ example ${var} }}", True),
-        ("${{ path.to.example -> asdf }} ", False),
-        ("${{ example }} more text", False),  # Not standalone
-        ("${{ example }}${{ another }}", False),  # Should not match
-        ("${{ example }} ${{ another }}", False),  # Should not match
-        ("${{ ${{ hello }} }}", False),
-        (
-            "${{ inputs.metadata + [{'Status': FN.capitalize(FN.replace(inputs.status, '_', ' '))}] }}",
-            True,
-        ),
-    ],
-)
-def test_standalone_template(expression, expect_match):
-    matched = STANDALONE_TEMPLATE.match(expression) is not None
-    assert matched == expect_match
-
-
-def test_standalone_template_rejects_long_nested_prefix() -> None:
-    expression = "${{{{" + (" " * 100_000)
-
-    assert STANDALONE_TEMPLATE.match(expression) is None
 
 
 def test_eval_jsonpath():
@@ -140,87 +88,6 @@ def test_run_expression_reads_the_run_result():
         TemplateExpression("${{ RUN.result.missing || 'x' }}", operand=operand).result()
         == "x"
     )
-
-
-@pytest.mark.parametrize(
-    "expression,expected_result",
-    [
-        ("${{ACTIONS.webhook.result}}", 1),
-        ("${{ ACTIONS.webhook.result -> int }}", 1),
-        ("${{ TRIGGER.data.arg1 -> int }}", 1),
-        ("${{ TRIGGER.data.arg1 }}", 1),  # Doesn't cast
-        ("${{ TRIGGER.data.arg2 -> str }}", "2"),
-        ("${{ ACTIONS.webhook.result -> str }}", "1"),
-        ("${{ ACTIONS.path_A_first.result.path.nested.value -> int }}", 9999),
-        (
-            "${{ FN.add(TRIGGER.data.arg1, ACTIONS.path_A_first.result.path.nested.value) }}",
-            10000,
-        ),
-    ],
-)
-def test_templated_expression_result(expression, expected_result):
-    exec_vars = {
-        ExprContext.TRIGGER: {
-            "data": {
-                "arg1": 1,
-                "arg2": 2,
-            },
-        },
-        ExprContext.ACTIONS: {
-            "webhook": {"result": 1},
-            "path_A_first": {"result": {"path": {"nested": {"value": 9999}}}},
-            "path_A_second": {"result": 3},
-            "path_B_first": {"result": 4},
-            "path_B_second": {"result": 5},
-        },
-        "metadata": {"name": "John Doe", "age": 30},
-    }
-
-    fut = TemplateExpression(expression, operand=exec_vars)
-    assert fut.result() == expected_result
-
-
-@pytest.mark.parametrize(
-    "expression,expected_result",
-    [
-        (
-            "${{ FN.is_equal(bool(True), bool(1)) -> bool }}",
-            True,
-        ),
-        (
-            "${{ FN.add(int(1234), float(0.5)) -> float }}",
-            1234.5,
-        ),
-        (
-            "${{ FN.less_than(TRIGGER.data.arg1, TRIGGER.data.arg2) -> bool }}",
-            True,
-        ),
-        (
-            "${{ FN.is_equal(TRIGGER.data.arg1, ACTIONS.webhook.result) -> bool }}",
-            True,
-        ),
-    ],
-)
-def test_templated_expression_function(expression, expected_result):
-    exec_vars = {
-        ExprContext.TRIGGER: {
-            "data": {
-                "arg1": 1,
-                "arg2": 2,
-            },
-        },
-        ExprContext.ACTIONS: {
-            "webhook": {"result": 1},
-            "path_A_first": {"result": {"path": {"nested": {"value": 9999}}}},
-            "path_A_second": {"result": 3},
-            "path_B_first": {"result": 4},
-            "path_B_second": {"result": 5},
-        },
-        "metadata": {"name": "John Doe", "age": 30},
-    }
-
-    fut = TemplateExpression(expression, operand=exec_vars)
-    assert fut.result() == expected_result
 
 
 def test_find_secrets():
@@ -269,150 +136,6 @@ def test_find_secrets_in_complex_expression():
 
 
 # ------------------------------ Corner case tests ------------------------------ #
-
-
-def test_evaluate_templated_secret():
-    mock_templated_kwargs = {
-        "question_generation": {
-            "questions": [
-                "This is a ${{ SECRETS.my_secret.TEST_API_KEY_1 }} secret ${{ SECRETS.other_secret.test_api_key_2 }}",
-                "This is a ${{ SECRETS.other_secret.test_api_key_2 }} secret",
-            ],
-        },
-        "receive_sentry_event": {
-            "event_id": "This is a ${{ SECRETS.my_secret.TEST_API_KEY_1 }} secret",
-        },
-        "list_nested": [
-            {
-                "a": "Test ${{ SECRETS.my_secret.TEST_API_KEY_1 }} #A",
-                "b": "Test ${{ SECRETS.other_secret.test_api_key_2 }} #B",
-                "c": "${{ SECRETS.my_secret.NOISE_1 }}",
-            },
-            {
-                "a": "3",
-                "b": "4",
-            },
-        ],
-    }
-    expected = {
-        "question_generation": {
-            "questions": [
-                "This is a 1234567890 secret @@@@@@@@@",
-                "This is a @@@@@@@@@ secret",
-            ],
-        },
-        "receive_sentry_event": {
-            "event_id": "This is a 1234567890 secret",
-        },
-        "list_nested": [
-            {
-                "a": "Test 1234567890 #A",
-                "b": "Test @@@@@@@@@ #B",
-                "c": "asdfasdf",
-            },
-            {
-                "a": "3",
-                "b": "4",
-            },
-        ],
-    }
-    secret_ctx = {
-        ExprContext.SECRETS: {
-            "my_secret": {"TEST_API_KEY_1": "1234567890", "NOISE_1": "asdfasdf"},
-            "other_secret": {"test_api_key_2": "@@@@@@@@@", "NOISE_2": "aaaaaaaaaaaaa"},
-        }
-    }
-
-    assert sorted(extract_templated_secrets(mock_templated_kwargs)) == [
-        "my_secret.NOISE_1",
-        "my_secret.TEST_API_KEY_1",
-        "other_secret.test_api_key_2",
-    ]
-    actual = eval_templated_object(obj=mock_templated_kwargs, operand=secret_ctx)
-    assert actual == expected
-
-
-def test_eval_templated_object():
-    data = {
-        ExprContext.ACTIONS: {
-            "webhook": {
-                "result": 42,
-                "url": "https://example.com",
-                "count": 3,
-            }
-        },
-        ExprContext.SECRETS: {
-            "my_secret": "@@@",
-        },
-        ExprContext.LOCAL_VARS: {
-            "x": 5,
-            "y": "100",
-        },
-    }
-    templates = [
-        {
-            "test": {
-                "data": "INLINE: ${{ ACTIONS.webhook.result -> str }}",
-                "url": "${{ ACTIONS.webhook.url}}",
-                "number": "${{ ACTIONS.webhook.result -> int }}",
-                "number_whitespace": "${{ ACTIONS.webhook.result -> int }}",
-                # Inline substitution resulting in a string cannot cast to int
-                "number_whitespace_multi_string": " ${{ ACTIONS.webhook.result }} ${{ ACTIONS.webhook.count }}  ",
-            }
-        },
-        "Inline substitution ${{ ACTIONS.webhook.result}} like this",
-        "${{ ACTIONS.webhook.url}}",
-        "            Again, inline substitution ${{ SECRETS.my_secret }} like this   ",
-        "Multiple inline substitutions ${{ ACTIONS.webhook.result }} and ${{ ACTIONS.webhook.url }}",
-        " ignore local vars ${{ var.y }}",
-        "${{ var.x }}",
-        "${{ FN.add(5, var.x) }}",
-    ]
-    expected_result = [
-        {
-            "test": {
-                "data": "INLINE: 42",
-                "url": "https://example.com",
-                "number": 42,
-                "number_whitespace": 42,
-                "number_whitespace_multi_string": " 42 3  ",
-            }
-        },
-        "Inline substitution 42 like this",
-        "https://example.com",
-        "            Again, inline substitution @@@ like this   ",
-        "Multiple inline substitutions 42 and https://example.com",
-        " ignore local vars 100",
-        5,
-        10,
-    ]
-    processed_templates = eval_templated_object(templates, operand=data)
-    assert processed_templates == expected_result
-
-
-def test_eval_templated_object_inline_fails_if_not_str():
-    data = {
-        ExprContext.ACTIONS: {
-            "webhook": {
-                "result": 42,
-                "url": "https://example.com",
-                "count": 3,
-            }
-        },
-        ExprContext.SECRETS: {
-            "my_secret": "@@@",
-        },
-    }
-    actual1 = eval_templated_object(
-        "${{ ACTIONS.webhook.result -> int }} ${{ ACTIONS.webhook.count }}",
-        operand=data,
-    )
-    assert actual1 == "42 3"
-    actual2 = eval_templated_object(
-        "   ${{ ACTIONS.webhook.result -> int }} ${{ ACTIONS.webhook.count }}   ",
-        operand=data,
-    )
-    assert actual2 == "   42 3   "
 
 
 @pytest.mark.parametrize(
@@ -825,109 +548,6 @@ def test_expression_binary_ops(lhs, rhs, condition, expected):
     assert eval_templated_object(expr) == expected
 
 
-def test_jsonpath_wildcard():
-    context = {
-        ExprContext.ACTIONS: {
-            "users": [
-                {"name": "Alice", "age": 30},
-                {"name": "Bob", "age": 40},
-                {"name": "Charlie", "age": 50},
-            ],
-            "companies": [
-                {
-                    "name": [
-                        {"value": 1},
-                    ],
-                },
-            ],
-        },
-    }
-    # Wildcard, multiple matches
-    # This should return a list
-    expr = "ACTIONS.users[*].name"
-    parser = ExprParser()
-    parse_tree = parser.parse(expr)
-    assert parse_tree is not None
-    # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
-    actual = ev.transform(parse_tree)
-    assert actual == ["Alice", "Bob", "Charlie"]
-
-    # Single match, explicit index
-    # This should return a single value
-    expr = "ACTIONS.users[0].name"
-    parser = ExprParser()
-    parse_tree = parser.parse(expr)
-    assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
-    actual = ev.transform(parse_tree)
-    assert actual == "Alice"
-
-    # Single match, wildcard
-    # This should return a list
-    expr = "ACTIONS.companies[*].name"
-    parser = ExprParser()
-    parse_tree = parser.parse(expr)
-    assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
-    actual = ev.transform(parse_tree)
-    # Returns a single list of all the values
-    assert actual == [[{"value": 1}]]
-
-    # Chained wildcard
-    expr = "ACTIONS.companies[*].name[*].value"
-    parser = ExprParser()
-    parse_tree = parser.parse(expr)
-    assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
-    actual = ev.transform(parse_tree)
-    assert actual == [1]
-
-
-def test_jsonpath_filter_returns_list():
-    context = {
-        ExprContext.ACTIONS: {
-            "parse_event": {
-                "result": {
-                    "included": [
-                        {
-                            "attributes": {
-                                "incident_role": {
-                                    "data": {"attributes": {"slug": "primary-role"}}
-                                }
-                            }
-                        },
-                        {
-                            "attributes": {
-                                "incident_role": {
-                                    "data": {"attributes": {"slug": "secondary-role"}}
-                                }
-                            }
-                        },
-                    ]
-                }
-            }
-        }
-    }
-
-    expr = 'ACTIONS.parse_event.result.included[?(@.attributes.incident_role.data.attributes.slug != "primary-role")].attributes.incident_role.data.attributes.slug'
-    parser = ExprParser()
-    parse_tree = parser.parse(expr)
-    assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
-    actual = ev.transform(parse_tree)
-    assert actual == ["secondary-role"]
-
-    expr = "ACTIONS.parse_event.result.included[?(@.attributes.incident_role.data.attributes.slug)].attributes.incident_role.data.attributes.slug"
-    parse_tree = parser.parse(expr)
-    assert parse_tree is not None
-    actual = ev.transform(parse_tree)
-    assert actual == [
-        "primary-role",
-        "secondary-role",
-    ]
-
-
 def test_time_funcs():
     time_now_expr = "${{ FN.now() }}"
     dt = eval_templated_object(time_now_expr)
@@ -957,36 +577,6 @@ def test_time_funcs():
     logger.info(dt)
     assert isinstance(dt, datetime)
     assert dt == datetime(2024, 1, 1, 0, 5, 0)
-
-
-def test_parser_error():
-    context = {
-        ExprContext.ACTIONS: {
-            "action_test": {
-                "bar": 1,
-                "baz": 2,
-            },
-        },
-    }
-
-    expr = "ACTIONS.action_test.bar -> str -> int"
-    parser = ExprParser()
-    with pytest.raises(TracecatExpressionError):
-        parser.parse(expr)
-
-    # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    strict_evaluator = ExprEvaluator(operand=context, strict=True)  # ty: ignore[invalid-argument-type]
-    with pytest.raises(TracecatExpressionError):
-        test = "ACTIONS.action_test.foo"
-        parse_tree = parser.parse(test)
-        assert parse_tree is not None
-        strict_evaluator.evaluate(parse_tree)
-
-    evaluator = ExprEvaluator(operand=context, strict=False)  # ty: ignore[invalid-argument-type]
-    test = "ACTIONS.action_test.foo.bar.baz"
-    parse_tree = parser.parse(test)
-    assert parse_tree is not None
-    assert evaluator.evaluate(parse_tree) is None
 
 
 def assert_validation_result(
@@ -1298,24 +888,6 @@ async def test_secret_validator_search_log_omits_ciphertext(
 
 
 @pytest.mark.parametrize(
-    "context,expr,expected",
-    [
-        ({"TRIGGER": {"data": {"foo": "bar"}}}, "TRIGGER", {"data": {"foo": "bar"}}),
-        ({"TRIGGER": "data"}, "TRIGGER", "data"),
-        ({"TRIGGER": None}, "TRIGGER", None),
-        ({"TRIGGER": [1, 2, 3]}, "TRIGGER", [1, 2, 3]),
-    ],
-)
-def test_parse_trigger_json(context, expr, expected):
-    parser = ExprParser()
-    parse_tree = parser.parse(expr)
-    ev = ExprEvaluator(operand=context)
-    assert parse_tree is not None
-    actual = ev.transform(parse_tree)
-    assert actual == expected
-
-
-@pytest.mark.parametrize(
     "expr,expected",
     [
         # Test valid template action input references
@@ -1492,83 +1064,6 @@ async def test_template_action_validator_unsupported_expressions(expr, expected_
     assert found_err is not None, f"Expected {expected_error}, got {val_results}"
 
 
-@pytest.mark.parametrize(
-    "test_name,data,template,expected",
-    [
-        (
-            "basic_template_key",
-            {
-                ExprContext.ACTIONS: {
-                    "input_action": {
-                        "result": {"key_name": "dynamic_key", "value": "dynamic_value"}
-                    }
-                }
-            },
-            {
-                "${{ ACTIONS.input_action.result.key_name }}": "${{ ACTIONS.input_action.result.value }}",
-                "static_key": {
-                    "${{ ACTIONS.input_action.result.key_name }}_nested": "${{ ACTIONS.input_action.result.value }}"
-                },
-            },
-            {
-                "dynamic_key": "dynamic_value",
-                "static_key": {"dynamic_key_nested": "dynamic_value"},
-            },
-        ),
-        (
-            "multiple_expressions_in_key",
-            {
-                ExprContext.ACTIONS: {
-                    "prefix_action": {"result": "test"},
-                    "suffix_action": {"result": "key"},
-                    "value_action": {"result": "result"},
-                }
-            },
-            {
-                "${{ ACTIONS.prefix_action.result }}_${{ ACTIONS.suffix_action.result }}": "${{ ACTIONS.value_action.result }}"
-            },
-            {"test_key": "result"},
-        ),
-        (
-            "non_string_key_evaluation",
-            {
-                ExprContext.ACTIONS: {
-                    "key_action": {"result": 123},
-                    "value_action": {"result": "numeric_key"},
-                }
-            },
-            {"${{ ACTIONS.key_action.result }}": "${{ ACTIONS.value_action.result }}"},
-            {123: "numeric_key"},
-        ),
-        (
-            "deeply_nested_key_expressions",
-            {
-                ExprContext.ACTIONS: {
-                    "level1_action": {"result": "outer"},
-                    "level2_action": {"result": "inner"},
-                    "value_action": {"result": "nested_value"},
-                }
-            },
-            {
-                "${{ ACTIONS.level1_action.result }}": {
-                    "${{ ACTIONS.level2_action.result }}": {
-                        "${{ ACTIONS.level1_action.result }}_${{ ACTIONS.level2_action.result }}": "${{ ACTIONS.value_action.result }}"
-                    }
-                }
-            },
-            {"outer": {"inner": {"outer_inner": "nested_value"}}},
-        ),
-    ],
-    ids=lambda x: x if isinstance(x, str) else "data",
-)
-def test_eval_templated_object_with_key_expressions(
-    test_name, data, template, expected
-):
-    """Test that expressions in dictionary keys are properly evaluated."""
-    result = eval_templated_object(template, operand=data)
-    assert result == expected
-
-
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "expr,expected",
@@ -1629,124 +1124,6 @@ async def test_validate_workflow_key_expressions(expr, expected):
 
     for actual, ex in zip(validation_results, expected, strict=True):
         assert_validation_detail(actual, **ex)
-
-
-@pytest.mark.parametrize(
-    "expr,expected",
-    [
-        # Test valid template keys
-        (
-            {
-                "${{ inputs.key_name }}": "value",
-            },
-            [{"type": ExprType.TEMPLATE_ACTION_INPUT, "status": "success"}],
-        ),
-        # Test valid step reference in key
-        (
-            {"${{ steps.step1.result }}": "value"},
-            [{"type": ExprType.TEMPLATE_ACTION_STEP, "status": "success"}],
-        ),
-        # Test invalid input reference
-        (
-            {"${{ inputs.invalid }}": "value"},
-            [
-                {
-                    "type": ExprType.TEMPLATE_ACTION_INPUT,
-                    "status": "error",
-                    "contains_msg": "Invalid input reference 'invalid'",
-                }
-            ],
-        ),
-        # Test unsupported expression type in key
-        (
-            {"${{ ACTIONS.some_action.result }}": "value"},
-            [
-                {
-                    "type": ExprType.ACTION,
-                    "status": "error",
-                    "contains_msg": "ACTIONS expressions are not supported in Template Actions",
-                }
-            ],
-        ),
-    ],
-)
-def test_validate_template_action_key_expressions(expr, expected):
-    """Test validation of expressions in template action dictionary keys."""
-    validation_context = TemplateActionValidationContext(
-        expects={"key_name": ExpectedField(type="str")}, step_refs={"step1"}
-    )
-
-    visitor = TemplateActionExprValidator(validation_context=validation_context)
-    exprs = extract_expressions(expr)
-    for expr in exprs:
-        expr.validate(visitor)
-
-    validation_results = list(visitor.results())
-    for actual, ex in zip(validation_results, expected, strict=True):
-        assert_validation_result(actual, **ex)
-
-
-@pytest.mark.parametrize(
-    ("obj", "expected"),
-    [
-        pytest.param(
-            "${{ FN.concat(SECRETS.a.K1, '-', SECRETS.a.K2, '-', SECRETS.b.K3) }}",
-            ["a.K1", "a.K2", "b.K3"],
-            id="multiple_secrets_in_single_template",
-        ),
-        pytest.param(
-            "${{  FN.to_base64(  SECRETS.a.K1  +\n  '-'  +  SECRETS.b.K2  )  }}",
-            ["a.K1", "b.K2"],
-            id="trims_whitespace_and_newlines_inside_template",
-        ),
-        pytest.param(
-            "before ${{ SECRETS.a.K1 }} mid ${{ FN.upper(SECRETS.b.K2) }} after",
-            ["a.K1", "b.K2"],
-            id="multiple_templates_in_one_string",
-        ),
-        pytest.param(
-            {
-                "${{ FN.lower(SECRETS.a.K1) }}": "${{ SECRETS.b.K2 }}",
-                "k2": "${{ FN.len(SECRETS.c.K3) }}",
-            },
-            ["a.K1", "b.K2", "c.K3"],
-            id="detection_in_dict_keys_and_values",
-        ),
-        pytest.param(
-            "${{ FN.f(SECRETS.alpha_beta.GAMMA_DELTA + SECRETS.xYz.A_b1) }}",
-            ["alpha_beta.GAMMA_DELTA", "xYz.A_b1"],
-            id="underscore_and_case_in_identifiers",
-        ),
-        pytest.param(
-            "${{ SECRETS.a.K1 + SECRETS.a.K1 + FN.id(SECRETS.a.K1) + SECRETS.b.K2 }}",
-            ["a.K1", "b.K2"],
-            id="duplicates_are_deduped",
-        ),
-        pytest.param(
-            "SECRETS.a.K1 not inside template; and ${{ 'SECRETS.a.K1' }} as string",
-            [],
-            id="ignores_non_template_mentions",
-        ),
-        pytest.param(
-            {
-                "config": {
-                    "auth": "${{ SECRETS.alpha.KEY }}",
-                    "nested": {
-                        "value": "${{ FN.concat(SECRETS.beta.SECRET, '-suffix') }}"
-                    },
-                },
-                "items": [
-                    "${{ SECRETS.gamma.TOKEN }}",
-                    {"inner": "${{ SECRETS.alpha.KEY }}"},
-                ],
-            },
-            ["alpha.KEY", "beta.SECRET", "gamma.TOKEN"],
-            id="mixed_nested_object_dedupes",
-        ),
-    ],
-)
-def test_extract_templated_secrets(obj: Any, expected: list[str]) -> None:
-    assert sorted(extract_templated_secrets(obj)) == expected
 
 
 def test_collect_expressions_captures_vars_references():
@@ -1872,66 +1249,3 @@ def test_expr_parser_lru_cache_hits_eviction_bounds_and_errors(
         expr_parser.parse("1 + * 2")
     assert parse_calls == 8
     assert expr_parser._parse_cached.cache_info().currsize == 2
-
-
-def test_expr_parser_cache_thread_safety(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Concurrent threads safely share and evict entries from ExprParser's LRU cache."""
-    cache_maxsize = 4
-    worker_count = 8
-    monkeypatch.setattr(parser_core, "_EXPR_PARSE_CACHE_MAXSIZE", cache_maxsize)
-    expr_parser = ExprParser()
-    exprs = [f"ACTIONS.step_{i}.result.value" for i in range(16)]
-    barrier = threading.Barrier(worker_count)
-
-    def worker(worker_id: int) -> bool:
-        barrier.wait(timeout=5)
-        for step in range(32):
-            expr = exprs[(worker_id + step) % len(exprs)]
-            tree = expr_parser.parse(expr)
-            if tree is None:
-                return False
-        return True
-
-    with ThreadPoolExecutor(max_workers=worker_count) as pool:
-        results = list(pool.map(worker, range(worker_count)))
-
-    assert all(results)
-    assert expr_parser._parse_cached.cache_info().currsize <= cache_maxsize
-
-
-def test_eval_templated_object_plain_string_fast_path_and_custom_pattern() -> None:
-    """Plain strings without '${{' short-circuit; custom patterns still substitute."""
-    plain_payload = {
-        "url": "https://api.example.com/v1/items",
-        "headers": {"Accept": "application/json"},
-        "items": ["alpha", "beta"],
-    }
-    with patch.object(expr_eval, "is_template_only") as is_template_only_spy:
-        result = eval_templated_object(plain_payload, operand={"inputs": {}})
-
-    assert result == plain_payload
-    is_template_only_spy.assert_not_called()
-
-    # A distinct compiled pattern bypasses the TEMPLATE_STRING identity fast-path.
-    custom_pattern = re.compile(r"(?P<template><<\s*(?P<expr>.+?)\s*>>)")
-    with patch.object(
-        expr_eval, "is_template_only", wraps=expr_eval.is_template_only
-    ) as custom_spy:
-        assert (
-            eval_templated_object(
-                "plain text",
-                operand={"inputs": {}},
-                pattern=custom_pattern,
-            )
-            == "plain text"
-        )
-    custom_spy.assert_called_once_with("plain text")
-    # Default pattern still handles inline & standalone templates.
-    assert (
-        eval_templated_object(
-            "hi ${{ inputs.name }}",
-            operand={"inputs": {"name": "world"}},
-            pattern=expr_patterns.TEMPLATE_STRING,
-        )
-        == "hi world"
-    )

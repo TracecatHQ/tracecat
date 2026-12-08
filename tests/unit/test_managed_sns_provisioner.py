@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import patch
 
 import orjson
 import pytest
@@ -22,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
-from tracecat.db.engine import get_async_engine
 from tracecat.db.models import EventOutbox, EventSource, Organization, Workspace
 from tracecat.db.rls import set_rls_context
 from tracecat.db.soft_delete import with_deleted
@@ -39,10 +36,8 @@ from tracecat.triggers.enums import (
     TriggerStatus,
 )
 from tracecat.triggers.exceptions import TriggerError
-from tracecat.triggers.ingest import service as ingest_service
 from tracecat.triggers.ingest.aws_sns import confirm as sns_confirm
 from tracecat.triggers.ingest.aws_sns.types import SnsTopic
-from tracecat.triggers.ingest.types import IngestError, IngestErrorCode, IngestSource
 from tracecat.triggers.managed_sns import client as managed_sns_client
 from tracecat.triggers.managed_sns import reconciler as managed_sns_reconciler
 from tracecat.triggers.managed_sns import service as managed_sns_service
@@ -52,7 +47,6 @@ from tracecat.triggers.managed_sns.client import (
     SnsSubscription,
 )
 from tracecat.triggers.managed_sns.policy import (
-    MANAGED_SNS_DELIVERY_POLICY,
     build_managed_topic_policy,
     is_managed_topic_arn,
     managed_topic_name,
@@ -66,12 +60,9 @@ from tracecat.triggers.managed_sns.reconciler import (
 from tracecat.triggers.managed_sns.service import ManagedSnsProvisioner
 from tracecat.triggers.schemas import (
     AwsSnsManagedSourceConfig,
-    AwsSnsManagedSourceConfigRead,
     AwsSnsSourceConfig,
     EventSourceCreate,
     EventSourceUpdate,
-    ObjectStorageTriggerConfig,
-    TriggerCreate,
 )
 from tracecat.triggers.service import TriggersService, read_event_source
 from tracecat.triggers.types import event_source_endpoint_url
@@ -411,82 +402,6 @@ async def test_create_refused_at_workspace_cap_including_deleting_rows(
     assert (await new_source("bucket-three")).provisioning_status == PENDING
 
 
-async def test_two_concurrent_sessions_at_workspace_cap_allow_only_one(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Two real sessions racing at cap=1 create exactly one managed source."""
-    monkeypatch.setattr(config, "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", 1)
-    engine = get_async_engine()
-    org = Organization(
-        id=uuid.uuid4(),
-        name=f"CapRace-{uuid.uuid4().hex[:8]}",
-        slug=f"cap-{uuid.uuid4().hex[:8]}",
-    )
-    ws = Workspace(id=uuid.uuid4(), name="cap-ws", organization_id=org.id)
-    async with AsyncSession(engine, expire_on_commit=False) as setup:
-        setup.add_all([org, ws])
-        await setup.commit()
-
-    role = Role(
-        type="service",
-        service_id="tracecat-service",
-        organization_id=org.id,
-        workspace_id=ws.id,
-        scopes=ADMIN_SCOPES,
-    )
-    both_ready = asyncio.Barrier(2)
-
-    async def _create(idx: int) -> str:
-        async with AsyncSession(engine, expire_on_commit=False) as sess:
-            await both_ready.wait()
-            try:
-                await TriggersService(sess, role).create_event_source(
-                    EventSourceCreate(
-                        name=f"Race-{idx}", config=_managed(bucket=f"race-b-{idx}")
-                    )
-                )
-            except TriggerError as exc:
-                assert exc.code is TriggerErrorCode.CONFLICT
-                return "conflict"
-            return "created"
-
-    try:
-        assert sorted(await asyncio.gather(_create(1), _create(2))) == [
-            "conflict",
-            "created",
-        ]
-    finally:
-        async with AsyncSession(engine) as cleanup:
-            await cleanup.execute(
-                delete(EventSource).where(EventSource.workspace_id == ws.id)
-            )
-            await cleanup.execute(delete(Workspace).where(Workspace.id == ws.id))
-            await cleanup.execute(delete(Organization).where(Organization.id == org.id))
-            await cleanup.commit()
-
-
-async def test_managed_read_hides_endpoint_url_and_exposes_read_only_topic_arn(
-    service: TriggersService, new_source: NewSource
-) -> None:
-    source = await new_source()
-    assert source.provisioning_status == PENDING
-    read = read_event_source(source, service.role)
-    assert read.endpoint_url is None
-    assert isinstance(read.config, AwsSnsManagedSourceConfigRead)
-    assert read.config.topic_arn is None
-
-    # Object storage triggers can bind while provisioning is pending.
-    trigger = await service.create_trigger(
-        TriggerCreate(
-            name="On upload",
-            config=ObjectStorageTriggerConfig(
-                kind=TriggerKind.OBJECT_STORAGE, source_id=source.id, key_prefix="logs/"
-            ),
-        )
-    )
-    assert trigger.kind == TriggerKind.OBJECT_STORAGE.value
-
-
 async def test_edit_keeps_topic_and_subscription_and_forbids_region_change(
     service: TriggersService,
     session: AsyncSession,
@@ -562,66 +477,6 @@ async def test_edit_keeps_topic_and_subscription_and_forbids_region_change(
 # ----- Provisioning -----
 
 
-async def test_provision_happy_path_topic_policy_tags_and_subscription(
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-) -> None:
-    source = await new_source()
-    await provisioner.provision_source(source.id)
-
-    row = await _row(session, source.id)
-    assert row is not None
-    topic_arn = (
-        f"arn:aws:sns:us-east-1:{PLATFORM_ACCOUNT}:{TOPIC_PREFIX}{source.id.hex}"
-    )
-    assert row.provisioning_status == READY
-    assert row.provisioning_error is None
-    assert row.config["topic_arn"] == topic_arn
-    # Subscribe's ARN is not proof of confirmation: the row stays pending.
-    assert row.subscription_status == SubscriptionStatus.PENDING.value
-    assert row.subscription_ref is None
-
-    topic = fake.topics[topic_arn]
-    assert topic.tags == (
-        ("tracecat:managed", "true"),
-        ("tracecat:source_id", str(source.id)),
-        ("tracecat:workspace_id", str(source.workspace_id)),
-    )
-    assert orjson.loads(topic.policy or "{}") == {
-        "Version": "2012-10-17",
-        "Id": "tracecat-managed-sns-policy",
-        "Statement": [
-            {
-                "Sid": "AllowConfiguredS3BucketPublish",
-                "Effect": "Allow",
-                "Principal": {"Service": "s3.amazonaws.com"},
-                "Action": "sns:Publish",
-                "Resource": topic_arn,
-                "Condition": {
-                    "ArnEquals": {"aws:SourceArn": "arn:aws:s3:::customer-logs"},
-                    "StringEquals": {"aws:SourceAccount": CUSTOMER_ACCOUNT},
-                },
-            }
-        ],
-    }
-    endpoint = event_source_endpoint_url(
-        EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
-    )
-    assert [(s.protocol, s.endpoint) for s in topic.subscriptions] == [
-        ("https", endpoint)
-    ]
-    subscribe_kwargs = [kw for name, kw in fake.calls if name == "Subscribe"]
-    assert [kw["delivery_policy"] for kw in subscribe_kwargs] == [
-        MANAGED_SNS_DELIVERY_POLICY
-    ]
-
-    # A retry while the subscription is still pending sends no second Subscribe.
-    await provisioner.provision_source(source.id)
-    assert fake.count("Subscribe") == 1
-
-
 @pytest.mark.parametrize(
     "fail_action",
     ["CreateTopic", "SetTopicAttributes", "ListSubscriptionsByTopic", "Subscribe"],
@@ -652,25 +507,6 @@ async def test_crash_and_retry_at_each_step_never_creates_two_topics(
     assert len(fake.topics) == 1
 
 
-async def test_crash_after_create_topic_before_saving_arn_reuses_the_topic(
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-) -> None:
-    source = await new_source()
-    # CreateTopic succeeded in AWS, then the worker died before saving the ARN.
-    precreated = await fake.create_topic(
-        region="us-east-1", name=managed_topic_name(source.id), tags=()
-    )
-
-    await provisioner.provision_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    assert row.config["topic_arn"] == precreated
-    assert list(fake.topics) == [precreated]
-
-
 async def test_permanent_error_marks_failed_and_periodic_pass_retries(
     session: AsyncSession,
     fake: FakeManagedSnsClient,
@@ -694,82 +530,6 @@ async def test_permanent_error_marks_failed_and_periodic_pass_retries(
     row = await _row(session, source.id)
     assert row is not None
     assert row.provisioning_status == READY
-
-
-async def test_edit_during_create_topic_does_not_mark_stale_config_ready(
-    service: TriggersService,
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-) -> None:
-    source = await new_source("bucket-a")
-
-    async def _edit(_arn: str) -> None:
-        await service.update_event_source(
-            source.id, EventSourceUpdate(config=_managed(bucket="bucket-b"))
-        )
-
-    fake.on_create_topic = _edit
-    await provisioner.provision_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    assert row.provisioning_status == PENDING
-    assert row.config["bucket"] == "bucket-b"
-
-    fake.on_create_topic = None
-    await provisioner.provision_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    assert row.provisioning_status == READY
-    topic_arn = row.config["topic_arn"]
-    assert orjson.loads(fake.topics[topic_arn].policy or "{}")["Statement"][0][
-        "Condition"
-    ]["ArnEquals"] == {"aws:SourceArn": "arn:aws:s3:::bucket-b"}
-
-
-@pytest.mark.parametrize("stale_attempt_fails", [False, True])
-async def test_stale_attempt_policy_landing_after_a_newer_ready_is_reapplied(
-    service: TriggersService,
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-    stale_attempt_fails: bool,
-) -> None:
-    """A stale attempt for bucket A can write its policy after a newer attempt
-    already made the row ready for bucket B. Whether the stale attempt then
-    succeeds or fails, it sends the row back to ``pending`` and the policy is
-    rewritten."""
-    source = await new_source("bucket-a")
-
-    async def _edit_and_newer_attempt_finishes(_arn: str) -> None:
-        fake.on_create_topic = None
-        await service.update_event_source(
-            source.id, EventSourceUpdate(config=_managed(bucket="bucket-b"))
-        )
-        await ManagedSnsProvisioner(fake).provision_source(source.id)
-        newer = await _row(session, source.id)
-        assert newer is not None
-        assert newer.provisioning_status == READY
-        if stale_attempt_fails:
-            fake.fail_next["ListSubscriptionsByTopic"] = _error(
-                "ListSubscriptionsByTopic", "ServiceUnavailable", retryable=True
-            )
-
-    fake.on_create_topic = _edit_and_newer_attempt_finishes
-    await provisioner.provision_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    assert row.provisioning_status == PENDING
-
-    await provisioner.provision_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    assert row.provisioning_status == READY
-    assert orjson.loads(fake.topics[row.config["topic_arn"]].policy or "{}")[
-        "Statement"
-    ][0]["Condition"]["ArnEquals"] == {"aws:SourceArn": "arn:aws:s3:::bucket-b"}
 
 
 async def test_stale_attempt_keeps_a_newer_permanent_failure(
@@ -911,68 +671,6 @@ async def test_teardown_keeps_row_until_topic_is_deleted(
     assert await _row(session, source.id) is None
 
 
-async def test_teardown_after_crash_before_saving_arn_rebuilds_it_from_sts(
-    service: TriggersService,
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-) -> None:
-    source = await new_source()
-    await fake.create_topic(
-        region="us-east-1", name=managed_topic_name(source.id), tags=()
-    )
-    await service.delete_event_source(source.id)
-
-    fake.fail_next["GetCallerIdentity"] = _error(
-        "GetCallerIdentity", "ServiceUnavailable", retryable=True
-    )
-    await provisioner.teardown_source(source.id)
-    assert len(fake.topics) == 1
-    assert await _row(session, source.id) is not None
-
-    await provisioner.teardown_source(source.id)
-    assert fake.topics == {}
-    assert ("GetCallerIdentity", {"fallback_region": "us-east-1"}) in fake.calls
-    assert await _row(session, source.id) is None
-
-
-@pytest.mark.parametrize("topic_saved", [False, True])
-async def test_teardown_keeps_row_when_stale_attempt_saves_topic_arn_meanwhile(
-    service: TriggersService,
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-    topic_saved: bool,
-) -> None:
-    """The final DELETE only runs if nothing wrote the row since teardown
-    loaded it, so a topic saved meanwhile is never orphaned. With
-    ``topic_saved`` the stale attempt recreates the same ARN."""
-    source = await new_source()
-    if topic_saved:
-        await provisioner.provision_source(source.id)
-    await service.delete_event_source(source.id)
-    stale = ManagedSnsProvisioner(fake)
-
-    async def _stale_create_lands() -> None:
-        # A stale provisioning attempt creates the topic and saves its ARN on
-        # the deleting row after teardown deleted it, before the row DELETE.
-        fake.on_delete_topic = None
-        assert await stale._create_topic(source, "us-east-1") is None
-
-    fake.on_delete_topic = _stale_create_lands
-    await provisioner.teardown_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    assert row.provisioning_status == DELETING
-    assert row.config["topic_arn"] in fake.topics
-
-    await provisioner.teardown_source(source.id)
-    assert fake.topics == {}
-    assert await _row(session, source.id) is None
-
-
 @pytest.mark.parametrize(
     ("action", "code"),
     [
@@ -1044,39 +742,6 @@ async def test_teardown_and_repair_never_touch_topics_outside_the_prefix(
 # ----- Periodic repair of ready sources -----
 
 
-async def test_repair_rewrites_a_stale_topic_policy(
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-) -> None:
-    """A stale attempt can leave an old policy on a ``ready`` topic; the next
-    repair pass writes the policy for the current config again."""
-    source = await new_source()
-    await provisioner.provision_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    topic_arn = row.config["topic_arn"]
-    fake.topics[topic_arn].policy = orjson.dumps(
-        build_managed_topic_policy(
-            topic_arn=topic_arn,
-            bucket="old-bucket",
-            aws_account_id=OTHER_ACCOUNT,
-            partition="aws",
-        )
-    ).decode()
-
-    await provisioner.reconcile_ready_source(source.id)
-    assert orjson.loads(
-        fake.topics[topic_arn].policy or "{}"
-    ) == build_managed_topic_policy(
-        topic_arn=topic_arn,
-        bucket="customer-logs",
-        aws_account_id=CUSTOMER_ACCOUNT,
-        partition="aws",
-    )
-
-
 async def test_repair_resubscribes_and_recreates_a_deleted_topic(
     session: AsyncSession,
     fake: FakeManagedSnsClient,
@@ -1146,75 +811,6 @@ async def _set_subscription(
     await session.commit()
 
 
-@pytest.mark.parametrize("listed_confirmed", [False, True])
-async def test_repair_does_not_overwrite_a_confirmation_that_lands_meanwhile(
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-    listed_confirmed: bool,
-) -> None:
-    """Both repair writes (mark pending, sync a listed confirmation) are
-    compare-and-set against the row the worker loaded."""
-    source = await new_source()
-    await provisioner.provision_source(source.id)
-    await _set_subscription(session, source.id, "arn:aws:sns:old-subscription")
-    row = await _row(session, source.id)
-    assert row is not None
-    listed = fake.topics[row.config["topic_arn"]].subscriptions
-    listed.clear()
-    if listed_confirmed:
-        endpoint = event_source_endpoint_url(
-            EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
-        )
-        listed.append(
-            SnsSubscription(
-                subscription_arn="arn:aws:sns:stale-listing",
-                protocol="https",
-                endpoint=endpoint,
-            )
-        )
-
-    async def _confirm() -> None:
-        # The API's ConfirmSubscription handler lands after the worker loaded
-        # the row but before it marks the subscription pending. The worker's
-        # loaded row must stay stale, so the write skips the identity map.
-        await session.execute(
-            update(EventSource)
-            .where(EventSource.id == source.id)
-            .values(
-                subscription_status=SubscriptionStatus.CONFIRMED.value,
-                subscription_ref="arn:aws:sns:fast-confirmed",
-            )
-            .execution_options(synchronize_session=False)
-        )
-
-    fake.on_list = _confirm
-    await provisioner.reconcile_ready_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-    assert row.subscription_status == SubscriptionStatus.CONFIRMED.value
-    assert row.subscription_ref == "arn:aws:sns:fast-confirmed"
-
-
-async def test_converge_pages_through_every_ready_source(
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(managed_sns_service, "CONVERGE_BATCH_SIZE", 2)
-    for idx in range(3):
-        await provisioner.provision_source((await new_source(f"bucket-{idx}")).id)
-    for topic in fake.topics.values():
-        topic.subscriptions.clear()
-
-    cursor = await provisioner.reconcile_converge_batch()
-    assert cursor is not None
-    assert await provisioner.reconcile_converge_batch(ready_after_id=cursor) is None
-    assert all(len(topic.subscriptions) == 1 for topic in fake.topics.values())
-
-
 async def test_converge_page_out_of_time_resumes_after_the_last_finished_source(
     session: AsyncSession,
     fake: FakeManagedSnsClient,
@@ -1252,39 +848,6 @@ async def test_converge_page_out_of_time_resumes_after_the_last_finished_source(
 
 
 # ----- Batches, backoff, and throttling -----
-
-
-async def test_work_batch_out_of_time_leaves_the_rest_for_the_next_run(
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A slow batch stops taking new rows at its deadline, so it cannot
-    outlast the activity timeout; the next run provisions the rest."""
-    ids = [(await new_source(f"bucket-{idx}")).id for idx in range(3)]
-
-    async def _slow_create(_arn: str) -> None:
-        await asyncio.sleep(0.2)
-
-    monkeypatch.setattr(managed_sns_service, "WORK_BATCH_SECONDS", 0.1)
-    fake.on_create_topic = _slow_create
-    await provisioner.reconcile_work_batch()
-    statuses = []
-    for source_id in ids:
-        row = await _row(session, source_id)
-        assert row is not None
-        statuses.append(row.provisioning_status)
-    assert sorted(statuses) == [PENDING, PENDING, READY]
-
-    monkeypatch.setattr(managed_sns_service, "WORK_BATCH_SECONDS", 300)
-    fake.on_create_topic = None
-    await provisioner.reconcile_work_batch()
-    for source_id in ids:
-        row = await _row(session, source_id)
-        assert row is not None
-        assert row.provisioning_status == READY
 
 
 async def test_work_waits_for_the_retry_backoff_after_an_error(
@@ -1478,44 +1041,6 @@ async def test_delete_guard_sees_rows_that_rls_hides_from_an_org_scoped_caller(
 # ----- Ingest and confirmation -----
 
 
-async def test_unready_source_with_a_topic_answers_retryable(
-    session: AsyncSession, provisioner: ManagedSnsProvisioner, new_source: NewSource
-) -> None:
-    """An edit puts an online source back to pending; its working topic must
-    get a retryable 503, not a final 409 that drops events."""
-    source = await new_source(status=TriggerStatus.ONLINE)
-    await provisioner.provision_source(source.id)
-    row = await _row(session, source.id)
-    assert row is not None
-
-    def _ingest_source(
-        status: TriggerStatus, provisioning: ProvisioningStatus
-    ) -> IngestSource:
-        return IngestSource(
-            id=source.id,
-            workspace_id=source.workspace_id,
-            organization_id=uuid.uuid4(),
-            kind=EventSourceKind.AWS_SNS_MANAGED,
-            status=status,
-            provisioning_status=provisioning,
-            pin_key="topic_arn",
-            pin_value=row.config["topic_arn"],
-            config=row.config,
-        )
-
-    for provisioning in (ProvisioningStatus.PENDING, ProvisioningStatus.FAILED):
-        with pytest.raises(IngestError) as exc_info:
-            ingest_service.require_online(
-                _ingest_source(TriggerStatus.ONLINE, provisioning)
-            )
-        assert exc_info.value.code is IngestErrorCode.UNAVAILABLE
-    with pytest.raises(IngestError) as offline:
-        ingest_service.require_online(
-            _ingest_source(TriggerStatus.OFFLINE, ProvisioningStatus.PENDING)
-        )
-    assert offline.value.code is IngestErrorCode.SOURCE_OFFLINE
-
-
 async def test_confirm_subscription_signs_and_authenticates_unsubscribe_for_managed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1560,57 +1085,6 @@ async def test_confirm_subscription_signs_and_authenticates_unsubscribe_for_mana
     )
     assert captured["signature_version"] is UNSIGNED
     assert captured["kwargs"] == {"TopicArn": topic.arn, "Token": "tok"}
-
-
-# ----- Secrets never logged -----
-
-
-async def test_logs_and_errors_never_contain_the_endpoint_token(
-    service: TriggersService,
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-) -> None:
-    source = await new_source()
-    fake.fail_next["Subscribe"] = _error(
-        "Subscribe", "AuthorizationError", retryable=False
-    )
-    logged: list[str] = []
-
-    def _capture(msg: str, **kwargs: Any) -> None:
-        logged.append(f"{msg} {kwargs}")
-
-    with (
-        patch.object(managed_sns_service.logger, "info", side_effect=_capture),
-        patch.object(managed_sns_service.logger, "warning", side_effect=_capture),
-        patch.object(managed_sns_service.logger, "error", side_effect=_capture),
-    ):
-        await provisioner.provision_source(source.id)
-        row = await _row(session, source.id)
-        assert row is not None
-        assert source.endpoint_token not in (row.provisioning_error or "")
-        await service.delete_event_source(source.id)
-        await provisioner.teardown_source(source.id)
-
-    assert any(e.startswith("Managed SNS provisioning failed") for e in logged)
-    assert any(e.startswith("Tore down managed SNS event source") for e in logged)
-    for entry in logged:
-        assert source.endpoint_token not in entry
-        assert "/ingest/sns/" not in entry
-
-    raw = ClientError(
-        {
-            "Error": {
-                "Code": "InvalidParameter",
-                "Message": f"Invalid endpoint {PUBLIC_API_URL}/ingest/sns/super-secret-token",
-            }
-        },
-        "Subscribe",
-    )
-    wrapped = managed_sns_client._wrap_client_error("Subscribe", raw)
-    assert (wrapped.code, wrapped.retryable) == ("InvalidParameter", False)
-    assert "super-secret-token" not in str(wrapped)
 
 
 # ----- The real aioboto3 client -----

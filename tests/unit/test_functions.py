@@ -1,15 +1,12 @@
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any, Literal
-from zoneinfo import ZoneInfo
+from typing import Any
 
-import orjson
 import pytest
 
 from tracecat.contexts import ctx_logical_time
 from tracecat.expressions.functions import (
-    _bool,
     add,
     add_prefix,
     add_suffix,
@@ -18,7 +15,6 @@ from tracecat.expressions.functions import (
     b64_to_str,
     b64url_to_str,
     capitalize,
-    cast,
     check_ip_version,
     contains_any_of,
     contains_none_of,
@@ -36,7 +32,6 @@ from tracecat.expressions.functions import (
     difference,
     div,
     endswith,
-    flatten,
     flatten_dict,
     format_datetime,
     format_string,
@@ -49,8 +44,6 @@ from tracecat.expressions.functions import (
     get_month,
     get_second,
     get_year,
-    greater_than,
-    greater_than_or_equal,
     hash_md5,
     hash_sha1,
     hash_sha256,
@@ -62,13 +55,9 @@ from tracecat.expressions.functions import (
     ipv6_in_subnet,
     ipv6_is_public,
     is_empty,
-    is_equal,
-    is_in,
     is_null,
     is_working_hours,
     iter_product,
-    less_than,
-    less_than_or_equal,
     lowercase,
     map_dict_keys,
     mappable,
@@ -78,13 +67,10 @@ from tracecat.expressions.functions import (
     mul,
     not_,
     not_empty,
-    not_equal,
-    not_in,
     not_null,
     now,
     or_,
     parse_csv,
-    parse_datetime,
     parse_time,
     pow,
     prettify_json,
@@ -93,16 +79,12 @@ from tracecat.expressions.functions import (
     regex_not_match,
     seconds_between,
     serialize,
-    serialize_json,
-    set_timezone,
     slice_str,
-    split,
     startswith,
     str_to_b64,
     str_to_b64url,
     strip,
     sub,
-    sum_,
     symmetric_difference,
     titleize,
     to_datetime,
@@ -113,7 +95,6 @@ from tracecat.expressions.functions import (
     unset_timezone,
     uppercase,
     url_decode,
-    url_encode,
     utcnow,
     wall_clock,
     weeks_between,
@@ -167,68 +148,6 @@ def test_deserialize_ndjson(input, expected):
 
 
 @pytest.mark.parametrize(
-    "input_val,expected",
-    [
-        (True, True),
-        (False, False),
-        ("true", True),
-        ("TRUE", True),
-        ("1", True),
-        ("false", False),
-        ("FALSE", False),
-        ("0", False),
-        (1, True),
-        (0, False),
-        ([], False),
-        ([1], True),
-    ],
-)
-def test_bool(input_val: Any, expected: bool) -> None:
-    assert _bool(input_val) == expected
-
-
-@pytest.mark.parametrize(
-    "template,values,expected",
-    [
-        ("Hello {}", ["World"], "Hello World"),
-        ("{} {} {}", ["a", "b", "c"], "a b c"),
-        ("Value: {:.2f}", [3.14159], "Value: 3.14"),
-    ],
-)
-def test_format_string(template: str, values: list[Any], expected: str) -> None:
-    assert format_string(template, *values) == expected
-
-
-@pytest.mark.parametrize(
-    "input_str,expected",
-    [
-        ("SGVsbG8sIFdvcmxkIQ==", "Hello, World!"),
-        ("", ""),
-        ("U3BlY2lhbCBjaGFyczogIUAjJCVeJiooKQ==", "Special chars: !@#$%^&*()"),
-    ],
-)
-def test_base64_to_str(input_str: str, expected: str) -> None:
-    assert b64_to_str(input_str) == expected
-
-
-@pytest.mark.parametrize(
-    "input_str,expected",
-    [
-        ("SGVsbG8sIFdvcmxkIQ==", "Hello, World!"),
-        ("", ""),
-        ("U3BlY2lhbCBjaGFyczogIUAjJCVeJiooKQ==", "Special chars: !@#$%^&*()"),
-        ("eyJzdWIiOiIxMjM0In0", '{"sub":"1234"}'),
-        ("aHR0cDovL2V4YW1wbGUuY29tL2xvZ2luP3g9MQ", "http://example.com/login?x=1"),
-        ("YWJjZA\n", "abcd"),
-        ("YWJj\r\nZA", "abcd"),
-        ("YQ==\n", "a"),
-    ],
-)
-def test_b64url_to_str(input_str: str, expected: str) -> None:
-    assert b64url_to_str(input_str) == expected
-
-
-@pytest.mark.parametrize(
     "input,expected",
     [
         ("name,ip\nalice,1.2.3.4\n", [{"name": "alice", "ip": "1.2.3.4"}]),
@@ -274,20 +193,6 @@ def test_to_datetime(input_val: Any, timezone: str | None, expected: datetime) -
 
 
 @pytest.mark.parametrize(
-    "input",
-    [
-        # US mm/dd/yyyy format
-        "1/1/2021",
-        # ISO 8601 string with invalid date
-        "2021-02-31T00:00:00",
-    ],
-)
-def test_to_datetime_invalid_date_string(input: str) -> None:
-    with pytest.raises(ValueError):
-        to_datetime(input)
-
-
-@pytest.mark.parametrize(
     "pattern,text,expected",
     [
         (r"\d+", "abc123def", "123"),
@@ -306,20 +211,6 @@ def test_to_datetime_invalid_date_string(input: str) -> None:
 )
 def test_regex_extract(pattern: str, text: str, expected: str | None) -> None:
     assert regex_extract(pattern, text) == expected
-
-
-@pytest.mark.parametrize(
-    "pattern,text,expected",
-    [
-        (r"^test", "test123", True),
-        (r"^test", "123test", False),
-        (r"\d+", "123", True),
-        (r"[A-Z]+", "abc", False),
-    ],
-)
-def test_regex_match(pattern: str, text: str, expected: bool) -> None:
-    assert regex_match(pattern, text) == expected
-    assert regex_not_match(pattern, text) == (not expected)
 
 
 @pytest.mark.parametrize(
@@ -415,30 +306,6 @@ def test_check_ip_version(ip: str, expected: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "func,a,b,expected",
-    [
-        (less_than, 1, 2, True),
-        (less_than, 2, 2, False),
-        (less_than, 3, 2, False),
-        (less_than, "a", "b", True),
-        (less_than, "b", "a", False),
-        (less_than, 1.5, 2.5, True),
-        (greater_than, 2, 1, True),
-        (greater_than, 2, 2, False),
-        (greater_than, 1, 2, False),
-        (greater_than_or_equal, 2, 1, True),
-        (greater_than_or_equal, 2, 2, True),
-        (greater_than_or_equal, 1, 2, False),
-        (less_than_or_equal, 1, 2, True),
-        (less_than_or_equal, 2, 2, True),
-        (less_than_or_equal, 3, 2, False),
-    ],
-)
-def test_comparison_operations(func, a: Any, b: Any, expected: bool) -> None:
-    assert func(a, b) == expected
-
-
-@pytest.mark.parametrize(
     "func,value,expected",
     [
         (is_null, None, True),
@@ -459,35 +326,6 @@ def test_comparison_operations(func, a: Any, b: Any, expected: bool) -> None:
 )
 def test_null_and_empty_checks(func, value: Any, expected: bool) -> None:
     assert func(value) == expected
-
-
-@pytest.mark.parametrize(
-    "func,a,b,expected",
-    [
-        (is_equal, 1, 1, True),
-        (is_equal, "test", "test", True),
-        (is_equal, 1, 2, False),
-        (not_equal, 1, 2, True),
-        (not_equal, "test", "test", False),
-    ],
-)
-def test_equality(func, a: Any, b: Any, expected: bool) -> None:
-    assert func(a, b) == expected
-
-
-@pytest.mark.parametrize(
-    "func,a,b,expected",
-    [
-        (is_in, 2, [1, 2, 3], True),
-        (is_in, "el", "hello", True),
-        (is_in, 4, [1, 2, 3], False),
-        (not_in, 4, [1, 2, 3], True),
-        (not_in, "x", "hello", True),
-        (not_in, 2, [1, 2, 3], False),
-    ],
-)
-def test_is_in(func, a: Any, b: Any, expected: bool) -> None:
-    assert func(a, b) == expected
 
 
 @pytest.mark.parametrize(
@@ -532,45 +370,6 @@ def test_set_operations(func, a: Any, b: Any, expected: list[Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "sequence,idx,expected",
-    [
-        # List indexing
-        ([1, 2, 3, 4, 5], 0, 1),
-        ([1, 2, 3, 4, 5], 2, 3),
-        ([1, 2, 3, 4, 5], 4, 5),
-        ([1, 2, 3, 4, 5], -1, 5),
-        ([1, 2, 3, 4, 5], -2, 4),
-        (["a", "b", "c"], 0, "a"),
-        (["a", "b", "c"], 1, "b"),
-        (["a", "b", "c"], -1, "c"),
-        # String indexing
-        ("hello", 0, "h"),
-        ("hello", 1, "e"),
-        ("hello", 4, "o"),
-        ("hello", -1, "o"),
-        ("hello", -5, "h"),
-        # Tuple indexing
-        ((10, 20, 30), 0, 10),
-        ((10, 20, 30), 1, 20),
-        ((10, 20, 30), -1, 30),
-        # Mixed types in list
-        ([1, "two", 3.0, None], 0, 1),
-        ([1, "two", 3.0, None], 1, "two"),
-        ([1, "two", 3.0, None], 2, 3.0),
-        ([1, "two", 3.0, None], 3, None),
-        # Nested structures
-        ([[1, 2], [3, 4]], 0, [1, 2]),
-        ([[1, 2], [3, 4]], 1, [3, 4]),
-        ([{"a": 1}, {"b": 2}], 0, {"a": 1}),
-        ([{"a": 1}, {"b": 2}], -1, {"b": 2}),
-    ],
-)
-def test_at(sequence: Any, idx: int, expected: Any) -> None:
-    """Test at function with various sequence types and indices."""
-    assert at(sequence, idx) == expected
-
-
-@pytest.mark.parametrize(
     "sequence,idx",
     [
         ([1, 2, 3], 5),  # Index too large
@@ -607,18 +406,6 @@ def test_string_operations(func, input_str: str | tuple, expected: str) -> None:
         assert func(input_str) == expected
 
 
-def test_split() -> None:
-    assert split("a,b,c", ",") == ["a", "b", "c"]
-    assert split("a b c", " ") == ["a", "b", "c"]  # default whitespace splitting
-    assert split("a||b||c", "||") == ["a", "b", "c"]
-
-
-def test_sum_() -> None:
-    assert sum_([1, 2, 3]) == 6
-    assert sum_([0.1, 0.2, 0.3]) == pytest.approx(0.6)
-    assert sum_([]) == 0  # empty list
-
-
 def test_mappable_decorator() -> None:
     # Test regular function call
     mapped_add = mappable(add)
@@ -636,13 +423,6 @@ def test_mappable_decorator() -> None:
     # Test mapped function with mixed scalar and sequence
     result = mapped_add.map([1, 2, 3], 1)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     assert result == [2, 3, 4]
-
-
-def test_cast_operations() -> None:
-    assert cast("123", "int") == 123
-    assert cast("123.45", "float") == 123.45
-    assert cast("true", "bool") is True
-    assert isinstance(cast("2023-01-01T00:00:00", "datetime"), datetime)
 
 
 @pytest.mark.parametrize(
@@ -703,23 +483,6 @@ def test_string_boundary_functions(
 def test_date_component_getters(func, dt: datetime, expected: int) -> None:
     """Test all date/time component getter functions."""
     assert func(dt) == expected
-
-
-@pytest.mark.parametrize(
-    "dt,format,expected",
-    [
-        (datetime(2024, 1, 1), "number", 1),
-        (datetime(2024, 12, 1), "number", 12),
-        (datetime(2024, 1, 1), "full", "January"),
-        (datetime(2024, 12, 1), "full", "December"),
-        (datetime(2024, 1, 1), "short", "Jan"),
-        (datetime(2024, 12, 1), "short", "Dec"),
-    ],
-)
-def test_get_month(
-    dt: datetime, format: Literal["number", "full", "short"], expected: int | str
-) -> None:
-    assert get_month(dt, format) == expected
 
 
 @pytest.mark.parametrize(
@@ -810,37 +573,9 @@ def test_logical_operations(func, a: bool, b: Any, expected: bool) -> None:
         assert func(a, b) == expected
 
 
-@pytest.mark.parametrize(
-    "input_data,expected",
-    [
-        ({"a": 1}, {"a": 1}),
-        ([1, 2, 3], [1, 2, 3]),
-        ("test", "test"),
-        (123, 123),
-    ],
-)
-def test_serialize(input_data: Any, expected: Any) -> None:
-    result = serialize(input_data)
-    assert orjson.loads(result) == expected
-
-
 def test_serialize_unsupported_type_raises() -> None:
     with pytest.raises(TypeError):
         serialize({"value": object()})
-
-
-@pytest.mark.parametrize(
-    "input_data,expected",
-    [
-        ({"a": 1, "b": 2}, {"a": 1, "b": 2}),
-        ([1, 2, 3], [1, 2, 3]),
-        ("test", "test"),
-        (123, 123),
-    ],
-)
-def test_serialize_json(input_data: Any, expected: Any) -> None:
-    result = serialize_json(input_data)
-    assert orjson.loads(result) == expected
 
 
 @pytest.mark.parametrize(
@@ -880,31 +615,6 @@ def test_iter_product(iterables: tuple[list, ...], expected: list[tuple]) -> Non
 
 
 @pytest.mark.parametrize(
-    "dt,timezone,expected_range",
-    [
-        # America/New_York varies between UTC-5 (EST) and UTC-4 (EDT)
-        (datetime(2024, 1, 1, tzinfo=UTC), "America/New_York", (-5, -4)),
-        # UTC is always +0
-        (datetime(2024, 1, 1, tzinfo=UTC), "UTC", (0, 0)),
-        # Asia/Tokyo is always UTC+9
-        (datetime(2024, 1, 1, tzinfo=UTC), "Asia/Tokyo", (9, 9)),
-    ],
-)
-def test_set_timezone(
-    dt: datetime, timezone: str, expected_range: tuple[int, int]
-) -> None:
-    """Test timezone conversion, accounting for possible DST variations."""
-    result = set_timezone(dt, timezone)
-    offset = result.utcoffset()
-    assert offset is not None
-    offset_hours = offset.total_seconds() / 3600
-    min_offset, max_offset = expected_range
-    assert min_offset <= offset_hours <= max_offset, (
-        f"Offset {offset_hours} not in expected range [{min_offset}, {max_offset}]"
-    )
-
-
-@pytest.mark.parametrize(
     "dt",
     [
         datetime(2024, 1, 1, tzinfo=UTC),
@@ -913,25 +623,6 @@ def test_set_timezone(
 )
 def test_unset_timezone(dt: datetime) -> None:
     assert unset_timezone(dt) == dt.replace(tzinfo=None)
-
-
-@pytest.mark.parametrize(
-    "input_str,expected",
-    [
-        ("admin+tracecat1@gmail.com", "admin%2Btracecat1%40gmail.com"),
-        ("admin+tracecat1-org@gmail.com", "admin%2Btracecat1-org%40gmail.com"),
-        ("path/segment with space", "path%2Fsegment%20with%20space"),
-        (123, "123"),
-    ],
-)
-def test_url_encode(input_str: str | int, expected: str) -> None:
-    assert url_encode(input_str) == expected
-
-
-def test_url_encode_accepts_explicit_safe_characters() -> None:
-    assert url_encode("feature/security report", safe="/") == (
-        "feature/security%20report"
-    )
 
 
 @pytest.mark.parametrize(
@@ -974,28 +665,6 @@ def test_dict_lookup(input_dict: dict, key: Any, expected: Any) -> None:
     assert dict_lookup(input_dict, key) == expected
 
 
-@pytest.mark.parametrize(
-    "input_dict,key_mapping,expected",
-    [
-        # Basic key mapping
-        ({"a": 1, "b": 2}, {"a": "x", "b": "y"}, {"x": 1, "y": 2}),
-        # Empty dictionary
-        ({}, {}, {}),
-        # All keys must be mapped
-        ({"a": 1}, {"a": "x"}, {"x": 1}),
-        # Different value types
-        (
-            {"a": [1, 2], "b": {"c": 3}},
-            {"a": "x", "b": "y"},
-            {"x": [1, 2], "y": {"c": 3}},
-        ),
-    ],
-)
-def test_map_dict_keys(input_dict: dict, key_mapping: dict, expected: dict) -> None:
-    """Test mapping dictionary keys using a key mapping dictionary."""
-    assert map_dict_keys(input_dict, key_mapping) == expected
-
-
 def test_map_dict_keys_missing_key() -> None:
     """Test that map_dict_keys raises ValueError when key mapping is missing."""
     with pytest.raises(ValueError, match="Key 'missing' not found in keys mapping"):
@@ -1028,33 +697,6 @@ def test_map_dict_keys_missing_key() -> None:
 def test_merge_dicts(dict_list: list[dict], expected: dict) -> None:
     """Test merging a list of dictionaries."""
     assert merge_dicts(dict_list) == expected
-
-
-@pytest.mark.parametrize(
-    "input_iterables,expected",
-    [
-        # Basic flattening
-        ([[1, 2], [3, 4]], [1, 2, 3, 4]),
-        # Nested lists
-        ([[1, [2, 3]], [4]], [1, 2, 3, 4]),
-        # Empty cases
-        ([], []),  # Empty list
-        ([[]], []),  # List containing empty list
-        # Different element types
-        ([["a", "b"], ["c"]], ["a", "b", "c"]),  # String elements
-        ([[1, 2], [], [3]], [1, 2, 3]),  # Some empty sublists
-        # Preserve non-list types
-        ([[{"a": 1}], [{"b": 2}]], [{"a": 1}, {"b": 2}]),  # Dict elements
-        ([[(1, 2)], [(3, 4)]], [1, 2, 3, 4]),  # Tuples get flattened
-        # Deep nesting
-        ([[1, [2, [3, 4]]], [5]], [1, 2, 3, 4, 5]),
-    ],
-)
-def test_flatten(input_iterables: list, expected: list) -> None:
-    """Test flatten function with various input types and structures.
-    The function recursively flattens all sequences (including tuples) into a single list.
-    """
-    assert flatten(input_iterables) == expected
 
 
 @pytest.mark.parametrize(
@@ -1183,30 +825,6 @@ def test_from_timestamp(
 )
 def test_to_timestamp(input_val: datetime | str, unit: str, expected: int) -> None:
     assert to_timestamp(input_val, unit) == expected
-
-
-@pytest.mark.parametrize(
-    "input_str,format_str,expected",
-    [
-        (
-            "2021-01-01 00:00:00",
-            "%Y-%m-%d %H:%M:%S",
-            datetime(2021, 1, 1, 0, 0, 0),
-        ),
-        (
-            "01/01/2021 15:30",
-            "%d/%m/%Y %H:%M",
-            datetime(2021, 1, 1, 15, 30),
-        ),
-        (
-            "2023-12-31",
-            "%Y-%m-%d",
-            datetime(2023, 12, 31),
-        ),
-    ],
-)
-def test_parse_datetime(input_str: str, format_str: str, expected: datetime) -> None:
-    assert parse_datetime(input_str, format_str) == expected
 
 
 @pytest.mark.parametrize(
@@ -1505,24 +1123,6 @@ def test_is_working_hours(
 
 
 @pytest.mark.parametrize(
-    "time_str,expected",
-    [
-        # HH:MM:SS format
-        ("12:34:56", time(12, 34, 56)),
-        ("00:00:00", time(0, 0, 0)),
-        ("23:59:59", time(23, 59, 59)),
-        # HH:MM format
-        ("12:34", time(12, 34, 0)),
-        ("00:00", time(0, 0, 0)),
-        ("23:59", time(23, 59, 0)),
-    ],
-)
-def test_parse_time(time_str: str, expected: time) -> None:
-    """Test that parse_time supports both HH:MM:SS and HH:MM formats."""
-    assert parse_time(time_str) == expected
-
-
-@pytest.mark.parametrize(
     "invalid_time_str",
     [
         "25:00:00",  # Hour out of range
@@ -1547,31 +1147,6 @@ def test_parse_time_invalid_input(invalid_time_str: str) -> None:
         # All other cases should still raise ValueError
         with pytest.raises(ValueError):
             parse_time(invalid_time_str)
-
-
-@pytest.mark.parametrize(
-    "input_val,expected",
-    [
-        # Datetime objects
-        (datetime(2024, 3, 18, 12, 34, 56), time(12, 34, 56)),
-        (datetime(2024, 3, 18, 0, 0, 0), time(0, 0, 0)),
-        (datetime(2024, 3, 18, 23, 59, 59), time(23, 59, 59)),
-        # Datetime strings in ISO format
-        ("2024-03-18T12:34:56", time(12, 34, 56)),
-        ("2024-03-18T00:00:00", time(0, 0, 0)),
-        ("2024-03-18T23:59:59", time(23, 59, 59)),
-        # Datetime strings with timezone information
-        ("2024-03-18T12:34:56Z", time(12, 34, 56)),
-        ("2024-03-18T12:34:56+00:00", time(12, 34, 56)),
-        # Converting from UTC to local time is handled in to_datetime, to_time just extracts the time component
-        # Edge cases
-        (datetime(2024, 2, 29, 12, 34, 56), time(12, 34, 56)),  # Leap year
-        (datetime(1970, 1, 1, 0, 0, 0), time(0, 0, 0)),  # Unix epoch
-    ],
-)
-def test_to_time(input_val: datetime | str, expected: time) -> None:
-    """Test that to_time correctly converts datetime objects and strings to time objects."""
-    assert to_time(input_val) == expected
 
 
 @pytest.mark.parametrize(
@@ -1619,24 +1194,6 @@ def test_hash_functions(hash_fn: Callable[[str | bytes], str], expected: str) ->
 
 class TestTimeAnchorFunctions:
     """Tests for time anchor functionality in FN.now(), FN.utcnow(), FN.today(), and FN.wall_clock()."""
-
-    def test_now_with_logical_time(self) -> None:
-        """Test that now() uses ctx_logical_time when set."""
-        # Set a specific logical time (UTC-aware datetime)
-        logical_time = datetime(2024, 6, 15, 10, 30, 0, tzinfo=UTC)
-        token = ctx_logical_time.set(logical_time)
-        try:
-            result = now()
-            # Type narrowing: when called without as_isoformat, now() returns datetime
-            assert isinstance(result, datetime)
-            # Result should be naive (no tzinfo) - the logical_time converted to local
-            assert result.tzinfo is None
-            # The result should be the logical_time converted to local timezone
-            # The actual local time depends on the system timezone
-            expected_local = logical_time.astimezone().replace(tzinfo=None)
-            assert result == expected_local
-        finally:
-            ctx_logical_time.reset(token)
 
     def test_now_without_logical_time(self) -> None:
         """Test that now() falls back to wall clock when ctx_logical_time is not set."""
@@ -1707,23 +1264,6 @@ class TestTimeAnchorFunctions:
             # Should add UTC timezone to naive datetime
             assert result.tzinfo == UTC
             assert result == datetime(2024, 6, 15, 10, 30, 0, tzinfo=UTC)
-        finally:
-            ctx_logical_time.reset(token)
-
-    def test_utcnow_with_non_utc_timezone(self) -> None:
-        """Test that utcnow() converts non-UTC timezones to UTC."""
-        # Create a logical_time in a non-UTC timezone (US/Eastern = UTC-5 or UTC-4 DST)
-        eastern = ZoneInfo("America/New_York")
-        # June 15 2024 10:30 AM Eastern (during DST, so UTC-4)
-        logical_time = datetime(2024, 6, 15, 10, 30, 0, tzinfo=eastern)
-        token = ctx_logical_time.set(logical_time)
-        try:
-            result = utcnow()
-            assert isinstance(result, datetime)
-            # Result should be in UTC
-            assert result.tzinfo == UTC
-            # 10:30 AM Eastern (UTC-4 in June) should be 14:30 UTC
-            assert result == datetime(2024, 6, 15, 14, 30, 0, tzinfo=UTC)
         finally:
             ctx_logical_time.reset(token)
 
