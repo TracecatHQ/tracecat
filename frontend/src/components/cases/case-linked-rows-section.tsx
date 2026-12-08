@@ -6,19 +6,18 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CaseLinkRowsDialog } from "@/components/cases/case-link-rows-dialog"
 import { CaseLinkedTable } from "@/components/cases/case-linked-table"
 import {
+  CasePanelEmptyAction,
+  CasePanelEmptyNote,
+} from "@/components/cases/case-panel-empty-action"
+import {
   CaseRowProfileDrawer,
   type CaseRowProfileTarget,
 } from "@/components/cases/case-row-profile-drawer"
-import {
-  CASE_PANEL_ACTION_BOX_CLASS,
-  CASE_PANEL_ACTION_ROW_CLASS,
-  CASE_PANEL_BOX_CLASS,
-} from "@/components/cases/case-task-fields"
+import { CASE_PANEL_BOX_CLASS } from "@/components/cases/case-task-fields"
 import { TableCellValueDialog } from "@/components/tables/table-cell-value-dialog"
 import { TablePanelProvider } from "@/components/tables/table-panel-context"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCaseLinkedTables } from "@/hooks/use-case-rows"
-import { cn } from "@/lib/utils"
 
 /** Props for {@link CaseLinkedRowsSection}. */
 export interface CaseLinkedRowsSectionProps {
@@ -124,21 +123,15 @@ export function CaseLinkedRowsSection({
           />
         ))}
         {canLink && (
-          <div className={CASE_PANEL_ACTION_BOX_CLASS}>
-            <LinkTableRow onClick={() => openDialog()} />
-          </div>
+          <CasePanelEmptyAction
+            icon={<Link2 className="size-4" />}
+            onClick={() => openDialog()}
+          >
+            Link table
+          </CasePanelEmptyAction>
         )}
         {!canLink && linkedTables.length === 0 && (
-          <div className={CASE_PANEL_ACTION_BOX_CLASS}>
-            <p
-              className={cn(
-                CASE_PANEL_ACTION_ROW_CLASS,
-                "flex items-center text-sm text-muted-foreground"
-              )}
-            >
-              No linked rows
-            </p>
-          </div>
+          <CasePanelEmptyNote>No linked rows</CasePanelEmptyNote>
         )}
       </div>
       <CaseLinkRowsDialog
@@ -158,32 +151,5 @@ export function CaseLinkedRowsSection({
         linkedTables={linkedTables}
       />
     </TablePanelProvider>
-  )
-}
-
-interface LinkTableRowProps {
-  onClick: () => void
-}
-
-/**
- * Muted ghost row that opens the link dialog. A compact action bar below the
- * tables rather than a full task row: one line of text, boxed on its own,
- * sharing its geometry with the attachments panel's empty state.
- */
-function LinkTableRow({ onClick }: LinkTableRowProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        CASE_PANEL_ACTION_ROW_CLASS,
-        "flex w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-      )}
-    >
-      <span className="flex size-6 shrink-0 items-center justify-center">
-        <Link2 className="size-4" />
-      </span>
-      Link table
-    </button>
   )
 }

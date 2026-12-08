@@ -1,7 +1,9 @@
 "use client"
 
+import { Plus } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { CaseRead, CaseTaskRead, ResponseActionRead } from "@/client"
+import { CasePanelEmptyAction } from "@/components/cases/case-panel-empty-action"
 import {
   AddTaskRow,
   CaseTaskComposer,
@@ -149,6 +151,17 @@ export function CaseTasksPanel({
           Failed to load tasks
         </p>
       </div>
+    )
+  }
+
+  if (sortedTasks.length === 0 && activeEditor !== NEW_TASK_EDITOR) {
+    return (
+      <CasePanelEmptyAction
+        icon={<Plus className="size-4" />}
+        onClick={() => setActiveEditor(NEW_TASK_EDITOR)}
+      >
+        Create task
+      </CasePanelEmptyAction>
     )
   }
 
