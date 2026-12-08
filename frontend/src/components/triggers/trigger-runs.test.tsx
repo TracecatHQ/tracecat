@@ -12,6 +12,7 @@ import {
   StartedByTrigger,
   TriggerRunsPanel,
   TriggerStoppedEventsPanel,
+  triggerRunHref,
 } from "@/components/triggers/trigger-runs"
 import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
@@ -83,6 +84,36 @@ const AGENT_BINDING: TriggerBindingRead = {
   instruction: "Look at it",
 }
 
+describe("triggerRunHref", () => {
+  it("opens agent runs in the Sessions view even without an agent preset", () => {
+    expect(
+      triggerRunHref("workspace-1", {
+        target_type: "agent",
+        target_name: "Triage agent",
+        wf_exec_id: "agent-turn-1",
+        session_id: "session-1",
+        agent_preset_id: null,
+        status: "COMPLETED",
+        start_time: "2026-11-27T00:00:00Z",
+      })
+    ).toBe("/workspaces/workspace-1/sessions?session=session-1")
+  })
+
+  it("returns null for an agent run without a session_id", () => {
+    expect(
+      triggerRunHref("workspace-1", {
+        target_type: "agent",
+        target_name: "Deleted agent session",
+        wf_exec_id: "agent-turn-1",
+        session_id: null,
+        agent_preset_id: "preset-1",
+        status: "FAILED",
+        start_time: "2026-11-27T00:00:00Z",
+      })
+    ).toBeNull()
+  })
+})
+
 describe("TriggerRunsPanel", () => {
   it("links workflow runs to the run page and agent runs to the session", async () => {
     jest.mocked(triggersListTriggerRuns).mockResolvedValue({
@@ -121,7 +152,7 @@ describe("TriggerRunsPanel", () => {
     )
     expect(screen.getByRole("link", { name: "New uploads" })).toHaveAttribute(
       "href",
-      "/workspaces/workspace-1/agents/preset-1?tab=live-chat&session=session-1"
+      "/workspaces/workspace-1/sessions?session=session-1"
     )
     expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled()
     // Runs only: stopped events are their own tab.

@@ -30,6 +30,7 @@ import {
 } from "@/hooks/use-trigger-runs"
 import { getErrorStatus } from "@/lib/errors"
 import { executionId as parseExecutionId } from "@/lib/event-history"
+import { SESSIONS_SESSION_PARAM } from "@/lib/sessions"
 import { formatRelative } from "@/lib/time"
 import { cn } from "@/lib/utils"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
@@ -40,10 +41,10 @@ export function triggerRunHref(
   run: TriggerRunRead
 ): string | null {
   if (run.target_type === "agent") {
-    if (!run.agent_preset_id || !run.session_id) {
+    if (!run.session_id) {
       return null
     }
-    return `/workspaces/${workspaceId}/agents/${run.agent_preset_id}?tab=live-chat&session=${run.session_id}`
+    return `/workspaces/${workspaceId}/sessions?${SESSIONS_SESSION_PARAM}=${encodeURIComponent(run.session_id)}`
   }
   const { wf, exec } = parseExecutionId(run.wf_exec_id)
   return `/workspaces/${workspaceId}/workflows/${wf}/executions/${exec}`
