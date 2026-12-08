@@ -18,6 +18,15 @@ import { getRelatedCaseCount } from "@/lib/cases/case-rows"
 /** Column id of the pinned related-cases column. */
 export const RELATED_CASES_COLUMN_ID = "__tc_related_cases"
 
+/** Counts past this read as ">99" so the column stays narrow. */
+const MAX_SHOWN_RELATED_CASE_COUNT = 99
+
+function formatRelatedCaseCount(count: number): string {
+  return count > MAX_SHOWN_RELATED_CASE_COUNT
+    ? `>${MAX_SHOWN_RELATED_CASE_COUNT}`
+    : String(count)
+}
+
 interface RelatedCasesCellParams extends CustomCellRendererProps<TableRowRead> {
   caseId: string
   workspaceId: string
@@ -41,7 +50,7 @@ function RelatedCasesCell({
   }
   if (count === 0) {
     return (
-      <span className="flex h-full items-center gap-1 text-xs text-muted-foreground/60 tabular-nums">
+      <span className="flex h-full items-center gap-0.5 text-xs text-muted-foreground/60 tabular-nums">
         <Layers className="size-3" />0
       </span>
     )
@@ -55,11 +64,11 @@ function RelatedCasesCell({
     >
       <HoverCardTrigger asChild>
         <span
-          className="flex h-full items-center gap-1 text-xs font-medium tabular-nums"
+          className="flex h-full items-center gap-0.5 text-xs font-medium tabular-nums"
           aria-label={`${count} related ${count === 1 ? "case" : "cases"}`}
         >
           <Layers className="size-3 text-muted-foreground" />
-          {count}
+          {formatRelatedCaseCount(count)}
         </span>
       </HoverCardTrigger>
       <HoverCardContent
@@ -157,9 +166,12 @@ export function buildRelatedCasesColumnDef({
     colId: RELATED_CASES_COLUMN_ID,
     headerName: "",
     headerTooltip: "Other cases linking this row",
-    width: 64,
-    minWidth: 64,
-    maxWidth: 64,
+    // Fits the widest label, ">99", inside the tighter padding below.
+    width: 48,
+    minWidth: 48,
+    maxWidth: 48,
+    cellClass: "!px-2",
+    headerClass: "!px-2",
     resizable: false,
     sortable: false,
     editable: false,
