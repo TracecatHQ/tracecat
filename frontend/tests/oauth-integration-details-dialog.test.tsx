@@ -14,6 +14,15 @@ import {
 } from "@/hooks/use-integration-actions"
 import { useIntegrationProvider } from "@/lib/hooks"
 
+// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
+jest.mock("@/hooks/use-feature-flags", () => ({
+  useFeatureFlag: () => ({
+    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isLoading: false,
+    hasFeatureData: true,
+  }),
+}))
+
 jest.mock("@/components/confirm-destructive-dialog", () => ({
   ConfirmDestructiveDialog: () => null,
 }))
@@ -70,8 +79,21 @@ jest.mock("@/components/ui/dropdown-menu", () => ({
   ),
 }))
 
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: () => true,
+}))
+
 jest.mock("@/components/ui/scroll-area", () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}))
+
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: () => ({
+    contentPack: undefined,
+    contentPackLoading: false,
+    contentPackError: null,
+    refetchContentPack: jest.fn(),
+  }),
 }))
 
 jest.mock("@/hooks/use-integration-actions", () => ({
@@ -82,6 +104,10 @@ jest.mock("@/hooks/use-integration-actions", () => ({
 }))
 
 jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({
+    appInfo: { ee_multi_tenant: false },
+    appInfoIsLoading: false,
+  }),
   useIntegrationProvider: jest.fn(),
 }))
 

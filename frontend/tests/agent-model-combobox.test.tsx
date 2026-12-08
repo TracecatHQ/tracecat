@@ -336,3 +336,70 @@ it("highlights the selected model when the list is reopened", async () => {
     "false"
   )
 })
+
+it("shows Workspace default with the resolved model name and allows switching", async () => {
+  const user = userEvent.setup()
+  const onChange = jest.fn()
+  const onSelectWorkspaceDefault = jest.fn()
+  render(
+    <AgentModelCombobox
+      options={options}
+      value={{}}
+      onChange={onChange}
+      allowWorkspaceDefault
+      inheritDefaultModel
+      defaultModelOption={options[0]}
+      onSelectWorkspaceDefault={onSelectWorkspaceDefault}
+      inline
+    />
+  )
+
+  expect(screen.getByRole("combobox")).toHaveTextContent(
+    "Workspace default (Model one)"
+  )
+
+  await user.click(screen.getByRole("combobox"))
+  expect(
+    screen.getByRole("option", { name: /Workspace default/ })
+  ).toHaveAttribute("data-selected", "true")
+
+  await user.click(screen.getByRole("option", { name: /Model two/ }))
+  expect(onChange).toHaveBeenCalledWith(options[1])
+})
+
+it("shows Workspace default (not set) when no workspace default exists and can be selected", async () => {
+  const user = userEvent.setup()
+  const onSelectWorkspaceDefault = jest.fn()
+  const { rerender } = render(
+    <AgentModelCombobox
+      options={options}
+      value={{ catalogId: "catalog-one" }}
+      onChange={jest.fn()}
+      allowWorkspaceDefault
+      inheritDefaultModel={false}
+      defaultModelOption={null}
+      onSelectWorkspaceDefault={onSelectWorkspaceDefault}
+      inline
+    />
+  )
+
+  await user.click(screen.getByRole("combobox"))
+  await user.click(screen.getByRole("option", { name: /Workspace default/ }))
+  expect(onSelectWorkspaceDefault).toHaveBeenCalledTimes(1)
+
+  rerender(
+    <AgentModelCombobox
+      options={options}
+      value={{}}
+      onChange={jest.fn()}
+      allowWorkspaceDefault
+      inheritDefaultModel
+      defaultModelOption={null}
+      onSelectWorkspaceDefault={onSelectWorkspaceDefault}
+      inline
+    />
+  )
+  expect(screen.getByRole("combobox")).toHaveTextContent(
+    "Workspace default (not set)"
+  )
+})

@@ -6,9 +6,11 @@ import {
   BoxIcon,
   ChevronDown,
   ClipboardListIcon,
+  FlagIcon,
   GitBranchIcon,
   KeyRound,
   LayersIcon,
+  LibraryIcon,
   ListChecksIcon,
   ListVideoIcon,
   LockIcon,
@@ -34,6 +36,10 @@ import {
   LockedFeatureChip,
   LockedFeatureModal,
 } from "@/components/locked-feature-modal"
+import {
+  SetupTracecatDialog,
+  useSetupTracecat,
+} from "@/components/onboarding/setup-tracecat-dialog"
 import { AppMenu } from "@/components/sidebar/app-menu"
 import { SidebarUserNav } from "@/components/sidebar/sidebar-user-nav"
 import {
@@ -58,8 +64,10 @@ import {
   SidebarMenuSubItem,
   SidebarRail,
 } from "@/components/ui/sidebar"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { VIEW_PARAM } from "@/hooks/use-case-view-state"
 import { useCaseViews } from "@/hooks/use-case-views"
+import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { usePendingApprovalsCount } from "@/hooks/use-pending-approvals-count"
@@ -206,6 +214,7 @@ function SidebarNavGroup({
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  const ossSetupEnabled = useBuiltinContentPackEnabled()
   const workspaceId = useWorkspaceId()
   const basePath = `/workspaces/${workspaceId}`
   const [lockedFeatureDialogOpen, setLockedFeatureDialogOpen] = useState(false)
@@ -237,6 +246,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
   const canViewTriggers = useScopeCheck("trigger:read")
+  const canConfigureSetup = useScopeCheck(undefined, [
+    "agent:update",
+    "secret:create",
+    "variable:create",
+  ])
   // Sync users push/pull; Git sync managers read or configure the connection.
   const canOpenGitSync = useScopeCheck(undefined, [
     "workspace_sync:push",
@@ -373,6 +387,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         visible: canViewAgents === true,
       },
       {
+        title: "Resources",
+        url: `${basePath}/resources`,
+        icon: LibraryIcon,
+        isActive: pathname?.startsWith(`${basePath}/resources`),
+        visible: canViewAgents === true && ossSetupEnabled,
+        tag: "new",
+      },
+      {
         title: "Forms",
         url: `${basePath}/forms`,
         icon: ClipboardListIcon,
@@ -403,6 +425,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       entitlementsKnown,
       workspaceChatEnabled,
       canViewAgents,
+      ossSetupEnabled,
     ]
   )
 
@@ -567,6 +590,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         )}
       </SidebarContent>
       <SidebarFooter>
+        {canViewAgents === true &&
+          canConfigureSetup === true &&
+          ossSetupEnabled && <SetupTracecatEntry workspaceId={workspaceId} />}
         <SidebarUserNav
           showManageLabel={false}
           manageItems={[
@@ -620,6 +646,35 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         />
       </SidebarFooter>
       <SidebarRail />
+      {canViewAgents === true && ossSetupEnabled && (
+        <SetupTracecatDialog workspaceId={workspaceId} />
+      )}
     </Sidebar>
+  )
+}
+
+/** The sidebar's "Getting started" entry: opens the setup dialog. */
+function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
+  const { contentPack: bundle } = useContentPack(workspaceId)
+  const { open } = useSetupTracecat()
+  if (!bundle) return null
+  const connected = bundle.connections.filter(
+    (c) => c.status === "connected"
+  ).length
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          type="button"
+          onClick={() => open(bundle.model.ready ? "tools" : "model")}
+        >
+          <FlagIcon />
+          <span>Getting started</span>
+          <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
+            {connected}/{bundle.connections.length}
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
   )
 }

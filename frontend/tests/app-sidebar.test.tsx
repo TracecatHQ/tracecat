@@ -15,12 +15,26 @@ let mockScopes: Record<string, boolean | undefined> = {}
 let mockEntitlements: Record<string, boolean> = {}
 let mockEntitlementsIsLoading = false
 let mockHasEntitlementData = true
+let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
+  ee_multi_tenant: false,
+}
+let mockAppInfoIsLoading = false
 let mockSearchParams = new URLSearchParams()
 type MockCaseView = { id: string; name: string }
 let mockCaseViews: { builtins: MockCaseView[]; pinned: MockCaseView[] } = {
   builtins: [],
   pinned: [],
 }
+
+let mockBuiltinFlagOn = true
+jest.mock("@/hooks/use-feature-flags", () => ({
+  useFeatureFlag: () => ({
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
+    isLoading: false,
+    hasFeatureData: true,
+  }),
+}))
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({}),
@@ -177,8 +191,33 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({
+    appInfo: mockAppInfo,
+    appInfoIsLoading: mockAppInfoIsLoading,
+  }),
+}))
+
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: () => ({
+    contentPack: {
+      connections: [
+        { id: "okta", status: "not_connected" },
+        { id: "jira", status: "not_connected" },
+      ],
+      model: { ready: false },
+    },
+  }),
+}))
+
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  SetupTracecatDialog: () => <div data-testid="setup-tracecat-dialog" />,
+  useSetupTracecat: () => ({ open: jest.fn(), close: jest.fn() }),
+}))
+
 describe("AppSidebar", () => {
   beforeEach(() => {
+    mockBuiltinFlagOn = true
     mockUseScopeCheck.mockReset()
     mockSearchParams = new URLSearchParams()
     mockCaseViews = { builtins: [], pinned: [] }
@@ -191,6 +230,8 @@ describe("AppSidebar", () => {
     }
     mockEntitlementsIsLoading = false
     mockHasEntitlementData = true
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
     mockUseScopeCheck.mockImplementation((scope, anyOf) =>
       scope
         ? (mockScopes[scope] ?? false)
@@ -415,6 +456,75 @@ describe("AppSidebar", () => {
 
     expect(
       screen.queryByRole("link", { name: "Open phishing" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows Getting started, Resources, and the setup dialog on OSS deployments for users with write scopes", () => {
+    mockScopes = { "agent:read": true, "secret:create": true }
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
+
+    render(<AppSidebar />)
+
+    expect(screen.getByText("Getting started")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
+    expect(screen.getByTestId("setup-tracecat-dialog")).toBeInTheDocument()
+  })
+
+  it("hides the Getting started button for read-only viewers while keeping Resources visible", () => {
+    mockScopes = { "agent:read": true }
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
+  })
+
+  it("hides Getting started, Resources, and the setup dialog on multi-tenant deployments", () => {
+    mockScopes = { "agent:read": true }
+    mockAppInfo = { ee_multi_tenant: true }
+    mockAppInfoIsLoading = false
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: /Resources/i })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("setup-tracecat-dialog")
+    ).not.toBeInTheDocument()
+  })
+
+  it("hides Getting started, Resources, and the setup dialog on OSS with the builtin-content-pack flag off", () => {
+    mockScopes = { "agent:read": true, "secret:create": true }
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
+    mockBuiltinFlagOn = false
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: /Resources/i })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("setup-tracecat-dialog")
+    ).not.toBeInTheDocument()
+  })
+
+  it("does not mount setup entries while app info is still loading", () => {
+    mockScopes = { "agent:read": true }
+    mockAppInfo = undefined
+    mockAppInfoIsLoading = true
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("setup-tracecat-dialog")
     ).not.toBeInTheDocument()
   })
 })

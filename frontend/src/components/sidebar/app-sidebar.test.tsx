@@ -6,6 +6,14 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 let scopes: Record<string, boolean | undefined> = {}
 let entitlements: string[] = []
 
+// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
+jest.mock("@/hooks/use-feature-flags", () => ({
+  useFeatureFlag: () => ({
+    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isLoading: false,
+    hasFeatureData: true,
+  }),
+}))
 jest.mock("next/navigation", () => ({
   usePathname: () => "/workspaces/workspace-1/workflows",
   useSearchParams: () => new URLSearchParams(),
@@ -31,6 +39,24 @@ jest.mock("@/hooks/use-pending-approvals-count", () => ({
 }))
 jest.mock("@/hooks/use-case-views", () => ({
   useCaseViews: () => ({ pinned: [] }),
+}))
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: () => ({ contentPack: undefined }),
+}))
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({
+    appInfo: { ee_multi_tenant: false },
+    appInfoIsLoading: false,
+  }),
+}))
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  SetupTracecatDialog: () => null,
+  useSetupTracecat: () => ({
+    step: null,
+    connectId: null,
+    open: jest.fn(),
+    close: jest.fn(),
+  }),
 }))
 let pinnedSessionViews: { id: string; name: string }[] = []
 jest.mock("@/hooks/use-saved-views", () => ({
