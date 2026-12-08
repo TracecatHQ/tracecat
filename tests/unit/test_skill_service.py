@@ -4562,8 +4562,13 @@ class TestBatchBlobMaterialization:
                 base_revision=first_draft.draft_revision,
                 operations=[
                     SkillDraftUpsertTextFileOp(
-                        path="z_helper.py",
-                        content="print('z')\n",
+                        path="c_helper.py",
+                        content="print('c')\n",
+                        content_type="text/x-python",
+                    ),
+                    SkillDraftUpsertTextFileOp(
+                        path="b_helper.py",
+                        content="print('b')\n",
                         content_type="text/x-python",
                     ),
                     SkillDraftUpsertTextFileOp(
@@ -4589,14 +4594,26 @@ class TestBatchBlobMaterialization:
             second_version.id,
             missing_version_id,
         ]
-        expected_first_paths = [
+        first_paths = [path for path, _ in batched[first_version.id]]
+        assert set(first_paths) == {
+            "SKILL.md",
+            "a_helper.py",
+            "b_helper.py",
+            "c_helper.py",
+        }
+        # Lowercase ASCII names sort identically under both C and locale collations,
+        # verifying ORDER BY path ASC independently of the single-version helper.
+        assert [path for path in first_paths if path != "SKILL.md"] == [
+            "a_helper.py",
+            "b_helper.py",
+            "c_helper.py",
+        ]
+        assert first_paths == [
             path
             for path, _ in await skill_service.get_version_file_materialization(
                 first_version.id
             )
         ]
-        assert set(expected_first_paths) == {"SKILL.md", "a_helper.py", "z_helper.py"}
-        assert [path for path, _ in batched[first_version.id]] == expected_first_paths
         assert [path for path, _ in batched[second_version.id]] == ["SKILL.md"]
         assert batched[missing_version_id] == []
         assert await skill_service.get_versions_file_materializations([]) == {}
