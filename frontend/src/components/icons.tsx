@@ -635,6 +635,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.aws_kms": createIconRenderer(AwsIcon),
     "tools.aws_lambda": createIconRenderer(AwsIcon),
     "tools.aws_resource_groups_tagging": createIconRenderer(AwsIcon),
+    "tools.aws_waf": createIconRenderer(AwsIcon),
     "tools.exa": createIconRenderer(ExaIcon),
     "tools.linear": createIconRenderer(LinearIcon),
     "tools.notion": createIconRenderer(NotionIcon),
@@ -679,6 +680,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.zendesk": createIconRenderer(ZendeskIcon),
     // MCP catalog raster brand marks reused for tool namespaces
     "tools.cloudflare_sdk": createCatalogIconRenderer("cloudflare_mcp"),
+    "tools.cloudflare_waf": createCatalogIconRenderer("cloudflare_mcp"),
     "tools.crowdstrike": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.falconpy": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.elastic_security": createCatalogIconRenderer("elastic_mcp"),

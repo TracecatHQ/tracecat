@@ -462,6 +462,7 @@ def _to_dict(instance: RecordModel) -> dict[str, Any]:
 
 class OAuthAccount(SQLAlchemyBaseOAuthAccountTableUUID, Base):
     __tablename__ = "oauth_account"
+    __table_args__ = (Index("ix_oauth_account_user_id", "user_id"),)
 
     user: Mapped[User] = relationship(back_populates="oauth_accounts")
 
@@ -967,6 +968,7 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
 
 class AccessToken(SQLAlchemyBaseAccessTokenTableUUID, Base):
     __tablename__ = "access_token"
+    __table_args__ = (Index("ix_access_token_user_id", "user_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, unique=True, default=uuid.uuid4)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
@@ -1508,6 +1510,19 @@ class Workflow(WorkspaceModel):
         ),
         # Target of the trigger bindings' same-workspace foreign key.
         UniqueConstraint("id", "workspace_id"),
+        Index(
+            "ix_workflow_workspace_folder_created_at_id",
+            "workspace_id",
+            "folder_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_workflow_workspace_created_at_id",
+            "workspace_id",
+            desc("created_at"),
+            desc("id"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -3743,6 +3758,11 @@ class CaseDropdownOption(Base):
             "definition_id",
             name="uq_case_dropdown_option_ref_definition",
         ),
+        Index(
+            "ix_case_dropdown_option_definition_id_position",
+            "definition_id",
+            "position",
+        ),
     )
 
     surrogate_id: Mapped[int] = mapped_column(
@@ -5403,6 +5423,24 @@ class AgentSession(WorkspaceModel):
     __table_args__ = (
         # Composite FK target for enterprise tables: a link never crosses workspaces.
         UniqueConstraint("id", "workspace_id"),
+        Index(
+            "ix_agent_session_root_workspace_created_at_id",
+            "workspace_id",
+            desc("created_at"),
+            desc("id"),
+            postgresql_where=text(
+                "spawned_by_session_id IS NULL AND forked_from_session_id IS NULL"
+            ),
+        ),
+        Index(
+            "ix_agent_session_root_workspace_updated_at_id",
+            "workspace_id",
+            desc("updated_at"),
+            desc("id"),
+            postgresql_where=text(
+                "spawned_by_session_id IS NULL AND forked_from_session_id IS NULL"
+            ),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -5772,6 +5810,12 @@ class AgentSessionHistory(WorkspaceModel):
 
     __tablename__ = "agent_session_history"
     __table_args__ = (
+        # Serves post-checkpoint tail scans (surrogate_id > $last) and max(surrogate_id).
+        Index(
+            "ix_agent_session_history_session_id_surrogate_id",
+            "session_id",
+            "surrogate_id",
+        ),
         # Serves the ON DELETE SET NULL lookup when a user is deleted.
         Index(
             "ix_agent_session_history_author_id",

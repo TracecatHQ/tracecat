@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: Get rule group
+  description: >-
+    Retrieves the specified RuleGroup. Identify it by Name, Scope and Id, or by ARN. Each
+    `ByteMatchStatement.SearchString` in the response is base64-encoded.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_rule_group.html
+  namespace: tools.aws_waf
+  name: get_rule_group
+  expects:
+    Name:
+      type: str | None
+      description: >-
+        The name of the rule group. You cannot change the name of a rule group after you
+        create it.
+      default: null
+    Scope:
+      type: str | None
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+      default: null
+    Id:
+      type: str | None
+      description: >-
+        A unique identifier for the rule group. This ID is returned in the responses to
+        create and list commands. You provide it to operations like update and delete.
+      default: null
+    ARN:
+      type: str | None
+      description: >-
+        The Amazon Resource Name (ARN) of the entity.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_rule_group
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: get_rule_group
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        base64_blobs: true
+        params:
+          Name: ${{ inputs.Name }}
+          Scope: ${{ inputs.Scope }}
+          Id: ${{ inputs.Id }}
+          ARN: ${{ inputs.ARN }}
+  returns: ${{ steps.get_rule_group.result }}
