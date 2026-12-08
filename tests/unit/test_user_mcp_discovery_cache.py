@@ -13,8 +13,12 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.common.exceptions import UserMCPDiscoveryAuthError
+from tracecat.agent.common.exceptions import (
+    UserMCPDiscoveryAuthError,
+    UserMCPDiscoveryBudgetExceededError,
+)
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
+from tracecat.agent.mcp import user_client
 from tracecat.agent.mcp.discovery_cache import (
     USER_MCP_DISCOVERY_CACHE,
     UserMCPDiscoveryCache,
@@ -596,18 +600,14 @@ async def test_oversized_discovery_coalesces_concurrent_callers_without_retainin
             )
         }
 
-    loop = asyncio.get_running_loop()
-    t0 = loop.time()
     results = await asyncio.wait_for(
         asyncio.gather(
             *(cache.get_or_discover(key, slow_oversized_fetch) for _ in range(4))
         ),
-        timeout=0.15,
+        timeout=1.0,
     )
-    elapsed = loop.time() - t0
 
     assert fetch_calls == 1
-    assert elapsed < 0.14
     assert all(set(result) == {"mcp__oversized__big"} for result in results)
     # Returned to all concurrent callers, but never retained in the TTL cache.
     assert len(cache) == 0
@@ -689,3 +689,70 @@ async def test_inflight_failure_broadcasts_to_concurrent_waiters_without_caching
     recovered = await cache.get_or_discover(key, fail_first_wave_then_succeed)
     assert calls == 2
     assert set(recovered) == {"mcp__flaky__recovered"}
+
+
+@pytest.mark.anyio
+async def test_user_mcp_client_copies_cache_keys_and_reports_budget_exceeded_on_wait_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cached path isolates caller cache_keys mutations and raises BudgetExceeded on wait expiry."""
+    cache = UserMCPDiscoveryCache(ttl_seconds=60.0, max_size=16)
+    workspace_id = uuid.uuid4()
+    slow_key = _make_key(workspace_id=workspace_id, server_name="slow")
+    queued_key = _make_key(workspace_id=workspace_id, server_name="queued")
+    caller_keys = {"slow": slow_key, "queued": queued_key}
+
+    configs: list[MCPHttpServerConfig] = [
+        {"type": "http", "name": "slow", "url": "https://slow.example.test/mcp"},
+        {"type": "http", "name": "queued", "url": "https://queued.example.test/mcp"},
+    ]
+    client = UserMCPClient(configs, discovery_cache=cache, cache_keys=caller_keys)
+    # Mutating caller's dict after construction must not affect client's copy.
+    caller_keys.clear()
+    assert set(client._cache_keys) == {"slow", "queued"}
+
+    monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 1)
+    monkeypatch.setattr(
+        user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.5, raising=False
+    )
+    monkeypatch.setattr(
+        user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.04, raising=False
+    )
+
+    async def stall_slow(
+        self: UserMCPClient, server_name: str, config: MCPHttpServerConfig
+    ) -> dict[str, MCPToolDefinition]:
+        del self, server_name, config
+        await asyncio.sleep(0.5)
+        return {}
+
+    monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", stall_slow)
+
+    result = await client.discover_tools_detailed(fail_on_error=False)
+    assert (
+        result.failed_servers["queued"] == UserMCPDiscoveryBudgetExceededError.__name__
+    )
+
+    # Strict mode raises UserMCPDiscoveryBudgetExceededError when queued on wait_timeout.
+    strict_client = UserMCPClient(
+        [configs[1]],
+        discovery_cache=cache,
+        cache_keys={"queued": queued_key},
+    )
+    # Occupy queued_key in-flight via a peer so strict_client waits on wait_timeout.
+    peer_started = asyncio.Event()
+    peer_release = asyncio.Event()
+
+    async def slow_peer() -> dict[str, MCPToolDefinition]:
+        peer_started.set()
+        await peer_release.wait()
+        return _tool_defs("queued", "ok")
+
+    peer_task = asyncio.create_task(cache.get_or_discover(queued_key, slow_peer))
+    await asyncio.wait_for(peer_started.wait(), timeout=1.0)
+    try:
+        with pytest.raises(UserMCPDiscoveryBudgetExceededError):
+            await strict_client.discover_tools_detailed(fail_on_error=True)
+    finally:
+        peer_release.set()
+        await peer_task

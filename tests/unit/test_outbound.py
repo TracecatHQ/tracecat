@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import socket
 import ssl
 import uuid
@@ -33,6 +34,7 @@ from litellm.proxy._types import UserAPIKeyAuth
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
+from tracecat import outbound as outbound_module
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.gateway_outbound import OutboundLLMHTTPHandler
 from tracecat.agent.mcp.user_client import _create_transport, list_remote_mcp_tools
@@ -1043,14 +1045,54 @@ def test_outbound_reloads_ssl_context_when_ssl_cert_dir_file_changes_in_place(
     ca_file.write_bytes(Path(certifi.where()).read_bytes())
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.setenv("SSL_CERT_DIR", str(ca_dir))
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
     _cached_default_ssl_context.cache_clear()
+    outbound_module._ca_dir_signature_cache.clear()
+
+    now = [100.0]
+    monkeypatch.setattr(outbound_module, "_ca_signature_clock", lambda: now[0])
+    scandir_spy = Mock(wraps=os.scandir)
+    monkeypatch.setattr(outbound_module.os, "scandir", scandir_spy)
 
     first = OutboundHTTPTransport()
     second = OutboundHTTPTransport()
     assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+    # Directory scan is memoized within the TTL window so hot paths do not rescan.
+    assert scandir_spy.call_count == 1
 
     # Overwrite the existing CA file in place without changing ca_dir's own mtime.
     ca_file.write_bytes(ca_file.read_bytes() + b"\n")
+    now[0] += outbound_module._CA_DIR_SIGNATURE_TTL_SECONDS + 1.0
     rotated = OutboundHTTPTransport()
     assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    assert scandir_spy.call_count == 2
+    _cached_default_ssl_context.cache_clear()
+    outbound_module._ca_dir_signature_cache.clear()
+
+
+def test_outbound_ssl_context_cache_keys_on_sslkeylogfile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    without_keylog = OutboundHTTPTransport()
+    keylog_path = tmp_path / "sslkeys.log"
+    monkeypatch.setenv("SSLKEYLOGFILE", str(keylog_path))
+    with_keylog = OutboundHTTPTransport()
+    assert (
+        vars(with_keylog._pool)["_ssl_context"]
+        is not vars(without_keylog._pool)["_ssl_context"]
+    )
+
+    # Clearing SSLKEYLOGFILE restores the non-keylog context instead of reusing the keylog one.
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    cleared = OutboundHTTPTransport()
+    assert (
+        vars(cleared._pool)["_ssl_context"]
+        is vars(without_keylog._pool)["_ssl_context"]
+    )
     _cached_default_ssl_context.cache_clear()

@@ -12,6 +12,7 @@ import ipaddress
 import os
 import socket
 import ssl
+import time
 from collections.abc import Iterable
 from functools import lru_cache
 from typing import Any
@@ -194,19 +195,34 @@ type _CAPathSignature = (
     tuple[int, int, int] | tuple[tuple[str, int, int, int], ...] | None
 )
 
+_CA_DIR_SIGNATURE_TTL_SECONDS = 5.0
+_CA_DIR_SIGNATURE_CACHE_MAX_SIZE = 16
+_ca_dir_signature_cache: dict[str, tuple[float, _CAPathSignature]] = {}
+
+
+def _ca_signature_clock() -> float:
+    return time.monotonic()
+
 
 def _ca_path_signature(path: str) -> _CAPathSignature:
     """Return a filesystem stat signature so in-place CA rotations miss the cache.
 
     For ``SSL_CERT_FILE``, returns ``(ino, mtime_ns, size)``. For ``SSL_CERT_DIR``,
     fingerprints every entry (following symlinks) because overwriting a hashed CA
-    file in place does not change the parent directory's own mtime or size.
+    file in place does not change the parent directory's own mtime or size, and
+    bounds rescans to ``_CA_DIR_SIGNATURE_TTL_SECONDS`` so hot async paths do not
+    re-scan CA directories on every transport construction.
     """
     if not path:
         return None
+    now = _ca_signature_clock()
+    cached = _ca_dir_signature_cache.get(path)
+    if cached is not None and now < cached[0]:
+        return cached[1]
     try:
         st = os.stat(path)
     except OSError:
+        _ca_dir_signature_cache.pop(path, None)
         return None
     if os.path.isdir(path):
         entries: list[tuple[str, int, int, int]] = []
@@ -226,9 +242,14 @@ def _ca_path_signature(path: str) -> _CAPathSignature:
                         )
                     )
         except OSError:
+            _ca_dir_signature_cache.pop(path, None)
             return None
         entries.sort()
-        return tuple(entries)
+        sig: _CAPathSignature = tuple(entries)
+        if len(_ca_dir_signature_cache) >= _CA_DIR_SIGNATURE_CACHE_MAX_SIZE:
+            _ca_dir_signature_cache.clear()
+        _ca_dir_signature_cache[path] = (now + _CA_DIR_SIGNATURE_TTL_SECONDS, sig)
+        return sig
     return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
@@ -238,20 +259,29 @@ def _cached_default_ssl_context(
     ssl_cert_file_sig: _CAPathSignature,
     ssl_cert_dir: str,
     ssl_cert_dir_sig: _CAPathSignature,
+    ssl_keylog_file: str,
     http2: bool,
 ) -> ssl.SSLContext:
     """Return a shared, read-only default SSLContext matching verify=True, trust_env=True.
 
-    Keyed on the operator CA env vars, their filesystem stat signature (so
-    in-place ConfigMap/Secret rotations take effect without restarting pods),
-    and ``http2`` (because httpcore sets ALPN protocols per protocol mode).
+    Keyed on the operator CA and TLS keylog env vars, their filesystem stat
+    signatures (so in-place ConfigMap/Secret rotations take effect without
+    restarting pods), and ``http2`` (because httpcore sets ALPN protocols per
+    protocol mode).
 
     Invariant: callers must never mutate the returned ``SSLContext`` (for
     example via ``load_cert_chain``, ``load_verify_locations``, or changing
     ``verify_mode``/``check_hostname``). Transports with ``cert=`` bypass this
     cache and construct a private context.
     """
-    del ssl_cert_file, ssl_cert_file_sig, ssl_cert_dir, ssl_cert_dir_sig, http2
+    del (
+        ssl_cert_file,
+        ssl_cert_file_sig,
+        ssl_cert_dir,
+        ssl_cert_dir_sig,
+        ssl_keylog_file,
+        http2,
+    )
     return httpx.create_ssl_context(verify=True, trust_env=True)
 
 
@@ -282,11 +312,13 @@ class OutboundHTTPTransport(httpx.AsyncHTTPTransport):
             else:
                 ssl_cert_file = os.environ.get("SSL_CERT_FILE") or ""
                 ssl_cert_dir = os.environ.get("SSL_CERT_DIR") or ""
+                ssl_keylog_file = os.environ.get("SSLKEYLOGFILE") or ""
                 kwargs["verify"] = _cached_default_ssl_context(
                     ssl_cert_file,
                     _ca_path_signature(ssl_cert_file),
                     ssl_cert_dir,
                     _ca_path_signature(ssl_cert_dir),
+                    ssl_keylog_file,
                     bool(kwargs.get("http2", False)),
                 )
         if tunnel_proxy is not None:

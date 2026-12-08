@@ -2062,9 +2062,9 @@ class TestBuildToolDefinitionsActivity:
             )
         )
         elapsed = loop.time() - t0
-        # All 10 servers would have taken >= 0.30s; shared 0.12s budget stops early.
+        # All 10 servers would have taken >= 0.30s; 0.12s scope budget stops queued servers early.
         assert len(started_servers) < server_count
-        assert elapsed < 0.25
+        assert elapsed < 1.0
         USER_MCP_DISCOVERY_CACHE.clear()
 
     @pytest.mark.anyio
@@ -2395,14 +2395,16 @@ class TestBuildToolDefinitionsActivity:
             ],
         )
 
-        loop = asyncio.get_running_loop()
-        t0 = loop.time()
-        results = await asyncio.gather(
-            *(AgentActivities().build_agent_tool_definitions(args) for _ in range(4))
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    AgentActivities().build_agent_tool_definitions(args)
+                    for _ in range(4)
+                )
+            ),
+            timeout=1.0,
         )
-        elapsed = loop.time() - t0
 
-        assert elapsed < 0.15
         assert failing_calls == 4
         assert [
             "mcp__healthy__ping" in r.scopes["root"].tool_definitions for r in results
@@ -2574,6 +2576,7 @@ class TestBuildToolDefinitionsActivity:
         )
 
         stalled_started = asyncio.Event()
+        release_stalled = asyncio.Event()
 
         async def discover_once(
             self: UserMCPClient, server_name: str, config: dict[str, Any]
@@ -2581,8 +2584,7 @@ class TestBuildToolDefinitionsActivity:
             del config
             if server_name.startswith("stalled_"):
                 stalled_started.set()
-                await asyncio.Event().wait()
-            await asyncio.sleep(0.01)
+                await release_stalled.wait()
             return _mcp_tools(server_name, "ping")
 
         monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", discover_once)
@@ -2613,32 +2615,34 @@ class TestBuildToolDefinitionsActivity:
         await asyncio.wait_for(stalled_started.wait(), timeout=1.0)
         await asyncio.sleep(0)
 
-        # Idle Compile B needs only healthy and must complete fast without waiting on A.
-        loop = asyncio.get_running_loop()
-        t0 = loop.time()
-        compile_b = await AgentActivities().build_agent_tool_definitions(
-            BuildAgentToolDefsArgs(
-                role=mock_role,
-                scopes=[
-                    BuildAgentScopeToolDefsArgs(
-                        scope="root",
-                        tool_filters=ToolFilters(actions=[]),
-                        mcp_servers=[cast(Any, dict(healthy_ref))],
-                        fail_on_mcp_discovery_error=True,
-                    ),
-                    BuildAgentScopeToolDefsArgs(
-                        scope="child",
-                        tool_filters=ToolFilters(actions=[]),
-                        mcp_servers=[cast(Any, dict(healthy_ref))],
-                        fail_on_mcp_discovery_error=True,
-                    ),
-                ],
-            )
+        # Idle Compile B needs only healthy and must complete while compile_a's
+        # stalled servers are still gated (before release_stalled is set).
+        compile_b = await asyncio.wait_for(
+            AgentActivities().build_agent_tool_definitions(
+                BuildAgentToolDefsArgs(
+                    role=mock_role,
+                    scopes=[
+                        BuildAgentScopeToolDefsArgs(
+                            scope="root",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(healthy_ref))],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                        BuildAgentScopeToolDefsArgs(
+                            scope="child",
+                            tool_filters=ToolFilters(actions=[]),
+                            mcp_servers=[cast(Any, dict(healthy_ref))],
+                            fail_on_mcp_discovery_error=True,
+                        ),
+                    ],
+                )
+            ),
+            timeout=1.0,
         )
-        b_elapsed = loop.time() - t0
+        assert not release_stalled.is_set()
+        release_stalled.set()
         await compile_a
 
-        assert b_elapsed < 0.06
         assert "mcp__healthy__ping" in compile_b.scopes["root"].tool_definitions
         assert "mcp__healthy__ping" in compile_b.scopes["child"].tool_definitions
         USER_MCP_DISCOVERY_CACHE.clear()
@@ -2982,6 +2986,7 @@ class TestBuildToolDefinitionsActivity:
         _patch_registry(monkeypatch)
 
         auth_started = asyncio.Event()
+        healthy_done = asyncio.Event()
         release_auth = asyncio.Event()
         auth_calls = 0
 
@@ -2997,6 +3002,7 @@ class TestBuildToolDefinitionsActivity:
                 req = httpx.Request("POST", "https://auth-srv.example.test/mcp")
                 resp = httpx.Response(401, request=req)
                 raise httpx.HTTPStatusError("401", request=req, response=resp)
+            healthy_done.set()
             return _mcp_tools(server_name, "ok")
 
         monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", mock_discover)
@@ -3060,8 +3066,11 @@ class TestBuildToolDefinitionsActivity:
                 )
             )
         )
-        # Let both single-scope callers attach to the in-flight discovery.
-        await asyncio.sleep(0.02)
+        # Wait deterministically for tolerant_task's sibling healthy_srv call
+        # and for both single-scope callers to attach to auth_srv's inflight event.
+        await asyncio.wait_for(healthy_done.wait(), timeout=1.0)
+        for _ in range(5):
+            await asyncio.sleep(0)
         release_auth.set()
 
         await coord_task

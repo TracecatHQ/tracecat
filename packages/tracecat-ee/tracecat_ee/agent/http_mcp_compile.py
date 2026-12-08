@@ -9,21 +9,32 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
+from tracecat.agent.common.exceptions import (
+    UserMCPDiscoveryBudgetExceededError,
+    UserMCPDiscoveryTimeoutError,
+)
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
     MCPServerConfig,
     MCPToolDefinition,
     is_http_mcp_server,
 )
+from tracecat.agent.mcp import user_client
 from tracecat.agent.mcp.discovery_cache import (
     USER_MCP_DISCOVERY_CACHE,
     UserMCPDiscoveryCacheKey,
     clone_tool_definitions,
     compute_headers_digest,
 )
+from tracecat.agent.preset.service import AgentPresetService
 from tracecat.auth.types import Role
 from tracecat.concurrency import gather_or_cancel
 from tracecat.exceptions import TracecatValidationError
+from tracecat.integrations import mcp_tunnel
+from tracecat.integrations.mcp_validation import (
+    MCPConfigurationError,
+    MCPSecretResolutionError,
+)
 from tracecat.logger import logger
 
 if TYPE_CHECKING:
@@ -130,9 +141,6 @@ async def load_http_mcp_integrations(
             secrets_by_integration_id={},
         )
 
-    from tracecat.agent.preset.service import AgentPresetService
-    from tracecat.integrations.mcp_validation import MCPSecretResolutionError
-
     unique_ids = list(dict.fromkeys(integration_ids))
     async with AgentPresetService.with_session(role=role) as svc:
         integrations = await svc.load_mcp_integrations(set(unique_ids))
@@ -208,8 +216,6 @@ class HTTPMCPCompileCoordinator:
                 )
                 return self._loaded
 
-            from tracecat.agent.preset.service import AgentPresetService
-
             ordered_ids = sorted(self._integration_ids)
             async with AgentPresetService.with_session(role=self._role) as svc:
                 integrations = await svc.load_mcp_integrations(
@@ -249,9 +255,6 @@ class HTTPMCPCompileCoordinator:
                 self._secrets_by_integration_id[integration_id] = None
                 return None
 
-            from tracecat.agent.preset.service import AgentPresetService
-            from tracecat.integrations.mcp_validation import MCPSecretResolutionError
-
             async with AgentPresetService.with_session(role=self._role) as svc:
                 try:
                     secrets = await svc.resolve_loaded_mcp_integration_secrets(
@@ -268,9 +271,6 @@ class HTTPMCPCompileCoordinator:
         tunnel_id: uuid.UUID,
         subject: str,
     ) -> str:
-        from tracecat.integrations.mcp_tunnel import resolve_mcp_tunnel_proxy
-        from tracecat.integrations.mcp_validation import MCPConfigurationError
-
         key = (tunnel_id, subject)
         if (cached := self._tunnel_outcomes.get(key)) is not None:
             if isinstance(cached, Exception):
@@ -288,7 +288,7 @@ class HTTPMCPCompileCoordinator:
                 self._tunnel_outcomes[key] = error
                 raise error
             try:
-                proxy_url = await resolve_mcp_tunnel_proxy(
+                proxy_url = await mcp_tunnel.resolve_mcp_tunnel_proxy(
                     workspace_id=self._role.workspace_id,
                     organization_id=self._role.organization_id,
                     tunnel_id=tunnel_id,
@@ -307,18 +307,10 @@ class HTTPMCPCompileCoordinator:
         cache_keys: Mapping[str, UserMCPDiscoveryCacheKey],
         fail_on_error: bool,
     ) -> dict[str, MCPToolDefinition]:
-        from tracecat.agent.common.exceptions import (
-            UserMCPDiscoveryBudgetExceededError,
-            UserMCPDiscoveryTimeoutError,
-        )
-        from tracecat.agent.mcp import user_client
-        from tracecat.agent.mcp.user_client import (
-            _typed_discovery_error,
-            discover_user_mcp_tools,
-        )
-
         if not servers:
-            return await discover_user_mcp_tools([], fail_on_error=fail_on_error)
+            return await user_client.discover_user_mcp_tools(
+                [], fail_on_error=fail_on_error
+            )
 
         loop = asyncio.get_running_loop()
         # Each scope gets its own concurrency slots and discovery budget
@@ -350,17 +342,19 @@ class HTTPMCPCompileCoordinator:
                 return existing
 
             hit_scope_budget = False
+            started_fetch = False
 
             async def _fetch_after_slot() -> dict[str, MCPToolDefinition]:
-                nonlocal scope_budget_exhausted, hit_scope_budget
+                nonlocal scope_budget_exhausted, hit_scope_budget, started_fetch
                 hit_scope_budget = False
                 if scope_budget_exhausted or loop.time() >= scope_deadline:
                     hit_scope_budget = True
                     raise UserMCPDiscoveryBudgetExceededError(server_name)
+                started_fetch = True
                 budget_timeout = asyncio.timeout_at(scope_deadline)
                 try:
                     async with budget_timeout:
-                        return await discover_user_mcp_tools(
+                        return await user_client.discover_user_mcp_tools(
                             [server], fail_on_error=True
                         )
                 except TimeoutError as exc:
@@ -398,6 +392,10 @@ class HTTPMCPCompileCoordinator:
                                     )
                                 )
                         except TimeoutError as exc:
+                            if wait_timeout.expired() and not started_fetch:
+                                raise UserMCPDiscoveryBudgetExceededError(
+                                    server_name
+                                ) from exc
                             raise UserMCPDiscoveryTimeoutError(server_name) from exc
                         finally:
                             if wait_timeout.expired():
@@ -405,7 +403,7 @@ class HTTPMCPCompileCoordinator:
                                 hit_scope_budget = True
                 except Exception as exc:
                     outcome = _CompiledServerDiscoveryOutcome(
-                        error=_typed_discovery_error(server_name, exc)
+                        error=user_client._typed_discovery_error(server_name, exc)
                     )
                 else:
                     outcome = _CompiledServerDiscoveryOutcome(definitions=definitions)
@@ -427,7 +425,7 @@ class HTTPMCPCompileCoordinator:
                             await inflight.done.wait()
                     except TimeoutError:
                         return _CompiledServerDiscoveryOutcome(
-                            error=UserMCPDiscoveryTimeoutError(server_name)
+                            error=UserMCPDiscoveryBudgetExceededError(server_name)
                         )
                     finally:
                         if wait_timeout.expired():
@@ -448,7 +446,7 @@ class HTTPMCPCompileCoordinator:
                         await slots.acquire()
                 except TimeoutError:
                     return _CompiledServerDiscoveryOutcome(
-                        error=UserMCPDiscoveryTimeoutError(server_name)
+                        error=UserMCPDiscoveryBudgetExceededError(server_name)
                     )
                 finally:
                     if wait_timeout.expired():
@@ -473,7 +471,9 @@ class HTTPMCPCompileCoordinator:
                                 definitions = await _fetch_after_slot()
                             except Exception as exc:
                                 outcome = _CompiledServerDiscoveryOutcome(
-                                    error=_typed_discovery_error(server_name, exc)
+                                    error=user_client._typed_discovery_error(
+                                        server_name, exc
+                                    )
                                 )
                             else:
                                 outcome = _CompiledServerDiscoveryOutcome(
@@ -497,7 +497,7 @@ class HTTPMCPCompileCoordinator:
                             await peer_inflight.done.wait()
                     except TimeoutError:
                         return _CompiledServerDiscoveryOutcome(
-                            error=UserMCPDiscoveryTimeoutError(server_name)
+                            error=UserMCPDiscoveryBudgetExceededError(server_name)
                         )
                     finally:
                         if wait_timeout.expired():
@@ -512,7 +512,7 @@ class HTTPMCPCompileCoordinator:
         ) -> _CompiledServerDiscoveryOutcome:
             outcome = await _discover_one(server)
             if fail_on_error and outcome.error is not None:
-                raise _typed_discovery_error(server["name"], outcome.error)
+                raise user_client._typed_discovery_error(server["name"], outcome.error)
             return outcome
 
         outcomes = await gather_or_cancel(

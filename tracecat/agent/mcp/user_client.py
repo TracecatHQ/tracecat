@@ -316,7 +316,7 @@ class UserMCPClient:
         """
         self._configs = {cfg["name"]: cfg for cfg in configs}
         self._discovery_cache = discovery_cache
-        self._cache_keys = cache_keys or {}
+        self._cache_keys = dict(cache_keys) if cache_keys is not None else {}
 
     async def discover_tools(
         self,
@@ -379,14 +379,16 @@ class UserMCPClient:
                 )
 
                 hit_caller_budget = False
+                started_fetch = False
 
                 async def _discover_after_slot() -> dict[str, MCPToolDefinition]:
-                    nonlocal budget_exhausted, hit_caller_budget
+                    nonlocal budget_exhausted, hit_caller_budget, started_fetch
                     hit_caller_budget = False
                     # Never start another connection after the shared budget expires.
                     if budget_exhausted or loop.time() >= discovery_deadline:
                         hit_caller_budget = True
                         raise UserMCPDiscoveryBudgetExceededError(server_name)
+                    started_fetch = True
                     server_timeout = min(
                         config.get("timeout") or MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
                         MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS,
@@ -429,6 +431,12 @@ class UserMCPClient:
                                         )
                                     ),
                                 )
+                        except TimeoutError as exc:
+                            if wait_timeout.expired() and not started_fetch:
+                                raise UserMCPDiscoveryBudgetExceededError(
+                                    server_name
+                                ) from exc
+                            raise
                         finally:
                             if wait_timeout.expired():
                                 budget_exhausted = True
