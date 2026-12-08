@@ -32,7 +32,11 @@ from tracecat.agent.catalog.schemas import (
     AgentCatalogUpdate,
     BedrockCatalogUpdate,
 )
-from tracecat.agent.catalog.service import AgentCatalogService, PlatformCatalogEntry
+from tracecat.agent.catalog.service import (
+    AgentCatalogService,
+    PlatformCatalogEntry,
+    SelectedModel,
+)
 from tracecat.agent.catalog.types import (
     AgentCatalogTokenRates,
     CatalogModelFacts,
@@ -412,16 +416,18 @@ async def test_load_selected_model_facts_keeps_selection_order(
     session.add_all([small, large])
     await session.commit()
 
-    lookups: list[str] = []
-    lookup = AgentCatalogService.get_selected_model_facts
+    lookups: list[int] = []
+    lookup = AgentCatalogService.get_selected_models_facts
 
     async def counted_lookup(
         self: AgentCatalogService, **kwargs: Any
-    ) -> CatalogModelFacts:
-        lookups.append(kwargs["model_name"])
+    ) -> dict[SelectedModel, CatalogModelFacts]:
+        lookups.append(len(kwargs["selections"]))
         return await lookup(self, **kwargs)
 
-    monkeypatch.setattr(AgentCatalogService, "get_selected_model_facts", counted_lookup)
+    monkeypatch.setattr(
+        AgentCatalogService, "get_selected_models_facts", counted_lookup
+    )
     large_selection = SandboxAgentConfig(
         model_name="synthetic-large-model",
         model_provider="openai",
@@ -450,12 +456,8 @@ async def test_load_selected_model_facts_keeps_selection_order(
             max_input_tokens=400_000, max_output_tokens=64_000, supports_reasoning=True
         ),
     ]
-    # Agents on one model share its lookup.
-    assert sorted(lookups) == [
-        "synthetic-large-model",
-        "synthetic-small-model",
-        "synthetic-unknown",
-    ]
+    # Every agent's model comes from one lookup.
+    assert lookups == [4]
 
 
 @pytest.mark.parametrize(
