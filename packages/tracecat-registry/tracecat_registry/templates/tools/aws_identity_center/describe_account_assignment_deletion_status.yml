@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Describe account assignment deletion status
+  description: >-
+    Describes the status of the assignment deletion request.
+  display_group: AWS IAM Identity Center
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/sso-admin/client/describe_account_assignment_deletion_status.html
+  namespace: tools.aws_identity_center
+  name: describe_account_assignment_deletion_status
+  expects:
+    InstanceArn:
+      type: str
+      description: >-
+        The ARN of the IAM Identity Center instance under which the operation will be executed.
+        For more information about ARNs, see Amazon Resource Names (ARNs) and Amazon Web
+        Services Service Namespaces in the Amazon Web Services General Reference.
+    AccountAssignmentDeletionRequestId:
+      type: str
+      description: >-
+        The identifier that is used to track the request operation progress.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: describe_account_assignment_deletion_status
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: sso-admin
+        method_name: describe_account_assignment_deletion_status
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          InstanceArn: ${{ inputs.InstanceArn }}
+          AccountAssignmentDeletionRequestId: ${{ inputs.AccountAssignmentDeletionRequestId }}
+  returns: ${{ steps.describe_account_assignment_deletion_status.result }}

@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: Get query results
+  description: >-
+    Gets event data results of a query. You must specify the `QueryID` value returned by the
+    `StartQuery` operation.
+  display_group: AWS CloudTrail
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/cloudtrail/client/get_query_results.html
+  namespace: tools.aws_cloudtrail
+  name: get_query_results
+  expects:
+    QueryId:
+      type: str
+      description: >-
+        The ID of the query for which you want to get results.
+    NextToken:
+      type: str | None
+      description: >-
+        A token you can use to get the next page of query results.
+      default: null
+    MaxQueryResults:
+      type: int | None
+      description: >-
+        The maximum number of query results to display on a single page.
+      default: null
+    EventDataStoreOwnerAccountId:
+      type: str | None
+      description: >-
+        The account ID of the event data store owner.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_query_results
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: cloudtrail
+        method_name: get_query_results
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          QueryId: ${{ inputs.QueryId }}
+          NextToken: ${{ inputs.NextToken }}
+          MaxQueryResults: ${{ inputs.MaxQueryResults }}
+          EventDataStoreOwnerAccountId: ${{ inputs.EventDataStoreOwnerAccountId }}
+  returns: ${{ steps.get_query_results.result }}

@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Get role definition
+  description: >-
+    Get role definition by name (GUID).
+  display_group: Azure Authorization
+  doc_url: https://learn.microsoft.com/en-us/rest/api/authorization/role-definitions/get?view=rest-authorization-2022-04-01
+  namespace: tools.azure_authorization
+  name: get_role_definition
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    scope:
+      type: str
+      description: >-
+        The scope of the role definition, without a leading slash, e.g.
+        `subscriptions/{subscriptionId}`.
+    roleDefinitionId:
+      type: str
+      description: >-
+        The ID of the role definition.
+    api_version:
+      type: str
+      description: >-
+        API version.
+      default: '2022-04-01'
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/${{ inputs.scope }}/providers/Microsoft.Authorization/roleDefinitions/${{ FN.url_encode(inputs.roleDefinitionId) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.request.result }}

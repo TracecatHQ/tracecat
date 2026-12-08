@@ -546,6 +546,50 @@ Default: `"https://api.github.com"`.
 
 </ParamField>
 
+## Delete deploy key
+
+Action ID: `tools.github.delete_deploy_key`
+
+Deploy keys are immutable. If you need to update a key, remove the key and create a new one instead.
+
+Reference: [https://docs.github.com/en/rest/deploy-keys/deploy-keys#delete-a-deploy-key](https://docs.github.com/en/rest/deploy-keys/deploy-keys#delete-a-deploy-key)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="key_id" type="string" required>
+
+The unique identifier of the key.
+
+</ParamField>
+
+<ParamField path="owner" type="string" required>
+
+The account owner of the repository. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="repo" type="string" required>
+
+The name of the repository without the `.git` extension. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
 ## Disable private vulnerability reporting
 
 Action ID: `tools.github.disable_private_vulnerability_reporting`
@@ -1039,6 +1083,7 @@ Optional secrets:
 - `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
 - `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
 - `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+- `github_pat`: required values `GITHUB_PAT_TOKEN`.
 
 ### Input fields
 
@@ -1207,6 +1252,44 @@ Default: `null`.
 <ParamField path="phrase" type="string | null">
 
 A search phrase.
+
+Default: `null`.
+
+</ParamField>
+
+## Get organization membership for a user
+
+Action ID: `tools.github.get_org_membership`
+
+In order to get a user's membership with an organization, the authenticated user must be an organization member. The `state` parameter in the response can be used to identify the user's membership status.
+
+Reference: [https://docs.github.com/en/rest/orgs/members#get-organization-membership-for-a-user](https://docs.github.com/en/rest/orgs/members#get-organization-membership-for-a-user)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="username" type="string" required>
+
+The handle for the GitHub user account.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
 
 Default: `null`.
 
@@ -1696,6 +1779,54 @@ Default: `null`.
 
 </ParamField>
 
+## List app installations for an organization
+
+Action ID: `tools.github.list_org_app_installations`
+
+Lists all GitHub Apps in an organization. The installation count includes all GitHub Apps installed on repositories in the organization. The authenticated user must be an organization owner to use this endpoint.
+
+Reference: [https://docs.github.com/en/rest/orgs/orgs#list-app-installations-for-an-organization](https://docs.github.com/en/rest/orgs/orgs#list-app-installations-for-an-organization)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="integer | null">
+
+The page number of the results to fetch. For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="per_page" type="integer | null">
+
+The number of results per page (max 100). For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
 ## List code scanning alert instances
 
 Action ID: `tools.github.list_code_scanning_alert_instances`
@@ -1874,6 +2005,172 @@ Default: `null`.
 
 </ParamField>
 
+## List deploy keys
+
+Action ID: `tools.github.list_deploy_keys`
+
+List deploy keys.
+
+Reference: [https://docs.github.com/en/rest/deploy-keys/deploy-keys#list-deploy-keys](https://docs.github.com/en/rest/deploy-keys/deploy-keys#list-deploy-keys)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="owner" type="string" required>
+
+The account owner of the repository. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="repo" type="string" required>
+
+The name of the repository without the `.git` extension. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="integer | null">
+
+The page number of the results to fetch. For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="per_page" type="integer | null">
+
+The number of results per page (max 100). For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+## List fine-grained PATs with organization access
+
+Action ID: `tools.github.list_fine_grained_pats`
+
+Lists approved fine-grained personal access tokens owned by organization members that can access organization resources. Only GitHub Apps can use this endpoint.
+
+Reference: [https://docs.github.com/en/rest/orgs/personal-access-tokens#list-fine-grained-personal-access-tokens-with-access-to-organization-resources](https://docs.github.com/en/rest/orgs/personal-access-tokens#list-fine-grained-personal-access-tokens-with-access-to-organization-resources)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="direction" type="string | null">
+
+The direction to sort the results by. Valid values: `asc`, `desc`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="last_used_after" type="string | null">
+
+Only show fine-grained personal access tokens used after the given time. This is a timestamp in ISO 8601 format: `YYYY-MM-DDTHH:MM:SSZ`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="last_used_before" type="string | null">
+
+Only show fine-grained personal access tokens used before the given time. This is a timestamp in ISO 8601 format: `YYYY-MM-DDTHH:MM:SSZ`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="owner" type="array[string] | null">
+
+A list of owner usernames to use to filter the results.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="integer | null">
+
+The page number of the results to fetch. For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="per_page" type="integer | null">
+
+The number of results per page (max 100). For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="permission" type="string | null">
+
+The permission to use to filter the results.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="repository" type="string | null">
+
+The name of the repository to use to filter the results.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="sort" type="string | null">
+
+The property by which to sort the results. Valid values: `created_at`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="token_id" type="array[string] | null">
+
+The ID of the token.
+
+Default: `null`.
+
+</ParamField>
+
 ## List gist commits
 
 Action ID: `tools.github.list_gist_commits`
@@ -1889,6 +2186,7 @@ Optional secrets:
 - `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
 - `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
 - `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+- `github_pat`: required values `GITHUB_PAT_TOKEN`.
 
 ### Input fields
 
@@ -2456,6 +2754,70 @@ Default: `null`.
 
 </ParamField>
 
+## List organization members
+
+Action ID: `tools.github.list_org_members`
+
+List all users who are members of an organization. If the authenticated user is also a member of this organization then both concealed and public members will be returned.
+
+Reference: [https://docs.github.com/en/rest/orgs/members#list-organization-members](https://docs.github.com/en/rest/orgs/members#list-organization-members)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="filter" type="string | null">
+
+Filter members returned in the list. `2fa_disabled` means that only members without two-factor authentication enabled will be returned. `2fa_insecure` means that only members with insecure 2FA methods will be returned.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="integer | null">
+
+The page number of the results to fetch. For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="per_page" type="integer | null">
+
+The number of results per page (max 100). For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="role" type="string | null">
+
+Filter members returned by their role. Valid values: `all`, `admin`, `member`.
+
+Default: `null`.
+
+</ParamField>
+
 ## List organization secret scanning alerts
 
 Action ID: `tools.github.list_org_secret_scanning_alerts`
@@ -2723,6 +3085,62 @@ Default: `null`.
 <ParamField path="state" type="string | null">
 
 Filter by the state of the repository advisories. Only advisories of this state will be returned. Can be one of: `triage`, `draft`, `published`, `closed`.
+
+Default: `null`.
+
+</ParamField>
+
+## List outside collaborators
+
+Action ID: `tools.github.list_outside_collaborators`
+
+List all users who are outside collaborators of an organization.
+
+Reference: [https://docs.github.com/en/rest/orgs/outside-collaborators#list-outside-collaborators-for-an-organization](https://docs.github.com/en/rest/orgs/outside-collaborators#list-outside-collaborators-for-an-organization)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="filter" type="string | null">
+
+Filter the list of outside collaborators. `2fa_disabled` means that only outside collaborators without two-factor authentication enabled will be returned. `2fa_insecure` means that only outside collaborators with insecure 2FA methods will be returned.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="integer | null">
+
+The page number of the results to fetch. For more information, see "Using pagination in the REST API."
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="per_page" type="integer | null">
+
+The number of results per page (max 100). For more information, see "Using pagination in the REST API."
 
 Default: `null`.
 
@@ -4052,6 +4470,44 @@ Default: `null`.
 
 </ParamField>
 
+## Remove organization membership for a user
+
+Action ID: `tools.github.remove_org_membership`
+
+In order to remove a user's membership with an organization, the authenticated user must be an organization owner. If the specified user is an active member of the organization, this will remove them from the organization. If the specified user has been invited to the organization, this will cancel their invitation.
+
+Reference: [https://docs.github.com/en/rest/orgs/members#remove-organization-membership-for-a-user](https://docs.github.com/en/rest/orgs/members#remove-organization-membership-for-a-user)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="username" type="string" required>
+
+The handle for the GitHub user account.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
 ## Request security advisory cve
 
 Action ID: `tools.github.request_security_advisory_cve`
@@ -4143,6 +4599,30 @@ Default: `"https://api.github.com"`.
 <ParamField path="payload" type="object | null">
 
 API-native request body passed through without validation. Body fields documented for POST /repos/&#123;owner&#125;/&#123;repo&#125;/actions/runs/&#123;run_id&#125;/rerun-failed-jobs: enable_debug_logging.
+
+Default: `null`.
+
+</ParamField>
+
+## Revoke a list of credentials
+
+Action ID: `tools.github.revoke_credentials`
+
+Submit a list of credentials to be revoked. This endpoint is intended to revoke credentials the caller does not own and may have found exposed on GitHub.com or elsewhere. It can also be used for credentials associated with an old user account that you no longer have access to. The request is sent unauthenticated, as GitHub requires, and is limited to 60 requests per hour.
+
+Reference: [https://docs.github.com/en/rest/credentials/revoke#revoke-a-list-of-credentials](https://docs.github.com/en/rest/credentials/revoke#revoke-a-list-of-credentials)
+
+### Input fields
+
+<ParamField path="credentials" type="array[string]" required>
+
+A list of credentials to be revoked, up to 1000 per request.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
 
 Default: `null`.
 
@@ -4420,6 +4900,50 @@ Default: `null`.
 
 </ParamField>
 
+## Set organization membership for a user
+
+Action ID: `tools.github.set_org_membership`
+
+Only authenticated organization owners can add a member to the organization or update the member's role. * If the authenticated user is _adding_ a member to the organization, the invited user will receive an email inviting them to the organization. The user's membership status will be `pending` until they accept the invitation. * Authenticated users can _update_ a user's membership by passing the `role` parameter.
+
+Reference: [https://docs.github.com/en/rest/orgs/members#set-organization-membership-for-a-user](https://docs.github.com/en/rest/orgs/members#set-organization-membership-for-a-user)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="role" type="string" required>
+
+The role to give the user in the organization. Can be one of: * `admin` - The user will become an owner of the organization. * `member` - The user will become a non-owner member of the organization.
+
+</ParamField>
+
+<ParamField path="username" type="string" required>
+
+The handle for the GitHub user account.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
+
+Default: `null`.
+
+</ParamField>
+
 ## Submit private vulnerability report
 
 Action ID: `tools.github.submit_private_vulnerability_report`
@@ -4663,6 +5187,50 @@ Default: `"https://api.github.com"`.
 <ParamField path="payload" type="object | null">
 
 API-native request body. Documented fields: agent_assignment, assignees, dismissed_comment, dismissed_reason, state.
+
+Default: `null`.
+
+</ParamField>
+
+## Update fine-grained PAT access
+
+Action ID: `tools.github.update_fine_grained_pat_access`
+
+Updates the access an organization member has to organization resources via a fine-grained personal access token. Limited to revoking the token's existing access. Limited to revoking a token's existing access.
+
+Reference: [https://docs.github.com/en/rest/orgs/personal-access-tokens#update-the-access-a-fine-grained-personal-access-token-has-to-organization-resources](https://docs.github.com/en/rest/orgs/personal-access-tokens#update-the-access-a-fine-grained-personal-access-token-has-to-organization-resources)
+
+### Secrets
+
+Optional secrets:
+
+- `github_app_oauth`: OAuth token `GITHUB_APP_SERVICE_TOKEN`.
+- `github_app_oauth`: OAuth token `GITHUB_APP_USER_TOKEN`.
+- `github_oauth`: OAuth token `GITHUB_USER_TOKEN`.
+
+### Input fields
+
+<ParamField path="action" type="string" required>
+
+Action to apply to the fine-grained personal access token. Valid values: `revoke`.
+
+</ParamField>
+
+<ParamField path="org" type="string" required>
+
+The organization name. The name is not case sensitive.
+
+</ParamField>
+
+<ParamField path="pat_id" type="string" required>
+
+The unique identifier of the fine-grained personal access token.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise Server. If omitted, uses the workspace variable `github.base_url`, then https://api.github.com.
 
 Default: `null`.
 

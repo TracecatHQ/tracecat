@@ -1,0 +1,71 @@
+type: action
+definition:
+  title: List permission sets provisioned to account
+  description: >-
+    Lists all the permission sets that are provisioned to a specified Amazon Web Services
+    account.
+  display_group: AWS IAM Identity Center
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/sso-admin/client/list_permission_sets_provisioned_to_account.html
+  namespace: tools.aws_identity_center
+  name: list_permission_sets_provisioned_to_account
+  expects:
+    InstanceArn:
+      type: str
+      description: >-
+        The ARN of the IAM Identity Center instance under which the operation will be executed.
+        For more information about ARNs, see Amazon Resource Names (ARNs) and Amazon Web
+        Services Service Namespaces in the Amazon Web Services General Reference.
+    AccountId:
+      type: str
+      description: >-
+        The identifier of the Amazon Web Services account from which to list the assignments.
+    ProvisioningStatus:
+      type: str | None
+      description: >-
+        The status object for the permission set provisioning operation. Valid values:
+        `LATEST_PERMISSION_SET_PROVISIONED`, `LATEST_PERMISSION_SET_NOT_PROVISIONED`.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        The maximum number of results to display for the assignment.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The pagination token for the list API. Initially the value is null. Use the output of
+        previous API calls to make subsequent calls.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_permission_sets_provisioned_to_account
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: sso-admin
+        method_name: list_permission_sets_provisioned_to_account
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          InstanceArn: ${{ inputs.InstanceArn }}
+          AccountId: ${{ inputs.AccountId }}
+          ProvisioningStatus: ${{ inputs.ProvisioningStatus }}
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.list_permission_sets_provisioned_to_account.result }}
