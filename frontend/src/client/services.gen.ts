@@ -920,6 +920,8 @@ import type {
   RefreshCustomProviderCatalogData,
   RefreshCustomProviderCatalogResponse,
   RegistryActionsGetRegistryActionData,
+  RegistryActionsGetRegistryActionReadinessData,
+  RegistryActionsGetRegistryActionReadinessResponse,
   RegistryActionsGetRegistryActionResponse,
   RegistryActionsListRegistryActionsData,
   RegistryActionsListRegistryActionsResponse,
@@ -14079,6 +14081,29 @@ export const registryActionsListRegistryActions = (
     url: "/registry/actions",
     query: {
       include_locked: data.includeLocked,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Registry Action Readiness
+ * List the actions missing credentials or OAuth integrations in a workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns RegistryActionReadinessRead Successful Response
+ * @throws ApiError
+ */
+export const registryActionsGetRegistryActionReadiness = (
+  data: RegistryActionsGetRegistryActionReadinessData
+): CancelablePromise<RegistryActionsGetRegistryActionReadinessResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/actions/readiness",
+    query: {
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",
