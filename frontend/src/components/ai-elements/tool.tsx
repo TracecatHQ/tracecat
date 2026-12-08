@@ -24,6 +24,7 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceLine,
   type TraceStatus,
@@ -81,6 +82,8 @@ export type ToolHeaderProps = {
   className?: string
   icon?: ReactNode
   state: ToolState
+  /** How many calls the line stands for, when it folds repeated calls. */
+  count?: number
 }
 
 /** How a tool state reads on its Trace line. */
@@ -135,6 +138,7 @@ export const ToolHeader = ({
   state,
   icon,
   verbs,
+  count,
 }: ToolHeaderProps) => {
   const { status, verb } = getToolLineStatus(state, verbs)
 
@@ -150,6 +154,9 @@ export const ToolHeader = ({
         <TraceTitle>
           {verb} {title}
         </TraceTitle>
+        {count !== undefined && count > 1 ? (
+          <TraceDescription>×{count}</TraceDescription>
+        ) : null}
       </TraceLine>
     </TraceCollapsibleTrigger>
   )

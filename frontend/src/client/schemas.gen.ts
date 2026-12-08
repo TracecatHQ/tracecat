@@ -38060,6 +38060,24 @@ export const $RegistryActionReadMinimal = {
   description: "API minimal read model for a registered action.",
 } as const
 
+export const $RegistryActionReadinessRead = {
+  properties: {
+    unconfigured_actions: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unconfigured Actions",
+      description:
+        "Actions missing a required workspace secret, secret key, or connected OAuth integration",
+    },
+  },
+  type: "object",
+  title: "RegistryActionReadinessRead",
+  description:
+    "Registry actions whose required credentials a workspace has not set up.",
+} as const
+
 export const $RegistryActionTemplateImpl = {
   properties: {
     type: {
