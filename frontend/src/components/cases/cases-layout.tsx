@@ -49,10 +49,7 @@ import {
 import { useToast } from "@/components/ui/use-toast"
 import type { CaseDateFilterValue, UseCasesFilters } from "@/lib/case-query"
 import { runChunkedCaseBatch } from "@/lib/cases/batch"
-import {
-  invalidateCaseHierarchy,
-  invalidateCaseListAndDetails,
-} from "@/lib/cases/invalidation"
+import { invalidateCaseListAndDetails } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { getApiErrorDetail, isQueryTimeoutError } from "@/lib/errors"
 import {
@@ -353,7 +350,7 @@ export function CasesLayout({
         successDescription: `Applied to ${count} case${count === 1 ? "" : "s"}.`,
         clearOnSuccess: true,
         setBusy: setIsChangingParent,
-        invalidate: () => invalidateCaseHierarchy(queryClient),
+        invalidate: () => invalidateCaseListAndDetails(queryClient),
       })
     },
     [batchChangeCaseParent, queryClient, runSelectionBatch, selectedCaseIds]

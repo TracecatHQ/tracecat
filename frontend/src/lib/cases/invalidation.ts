@@ -1,3 +1,4 @@
+import type { CaseUpdate } from "@/client"
 import type { QueryClient } from "@/lib/query"
 
 /**
@@ -33,20 +34,22 @@ export async function invalidateCaseFieldQueries(
  * Individual hooks should still invalidate their domain-specific keys
  * (e.g., "case-tasks", "case-tags") in addition to calling this.
  */
-export function invalidateCaseActivityQueries(
+export async function invalidateCaseActivityQueries(
   queryClient: QueryClient,
   caseId: string,
   workspaceId: string
-) {
-  queryClient.invalidateQueries({ queryKey: ["case", caseId] })
-  queryClient.invalidateQueries({
+): Promise<void> {
+  // Reading a case records a case_viewed event, so read events after it.
+  await queryClient.invalidateQueries({ queryKey: ["case", caseId] })
+  await queryClient.invalidateQueries({
     queryKey: ["case-events", caseId, workspaceId],
   })
 }
 
 /**
  * Refetch the case list and every open case with its events, after a change
- * to many cases at once. An open case's durations follow its refetch.
+ * to many cases at once or to parent/sub-case links. An open case's durations
+ * follow its refetch.
  */
 export async function invalidateCaseListAndDetails(
   queryClient: QueryClient
@@ -54,13 +57,28 @@ export async function invalidateCaseListAndDetails(
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ["cases"] }),
     queryClient.invalidateQueries({ queryKey: ["case"] }),
-    queryClient.invalidateQueries({ queryKey: ["case-events"] }),
   ])
+  // Reading a case records a case_viewed event, so read events after it.
+  await queryClient.invalidateQueries({ queryKey: ["case-events"] })
 }
 
-/** Refetch every view that shows parent/sub-case relationships. */
-export async function invalidateCaseHierarchy(
-  queryClient: QueryClient
+/**
+ * Refetch what a change to one case touched: the case list, and the case with
+ * its events and durations. Closing or resolving a case can also close its
+ * sub-cases on the server, so then every open case is refetched instead.
+ */
+export async function invalidateAfterCaseUpdate(
+  queryClient: QueryClient,
+  caseId: string,
+  workspaceId: string,
+  update: Pick<CaseUpdate, "status">
 ): Promise<void> {
-  await invalidateCaseListAndDetails(queryClient)
+  if (update.status === "closed" || update.status === "resolved") {
+    await invalidateCaseListAndDetails(queryClient)
+    return
+  }
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["cases"] }),
+    invalidateCaseActivityQueries(queryClient, caseId, workspaceId),
+  ])
 }

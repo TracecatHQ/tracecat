@@ -30,6 +30,7 @@ import type {
   CaseSeverity,
   CaseStatus,
   CaseTagRead,
+  CaseUpdate,
   CaseVerdict,
   WorkspaceMember,
 } from "@/client"
@@ -82,10 +83,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { User } from "@/lib/auth"
 import { formatCaseFieldDisplayLabel } from "@/lib/case-field-display"
-import {
-  invalidateCaseActivityQueries,
-  invalidateCaseListAndDetails,
-} from "@/lib/cases/invalidation"
+import { invalidateAfterCaseUpdate } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { useQueryClient } from "@/lib/query"
 import { durationToHumanReadable, formatISODurationCompact } from "@/lib/time"
@@ -200,10 +198,13 @@ export function CaseItem({
   const queryClient = useQueryClient()
   // Refetch the list and, if this case is open in a panel, the case itself
   // with its events and durations.
-  const refreshCaseQueries = async () => {
-    invalidateCaseActivityQueries(queryClient, caseData.id, workspaceId)
-    await queryClient.invalidateQueries({ queryKey: ["cases"] })
-  }
+  const refreshCaseQueries = async (update: Pick<CaseUpdate, "status"> = {}) =>
+    await invalidateAfterCaseUpdate(
+      queryClient,
+      caseData.id,
+      workspaceId,
+      update
+    )
   const priorityConfig = PRIORITIES[caseData.priority]
   const severityConfig = SEVERITIES[caseData.severity]
   const verdictConfig = caseData.verdict ? VERDICTS[caseData.verdict] : null
@@ -428,13 +429,7 @@ export function CaseItem({
         title: "Status updated",
         description: `Case status changed to ${STATUSES[status].label}`,
       })
-      if (status === "closed" || status === "resolved") {
-        // Closing a parent can also close its sub-cases on the server, so
-        // refetch any open sub-case (and its durations) too.
-        await invalidateCaseListAndDetails(queryClient)
-      } else {
-        await refreshCaseQueries()
-      }
+      await refreshCaseQueries({ status })
     } catch (error) {
       console.error("Failed to update status:", error)
       toast({
