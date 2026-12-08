@@ -3523,6 +3523,10 @@ export type CaseDurationChangeAnchor_Input = {
    */
   actor?: CaseDurationActorFilter | null
   /**
+   * Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.
+   */
+  ignore_creation?: boolean
+  /**
    * Whether to use the first or last matching change.
    */
   selection?: CaseDurationAnchorSelection
@@ -3557,6 +3561,10 @@ export type CaseDurationChangeAnchor_Output = {
    * Match only changes by these actors. Omit to match any.
    */
   actor?: CaseDurationActorFilter | null
+  /**
+   * Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.
+   */
+  ignore_creation?: boolean
   /**
    * Whether to use the first or last matching change.
    */

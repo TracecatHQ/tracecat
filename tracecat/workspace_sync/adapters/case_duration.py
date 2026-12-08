@@ -12,6 +12,7 @@ from tracecat.cases.durations.schemas import (
     change_anchor_from_storage,
     change_anchor_to_storage,
 )
+from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.db.models import CaseDurationDefinition
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.adapters.base import (
@@ -153,6 +154,9 @@ class CaseDurationAdapter(FlatManifestAdapter):
             owner_label="duration",
         )
         imported: list[ImportedResource] = []
+        definitions = CaseDurationDefinitionService(
+            workspace_service.session, role=workspace_service.role
+        )
         # Sort for deterministic ordering so import results are reproducible.
         for source_id, spec in sorted(durations.items()):
             # Find the row this spec maps to, or None if it should be created.
@@ -179,6 +183,9 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 # Existing match: overwrite each field in place to reconcile it.
                 for key, value in attrs.items():
                     setattr(duration, key, value)
+            # Version 1 specs name value changes as event anchors; store them
+            # as change anchors, as the API does.
+            await definitions.convert_stored_anchors(duration)
             workspace_service.session.add(duration)
             # Flush per duration so duration.id is populated before we record it.
             await workspace_service.session.flush()

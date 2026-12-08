@@ -7657,10 +7657,11 @@ async def test_case_duration_sync_round_trips_change_anchors(
         "from_values": ["new"],
         "to_values": ["in_progress"],
         "actor": {"types": ["user"], "via": ["direct"], "overrides_only": False},
+        "ignore_creation": False,
         "selection": "first",
     }
     event_end = {
-        "event": "case_closed",
+        "event": "case_viewed",
         "selection": "last",
         "timestamp_path": "created_at",
         "field_filters": {},
@@ -7695,7 +7696,7 @@ async def test_case_duration_sync_round_trips_change_anchors(
     assert duration is not None
     assert duration.start_event_type is None
     assert duration.start_anchor == {"version": 2, **change_start}
-    assert duration.end_event_type == "case_closed"
+    assert duration.end_event_type == "case_viewed"
     assert duration.end_anchor is None
 
     projection = await service.project_workspace(create_missing_mappings=False)

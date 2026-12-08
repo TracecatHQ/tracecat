@@ -35,6 +35,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
+from tracecat.cases.durations.conversion import convert_anchors
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
     CaseDurationAnchorSelection,
@@ -337,14 +338,18 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         await hold_for_customer_write(self.session, self.workspace_id)
 
         await self._ensure_unique_name(params.name)
-        _ensure_anchors_compatible(params.start_anchor, params.end_anchor)
+        # Value-change event anchors are stored as change anchors.
+        start_anchor, end_anchor = await convert_anchors(
+            self.session, self.workspace_id, (params.start_anchor, params.end_anchor)
+        )
+        _ensure_anchors_compatible(start_anchor, end_anchor)
 
         entity = CaseDurationDefinitionDB(
             workspace_id=self.workspace_id,
             name=params.name,
             description=params.description,
-            **self._anchor_attributes(params.start_anchor, "start"),
-            **self._anchor_attributes(params.end_anchor, "end"),
+            **self._anchor_attributes(start_anchor, "start"),
+            **self._anchor_attributes(end_anchor, "end"),
         )
         self.session.add(entity)
         try:
@@ -394,6 +399,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "Start anchor cannot be null when updating a duration definition."
                 )
+            [start_anchor] = await convert_anchors(
+                self.session, self.workspace_id, (start_anchor,)
+            )
             self._apply_anchor(entity, start_anchor, "start")
 
         if "end_anchor" in set_fields:
@@ -402,6 +410,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "End anchor cannot be null when updating a duration definition."
                 )
+            [end_anchor] = await convert_anchors(
+                self.session, self.workspace_id, (end_anchor,)
+            )
             self._apply_anchor(entity, end_anchor, "end")
 
         if {"start_anchor", "end_anchor"} & set_fields:
@@ -437,6 +448,27 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         await self.session.delete(entity)
         await self.session.commit()
 
+    async def convert_stored_anchors(self, entity: CaseDurationDefinitionDB) -> bool:
+        """Store a definition's value-change event anchors as change anchors.
+
+        Used for definitions written without the service (Git sync imports)
+        and for the one-off move of stored definitions. Occurrence and legacy
+        anchors stay event anchors.
+
+        Returns:
+            Whether either anchor changed.
+        """
+        stored = self._anchors_from_entity(entity)
+        start, end = await convert_anchors(self.session, entity.workspace_id, stored)
+        changed = False
+        if start is not stored[0]:
+            self._apply_anchor(entity, start, "start")
+            changed = True
+        if end is not stored[1]:
+            self._apply_anchor(entity, end, "end")
+            changed = True
+        return changed
+
     async def _get_definition_entity(
         self, duration_id: uuid.UUID
     ) -> CaseDurationDefinitionDB:
@@ -468,6 +500,19 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
     def _to_read_model(
         self, entity: CaseDurationDefinitionDB
     ) -> CaseDurationDefinitionRead:
+        start_anchor, end_anchor = self._anchors_from_entity(entity)
+        return CaseDurationDefinitionRead(
+            id=entity.id,
+            name=entity.name,
+            description=entity.description,
+            start_anchor=start_anchor,
+            end_anchor=end_anchor,
+        )
+
+    def _anchors_from_entity(
+        self, entity: CaseDurationDefinitionDB
+    ) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
+        """A stored definition's start and end anchors."""
         start_anchor: CaseDurationAnchor = (
             change_anchor_from_storage(entity.start_anchor)
             if entity.start_anchor is not None
@@ -478,13 +523,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             if entity.end_anchor is not None
             else self._anchor_from_entity(entity, "end")
         )
-        return CaseDurationDefinitionRead(
-            id=entity.id,
-            name=entity.name,
-            description=entity.description,
-            start_anchor=start_anchor,
-            end_anchor=end_anchor,
-        )
+        return start_anchor, end_anchor
 
     def _anchor_from_entity(
         self, entity: CaseDurationDefinitionDB, prefix: Literal["start", "end"]
@@ -1335,6 +1374,9 @@ class CaseDurationService(BaseWorkspaceService):
             conditions.append(_sql_value_in(from_value, anchor.from_values))
         if anchor.actor is not None:
             conditions.extend(self._actor_conditions(anchor, line))
+        if anchor.ignore_creation:
+            # Lines a case is created with belong to its case_created event.
+            conditions.append(CaseEvent.type != CaseEventType.CASE_CREATED)
         order_by = (
             (line.created_at.desc(), line.id.desc())
             if anchor.selection is CaseDurationAnchorSelection.LAST

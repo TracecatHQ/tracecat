@@ -12339,6 +12339,12 @@ export const $CaseDurationChangeAnchor_Input = {
       ],
       description: "Match only changes by these actors. Omit to match any.",
     },
+    ignore_creation: {
+      type: "boolean",
+      title: "Ignore Creation",
+      description: `Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.`,
+      default: false,
+    },
     selection: {
       $ref: "#/components/schemas/CaseDurationAnchorSelection",
       description: "Whether to use the first or last matching change.",
@@ -12414,6 +12420,12 @@ export const $CaseDurationChangeAnchor_Output = {
         },
       ],
       description: "Match only changes by these actors. Omit to match any.",
+    },
+    ignore_creation: {
+      type: "boolean",
+      title: "Ignore Creation",
+      description: `Skip the values a case was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes.`,
+      default: false,
     },
     selection: {
       $ref: "#/components/schemas/CaseDurationAnchorSelection",

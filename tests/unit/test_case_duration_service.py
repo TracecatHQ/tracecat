@@ -13,11 +13,13 @@ from tracecat.cases.durations import (
     CaseDurationComputation,
     CaseDurationCreate,
     CaseDurationDefinitionCreate,
+    CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
 )
 from tracecat.cases.durations.records import CaseDurationRecordsService
+from tracecat.cases.durations.schemas import CaseDurationChangeAnchor
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
@@ -67,6 +69,25 @@ async def _compute(
         await service.session.scalars(select(Case).where(Case.id == case_id))
     ).one()
     return (await service.compute_durations([case_obj]))[case_id]
+
+
+async def _create_unconverted(
+    definition_service: CaseDurationDefinitionService,
+    params: CaseDurationDefinitionCreate,
+) -> CaseDurationDefinitionRead:
+    """Store a definition with its event anchors as given, as definitions were
+    stored before value changes moved to change anchors. Those are still
+    matched against case events until they are moved."""
+    entity = CaseDurationDefinitionDB(
+        workspace_id=definition_service.workspace_id,
+        name=params.name,
+        description=params.description,
+        **definition_service._anchor_attributes(params.start_anchor, "start"),
+        **definition_service._anchor_attributes(params.end_anchor, "end"),
+    )
+    definition_service.session.add(entity)
+    await definition_service.session.flush()
+    return definition_service._to_read_model(entity)
 
 
 def make_case_create(
@@ -384,7 +405,8 @@ async def test_duration_filters_match_custom_field_changes(
     definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
     duration_service = CaseDurationService(session=session, role=svc_role)
 
-    await definition_service.create_definition(
+    await _create_unconverted(
+        definition_service,
         CaseDurationDefinitionCreate(
             name="Time to severity score update",
             start_anchor=CaseDurationEventAnchor(
@@ -394,7 +416,7 @@ async def test_duration_filters_match_custom_field_changes(
                 event_type=CaseEventType.FIELDS_CHANGED,
                 filters=CaseDurationEventFilters(field_ids=["severity_score"]),
             ),
-        )
+        ),
     )
 
     case = await cases_service.create_case(make_case_create())
@@ -516,25 +538,25 @@ async def test_duration_definition_update_accepts_nested_anchor_models(
 
     updated = await definition_service.update_definition(definition.id, update_payload)
 
-    assert isinstance(updated.start_anchor, CaseDurationEventAnchor)
-    assert isinstance(updated.end_anchor, CaseDurationEventAnchor)
-    assert updated.start_anchor.event_type == CaseEventType.STATUS_CHANGED
-    assert updated.start_anchor.selection == CaseDurationAnchorSelection.LAST
-    assert updated.start_anchor.filters == CaseDurationEventFilters(
-        new_values=[CaseStatus.IN_PROGRESS.value]
+    # Value-change event anchors are stored as the equivalent change anchors.
+    expected_start = CaseDurationChangeAnchor(
+        field="status",
+        to_values=[CaseStatus.IN_PROGRESS.value],
+        ignore_creation=True,
+        selection=CaseDurationAnchorSelection.LAST,
     )
-    assert updated.end_anchor.selection == CaseDurationAnchorSelection.FIRST
-    assert updated.end_anchor.filters == CaseDurationEventFilters(
-        new_values=[CaseStatus.RESOLVED.value]
+    expected_end = CaseDurationChangeAnchor(
+        field="status",
+        to_values=[CaseStatus.RESOLVED.value],
+        ignore_creation=True,
+        selection=CaseDurationAnchorSelection.FIRST,
     )
+    assert updated.start_anchor == expected_start
+    assert updated.end_anchor == expected_end
 
     persisted = await definition_service.get_definition(definition.id)
-    assert isinstance(persisted.start_anchor, CaseDurationEventAnchor)
-    assert persisted.start_anchor.event_type == CaseEventType.STATUS_CHANGED
-    assert persisted.start_anchor.selection == CaseDurationAnchorSelection.LAST
-    assert persisted.start_anchor.filters == CaseDurationEventFilters(
-        new_values=[CaseStatus.IN_PROGRESS.value]
-    )
+    assert persisted.start_anchor == expected_start
+    assert persisted.end_anchor == expected_end
 
 
 @pytest.mark.anyio
@@ -894,7 +916,8 @@ async def test_compute_durations_batch_applies_start_bound_per_case(
     definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
     duration_service = CaseDurationService(session=session, role=svc_role)
 
-    await definition_service.create_definition(
+    await _create_unconverted(
+        definition_service,
         CaseDurationDefinitionCreate(
             name="Time from progress to resolve",
             start_anchor=CaseDurationEventAnchor(
@@ -909,7 +932,7 @@ async def test_compute_durations_batch_applies_start_bound_per_case(
                     new_values=[CaseStatus.RESOLVED.value]
                 ),
             ),
-        )
+        ),
     )
 
     case1 = await cases_service.create_case(make_case_create(summary="Case 1"))
@@ -1516,14 +1539,16 @@ async def test_shared_end_anchor_is_bounded_by_each_definitions_start(
         event_type=CaseEventType.STATUS_CHANGED,
         filters=CaseDurationEventFilters(new_values=[CaseStatus.RESOLVED.value]),
     )
-    from_created = await definition_service.create_definition(
+    from_created = await _create_unconverted(
+        definition_service,
         CaseDurationDefinitionCreate(
             name="Created to resolved",
             start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
             end_anchor=resolved,
-        )
+        ),
     )
-    from_progress = await definition_service.create_definition(
+    from_progress = await _create_unconverted(
+        definition_service,
         CaseDurationDefinitionCreate(
             name="In progress to resolved",
             start_anchor=CaseDurationEventAnchor(
@@ -1533,7 +1558,7 @@ async def test_shared_end_anchor_is_bounded_by_each_definitions_start(
                 ),
             ),
             end_anchor=resolved,
-        )
+        ),
     )
     case = await cases_service.create_case(make_case_create())
     base = datetime.now(UTC)

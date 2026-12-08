@@ -397,7 +397,8 @@ async def test_change_anchor_round_trips_through_storage(
         to_values=[True],
         actor=CaseDurationActorFilter(types=[ChangeActorType.AGENT]),
     )
-    end = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+    # An occurrence anchor: it stays an event anchor.
+    end = CaseDurationEventAnchor(event_type=CaseEventType.CASE_VIEWED)
 
     created = await definitions.create_definition(
         CaseDurationDefinitionCreate(name="Tagged", start_anchor=start, end_anchor=end)

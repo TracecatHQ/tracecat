@@ -295,6 +295,14 @@ class CaseDurationChangeAnchor(BaseModel):
         default=None,
         description="Match only changes by these actors. Omit to match any.",
     )
+    ignore_creation: bool = Field(
+        default=False,
+        description=(
+            "Skip the values a case was created with, so only later changes "
+            'match. For example, with to_values ["high"], a case created '
+            "with high priority doesn't match until its priority changes."
+        ),
+    )
     selection: CaseDurationAnchorSelection = Field(
         default=CaseDurationAnchorSelection.FIRST,
         description="Whether to use the first or last matching change.",
