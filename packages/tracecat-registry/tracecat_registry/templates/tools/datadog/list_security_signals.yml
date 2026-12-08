@@ -26,13 +26,13 @@ definition:
       default: 100
     base_url:
       type: str | None
-      description: Datadog site API URL.
+      description: Datadog site API URL. Used only when the `datadog.base_url` workspace variable is not set.
       default: null
   steps:
     - ref: query_security_signals
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.datadog.base_url }}/api/v2/security_monitoring/signals/search
+        url: ${{ VARS.datadog.base_url || inputs.base_url }}/api/v2/security_monitoring/signals/search
         method: POST
         headers:
           DD-API-KEY: ${{ SECRETS.datadog.DATADOG_API_KEY }}

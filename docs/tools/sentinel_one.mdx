@@ -28,7 +28,7 @@ ID of the agent/device to abort scan on.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -66,7 +66,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne console URL.
+SentinelOne console URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -158,7 +158,7 @@ SDL query ID returned by submit_powerquery.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL. /sdl is appended automatically.
+SentinelOne tenant URL. /sdl is appended automatically. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -196,7 +196,7 @@ ID of the agent to disable.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -234,7 +234,7 @@ ID of the agent to enable.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -278,7 +278,7 @@ SDL query ID returned by submit_powerquery.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL. /sdl is appended automatically.
+SentinelOne tenant URL. /sdl is appended automatically. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -324,7 +324,7 @@ ID of the agent/device to scan.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -354,7 +354,7 @@ ID of the endpoint/agent to disconnect.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -378,7 +378,7 @@ Required secrets:
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -422,7 +422,7 @@ Start time for the query (inclusive).
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -462,7 +462,7 @@ Required secrets:
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -522,7 +522,7 @@ Start time for the query (inclusive).
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -568,7 +568,7 @@ Account ID to filter agents by.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -606,7 +606,7 @@ Email address to search for in agent user fields.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -644,7 +644,7 @@ File hash (MD5, SHA1, SHA256) to search for in agent threats.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -682,7 +682,7 @@ Group ID to filter agents by.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -720,7 +720,7 @@ Hostname/computer name to search for (supports partial matches).
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -758,7 +758,7 @@ IP address to search for (supports partial matches).
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -796,7 +796,7 @@ MAC address to search for (supports partial matches, e.g., "aa:0f" or "41:")
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne console base URL (e.g., https://your-tenant.sentinelone.net)
+SentinelOne console base URL (e.g., https://your-tenant.sentinelone.net). Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -842,7 +842,7 @@ Machine types to include (e.g., laptop, desktop, server)
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne console base URL (e.g., https://your-tenant.sentinelone.net)
+SentinelOne console base URL (e.g., https://your-tenant.sentinelone.net). Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -888,7 +888,7 @@ OS types to include (e.g., windows, linux, macos, windows_legacy)
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne console base URL (e.g., https://your-tenant.sentinelone.net)
+SentinelOne console base URL (e.g., https://your-tenant.sentinelone.net). Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -958,7 +958,7 @@ Default: `"ApiToken"`.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -966,7 +966,7 @@ Default: `null`.
 
 <ParamField path="endpoint" type="string">
 
-GraphQL endpoint path appended to base_url.
+GraphQL endpoint path, joined to the tenant URL as a path.
 
 Default: `"/web/api/v2.1/graphql"`.
 
@@ -1020,7 +1020,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL. /sdl is appended automatically.
+SentinelOne tenant URL. /sdl is appended automatically. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -1138,7 +1138,7 @@ Default: `null`.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL. /sdl is appended automatically.
+SentinelOne tenant URL. /sdl is appended automatically. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -1232,7 +1232,7 @@ ID of the endpoint/agent to connect.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -1268,7 +1268,7 @@ Analyst verdict to apply to the alerts.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
@@ -1304,7 +1304,7 @@ Incident status to apply to the alerts.
 
 <ParamField path="base_url" type="string | null">
 
-SentinelOne tenant URL.
+SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
 
 Default: `null`.
 
