@@ -583,6 +583,18 @@ class LLMForwardRequest:
     body: bytes
 
 
+def _json_body_and_headers(
+    data: dict[str, Any], headers: dict[str, str]
+) -> tuple[bytes, dict[str, str]]:
+    """Serialize ``data`` as the body, with a ``Content-Length`` that matches it."""
+    body = orjson.dumps(data)
+    headers = {
+        key: value for key, value in headers.items() if key.lower() != "content-length"
+    }
+    headers["Content-Length"] = str(len(body))
+    return body, headers
+
+
 @dataclass(frozen=True, slots=True)
 class LLMRoute:
     """One upstream target the proxy can forward a request to.
@@ -712,7 +724,6 @@ class LLMRoute:
         body: bytes,
         data: dict[str, Any] | None,
         headers: dict[str, str],
-        metered_route_path: str | None = None,
     ) -> tuple[bytes, dict[str, str]]:
         """Build outbound body and headers for this route.
 
@@ -726,8 +737,6 @@ class LLMRoute:
             body: Raw inbound request body.
             data: Parsed JSON body, if the request body was a JSON object.
             headers: Current outbound headers.
-            metered_route_path: Route path of a call the proxy meters, so the
-                request can ask the provider to report usage.
 
         Returns:
             Body bytes and headers to forward upstream.
@@ -735,33 +744,19 @@ class LLMRoute:
         if data is None:
             return body, headers
 
-        forward_data = self._forward_data(data, metered_route_path)
+        forward_data = self._forward_data(data)
         if forward_data is None:
             return body, headers
-
-        body = orjson.dumps(forward_data)
-        headers = {
-            key: value
-            for key, value in headers.items()
-            if key.lower() != "content-length"
-        }
-        headers["Content-Length"] = str(len(body))
-        return body, headers
+        return _json_body_and_headers(forward_data, headers)
 
     @property
     def _applies_provider_cleanup(self) -> bool:
         """Whether this route rewrites requests down to the whitelisted surface."""
         return self.local_provider_cleanup and self.model_provider != "anthropic"
 
-    def _forward_data(
-        self, data: dict[str, Any], metered_route_path: str | None
-    ) -> dict[str, Any] | None:
+    def _forward_data(self, data: dict[str, Any]) -> dict[str, Any] | None:
         """Return rewritten request JSON, or None when the original can pass through."""
-        forward_data = dict(
-            data
-            if metered_route_path is None
-            else prepare_metered_request(metered_route_path, data)
-        )
+        forward_data = dict(data)
         if self.upstream_model_name is not None:
             forward_data["model"] = self.upstream_model_name
         if self._applies_provider_cleanup:
@@ -776,7 +771,6 @@ class LLMRoute:
         headers: dict[str, str],
         body: bytes,
         data: dict[str, Any] | None,
-        metered_route_path: str | None = None,
     ) -> LLMForwardRequest:
         """Prepare a sandbox request for this route's upstream.
 
@@ -788,16 +782,12 @@ class LLMRoute:
             headers: Parsed inbound request headers from the sandbox.
             body: Raw inbound request body.
             data: Parsed JSON body, if the request body was a JSON object.
-            metered_route_path: Route path of a call the proxy meters.
 
         Returns:
             Prepared request for the upstream HTTP client.
         """
         body, headers = self.forward_body_and_headers(
-            body=body,
-            data=data,
-            headers=headers,
-            metered_route_path=metered_route_path,
+            body=body, data=data, headers=headers
         )
         headers = self.forward_headers(headers)
         if self.is_direct and self.authorization:
@@ -2048,12 +2038,13 @@ class LLMSocketProxy:
         route = self.routing_plan.resolve(request_model)
         # The gateway records managed calls; the proxy meters direct ones.
         recorder = self._usage_recorder if route.is_direct else None
+        if recorder is not None and data is not None:
+            metered = prepare_metered_request(route_path, data)
+            if metered is not data:
+                data = metered
+                body, headers = _json_body_and_headers(metered, headers)
         upstream_request = route.prepare_forward_request(
-            path=path,
-            headers=headers,
-            body=body,
-            data=data,
-            metered_route_path=route_path if recorder else None,
+            path=path, headers=headers, body=body, data=data
         )
         if not route.is_direct:
             # Lets gateway logs be joined to proxy failures for this request.
