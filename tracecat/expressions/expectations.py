@@ -106,7 +106,7 @@ class TypeTransformer(Transformer):
     @v_args(inline=True)
     def union_type(self, *types) -> type:
         logger.trace("Union type:", types=types)
-        return Union[types]  # noqa: UP007  # pyright: ignore[reportReturnType]
+        return Union[types]  # noqa: UP007  # ty: ignore[invalid-explicit-return]
 
     @v_args(inline=True)
     def reference_type(self, name) -> str:
@@ -133,7 +133,7 @@ class TypeTransformer(Transformer):
             seen_values.add(value_lower)
             literal_values.append(value)
 
-        literal_type = Literal.__getitem__(tuple(literal_values))  # pyright: ignore[reportAttributeAccessIssue]
+        literal_type = Literal.__getitem__(tuple(literal_values))
         logger.trace("Enum literal type:", field=self.field_name, values=literal_values)
         return literal_type
 
@@ -169,18 +169,24 @@ def parse_type(type_string: str, field_name: str) -> Any:
 def create_expectation_model(
     schema: Mapping[str, ExpectedField | Mapping[str, Any]],
     model_name: str = "ExpectedSchemaModel",
+    *,
+    include_ui_metadata: bool = True,
 ) -> type[BaseModel]:
     fields = {}
     for field_name, field_info in schema.items():
-        field_info_kwargs = {}
+        field_info_kwargs: dict[str, Any] = {}
         # Defensive validation
-        validated_field_info = ExpectedField.model_validate(field_info)
+        validated_field_info = (
+            field_info
+            if isinstance(field_info, ExpectedField)
+            else ExpectedField.model_validate(field_info)
+        )
 
         # Extract metadata
         field_type: type = parse_type(validated_field_info.type, field_name)
         description = validated_field_info.description
 
-        if description:
+        if include_ui_metadata and description:
             field_info_kwargs["description"] = description
 
         if validated_field_info.has_default():
@@ -190,16 +196,19 @@ def create_expectation_model(
             # Use ... (ellipsis) to indicate a required field in Pydantic
             field_info_kwargs["default"] = ...
 
-        # Handle Tracecat component annotations
-        # Check if the field type has component annotations
-        # Get the default UI for the field
-        non_null_field_type = type_drop_null(field_type)
-        components = get_components_for_union_type(non_null_field_type)
+        if include_ui_metadata:
+            # Handle Tracecat component annotations
+            # Check if the field type has component annotations
+            # Get the default UI for the field
+            non_null_field_type = type_drop_null(field_type)
+            components = get_components_for_union_type(non_null_field_type)
 
-        # Add components to field metadata if they exist
-        if components:
-            jsonschema_extra = field_info_kwargs.setdefault("json_schema_extra", {})
-            jsonschema_extra["x-tracecat-component"] = to_jsonable_python(components)
+            # Add components to field metadata if they exist
+            if components:
+                jsonschema_extra = field_info_kwargs.setdefault("json_schema_extra", {})
+                jsonschema_extra["x-tracecat-component"] = to_jsonable_python(
+                    components
+                )
 
         field = Field(**field_info_kwargs)
         fields[field_name] = (field_type, field)
@@ -209,5 +218,5 @@ def create_expectation_model(
         model_name,
         __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
         **fields,
-    )
+    )  # ty: ignore[no-matching-overload]
     return model

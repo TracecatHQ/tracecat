@@ -823,8 +823,8 @@ class DSLScheduler:
                 await self.queue.put(next_task)
         self.logger.trace(
             "Queued tasks",
-            visited_tasks=list(self.completed_tasks),
-            tasks=list(self.tasks.keys()),
+            visited_count=len(self.completed_tasks),
+            task_count=len(self.tasks),
             queue_size=self.queue.qsize(),
         )
 
@@ -1054,7 +1054,7 @@ class DSLScheduler:
         )
         self.logger.debug(
             "All tasks completed (details)",
-            completed_tasks=list(self.completed_tasks),
+            completed_tasks=self.completed_tasks,
         )
         return None
 

@@ -82,7 +82,7 @@ async def test_effective_branding_requires_entitlement(
 ) -> None:
     _patch_settings(monkeypatch, entitled=False, stored=STORED)
     branding = await branding_service.get_effective_branding(
-        session=None,  # pyright: ignore[reportArgumentType]
+        session=None,  # ty: ignore[invalid-argument-type]
         org_id=uuid.uuid4(),
     )
     assert branding == BrandingRead()
@@ -95,7 +95,7 @@ async def test_effective_branding_returns_stored_values(
 ) -> None:
     _patch_settings(monkeypatch, entitled=True, stored=STORED)
     branding = await branding_service.get_effective_branding(
-        session=None,  # pyright: ignore[reportArgumentType]
+        session=None,  # ty: ignore[invalid-argument-type]
         org_id=uuid.uuid4(),
     )
     assert branding == BrandingRead(
@@ -116,7 +116,7 @@ async def test_effective_branding_ignores_corrupt_rows(
         stored={**STORED, "branding_primary_color_light": "javascript:alert(1)"},
     )
     branding = await branding_service.get_effective_branding(
-        session=None,  # pyright: ignore[reportArgumentType]
+        session=None,  # ty: ignore[invalid-argument-type]
         org_id=uuid.uuid4(),
     )
     assert branding == BrandingRead()

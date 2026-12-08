@@ -425,7 +425,7 @@ describe("AgentsDashboard entitlement split", () => {
 
     it.each([
       ["custom.first", "custom.second"],
-      ["tools.gitlab", "tools.misp", "tools.opensearch"],
+      ["tools.unregistered_a", "tools.unregistered_b", "tools.unregistered_c"],
       ["ai", "ai.skill"],
     ])("preserves namespaces sharing one icon: %s", async (...namespaces) => {
       renderPreset({

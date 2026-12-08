@@ -547,7 +547,7 @@ def _sanitize_event(
     """Reduce a Sentry event to the shared privacy-reviewed schema."""
     sanitized_event = cast(
         Event,
-        {key: event[key] for key in allowed_event_fields if key in event},
+        {key: event[key] for key in allowed_event_fields if key in event},  # ty: ignore[non-literal-typed-dict-key]
     )
 
     tags = event.get("tags")

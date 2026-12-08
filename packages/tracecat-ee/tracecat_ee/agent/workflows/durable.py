@@ -265,6 +265,7 @@ def _build_approved_tool_run_input(
         logical_time=logical_time,
         environment=environment,
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call.tool_call_id,
         tunnel=(tool_tunnels or {}).get(action_name),
     )
 
@@ -595,7 +596,6 @@ class _PendingTurn:
 @workflow.defn
 class DurableAgentWorkflow:
     # Instance variables initialized in run() before _run_with_agent_executor()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
 
@@ -702,7 +702,7 @@ class DurableAgentWorkflow:
             resolve_custom_model_provider_config_activity,
             args=(self.role, cfg.catalog_id, False, cfg.model_provider),
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
         cfg.base_url = result.base_url
         cfg.passthrough = result.passthrough
@@ -748,7 +748,7 @@ class DurableAgentWorkflow:
                     role=self.role, **source.model_dump()
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
         else:
             # Pre-patch histories ran inline configs as given.
@@ -786,7 +786,7 @@ class DurableAgentWorkflow:
                 follow_latest_versions=follow_latest_versions,
             ),
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
 
     def _mint_scope_mcp_token(
@@ -1443,7 +1443,7 @@ class DurableAgentWorkflow:
                 load_session_activity,
                 LoadSessionInput(role=self.role, session_id=self.session_id),
                 start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
             if preserved_binding := _preserved_agents_binding(load_result):
                 agents_result = await self._resolve_agents_config(
@@ -1529,7 +1529,7 @@ class DurableAgentWorkflow:
                 load_session_activity,
                 LoadSessionInput(role=self.role, session_id=self.session_id),
                 start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
 
         if load_result.found and load_result.sdk_session_id:
@@ -1574,6 +1574,7 @@ class DurableAgentWorkflow:
             user_prompt=args.agent_args.user_prompt,
             origin=args.agent_args.origin,
             author_id=args.agent_args.author_id,
+            from_session_id=args.agent_args.from_session_id,
             config=cfg,
             role=self.role,
             mcp_auth_token=compiled_run.root.mcp_auth_token,
@@ -1810,6 +1811,7 @@ class DurableAgentWorkflow:
                     user_prompt=args.agent_args.user_prompt,
                     origin=args.agent_args.origin,
                     author_id=args.agent_args.author_id,
+                    from_session_id=args.agent_args.from_session_id,
                     config=cfg,
                     role=self.role,
                     mcp_auth_token=compiled_run.root.mcp_auth_token,

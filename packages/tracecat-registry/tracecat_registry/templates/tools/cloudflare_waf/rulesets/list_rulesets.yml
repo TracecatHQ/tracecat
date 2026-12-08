@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: List rulesets
+  description: >-
+    Fetches all rulesets of an account or zone. The returned information does not include the
+    rules in each ruleset. Calls GET /accounts/{account_id}/rulesets or GET
+    /zones/{zone_id}/rulesets directly so the response keeps `result_info.cursor` for paging.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rulesets/methods/list/
+  namespace: tools.cloudflare_waf
+  name: list_rulesets
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+    cursor:
+      type: str | None
+      description: >-
+        The cursor to use for the next page.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        The number of rulesets to return per page. Maximum 50.
+      default: null
+  steps:
+    # Not tools.cloudflare_sdk: since cloudflare 5.10.0, rulesets.list() unwraps `result` and
+    # drops `result_info`, which holds the cursor for the next page.
+    - ref: build_path
+      action: core.script.run_python
+      args:
+        inputs:
+          account_id: ${{ inputs.account_id }}
+          zone_id: ${{ inputs.zone_id }}
+        script: |
+          from urllib.parse import quote
+
+          def main(account_id, zone_id):
+              # Same scope checks as the Cloudflare SDK's rulesets.list().
+              if account_id and zone_id:
+                  raise ValueError("You cannot provide both account_id and zone_id")
+              if account_id:
+                  return f"accounts/{quote(account_id, safe='')}"
+              if zone_id:
+                  return f"zones/{quote(zone_id, safe='')}"
+              raise ValueError("You must provide either account_id or zone_id")
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/${{ steps.build_path.result }}/rulesets
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          cursor: ${{ inputs.cursor }}
+          per_page: ${{ inputs.per_page }}
+  returns: ${{ steps.request.result }}

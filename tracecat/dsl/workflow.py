@@ -27,11 +27,11 @@ from temporalio.exceptions import (
 )
 
 with workflow.unsafe.imports_passed_through():
-    import dateparser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.ext.parser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.lexer  # noqa  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.parser  # noqa  # pyright: ignore[reportUnusedImport]
-    import tracecat_registry  # noqa  # pyright: ignore[reportUnusedImport]
+    import dateparser  # noqa: F401
+    import jsonpath_ng.ext.parser  # noqa: F401
+    import jsonpath_ng.lexer  # noqa
+    import jsonpath_ng.parser  # noqa
+    import tracecat_registry  # noqa
     from pydantic import ValidationError
     from tracecat_ee.agent.schemas import AgentActionArgs
     from tracecat_ee.agent.types import AgentWorkflowID
@@ -262,7 +262,6 @@ class DSLWorkflow:
     """
 
     # Instance variables initialized in run() before _run_workflow()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     dsl: DSLInput
     dispatch_type: str
     registry_lock: RegistryLock
@@ -575,7 +574,7 @@ class DSLWorkflow:
                         trigger_inputs=trigger_inputs,
                         key=trigger_key(str(self.workspace_id), self.wf_exec_id),
                     ),
-                    start_to_close_timeout=timedelta(seconds=10),
+                    start_to_close_timeout=timedelta(seconds=60),
                     retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             except ActivityError as e:
@@ -1672,7 +1671,7 @@ class DSLWorkflow:
         try:
             self.dependency_plan = await workflow.execute_activity(
                 DSLActivities.compile_dsl_dependencies_activity,
-                arg=self.dsl,
+                args=[self.dsl],
                 start_to_close_timeout=self.start_to_close_timeout,
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
             )

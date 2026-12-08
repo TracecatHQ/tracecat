@@ -22,13 +22,13 @@ def platform_allowlist(monkeypatch: pytest.MonkeyPatch) -> dict[str, OrgIPAllowl
 
     async def fake_loader() -> OrgIPAllowlist:
         calls.append(None)
-        return state["allowlist"]
+        return state["allowlist"]  # ty: ignore[invalid-explicit-return]
 
     monkeypatch.setattr(
         ip_allowlist_enforcement, "get_platform_admin_ip_allowlist", fake_loader
     )
     state["calls"] = calls  # type: ignore[assignment]
-    return state
+    return state  # ty: ignore[invalid-explicit-return]
 
 
 @pytest.mark.anyio

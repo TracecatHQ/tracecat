@@ -1113,9 +1113,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
         creator_ids = {s.created_by for s in sessions if s.created_by}
         users_by_id: dict[uuid.UUID, User] = {}
         if creator_ids:
-            user_stmt = select(User).where(
-                User.id.in_(list(creator_ids))  # pyright: ignore[reportAttributeAccessIssue]
-            )
+            user_stmt = select(User).where(User.id.in_(list(creator_ids)))  # ty: ignore[missing-attribute]
             user_result = await self.session.execute(user_stmt)
             users_by_id = {u.id: u for u in user_result.scalars().all()}
 

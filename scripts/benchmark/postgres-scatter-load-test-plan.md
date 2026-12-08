@@ -825,7 +825,7 @@ orchestrator are implemented. The experiment still needs to:
 - `shellcheck -x scripts/cluster`
 - `uv run ruff check <changed Python files>`
 - `uv run ruff format --check <changed Python files>`
-- `uv run basedpyright <changed Python files>`
+- `uv run ty check <changed Python files>`
 - A low-load end-to-end smoke run that verifies cgroup limits,
   `max_connections`, reserved connections, effective pool settings, and that
   Temporal persistence points at `temporal_postgres_db`

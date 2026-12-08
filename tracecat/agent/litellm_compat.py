@@ -112,7 +112,7 @@ def _patch_sse_stream_errors() -> None:
     ) -> AsyncGenerator[str, None]:
         return _http_errors_as_sse_events(original(*args, **kwargs))
 
-    ProxyBaseLLMRequestProcessing.async_sse_data_generator = staticmethod(  # pyright: ignore[reportAttributeAccessIssue]
+    ProxyBaseLLMRequestProcessing.async_sse_data_generator = staticmethod(  # ty: ignore[invalid-assignment]
         patched_async_sse_data_generator
     )
     _sse_stream_errors_patched = True

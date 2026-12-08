@@ -10,6 +10,7 @@ from tracecat.auth.types import Role
 from tracecat.cases import dependencies as case_dependencies
 from tracecat.cases import internal_router as internal_cases_router
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
+from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.hierarchy import CaseHierarchyService
 from tracecat.cases.rows.schemas import CaseTableRowRead
 from tracecat.cases.schemas import CaseBatchItemResult, CaseBatchResponse
@@ -237,28 +238,31 @@ async def test_internal_list_case_events_includes_comment_activity(
     test_admin_role: Role,
     mock_internal_case: Case,
 ) -> None:
-    db_event = AsyncMock()
-    db_event.type = CaseEventType.COMMENT_CREATED
-    db_event.user_id = test_admin_role.user_id
-    db_event.created_at = datetime(2026, 1, 1, tzinfo=UTC)
     comment_id = uuid.uuid4()
-    db_event.data = {
-        "comment_id": str(comment_id),
-        "parent_id": None,
-        "thread_root_id": str(comment_id),
-        "wf_exec_id": None,
-    }
+    event = CaseEventRead.model_validate(
+        {
+            "type": CaseEventType.COMMENT_CREATED,
+            "user_id": test_admin_role.user_id,
+            "created_at": datetime(2026, 1, 1, tzinfo=UTC),
+            "actor": {
+                "actor_type": "user",
+                "actor_id": str(test_admin_role.user_id),
+                "via": "workflow",
+                "wf_exec_id": "wf_1/exec_1",
+            },
+            "comment_id": str(comment_id),
+            "parent_id": None,
+            "thread_root_id": str(comment_id),
+        }
+    )
 
-    with (
-        patch.object(internal_cases_router, "CasesService") as mock_service_cls,
-        patch.object(
-            internal_cases_router, "search_users", new=AsyncMock(return_value=[])
-        ),
-    ):
+    with patch.object(internal_cases_router, "CasesService") as mock_service_cls:
         mock_service = AsyncMock()
         mock_service.get_case.return_value = mock_internal_case
         mock_service.events = AsyncMock()
-        mock_service.events.list_events.return_value = [db_event]
+        mock_service.events.list_events_with_users.return_value = CaseEventsWithUsers(
+            events=[event], users=[]
+        )
         mock_service_cls.return_value = mock_service
 
         response = action_gateway_client.get(

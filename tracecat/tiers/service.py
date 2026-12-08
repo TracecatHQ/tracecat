@@ -186,7 +186,7 @@ class TierService(BaseService):
         def resolve_entitlement(key: str, default: bool = False) -> bool:
             """Resolve entitlement: org override takes precedence, then tier default."""
             if key in overrides:
-                return overrides[key]
+                return overrides[key]  # ty: ignore[non-literal-typed-dict-key]
             return tier_entitlements.get(key, default)
 
         return EffectiveEntitlements(

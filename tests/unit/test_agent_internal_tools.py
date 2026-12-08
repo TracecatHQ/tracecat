@@ -410,7 +410,7 @@ async def test_update_preset_allows_configured_oauth_tool_add(monkeypatch):
         return updated_preset
 
     async def _build_preset(_preset):
-        return _build_preset_read(updated_preset)
+        return _build_preset_read(updated_preset)  # ty: ignore[invalid-argument-type]
 
     async def _get_action_from_index(_action_name):
         return SimpleNamespace(manifest=object())

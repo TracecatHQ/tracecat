@@ -377,7 +377,7 @@ class ResponseActionsService(BaseWorkspaceService):
             if (workflow := response_action.workflow) is not None:
                 items.append(
                     ResponseActionRead(
-                        **common,
+                        **common,  # ty: ignore[invalid-argument-type]
                         title=response_action.title or workflow.title,
                         description=response_action.description
                         or workflow.description
@@ -407,7 +407,7 @@ class ResponseActionsService(BaseWorkspaceService):
             entry = entries.get(action_name)
             items.append(
                 ResponseActionRead(
-                    **common,
+                    **common,  # ty: ignore[invalid-argument-type]
                     title=response_action.title
                     or (entry.default_title if entry else None)
                     or action_name,

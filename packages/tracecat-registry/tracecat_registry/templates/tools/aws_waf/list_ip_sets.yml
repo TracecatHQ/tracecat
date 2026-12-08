@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: List IP sets
+  description: >-
+    Retrieves an array of IPSetSummary objects for the IP sets that you manage.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/list_ip_sets.html
+  namespace: tools.aws_waf
+  name: list_ip_sets
+  expects:
+    Scope:
+      type: str
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+    NextMarker:
+      type: str | None
+      description: >-
+        When you request a list of objects with a Limit setting, if the number of
+        objects that are still available for retrieval exceeds the limit, WAF returns a
+        NextMarker value in the response. To retrieve the next batch of objects, provide
+        the marker from the prior call in your next request.
+      default: null
+    Limit:
+      type: int | None
+      description: >-
+        The maximum number of objects that you want WAF to return for this request. If
+        more objects are available, in the response, WAF provides a NextMarker value
+        that you can use in a subsequent call to get the next batch of objects. Maximum
+        100.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_ip_sets
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: list_ip_sets
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Scope: ${{ inputs.Scope }}
+          NextMarker: ${{ inputs.NextMarker }}
+          Limit: ${{ inputs.Limit }}
+  returns: ${{ steps.list_ip_sets.result }}

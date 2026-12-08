@@ -3383,6 +3383,10 @@ function invalidateTableDetailQuery(
   queryClient.invalidateQueries({
     queryKey: ["table-search", workspaceId, tableId],
   })
+  // Column changes are schema events, so an open history refreshes too.
+  queryClient.invalidateQueries({
+    queryKey: ["tables", workspaceId, tableId, "schema-events"],
+  })
 }
 
 export function useCreateTable() {
@@ -3434,6 +3438,7 @@ export function useUpdateTable() {
         variables.tableId
       )
     },
+    onError: toastMutationError("updating the table"),
   })
 
   return {

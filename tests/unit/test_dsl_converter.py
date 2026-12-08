@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
+import math
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+import orjson
 import pytest
 import temporalio.api.common.v1
+from pydantic import BaseModel
 from temporalio.api.common.v1 import Payload
 
 from tracecat.agent.types import AgentConfig as TracecatAgentConfig
@@ -11,6 +19,8 @@ from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.dsl._converter import PydanticORJSONPayloadConverter
 from tracecat.dsl.common import AgentActionMemo, ChildWorkflowMemo
 from tracecat.dsl.enums import WaitStrategy
+from tracecat.dsl.schemas import ExecutionContext, TaskResult
+from tracecat.storage.object import InlineObject
 
 
 class _LeakyValue:
@@ -232,3 +242,110 @@ def test_converter_decodes_legacy_tracecat_agent_config_as_agent_config_payload(
     assert server.url == "http://host.docker.internal:8080"
     assert server.transport == "http"
     assert server.headers == {"Authorization": "Bearer secret123"}
+
+
+type _NestedPayloadAlias = dict[str, list[int]]
+
+
+class _SamplePydanticModel(BaseModel):
+    item_id: uuid.UUID
+    created_at: datetime
+    nested: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class _SampleWorkflowDataclass:
+    item_id: uuid.UUID
+    created_at: datetime
+    buckets: _NestedPayloadAlias
+
+
+def test_from_payload_uses_orjson_and_roundtrips_typed_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """from_payload decodes with orjson.loads and preserves typed conversion."""
+    converter = PydanticORJSONPayloadConverter()
+    calls = 0
+    real_loads = orjson.loads
+
+    def spy_loads(data: bytes | bytearray | memoryview | str) -> Any:
+        nonlocal calls
+        calls += 1
+        return real_loads(data)
+
+    monkeypatch.setattr("tracecat.dsl._converter.orjson.loads", spy_loads)
+
+    now = datetime(2026, 12, 7, 17, 0, tzinfo=UTC)
+    sample_uuid = uuid.uuid4()
+
+    model = _SamplePydanticModel(
+        item_id=sample_uuid,
+        created_at=now,
+        nested={"tags": ["a", "b"], "count": 3},
+    )
+    model_payload = converter.to_payload(model)
+    assert model_payload is not None
+    decoded_model = converter.from_payload(model_payload, _SamplePydanticModel)
+    assert decoded_model == model
+
+    dc = _SampleWorkflowDataclass(
+        item_id=sample_uuid,
+        created_at=now,
+        buckets={"alpha": [1, 2, 3]},
+    )
+    dc_payload = converter.to_payload(dc)
+    assert dc_payload is not None
+    decoded_dc = converter.from_payload(dc_payload, _SampleWorkflowDataclass)
+    assert decoded_dc == dc
+
+    ctx: ExecutionContext = {
+        "ACTIONS": {
+            "step_1": TaskResult(
+                result=InlineObject(data={"ok": True, "nested": [1, "café"]}),
+                result_typename="dict",
+            )
+        },
+        "TRIGGER": InlineObject(data={"event": "alert"}),
+    }
+    ctx_payload = converter.to_payload(ctx)
+    assert ctx_payload is not None
+    decoded_ctx = converter.from_payload(ctx_payload, ExecutionContext)
+    assert decoded_ctx["ACTIONS"]["step_1"].result == InlineObject(
+        data={"ok": True, "nested": [1, "café"]}
+    )
+    assert decoded_ctx["TRIGGER"] == InlineObject(data={"event": "alert"})
+    assert calls == 3
+
+
+def test_from_payload_falls_back_to_stdlib_json_for_legacy_non_strict_payloads() -> (
+    None
+):
+    """Non-strict JSON tokens (NaN, Infinity, UTF-8 BOM) still decode via fallback."""
+    converter = PydanticORJSONPayloadConverter()
+
+    nan_payload = Payload(metadata={"encoding": b"json/plain"}, data=b'{"v": NaN}')
+    decoded_nan = converter.from_payload(nan_payload)
+    assert math.isnan(decoded_nan["v"])
+
+    inf_payload = Payload(metadata={"encoding": b"json/plain"}, data=b'{"v": Infinity}')
+    assert math.isinf(converter.from_payload(inf_payload)["v"])
+
+    bom_payload = Payload(
+        metadata={"encoding": b"json/plain"}, data=b'\xef\xbb\xbf{"ok": true}'
+    )
+    assert converter.from_payload(bom_payload) == {"ok": True}
+
+
+def test_from_payload_sanitizes_malformed_json_errors() -> None:
+    """Malformed JSON payloads should fail without exposing raw bytes."""
+    converter = PydanticORJSONPayloadConverter()
+    payload = Payload(
+        metadata={"encoding": b"json/plain"},
+        data=b'{"token": "Bearer secret-token"',
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        converter.from_payload(payload)
+
+    assert str(exc_info.value) == "Failed to decode payload for untyped payload"
+    assert "secret-token" not in str(exc_info.value)

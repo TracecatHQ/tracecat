@@ -121,16 +121,20 @@ class TestCaseTaskEvents:
         assert priority_event.data["old"] == "low"
         assert priority_event.data["new"] == "high"
 
-        # Title/description changes should not generate events
+        # Title and description changes share one task updated event
         await tasks_service.update_task(
             task.id,
             CaseTaskUpdate(title="T3-new", description="new"),
         )
         events = await events_service.list_events(test_case)
-        # Should still have the same number of events (no new ones for title/description)
         task_events = [e for e in events if e.type.value.startswith("task_")]
-        # Should have: created, priority_changed (2 total)
-        assert len(task_events) == 2
+        # Should have: created, priority_changed, updated
+        assert len(task_events) == 3
+        updated = next(e for e in events if e.type == CaseEventType.TASK_UPDATED)
+        assert updated.data["changes"] == [
+            {"field": "title", "old": "T3", "new": "T3-new"},
+            {"field": "description", "old": "old", "new": "new"},
+        ]
 
     async def test_task_deleted_event(
         self,

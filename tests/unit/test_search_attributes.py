@@ -245,10 +245,7 @@ class TestWorkflowExecutionSearchAttributes:
         # Extract the search attribute pairs
         pairs = captured_search_attrs.search_attributes
         assert len(pairs) == 4
-        values = {
-            pair.key.name: pair.value
-            for pair in pairs  # pyright: ignore[reportGeneralTypeIssues]
-        }
+        values = {pair.key.name: pair.value for pair in pairs}
         assert values == {
             TemporalSearchAttr.EXECUTION_TYPE.value: "published",
             TemporalSearchAttr.TRIGGER_TYPE.value: trigger_type.value,
@@ -296,17 +293,13 @@ class TestWorkflowExecutionSearchAttributes:
 
         # Verify execution type is set
         execution_type_pair = next(
-            p
-            for p in pairs  # pyright: ignore[reportGeneralTypeIssues]
-            if p.key.name == TemporalSearchAttr.EXECUTION_TYPE.value
+            p for p in pairs if p.key.name == TemporalSearchAttr.EXECUTION_TYPE.value
         )
         assert execution_type_pair.value == "published"
 
         # Verify trigger type is set
         trigger_type_pair = next(
-            p
-            for p in pairs  # pyright: ignore[reportGeneralTypeIssues]
-            if p.key.name == TemporalSearchAttr.TRIGGER_TYPE.value
+            p for p in pairs if p.key.name == TemporalSearchAttr.TRIGGER_TYPE.value
         )
         assert trigger_type_pair.value == TriggerType.MANUAL.value
 

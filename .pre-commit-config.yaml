@@ -46,9 +46,9 @@ repos:
         files: ^(tracecat|packages)
         require_serial: true
         pass_filenames: false
-      - id: basedpyright
+      - id: ty
         name: python type check
-        entry: uv run basedpyright --warnings --threads 4
+        entry: uv run ty check
         language: system
         types: [python]
         pass_filenames: false

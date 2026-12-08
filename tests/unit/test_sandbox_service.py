@@ -74,7 +74,7 @@ async def test_install_packages_rejoins_copy_before_cleanup_on_cancellation(
 
     def slow_rmtree(path: Path, **kwargs: object) -> None:
         events.append("cleanup_started")
-        _original_rmtree(path, **kwargs)  # type: ignore[arg-type]
+        _original_rmtree(path, **kwargs)  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]
 
     mocker.patch(
         "tracecat.sandbox.service.copy_tree_without_following_symlinks",

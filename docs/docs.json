@@ -235,6 +235,7 @@
               "tools/aws_lambda",
               "tools/aws_resource_groups_tagging",
               "tools/aws_secrets_manager",
+              "tools/aws_waf",
               "tools/azure_app_service",
               "tools/azure_compute",
               "tools/azure_container_registry",
@@ -250,6 +251,7 @@
               "tools/censys",
               "tools/cisa_kev",
               "tools/cloudflare_sdk",
+              "tools/cloudflare_waf",
               "tools/confluence",
               "tools/cribl",
               "tools/crowdsec",
@@ -440,6 +442,7 @@
               "self-hosting/air-gapped",
               "self-hosting/temporal-retention",
               "self-hosting/architecture",
+              "self-hosting/temporal-vs-tracecat",
               "self-hosting/tls",
               {
                 "group": "Database",
@@ -753,6 +756,11 @@
   "footer": {
     "socials": {
       "github": "https://github.com/TracecatHQ/tracecat"
+    }
+  },
+  "integrations": {
+    "ga4": {
+      "measurementId": "G-2W9GWD8JNQ"
     }
   }
 }

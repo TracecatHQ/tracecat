@@ -26,6 +26,9 @@ from tracecat.agent.common.stream_types import UnifiedStreamEvent
 if TYPE_CHECKING:
     # Type-only: this module is imported inside the sandbox and must keep its
     # runtime import surface minimal (no pydantic_core).
+    from collections.abc import Sequence
+
+    from tracecat.agent.common.types import SessionLine
     from tracecat.runtime.errors import RuntimeErrorClassification
 
 # Header size: 1 byte msg_type + 4 bytes length
@@ -136,28 +139,24 @@ class SocketStreamWriter:
         The loopback adds uuid/sessionId when persisting (runtime is untrusted).
 
         NOTE: This sends the inner message only. For full JSONL persistence with
-        proper uuid/timestamp/parentUuid, use send_session_line() instead.
+        proper uuid/timestamp/parentUuid, use send_session_lines() instead.
         """
         await self._send(RuntimeEventEnvelope.from_message(message))
 
-    async def send_session_line(
-        self, sdk_session_id: str, line: str, *, internal: bool = False
+    async def send_session_lines(
+        self, sdk_session_id: str, lines: Sequence[SessionLine]
     ) -> None:
-        """Send a raw JSONL line for persistence.
+        """Send raw JSONL lines for persistence, one envelope per line.
 
-        This sends a complete JSONL line from the Claude SDK session file,
+        Each line is a complete JSONL line from the Claude SDK session file,
         preserving the exact format needed for resume (uuid, timestamp, parentUuid, etc.).
-
-        Args:
-            sdk_session_id: The SDK's internal session ID.
-            line: Raw JSONL line from the SDK session file.
-            internal: If True, this is internal state not shown in UI timeline.
         """
-        await self._send(
-            RuntimeEventEnvelope.from_session_line(
-                sdk_session_id, line, internal=internal
+        for line in lines:
+            await self._send(
+                RuntimeEventEnvelope.from_session_line(
+                    sdk_session_id, line.line, internal=line.internal
+                )
             )
-        )
 
     async def send_session_update(
         self,

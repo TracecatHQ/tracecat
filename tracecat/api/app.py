@@ -53,6 +53,7 @@ from tracecat.admin.build_info.router import router as admin_build_router
 from tracecat.admin.maintenance.router import router as admin_maintenance_router
 from tracecat.admin.registry.router import router as admin_registry_router
 from tracecat.admin.slack_app.router import router as admin_slack_app_router
+from tracecat.admission.leases import shutdown_lease_store
 from tracecat.agent.access.router import router as agent_model_access_router
 from tracecat.agent.approvals.policy import ApproverNotAllowedError
 from tracecat.agent.approvals.schemas import (
@@ -76,6 +77,7 @@ from tracecat.agent.channels.users.router import (
 )
 from tracecat.agent.channels.users.router import router as agent_channel_users_router
 from tracecat.agent.folders.router import router as agent_folders_router
+from tracecat.agent.peers.router import router as agent_peer_groups_router
 from tracecat.agent.preset.router import router as agent_preset_router
 from tracecat.agent.provider.router import router as agent_custom_provider_router
 from tracecat.agent.router import router as agent_router
@@ -394,6 +396,7 @@ async def lifespan(app: FastAPI):
 
     await supervisor.drain()
     await close_storage_client_cache()
+    await shutdown_lease_store()
     shutdown_platform_tracing()
 
 
@@ -901,6 +904,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, skill_tag_definitions_router)
     _include_workspace_scoped_router(app, skill_tags_router)
     _include_workspace_scoped_router(app, agent_session_router)
+    _include_workspace_scoped_router(app, agent_peer_groups_router)
     _include_workspace_scoped_router(app, approvals_router)
     app.include_router(admin_router)
     app.include_router(admin_agent_router, prefix="/admin")

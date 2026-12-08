@@ -9,6 +9,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
+    from tracecat.temporal.patches import WorkspaceSyncLifecycleWorkflowPatch
     from tracecat.workspace_sync.operations.lifecycle_types import (
         SyncApplyInput,
         SyncCommand,
@@ -43,6 +44,7 @@ class WorkspaceSyncLifecycleWorkflow:
         self.phase: Literal["prepare", "apply", "finish"] = "prepare"
         self.pending = False
         self.commands: dict[str, SyncCommandReceipt] = {}
+        self._waiting_updates = 0
 
     @workflow.query
     def snapshot(self) -> SyncLifecycleSnapshot:
@@ -73,9 +75,45 @@ class WorkspaceSyncLifecycleWorkflow:
         )
         return self.state
 
+    async def _wait_for_transition(
+        self, blocked_statuses: set[str], command: SyncCommand
+    ) -> None:
+        """Let an in-activation activity resolution update state before validating."""
+        if (
+            self.state.status not in blocked_statuses
+            or command.state_revision <= self.state.revision
+        ):
+            return
+        if not workflow.patched(
+            WorkspaceSyncLifecycleWorkflowPatch.WAIT_FOR_ACTIVATION_TRANSITION
+        ):
+            return
+        if len(self.commands) + self._waiting_updates >= _MAX_COMMANDS:
+            raise ApplicationError(
+                "Too many commands; start a new preview", type="SyncCommandConflict"
+            )
+        self._waiting_updates += 1
+        try:
+            await workflow.wait_condition(
+                lambda: (
+                    self.state.status not in blocked_statuses
+                    or self.state.revision >= command.state_revision
+                )
+            )
+        finally:
+            self._waiting_updates -= 1
+
     @workflow.update
-    def apply(self, command: SyncCommand) -> SyncLifecycleState:
+    async def apply(self, command: SyncCommand) -> SyncLifecycleState:
         """Reserve exactly one application of the reviewed immutable preview."""
+        if previous := self._remember("apply", command):
+            return previous
+        # Temporal Python SDK runs updates before activity resolutions in the
+        # same activation. A caller that saw ``ready`` via a speculative query
+        # right as ``prepare`` finished can deliver ``apply`` in the same
+        # workflow task as ``prepare``'s completion; let ``run`` apply that
+        # transition before validating.
+        await self._wait_for_transition({"queued", "running"}, command)
         if previous := self._remember("apply", command):
             return previous
         if (
@@ -105,8 +143,11 @@ class WorkspaceSyncLifecycleWorkflow:
         return self._accept("apply", command)
 
     @workflow.update
-    def retry(self, command: SyncCommand) -> SyncLifecycleState:
+    async def retry(self, command: SyncCommand) -> SyncLifecycleState:
         """Resume a failed stage without creating a new execution or preview."""
+        if previous := self._remember("retry", command):
+            return previous
+        await self._wait_for_transition({"queued", "running", "applying"}, command)
         if previous := self._remember("retry", command):
             return previous
         if (

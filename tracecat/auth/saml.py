@@ -881,7 +881,7 @@ async def sso_acs(
         try:
             await accept_invitation_for_user(
                 db_session,
-                user_id=user.id,  # pyright: ignore[reportArgumentType]
+                user_id=user.id,
                 token=pending_invitation.token,
                 via_sso=True,
             )
@@ -903,7 +903,7 @@ async def sso_acs(
 
     # Ensure user can access this organization.
     membership_stmt = select(OrganizationMembership).where(
-        OrganizationMembership.user_id == user.id,  # pyright: ignore[reportArgumentType]
+        OrganizationMembership.user_id == user.id,
         OrganizationMembership.organization_id == organization_id,
     )
     existing_membership = (

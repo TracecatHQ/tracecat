@@ -61,7 +61,7 @@ Run the autofixers before final verification, then the same checks CI runs:
 ```bash
 uv run ruff check --fix . && pnpm -C frontend exec biome check --write .
 uv run ruff check . && uv run ruff format --check .
-uv run basedpyright --warnings --threads 4
+uv run ty check
 pnpm -C frontend check && pnpm -C frontend run typecheck
 ```
 
