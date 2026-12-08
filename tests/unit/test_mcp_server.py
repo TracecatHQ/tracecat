@@ -5189,7 +5189,10 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     # An agent runs the same way a registry action does, in its own session
     agent_session_id = uuid.uuid4()
     response_action = SimpleNamespace(
-        id=response_action_id, workflow_id=None, agent_preset_id=uuid.uuid4()
+        id=response_action_id,
+        kind="agent",
+        workflow_id=None,
+        agent_preset_id=uuid.uuid4(),
     )
     existing_task = SimpleNamespace(
         position=None,
@@ -5210,7 +5213,8 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
 
     class _ResponseActions:
         def __init__(self, session, role):
-            pass
+            self.session = session
+            self.role = role
 
         async def build_run_target(self, target, *, case_id):
             built["target"] = target

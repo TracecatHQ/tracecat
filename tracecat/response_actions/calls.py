@@ -17,6 +17,7 @@ from tracecat.expressions.eval import eval_templated_object
 from tracecat.expressions.parser.core import parser
 from tracecat.parse import traverse_expressions
 from tracecat.response_actions.enums import ResponseActionCallKind
+from tracecat.response_actions.types import ResponseActionTarget
 
 RUN_INPUTS_KEY = "inputs"
 RUN_RESULT_KEY = "result"
@@ -184,6 +185,48 @@ def agent_call_args(
     if prompt is None:
         raise TracecatValidationError("The agent has no prompt")
     return {"preset": agent, AGENT_PROMPT_ARG: prompt, "session_id": str(session_id)}
+
+
+def call_args_of(
+    target: ResponseActionTarget, call: ResponseActionCallKind
+) -> dict[str, Any] | None:
+    """The args of a revert or check; an agent's prompt is evaluated the way an
+    action's arguments are.
+
+    Raises:
+        TracecatValidationError: If there is no such call, or its agent has no prompt.
+    """
+    if not target.is_set:
+        raise TracecatValidationError(f"The response action has no {call.value}")
+    if target.agent_preset_id is None:
+        return target.args
+    if target.prompt is None:
+        raise TracecatValidationError(f"The {call.value} agent has no prompt")
+    return {AGENT_PROMPT_ARG: target.prompt}
+
+
+def build_call_payload(
+    target: ResponseActionTarget,
+    call_args: Mapping[str, Any] | None,
+    *,
+    call: ResponseActionCallKind,
+    inputs: Any,
+    result: Any,
+    on_case_task: bool,
+) -> tuple[dict[str, Any] | None, Any]:
+    """Action args (``None`` for a workflow) and trigger payload of a revert or
+    check. A workflow on a case task keeps the run's ``case_id`` and ``task_id``.
+    """
+    if target.runs_as_action:
+        return build_action_call(call_args, call=call, inputs=inputs, result=result)
+    payload = build_call_inputs(call_args, call=call, inputs=inputs, result=result)
+    if on_case_task and isinstance(inputs, dict) and isinstance(payload, dict):
+        # The call runs on the same case task as the run it calls on
+        payload = {
+            **payload,
+            **{key: inputs[key] for key in ("case_id", "task_id") if key in inputs},
+        }
+    return None, payload
 
 
 def reads_run_result(call_args: Mapping[str, Any] | None) -> bool:

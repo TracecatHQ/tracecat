@@ -102,6 +102,7 @@ from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.query.errors import TracecatQueryOverflowError, TracecatQueryTimeoutError
 from tracecat.query.lexical_types import LexicalSearchError, SearchMode
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.check_runs import case_task_run_inputs, start_run
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.chain_context import current_trigger_chain
@@ -1099,33 +1100,19 @@ async def _run_response_action(
     inputs: dict[str, Any] | None,
 ) -> CaseTaskRunResponse:
     """Run a task's registry action or agent as a one-step workflow run."""
-    inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
-    run_text = await render_case_task_run_text(session, role, task)
     try:
-        response_actions = ResponseActionsService(session, role=role)
-        target = await response_actions.build_run_target(
-            response_action, case_id=task.case_id
+        response = await start_run(
+            ResponseActionsService(session, role=role),
+            await WorkflowExecutionsService.connect(role=role, session=session),
+            response_action,
+            case_task_run_inputs(response_action, task, inputs),
+            task=task,
+            wait_for_start=True,
+            # A run started by an action or agent tool call continues its chain.
+            trigger_chain=await current_trigger_chain(session, role.workspace_id),
         )
-        async with response_actions.starting(target):
-            exec_service = await WorkflowExecutionsService.connect(
-                role=role, session=session
-            )
-            response = await exec_service.create_workflow_execution_wait_for_start(
-                dsl=target.dsl,
-                wf_id=target.wf_id,
-                payload={
-                    **inputs,
-                    "case_id": str(task.case_id),
-                    "task_id": str(task.id),
-                },
-                registry_lock=target.registry_lock,
-                correlation_id=build_case_task_correlation_id(task.id),
-                trigger_chain=await current_trigger_chain(session, role.workspace_id),
-            )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    await response_actions.record_agent_run(target, response["wf_exec_id"])
-    await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     return CaseTaskRunResponse(
         task_id=task.id,
         workflow_id=WorkflowUUID.new(response["wf_id"]).short(),
