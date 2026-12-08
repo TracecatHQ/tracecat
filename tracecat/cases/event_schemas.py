@@ -16,6 +16,7 @@ from tracecat.cases.enums import (
     CaseStatus,
     CaseTaskStatus,
     CaseVerdict,
+    ResponseActivityOutcome,
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
 from tracecat.change_sets.schemas import ChangeSetRead
@@ -679,6 +680,66 @@ class DescriptionChangedEventRead(CaseEventReadBase, DescriptionChangedEvent):
     """Event for when a case description is edited or restored."""
 
 
+class ResponseActivityEvent(CaseEventBase):
+    response_action_id: uuid.UUID
+    execution_id: str
+    run_id: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    outcome: ResponseActivityOutcome | None = None
+
+
+class ResponseRunEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_RUN] = CaseEventType.RESPONSE_ACTION_RUN
+
+
+class ResponsePreCheckEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_PRE_CHECK] = (
+        CaseEventType.RESPONSE_ACTION_PRE_CHECK
+    )
+
+
+class ResponsePostCheckEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_POST_CHECK] = (
+        CaseEventType.RESPONSE_ACTION_POST_CHECK
+    )
+    source_execution_id: str
+    source_run_id: str
+
+
+class ResponseRevertEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_REVERT] = (
+        CaseEventType.RESPONSE_ACTION_REVERT
+    )
+    source_execution_id: str
+    source_run_id: str
+    attempt: int
+
+
+class ResponseRunEventRead(CaseEventReadBase, ResponseRunEvent):
+    pass
+
+
+class ResponsePreCheckEventRead(CaseEventReadBase, ResponsePreCheckEvent):
+    pass
+
+
+class ResponsePostCheckEventRead(CaseEventReadBase, ResponsePostCheckEvent):
+    pass
+
+
+class ResponseRevertEventRead(CaseEventReadBase, ResponseRevertEvent):
+    pass
+
+
+type ResponseActivityVariant = (
+    ResponseRunEvent
+    | ResponsePreCheckEvent
+    | ResponsePostCheckEvent
+    | ResponseRevertEvent
+)
+
+
 # Type unions
 type CaseEventVariant = Annotated[
     CreatedEvent
@@ -718,7 +779,11 @@ type CaseEventVariant = Annotated[
     | CaseDeletedEvent
     | DescriptionChangedEvent
     | TaskUpdatedEvent
-    | DurationChangedEvent,
+    | DurationChangedEvent
+    | ResponseRunEvent
+    | ResponsePreCheckEvent
+    | ResponsePostCheckEvent
+    | ResponseRevertEvent,
     Field(discriminator="type"),
 ]
 
@@ -766,6 +831,10 @@ class CaseEventRead(RootModel):
         | DescriptionChangedEventRead
         | TaskUpdatedEventRead
         | DurationChangedEventRead
+        | ResponseRunEventRead
+        | ResponsePreCheckEventRead
+        | ResponsePostCheckEventRead
+        | ResponseRevertEventRead
     ) = Field(discriminator="type")
 
 

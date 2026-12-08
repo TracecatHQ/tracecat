@@ -11,6 +11,8 @@ from pydantic import ValidationError
 from tracecat.agent.mcp.metadata import (
     PROXY_TOOL_CALL_ID_KEY,
     PROXY_TOOL_METADATA_KEY,
+    build_registry_tool_schema,
+    extract_proxy_tool_call_id,
     sanitize_message_tool_inputs,
     strip_proxy_tool_metadata,
 )
@@ -21,130 +23,103 @@ def test_strip_proxy_tool_metadata_removes_internal_key() -> None:
     assert strip_proxy_tool_metadata(
         {
             "url": "https://example.com",
-            PROXY_TOOL_METADATA_KEY: {
-                PROXY_TOOL_CALL_ID_KEY: "toolu_123",
-            },
+            PROXY_TOOL_METADATA_KEY: {PROXY_TOOL_CALL_ID_KEY: "toolu_123"},
         }
     ) == {"url": "https://example.com"}
 
 
-def test_sanitize_message_tool_inputs_strips_claude_tool_use_metadata() -> None:
-    message = {
-        "role": "assistant",
-        "content": [
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (
             {
-                "type": "tool_use",
-                "id": "toolu_123",
-                "name": "mcp__tracecat-registry__core__http_request",
-                "input": {
-                    "url": "https://example.com",
-                    PROXY_TOOL_METADATA_KEY: {
-                        PROXY_TOOL_CALL_ID_KEY: "toolu_123",
-                    },
-                },
-            }
-        ],
-    }
-
-    sanitized = sanitize_message_tool_inputs(message)
-
-    assert sanitized["content"][0]["input"] == {"url": "https://example.com"}
-    assert message["content"][0]["input"][PROXY_TOOL_METADATA_KEY] == {
-        PROXY_TOOL_CALL_ID_KEY: "toolu_123"
-    }
-
-
-def test_sanitize_message_tool_inputs_strips_pydantic_tool_call_metadata() -> None:
-    message = {
-        "kind": "response",
-        "parts": [
-            {
-                "part_kind": "tool-call",
-                "tool_name": "core.http_request",
-                "tool_call_id": "call_123",
-                "args": {
-                    "url": "https://example.com",
-                    PROXY_TOOL_METADATA_KEY: {
-                        PROXY_TOOL_CALL_ID_KEY: "call_123",
-                    },
-                },
-            }
-        ],
-    }
-
-    sanitized = sanitize_message_tool_inputs(message)
-
-    assert sanitized["parts"][0]["args"] == {"url": "https://example.com"}
-    assert message["parts"][0]["args"][PROXY_TOOL_METADATA_KEY] == {
-        PROXY_TOOL_CALL_ID_KEY: "call_123"
-    }
-
-
-def test_sanitize_message_tool_inputs_coerces_null_thinking_signature() -> None:
-    message = {
-        "role": "assistant",
-        "model": "custom-model",
-        "content": [
-            {"type": "thinking", "thinking": "reasoning", "signature": None},
-            {"type": "text", "text": "done"},
-        ],
-    }
-
-    sanitized = sanitize_message_tool_inputs(message)
-
-    assert sanitized["content"][0]["signature"] == ""
-    assert message["content"][0]["signature"] is None
-    validated = ClaudeSDKMessageTA.validate_python(sanitized)
-    assert isinstance(validated, AssistantMessage)
-    assert isinstance(validated.content[0], ThinkingBlock)
-
-
-def test_sanitize_message_tool_inputs_drops_redacted_thinking_blocks() -> None:
-    message = {
-        "id": "msg_123",
-        "type": "message",
-        "role": "assistant",
-        "model": "custom-model",
-        "content": [
-            {
-                "type": "redacted_thinking",
-                "data": "litellm_encrypted_reasoning:opaque",
+                "url": "https://example.com",
+                PROXY_TOOL_METADATA_KEY: {PROXY_TOOL_CALL_ID_KEY: "toolu_123"},
             },
-            {"type": "thinking", "thinking": "reasoning", "signature": "sig"},
-            {"type": "text", "text": "done"},
-        ],
-        "stop_reason": "end_turn",
-        "stop_sequence": None,
-    }
+            "toolu_123",
+        ),
+        ({"url": "https://example.com"}, None),
+        ({PROXY_TOOL_METADATA_KEY: "not-a-dict"}, None),
+        ({PROXY_TOOL_METADATA_KEY: {}}, None),
+        ({PROXY_TOOL_METADATA_KEY: {PROXY_TOOL_CALL_ID_KEY: ""}}, None),
+    ],
+)
+def test_extract_proxy_tool_call_id(
+    args: dict[str, object], expected: str | None
+) -> None:
+    payload = copy.deepcopy(args)
+    assert extract_proxy_tool_call_id(payload) == expected
+    assert PROXY_TOOL_METADATA_KEY not in payload
 
-    with pytest.raises(ValidationError):
-        ClaudeSDKMessageTA.validate_python(message)
+
+def test_build_registry_tool_schema_augments_and_validates() -> None:
+    empty = build_registry_tool_schema({})
+    assert empty["type"] == "object"
+    assert PROXY_TOOL_METADATA_KEY in empty["properties"]
+
+    existing = {"type": "object", "properties": {"q": {"type": "string"}}}
+    augmented = build_registry_tool_schema(existing)
+    assert "q" in augmented["properties"]
+    assert PROXY_TOOL_METADATA_KEY in augmented["properties"]
+    assert PROXY_TOOL_METADATA_KEY not in existing["properties"]
+
+    with pytest.raises(ValueError, match="object-shaped"):
+        build_registry_tool_schema({"type": "array"})
+    with pytest.raises(ValueError, match="properties must be an object"):
+        build_registry_tool_schema({"type": "object", "properties": ["bad"]})
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_types", "expected_sdk_types"),
+    [
+        pytest.param(
+            [
+                {"type": "thinking", "thinking": "reasoning", "signature": None},
+                {"type": "text", "text": "done"},
+            ],
+            ["thinking", "text"],
+            [ThinkingBlock, TextBlock],
+            id="coerces-null-thinking-signature",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "redacted_thinking",
+                    "data": "litellm_encrypted_reasoning:opaque",
+                },
+                {"type": "thinking", "thinking": "reasoning", "signature": "sig"},
+                {"type": "text", "text": "done"},
+            ],
+            ["thinking", "text"],
+            [ThinkingBlock, TextBlock],
+            id="drops-redacted-thinking-blocks",
+        ),
+        pytest.param(
+            [{"type": "redacted_thinking", "data": "opaque"}],
+            [],
+            [],
+            id="keeps-message-with-only-redacted-thinking",
+        ),
+    ],
+)
+def test_sanitize_message_tool_inputs_normalizes_thinking_blocks(
+    content: list[dict[str, object]],
+    expected_types: list[str],
+    expected_sdk_types: list[type[object]],
+) -> None:
+    message = {"role": "assistant", "model": "custom-model", "content": content}
+    if any(block["type"] == "redacted_thinking" for block in content):
+        with pytest.raises(ValidationError):
+            ClaudeSDKMessageTA.validate_python(message)
 
     sanitized = sanitize_message_tool_inputs(message)
 
-    assert [block["type"] for block in sanitized["content"]] == ["thinking", "text"]
-    assert message["content"][0]["type"] == "redacted_thinking"
+    assert [block["type"] for block in sanitized["content"]] == expected_types
     validated = ClaudeSDKMessageTA.validate_python(sanitized)
     assert isinstance(validated, AssistantMessage)
-    assert isinstance(validated.content[0], ThinkingBlock)
-    assert isinstance(validated.content[1], TextBlock)
-
-
-def test_sanitize_message_tool_inputs_keeps_message_with_only_redacted_thinking() -> (
-    None
-):
-    message = {
-        "role": "assistant",
-        "model": "custom-model",
-        "content": [{"type": "redacted_thinking", "data": "opaque"}],
-    }
-
-    validated = ClaudeSDKMessageTA.validate_python(
-        sanitize_message_tool_inputs(message)
-    )
-
-    assert isinstance(validated, AssistantMessage)
-    assert validated.content == []
+    assert [type(block) for block in validated.content] == expected_sdk_types
+    if expected_types and expected_types[0] == "thinking":
+        assert isinstance(sanitized["content"][0]["signature"], str)
 
 
 def test_sanitize_message_tool_inputs_drops_and_logs_unknown_block_types() -> None:

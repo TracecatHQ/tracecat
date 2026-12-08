@@ -78,12 +78,12 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.agent.parsers import resolve_agent_output
     from tracecat.agent.preset.activities import (
         AgentPresetRef,
-        LoadSessionAndAgentsActivityInput,
-        LoadSessionAndAgentsResult,
+        PrepareAgentRunActivityInput,
+        PrepareAgentRunResult,
         ResolveAgentConfigActivityInput,
         ResolveAgentPresetConfigActivityInput,
         ResolveAgentsConfigActivityInput,
-        load_session_and_agents_activity,
+        prepare_agent_run_activity,
         resolve_agent_config_activity,
         resolve_agent_preset_config_activity,
         resolve_agents_config_activity,
@@ -769,28 +769,36 @@ class DurableAgentWorkflow:
             # When using a preset, the 'config' in args acts as an override layer
             cfg = apply_preset_overrides(cfg, args.agent_args.config)
 
-        if not workflow.patched(DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES):
-            await self._apply_custom_model_provider_config(cfg)
+        await self._apply_custom_model_provider_config(cfg)
         return cfg
 
-    async def _load_session_and_agents(
+    async def _prepare_agent_run(
         self,
         args: AgentWorkflowArgs,
-        cfg: AgentConfig,
-    ) -> LoadSessionAndAgentsResult:
-        # Local: runs on this worker, so a rolling deploy never misses it.
-        return await workflow.execute_local_activity(
-            load_session_and_agents_activity,
-            LoadSessionAndAgentsActivityInput(
+    ) -> tuple[AgentConfig, PrepareAgentRunResult]:
+        source = self._config_source(args)
+        # Runs on the workflow's default task queue (same as load_session_activity
+        # and resolve_agents_config_activity). During a rolling deploy, an older
+        # worker that polls this new activity raises a retryable ApplicationError
+        # (type="NotFoundError"); activity:retry_rollout (~5 min across 15 attempts)
+        # rides out worker replacement while still failing fast on non-retryable errors.
+        prep_result = await workflow.execute_activity(
+            prepare_agent_run_activity,
+            PrepareAgentRunActivityInput(
                 role=self.role,
+                source=source,
                 session_id=self.session_id,
-                agents=cfg.agents,
                 parent_preset_id=args.agent_preset_id,
                 parent_slug=args.agent_args.preset_slug,
             ),
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
+            retry_policy=RETRY_POLICIES["activity:retry_rollout"],
         )
+        cfg = agent_config_from_payload(prep_result.config)
+        if isinstance(source, AgentPresetRef):
+            # When using a preset, the 'config' in args acts as an override layer
+            cfg = apply_preset_overrides(cfg, args.agent_args.config)
+        return cfg, prep_result
 
     async def _resolve_agents_config(
         self,
@@ -901,6 +909,7 @@ class DurableAgentWorkflow:
         subagents: list[ResolvedSubagentConfig],
         internal_tool_context: InternalToolContext | None,
         token_ttl_seconds: int | None,
+        skip_gateway_provider_activity: bool = False,
     ) -> CompiledAgentRun:
         root_spec = AgentScopeSpec(
             name=ROOT_AGENT_SCOPE,
@@ -950,9 +959,6 @@ class DurableAgentWorkflow:
                 llm_routes={},
             )
 
-        skip_gateway_provider_activity = workflow.patched(
-            DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
-        )
         subagent_specs: list[SubagentScopeSpec] = []
         scope_specs = [root_spec]
         for resolved_subagent in subagents:
@@ -1075,6 +1081,26 @@ class DurableAgentWorkflow:
                 logger.debug(
                     "Starting agent",
                     prompt_length=len(args.agent_args.user_prompt),
+                )
+
+            if workflow.patched(DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES):
+                # Record the binding-preservation patch alongside batched prep so
+                # histories carry the active binding contract while skipping the
+                # separate legacy prep activities. Keep _use_per_turn_agent_bindings()
+                # inside _run_with_agent_executor() (after _build_config) so replays
+                # of activated RESOLVE_AGENTS_PER_TURN histories with a remote
+                # root/gateway config activity still encounter that patch in its
+                # original workflow task.
+                workflow.patched(
+                    DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
+                )
+                cfg, prep_result = await self._prepare_agent_run(args)
+                # Success needs no write: last_error was already cleared at turn
+                # start, and last_error is the only persisted run-outcome signal.
+                return await self._run_with_agent_executor(
+                    args,
+                    cfg,
+                    prep_result=prep_result,
                 )
 
             cfg = await self._build_config(args)
@@ -1454,7 +1480,11 @@ class DurableAgentWorkflow:
         WorkflowCancelRequest.model_validate(request)
 
     async def _run_with_agent_executor(
-        self, args: AgentWorkflowArgs, cfg: AgentConfig
+        self,
+        args: AgentWorkflowArgs,
+        cfg: AgentConfig,
+        *,
+        prep_result: PrepareAgentRunResult | None = None,
     ) -> AgentOutput:
         """Run the agent through the executor activity.
 
@@ -1480,20 +1510,20 @@ class DurableAgentWorkflow:
             workflow.info().workflow_id
         ).session_id
         load_result: LoadSessionResult | None = None
-        resolve_agents_per_turn = _use_per_turn_agent_bindings()
-        if resolve_agents_per_turn:
-            # Each workflow is a new turn. The resolution activity result in
-            # this workflow's history freezes its configuration, including
-            # approval continuation; session history does not pin dependencies.
-            agents_result = await self._resolve_agents_config(args, cfg)
-        elif workflow.patched(
-            DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
-        ):
-            if workflow.patched(DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES):
-                prep_result = await self._load_session_and_agents(args, cfg)
-                load_result = prep_result.session
-                agents_result = prep_result.agents
-            else:
+        if prep_result is not None:
+            resolve_agents_per_turn = False
+            load_result = prep_result.session
+            agents_result = prep_result.agents
+        else:
+            resolve_agents_per_turn = _use_per_turn_agent_bindings()
+            if resolve_agents_per_turn:
+                # Each workflow is a new turn. The resolution activity result in
+                # this workflow's history freezes its configuration, including
+                # approval continuation; session history does not pin dependencies.
+                agents_result = await self._resolve_agents_config(args, cfg)
+            elif workflow.patched(
+                DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
+            ):
                 # Load session topology before resolving agents. A resumed session's
                 # stored binding is the stable runtime contract, even if the preset
                 # now follows a newer child version.
@@ -1512,8 +1542,8 @@ class DurableAgentWorkflow:
                     )
                 else:
                     agents_result = await self._resolve_agents_config(args, cfg)
-        else:
-            agents_result = await self._resolve_agents_config(args, cfg)
+            else:
+                agents_result = await self._resolve_agents_config(args, cfg)
 
         # Create or get the AgentSession - idempotent, safe to call on resume
         # Persist the active workflow token as curr_run_id for approval lookups.
@@ -1568,6 +1598,7 @@ class DurableAgentWorkflow:
             subagents=agents_result.subagents,
             internal_tool_context=internal_tool_context,
             token_ttl_seconds=token_ttl_seconds,
+            skip_gateway_provider_activity=prep_result is not None,
         )
         root_registry_lock = compiled_run.registry_lock
         allowed_actions = compiled_run.root.tool_definitions

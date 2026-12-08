@@ -30,6 +30,7 @@ from tracecat.observability.otel import (
     shutdown_platform_tracing,
 )
 from tracecat.observability.sentry import initialize_worker_sentry_from_environment
+from tracecat.response_actions.case_events import response_activity_lifespan
 from tracecat.search.indexing_schedule import search_schedule_lifespan
 from tracecat.search.indexing_workflow import (
     SearchIndexDispatcher,
@@ -128,6 +129,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             ),
             search_schedule_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             row_change_partitions_lifespan(),
+            response_activity_lifespan(client),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(
                 client, config.TRACECAT__BACKGROUND_QUEUE

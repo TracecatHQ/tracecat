@@ -32,6 +32,7 @@ own embedded collection truncation behavior below.
 - `list_workflow_action_runs(workspace_id, workflow_id, ref, limit=10)`
 - `lock_workflow_action(workspace_id, workflow_id, ref, execution_id)`
 - `list_workflow_executions(workspace_id, workflow_id, limit=20, cursor=None)`
+- `list_workflow_activity(workspace_id, workflow_id, limit=20, cursor=None)`
 - `get_workflow_execution(workspace_id, execution_id, action_refs=None, include_results=True, run_id=None)`
 - `get_execution_action_result(workspace_id, execution_id, action_ref, stream_id=None, max_bytes=65536, offset=0, run_id=None)`
 - `cancel_workflow_execution(workspace_id, execution_id)`
@@ -186,7 +187,13 @@ the default, newest first; `name`, any case; `kind`; `status`) in direction
 `sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
 ties stay newest first, and a cursor only continues its
 own sort), and returns `counts`: the workspace's listable triggers per kind,
-ignoring every filter.
+ignoring every filter. Each binding returned by `list_triggers`, `get_trigger`,
+`create_trigger`, `update_trigger`, `create_trigger_binding`, and
+`update_trigger_binding` carries `health` (`ok` or `cannot_start`) and a
+plain-language `health_reason` when the target cannot start (an unpublished or
+invalid workflow definition, or a deleted workflow or agent preset). Binding an
+unpublished workflow still succeeds and returns `health: "cannot_start"` with
+the warning in `health_reason`.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
@@ -350,6 +357,8 @@ once the chain reaches the maximum length (10).
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
 
 ## Case activity
+
+- Response runs, pre-response checks, post-response checks, and revert attempts on a case each record a dispatch and a separate outcome. Both identify the response action and execution; post-checks and reverts also identify the source execution and Temporal run, and reverts record the attempt number. The outcome records Temporal start and finish times when available; `start_unconfirmed` means Temporal never confirmed the start within the reconciliation window. These events do not change the state returned by `get_case_state_at`.
 
 - `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`. `actor_type` is `user`, `agent` (a Tracecat agent session or an external MCP client), `service_account` or `system` for every change recorded since actors were tracked; older events read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`, with `via` `workflow` and `wf_exec_id` when they recorded a run. `via` says how the actor made the change: `workflow` (a workflow action running as the actor: its user, the service account that started it, or `system`), `mcp`, or null for directly. Each actor also has `actor_id` (the user, the service account, or for a Tracecat agent its session; omitted for `system` and for MCP clients, which have no session), `actor_name` (the agent's preset name or, for the session's owner, its session title, or the service account name; null without `agent:read` or service account read access), `on_behalf_of_user_id` (the person an agent acted for), and, where known, `wf_id`, `wf_title` (null without `workflow:read`), `wf_exec_id` (the run the change was made via, or for agents the run that started the session), `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes user actors and the people agents acted for. Events carry both sides of a change: `case_created` has a `snapshot` of the new case; `case_updated` (summary) has `old` and `new`; `description_changed` and `case_updated` have the `version_id` they wrote (and `restored_from_version_id` for a restore; read the version for the description text); `payload_changed` has a JSON Patch (RFC 6902) `patch`; `task_updated` lists title, description and action input `changes`; and `duration_changed` has the `old` and `new` duration record. Comment text is not in events. Deleting a tag, dropdown or custom field definition records the removed value on each case that had it. Events recorded before these fields existed may lack `snapshot` (older `case_created` events), `version_id` or `patch`, and a large `snapshot` payload or `patch` reads as a truncation stub (`{"truncated": true, "sha256": ..., "bytes": ...}`). A deleted case's events stay readable by its ID and end with a `case_deleted` event holding the case's last `snapshot`.
 - Changes made through this MCP server are recorded as an `agent` with no session, `via` `mcp`, on behalf of the signed-in user, because an AI client usually chose the values.

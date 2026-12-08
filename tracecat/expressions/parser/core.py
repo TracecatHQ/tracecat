@@ -1,5 +1,4 @@
-import threading
-from collections import OrderedDict
+import functools
 
 from lark import Lark, Token, Tree
 from lark.exceptions import UnexpectedCharacters, UnexpectedEOF, UnexpectedInput
@@ -16,45 +15,19 @@ _EXPR_PARSE_CACHE_MAX_EXPR_LENGTH = 512
 
 
 class ExprParser:
-    def __init__(
-        self,
-        start_rule: str = "root",
-        *,
-        cache_maxsize: int = _EXPR_PARSE_CACHE_MAXSIZE,
-        cache_max_expr_length: int = _EXPR_PARSE_CACHE_MAX_EXPR_LENGTH,
-    ) -> None:
+    def __init__(self, start_rule: str = "root") -> None:
         self.parser = Lark(grammar, start=start_rule, parser="lalr")
-        self._cache: OrderedDict[str, Tree[Token]] = OrderedDict()
-        self._cache_lock = threading.Lock()
-        self._cache_maxsize = cache_maxsize
-        self._cache_max_expr_length = cache_max_expr_length
-
-    def _get_cached(self, expression: str) -> Tree[Token] | None:
-        with self._cache_lock:
-            cached = self._cache.get(expression)
-            if cached is not None:
-                self._cache.move_to_end(expression)
-            return cached
-
-    def _cache_tree(self, expression: str, tree: Tree[Token]) -> None:
-        with self._cache_lock:
-            self._cache[expression] = tree
-            self._cache.move_to_end(expression)
-            if len(self._cache) > self._cache_maxsize:
-                self._cache.popitem(last=False)
-
-    def clear_cache(self) -> None:
-        """Clear all cached expression parse trees."""
-        with self._cache_lock:
-            self._cache.clear()
+        # Failed parses raise, so lru_cache never retains them.
+        self._parse_cached = functools.lru_cache(maxsize=_EXPR_PARSE_CACHE_MAXSIZE)(
+            self._parse
+        )
 
     def parse(self, expression: str) -> Tree[Token] | None:
-        cacheable = (
-            self._cache_maxsize > 0 and len(expression) <= self._cache_max_expr_length
-        )
-        if cacheable and (cached := self._get_cached(expression)) is not None:
-            return cached
+        if len(expression) <= _EXPR_PARSE_CACHE_MAX_EXPR_LENGTH:
+            return self._parse_cached(expression)
+        return self._parse(expression)
 
+    def _parse(self, expression: str) -> Tree[Token] | None:
         try:
             tree = self.parser.parse(expression)
         except (UnexpectedCharacters, UnexpectedEOF, UnexpectedInput) as e:
@@ -73,8 +46,6 @@ class ExprParser:
                 f"Unexpected error when parsing expression: {e!r}"
             ) from e
 
-        if cacheable and tree is not None:
-            self._cache_tree(expression, tree)
         return tree
 
 

@@ -12,9 +12,18 @@ import {
   StartedByTrigger,
   TriggerRunsPanel,
   TriggerStoppedEventsPanel,
+  triggerRunHref,
 } from "@/components/triggers/trigger-runs"
 import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
+import { parseSessionsSessionId, SESSIONS_SESSION_PARAM } from "@/lib/sessions"
+
+let mockCanReadTriggers: boolean | undefined = true
+
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: (scope: string) =>
+    scope === "trigger:read" ? mockCanReadTriggers : true,
+}))
 
 jest.mock("@/client", () => ({
   triggersGetTriggerRunOrigin: jest.fn(),
@@ -51,6 +60,7 @@ function renderWithClient(ui: ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockCanReadTriggers = true
   jest
     .mocked(triggersListTriggerStoppedEvents)
     .mockResolvedValue({ items: [], has_more: false })
@@ -83,6 +93,45 @@ const AGENT_BINDING: TriggerBindingRead = {
   instruction: "Look at it",
 }
 
+const AGENT_SESSION_ID = "22222222-2222-4222-8222-222222222222"
+
+describe("triggerRunHref", () => {
+  it("opens agent runs in the Sessions view even without an agent preset", () => {
+    const href = triggerRunHref("workspace-1", {
+      target_type: "agent",
+      target_name: "Triage agent",
+      wf_exec_id: "agent-turn-1",
+      session_id: AGENT_SESSION_ID,
+      agent_preset_id: null,
+      status: "COMPLETED",
+      start_time: "2026-11-27T00:00:00Z",
+    })
+    expect(href).toBe(
+      `/workspaces/workspace-1/sessions?session=${AGENT_SESSION_ID}`
+    )
+    const parsed = parseSessionsSessionId(
+      new URL(href ?? "", "http://localhost").searchParams.get(
+        SESSIONS_SESSION_PARAM
+      )
+    )
+    expect(parsed).toBe(AGENT_SESSION_ID)
+  })
+
+  it("returns null for an agent run without a session_id", () => {
+    expect(
+      triggerRunHref("workspace-1", {
+        target_type: "agent",
+        target_name: "Deleted agent session",
+        wf_exec_id: "agent-turn-1",
+        session_id: null,
+        agent_preset_id: "preset-1",
+        status: "FAILED",
+        start_time: "2026-11-27T00:00:00Z",
+      })
+    ).toBeNull()
+  })
+})
+
 describe("TriggerRunsPanel", () => {
   it("links workflow runs to the run page and agent runs to the session", async () => {
     jest.mocked(triggersListTriggerRuns).mockResolvedValue({
@@ -99,7 +148,7 @@ describe("TriggerRunsPanel", () => {
           target_type: "agent",
           target_name: "New uploads",
           wf_exec_id: "agent-turn-1",
-          session_id: "session-1",
+          session_id: AGENT_SESSION_ID,
           agent_preset_id: "preset-1",
           status: "RUNNING",
           start_time: "2026-11-27T00:00:00Z",
@@ -121,7 +170,7 @@ describe("TriggerRunsPanel", () => {
     )
     expect(screen.getByRole("link", { name: "New uploads" })).toHaveAttribute(
       "href",
-      "/workspaces/workspace-1/agents/preset-1?tab=live-chat&session=session-1"
+      `/workspaces/workspace-1/sessions?session=${AGENT_SESSION_ID}`
     )
     expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled()
     // Runs only: stopped events are their own tab.
@@ -331,6 +380,53 @@ describe("StartedByTrigger", () => {
     )
 
     await waitFor(() => expect(triggersGetTriggerRunOrigin).toHaveBeenCalled())
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("skips the origin lookup when the user lacks trigger:read", async () => {
+    mockCanReadTriggers = false
+
+    const { container } = renderWithClient(
+      <StartedByTrigger workspaceId="workspace-1" target={{ sessionId: "s" }} />
+    )
+
+    await waitFor(() => expect(container).toBeEmptyDOMElement())
+    expect(triggersGetTriggerRunOrigin).not.toHaveBeenCalled()
+  })
+
+  it("hides a cached origin if trigger:read is later revoked", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-1",
+      name: "New uploads",
+      kind: "object_storage",
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { container, rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <StartedByTrigger
+          workspaceId="workspace-1"
+          target={{ sessionId: "s" }}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByRole("link", { name: "New uploads" })
+    ).toBeInTheDocument()
+
+    mockCanReadTriggers = false
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <StartedByTrigger
+          workspaceId="workspace-1"
+          target={{ sessionId: "s" }}
+        />
+      </QueryClientProvider>
+    )
+
     expect(container).toBeEmptyDOMElement()
   })
 })

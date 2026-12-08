@@ -13,6 +13,7 @@ import type {
   TriggerRunRead,
   TriggerStoppedEventRead,
 } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { getExecutionStatusIcon } from "@/components/executions/nav"
 import {
   FilterMultiSelect,
@@ -30,6 +31,7 @@ import {
 } from "@/hooks/use-trigger-runs"
 import { getErrorStatus } from "@/lib/errors"
 import { executionId as parseExecutionId } from "@/lib/event-history"
+import { SESSIONS_SESSION_PARAM } from "@/lib/sessions"
 import { formatRelative } from "@/lib/time"
 import { cn } from "@/lib/utils"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
@@ -40,10 +42,10 @@ export function triggerRunHref(
   run: TriggerRunRead
 ): string | null {
   if (run.target_type === "agent") {
-    if (!run.agent_preset_id || !run.session_id) {
+    if (!run.session_id) {
       return null
     }
-    return `/workspaces/${workspaceId}/agents/${run.agent_preset_id}?tab=live-chat&session=${run.session_id}`
+    return `/workspaces/${workspaceId}/sessions?${SESSIONS_SESSION_PARAM}=${encodeURIComponent(run.session_id)}`
   }
   const { wf, exec } = parseExecutionId(run.wf_exec_id)
   return `/workspaces/${workspaceId}/workflows/${wf}/executions/${exec}`
@@ -55,15 +57,17 @@ function runFallbackName(run: TriggerRunRead): string {
     : "Deleted workflow"
 }
 
-const RUN_STATUS_OPTIONS: { value: TriggerRunStatus; label: string }[] = [
-  { value: "RUNNING", label: "Running" },
-  { value: "COMPLETED", label: "Completed" },
-  { value: "FAILED", label: "Failed" },
-  { value: "CANCELED", label: "Canceled" },
-  { value: "TERMINATED", label: "Terminated" },
-  { value: "TIMED_OUT", label: "Timed out" },
-  { value: "CONTINUED_AS_NEW", label: "Continued as new" },
-]
+/** Display labels for run statuses, in filter order. */
+export const RUN_STATUS_OPTIONS: { value: TriggerRunStatus; label: string }[] =
+  [
+    { value: "RUNNING", label: "Running" },
+    { value: "COMPLETED", label: "Completed" },
+    { value: "FAILED", label: "Failed" },
+    { value: "CANCELED", label: "Canceled" },
+    { value: "TERMINATED", label: "Terminated" },
+    { value: "TIMED_OUT", label: "Timed out" },
+    { value: "CONTINUED_AS_NEW", label: "Continued as new" },
+  ]
 
 const RUN_STATUS_FILTER_OPTIONS: FilterOption<TriggerRunStatus>[] =
   RUN_STATUS_OPTIONS.map(({ value, label }) => ({
@@ -337,8 +341,11 @@ export function StartedByTrigger({
   target: TriggerRunTarget
   className?: string
 }) {
-  const { data: origin } = useTriggerRunOrigin(workspaceId, target)
-  if (!origin) {
+  const canReadTriggers = useScopeCheck("trigger:read")
+  const { data: origin } = useTriggerRunOrigin(workspaceId, target, {
+    enabled: canReadTriggers === true,
+  })
+  if (canReadTriggers !== true || !origin) {
     return null
   }
   const label = origin.name ?? "a deleted trigger"

@@ -1,7 +1,7 @@
 import Cookies from "js-cookie"
 import { AlertTriangleIcon, CircleCheck } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   type ActionLockStatus,
   type ActionRead,
@@ -210,6 +210,7 @@ import {
   rbacUpdateRole,
   rbacUpdateUserAssignment,
   registryActionsGetRegistryAction,
+  registryActionsGetRegistryActionReadiness,
   registryActionsListRegistryActions,
   registryRepositoriesDeleteRegistryRepository,
   registryRepositoriesListRegistryRepositories,
@@ -1225,32 +1226,54 @@ export function useWorkflowExecution(
 }
 
 /**
- * Compact history of a workflow execution.
+ * Fetch a compact workflow execution, polling while it runs.
  *
  * A reset keeps the execution ID and starts a new run, so pass `runId` to read
  * an earlier attempt; the latest run is read when it is omitted.
+ *
+ * With `trackView`, the first successful fetch per run while tracking records a
+ * run view; polls and reopening the last tracked run do not.
  */
 export function useCompactWorkflowExecution(
   workflowExecutionId?: string,
-  runId?: string
+  options?: { runId?: string; trackView?: boolean }
 ) {
   const workspaceId = useWorkspaceId()
+  const trackView = options?.trackView ?? false
+  const trackedExecutionIdRef = useRef<string | null>(null)
   const {
     data: execution,
     isLoading: executionIsLoading,
+    isFetching: executionIsFetching,
     error: executionError,
+    refetch,
   } = useQuery<WorkflowExecutionReadCompact | null, ApiError>({
     enabled: !!workflowExecutionId,
-    queryKey: runId
-      ? ["compact-workflow-execution", workflowExecutionId, runId]
+    queryKey: options?.runId
+      ? ["compact-workflow-execution", workflowExecutionId, options.runId]
       : ["compact-workflow-execution", workflowExecutionId],
     queryFn: async () => {
       if (!workflowExecutionId) return null
-      return await workflowExecutionsGetWorkflowExecutionCompact({
-        workspaceId,
-        executionId: workflowExecutionId,
-        runId,
-      })
+      const shouldTrackView =
+        trackView && trackedExecutionIdRef.current !== workflowExecutionId
+      // Mark before the request so the effect below does not send a duplicate.
+      if (shouldTrackView) {
+        trackedExecutionIdRef.current = workflowExecutionId
+      }
+      try {
+        return await workflowExecutionsGetWorkflowExecutionCompact({
+          workspaceId,
+          executionId: workflowExecutionId,
+          runId: options?.runId,
+          trackView: shouldTrackView,
+        })
+      } catch (error) {
+        // A failed request recorded nothing; let the 404 retry or next fetch track.
+        if (shouldTrackView) {
+          trackedExecutionIdRef.current = null
+        }
+        throw error
+      }
     },
     // Add retry logic for potential 404s when the execution hasn't been fully registered
     retry: (failureCount, error) => error?.status === 404 && failureCount < 10,
@@ -1273,6 +1296,27 @@ export function useCompactWorkflowExecution(
     // Don't cache stale data in this context
     // staleTime: 0,
   })
+
+  // Cached data skips the fetch when tracking turns on, so fetch once to record it.
+  // Wait for an in-flight fetch: refetch would join it and it may not track.
+  // Skip after a failed fetch so exhausted retries do not loop.
+  useEffect(() => {
+    if (
+      trackView &&
+      workflowExecutionId &&
+      !executionIsFetching &&
+      !executionError &&
+      trackedExecutionIdRef.current !== workflowExecutionId
+    ) {
+      void refetch()
+    }
+  }, [
+    trackView,
+    workflowExecutionId,
+    executionIsFetching,
+    executionError,
+    refetch,
+  ])
 
   return {
     execution,
@@ -2040,6 +2084,32 @@ export function useUserManager() {
   return {
     updateCurrentUser,
     updateCurrentUserPending,
+  }
+}
+
+/**
+ * Registry actions missing a required workspace secret, secret key, or
+ * connected OAuth integration. `undefined` until loaded or when the lookup
+ * fails, so callers can tell an unknown readiness from a fully set up one.
+ */
+export function useUnconfiguredRegistryActions(
+  workspaceId: string,
+  options?: { enabled?: boolean }
+) {
+  const { data, isLoading, error } = useQuery<ReadonlySet<string>>({
+    queryKey: ["registry_action_readiness", workspaceId],
+    queryFn: async () => {
+      const readiness = await registryActionsGetRegistryActionReadiness({
+        workspaceId,
+      })
+      return new Set(readiness.unconfigured_actions)
+    },
+    enabled: Boolean(workspaceId) && (options?.enabled ?? true),
+  })
+  return {
+    unconfiguredActions: data,
+    unconfiguredActionsIsLoading: isLoading,
+    unconfiguredActionsError: error,
   }
 }
 

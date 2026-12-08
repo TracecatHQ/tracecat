@@ -39,23 +39,25 @@ export const CASE_PANEL_BOX_CLASS = cn(
  */
 export const CASE_TASK_ROW_CLASS = "rounded-md px-3 transition-colors"
 
+/** Geometry of a compact trailing action row, such as a list's "Load more". */
+export const CASE_PANEL_ACTION_ROW_CLASS =
+  "h-9 rounded-md px-4 transition-colors"
+
 /**
- * The box a lone action row lives in: the Tables panel's `Link table` row and
- * the Attachments panel's empty state. The same recessed card as
- * `CASE_PANEL_BOX_CLASS` with `p-1`, so one line of text does not sit in a
- * 62px box; the row's own `px-4` keeps its text on the 20px inset.
+ * A panel's empty state when it is a single action ("Create task", "Upload
+ * attachment", "Add sub-cases", "Link table"): the box itself is the button,
+ * so the whole recessed card takes the press, and every panel's empty state is
+ * the same 44px. `px-5` plus the border lands the glyph slot where a listed
+ * row's leading glyph sits (`p-2` + `px-3` inside `CASE_PANEL_BOX_CLASS`).
  */
-export const CASE_PANEL_ACTION_BOX_CLASS = cn(
-  "overflow-hidden rounded-lg border border-border/60 p-1",
+export const CASE_PANEL_EMPTY_ACTION_CLASS = cn(
+  "flex h-11 w-full items-center gap-2 overflow-hidden rounded-lg border border-border/60 px-5 text-sm font-medium text-muted-foreground transition-colors",
   INSET_SURFACE
 )
 
-/**
- * Geometry of a lone action row inside `CASE_PANEL_ACTION_BOX_CLASS`: 36px
- * tall, `px-4` inside the box's `p-1` for the shared 20px text inset.
- */
-export const CASE_PANEL_ACTION_ROW_CLASS =
-  "h-9 rounded-md px-4 transition-colors"
+/** Interaction states of a {@link CASE_PANEL_EMPTY_ACTION_CLASS} button. */
+export const CASE_PANEL_EMPTY_ACTION_BUTTON_CLASS =
+  "hover:bg-muted/50 hover:text-foreground active:bg-muted/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none"
 
 /**
  * 24px hit target around a 16px glyph — the row's status and priority

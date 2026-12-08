@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from sqlalchemy import select
@@ -12,12 +12,23 @@ from tracecat.case_types.service import (
     record_case_task_run,
     render_case_task_run_text,
 )
+from tracecat.cases.event_schemas import (
+    ResponseActivityVariant,
+    ResponsePostCheckEvent,
+    ResponsePreCheckEvent,
+    ResponseRunEvent,
+)
 from tracecat.db.models import CaseTask, ResponseAction
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.identifiers.workflow import WorkflowExecutionID, generate_exec_id
 from tracecat.response_actions.calls import (
     build_call_payload,
     call_args_of,
     reads_run_result,
+)
+from tracecat.response_actions.case_events import (
+    case_of_response_run,
+    record_response_dispatch,
 )
 from tracecat.response_actions.enums import (
     ResponseActionCallKind,
@@ -99,16 +110,32 @@ async def start_target(
     payload: Any,
     *,
     correlation_id: str | None,
+    case_id: uuid.UUID | None = None,
+    case_event: Callable[[WorkflowExecutionID], ResponseActivityVariant] | None = None,
     wait_for_start: bool = False,
     trigger_chain: Sequence[uuid.UUID] = (),
 ) -> WorkflowExecutionCreateResponse:
     """Start a target in the background, or wait for the start with
-    ``wait_for_start``. Its agent session is deleted if the start fails."""
+    ``wait_for_start``. Its agent session is deleted if the start fails.
+
+    Args:
+        case_id: The case the run is for. With ``case_event``, the run's
+            dispatch is recorded in the case's activity before it starts.
+        case_event: The dispatch event of the run, given its execution ID.
+    """
     async with service.starting(target):
+        wf_exec_id: WorkflowExecutionID | None = None
+        if case_id is not None and case_event is not None:
+            wf_exec_id = generate_exec_id(target.wf_id)
+            await record_response_dispatch(
+                service.session, service.role, case_id, case_event(wf_exec_id)
+            )
+            await service.session.commit()
         if wait_for_start:
             return await executions.create_workflow_execution_wait_for_start(
                 dsl=target.dsl,
                 wf_id=target.wf_id,
+                wf_exec_id=wf_exec_id,
                 payload=payload,
                 registry_lock=target.registry_lock,
                 correlation_id=correlation_id,
@@ -117,6 +144,7 @@ async def start_target(
         return executions.create_workflow_execution_nowait(
             dsl=target.dsl,
             wf_id=target.wf_id,
+            wf_exec_id=wf_exec_id,
             payload=payload,
             registry_lock=target.registry_lock,
             correlation_id=correlation_id,
@@ -168,6 +196,10 @@ async def start_run(
         correlation_id=(
             build_case_task_correlation_id(task.id) if task is not None else None
         ),
+        case_id=task.case_id if task is not None else None,
+        case_event=lambda execution_id: ResponseRunEvent(
+            response_action_id=response_action.id, execution_id=execution_id
+        ),
         wait_for_start=wait_for_start,
         trigger_chain=trigger_chain,
     )
@@ -204,6 +236,7 @@ async def start_check_run(
     check_target = call_of(response_action, ResponseActionCallKind.CHECK)
     check_args = call_args_of(check_target, ResponseActionCallKind.CHECK)
     result: Any = None
+    run = None
     if params.wf_exec_id is None:
         inputs, task = await build_run_inputs(service, response_action, params)
         case_id = task.case_id if task is not None else None
@@ -222,7 +255,10 @@ async def start_check_run(
         )
         inputs, result = run.inputs, run.result
         # The check runs on the same case task as the run it checks
-        case_id, correlation_id = run.case_id, run.correlation_id
+        correlation_id = run.correlation_id
+        case_id = await case_of_response_run(
+            service.session, service.workspace_id, params.wf_exec_id, correlation_id
+        )
     action_args, payload = build_call_payload(
         check_target,
         check_args,
@@ -238,8 +274,27 @@ async def start_check_run(
         action_args=action_args,
         case_id=case_id,
     )
+
+    def check_event(execution_id: WorkflowExecutionID) -> ResponseActivityVariant:
+        if run is None:
+            return ResponsePreCheckEvent(
+                response_action_id=response_action.id, execution_id=execution_id
+            )
+        return ResponsePostCheckEvent(
+            response_action_id=response_action.id,
+            execution_id=execution_id,
+            source_execution_id=run.wf_exec_id,
+            source_run_id=run.run_id,
+        )
+
     response = await start_target(
-        service, executions, target, payload, correlation_id=correlation_id
+        service,
+        executions,
+        target,
+        payload,
+        correlation_id=correlation_id,
+        case_id=case_id,
+        case_event=check_event,
     )
     await service.record_check(response["wf_exec_id"])
     return await record_started(service, target, response)

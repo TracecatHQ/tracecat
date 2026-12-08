@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get security policy
+  description: >-
+    List all of the ordered rules present in a single specified policy.
+  display_group: Google Cloud Armor
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/get
+  namespace: tools.google_cloud_armor
+  name: get_security_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    securityPolicy:
+      type: str
+      description: Name of the security policy to get.
+  steps:
+    - ref: get_security_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: securityPolicies
+        method_name: get
+        params:
+          project: ${{ inputs.project }}
+          securityPolicy: ${{ inputs.securityPolicy }}
+  returns: ${{ steps.get_security_policy.result }}

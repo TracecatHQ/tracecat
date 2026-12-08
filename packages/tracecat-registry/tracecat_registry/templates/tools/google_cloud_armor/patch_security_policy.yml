@@ -1,0 +1,64 @@
+type: action
+definition:
+  title: Patch security policy
+  description: >-
+    Patches the specified policy with the data included in the request. To clear fields in the
+    policy, leave the fields empty and specify them in the updateMask. This cannot be used to
+    be update the rules in the policy. Please use the per rule methods like addRule,
+    patchRule, and removeRule instead.
+  display_group: Google Cloud Armor
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/patch
+  namespace: tools.google_cloud_armor
+  name: patch_security_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    securityPolicy:
+      type: str
+      description: Name of the security policy to update.
+    body:
+      # Generic: the request body is a partial resource. A literal map would send unset
+      # fields as explicit nulls, which this API treats as clearing the field or rejects.
+      type: dict[str, Any]
+      description: >-
+        API-native `SecurityPolicy` request body. Only the fields you include are sent. Include
+        the current `fingerprint` from get security policy. Documented fields include:
+        `description`, `fingerprint`, `adaptiveProtectionConfig`, `advancedOptionsConfig`,
+        `ddosProtectionConfig`, `recaptchaOptionsConfig`, `userDefinedFields`.
+    updateMask:
+      type: str | None
+      description: >-
+        Indicates fields to be cleared as part of this request.
+      default: null
+    requestId:
+      type: str | None
+      description: >-
+        An optional request ID to identify requests. Specify a unique request ID so that if you
+        must retry your request, the server will know to ignore the request if it has already
+        been completed. The request ID must be a valid UUID with the exception that zero UUID is
+        not supported (00000000-0000-0000-0000-000000000000).
+      default: null
+  steps:
+    - ref: patch_security_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: securityPolicies
+        method_name: patch
+        params:
+          project: ${{ inputs.project }}
+          securityPolicy: ${{ inputs.securityPolicy }}
+          body: ${{ inputs.body }}
+          updateMask: ${{ inputs.updateMask }}
+          requestId: ${{ inputs.requestId }}
+  returns: ${{ steps.patch_security_policy.result }}

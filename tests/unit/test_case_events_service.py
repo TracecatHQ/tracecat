@@ -1,12 +1,15 @@
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.client import WorkflowExecutionStatus
 
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
@@ -20,20 +23,132 @@ from tracecat.cases.event_schemas import (
     FieldDiff,
     FieldsChangedEvent,
     PriorityChangedEvent,
+    ResponsePostCheckEvent,
     StatusChangedEvent,
 )
 from tracecat.cases.schemas import (
     CaseCreate,
 )
 from tracecat.cases.service import CaseEventsService, CasesService
-from tracecat.db.models import CaseDurationDefinition, CaseEvent
+from tracecat.db.models import (
+    Case,
+    CaseDurationDefinition,
+    CaseEvent,
+    CaseEventChange,
+    CaseResponseExecution,
+)
 from tracecat.exceptions import TracecatAuthorizationError
+from tracecat.response_actions import case_events as response_activity
+from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 pytestmark = pytest.mark.usefixtures("db")
 
 OLD_ASSIGNEE_ID = uuid.uuid4()
 NEW_ASSIGNEE_ID = uuid.uuid4()
 COMMENT_ID = uuid.uuid4()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (WorkflowExecutionStatus.COMPLETED, "succeeded"),
+        (WorkflowExecutionStatus.FAILED, "failed"),
+        (WorkflowExecutionStatus.CANCELED, "canceled"),
+        (WorkflowExecutionStatus.TERMINATED, "terminated"),
+        (WorkflowExecutionStatus.TIMED_OUT, "timed_out"),
+    ],
+)
+async def test_response_activity_is_append_only_and_idempotent(
+    session: AsyncSession,
+    svc_role: Role,
+    test_case: Case,
+    monkeypatch: pytest.MonkeyPatch,
+    status: WorkflowExecutionStatus,
+    outcome: str,
+) -> None:
+    event = ResponsePostCheckEvent(
+        response_action_id=uuid.uuid4(),
+        execution_id="wf_check/exec_check",
+        source_execution_id="wf_response/exec_response",
+        source_run_id="source-run",
+    )
+    sync = Mock()
+    monkeypatch.setattr(response_activity, "enqueue_case_event_duration_sync", sync)
+    for _ in range(2):
+        await response_activity.record_response_dispatch(
+            session, svc_role, test_case.id, event
+        )
+        await session.commit()
+    cursor = (
+        await session.scalars(
+            sa.select(CaseResponseExecution).where(
+                CaseResponseExecution.workspace_id == test_case.workspace_id,
+                CaseResponseExecution.execution_id == event.execution_id,
+            )
+        )
+    ).one()
+    session.expunge(cursor)
+
+    @asynccontextmanager
+    async def worker_session() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(
+        response_activity,
+        "get_async_session_bypass_rls_context_manager",
+        worker_session,
+    )
+    close_time = datetime.now(UTC)
+    start_time = close_time - timedelta(minutes=1)
+    client = MagicMock()
+    client.get_workflow_handle.return_value.describe = AsyncMock(
+        return_value=SimpleNamespace(
+            run_id="terminal-run",
+            status=status,
+            start_time=start_time,
+            close_time=close_time,
+            typed_search_attributes={
+                TemporalSearchAttr.WORKSPACE_ID.key: str(test_case.workspace_id)
+            },
+            raw_description=SimpleNamespace(
+                workflow_execution_info=SimpleNamespace(first_run_id="terminal-run")
+            ),
+        )
+    )
+    for _ in range(2):
+        await response_activity._reconcile(client, cursor)
+
+    assert sync.call_args_list == [
+        call(session, test_case.workspace_id, test_case.id, event.type.value),
+        call(session, test_case.workspace_id, test_case.id, event.type.value),
+    ]
+    read = await CaseEventsService(session, role=svc_role).list_events_with_users(
+        test_case.id
+    )
+    checks = [
+        item.root
+        for item in read.events
+        if item.root.type == CaseEventType.RESPONSE_ACTION_POST_CHECK
+    ]
+    assert len(checks) == 2
+    terminal, dispatch = checks
+    assert terminal.execution_id == dispatch.execution_id == event.execution_id
+    assert terminal.source_run_id == "source-run"
+    assert terminal.run_id == "terminal-run"
+    assert terminal.outcome == outcome
+    assert terminal.started_at == start_time
+    assert terminal.finished_at == close_time
+    assert dispatch.outcome is None
+    assert not await session.scalar(
+        sa.select(
+            sa.exists().where(
+                CaseEventChange.event_id == CaseEvent.id,
+                CaseEvent.case_id == test_case.id,
+                CaseEvent.type == CaseEventType.RESPONSE_ACTION_POST_CHECK,
+            )
+        )
+    )
 
 
 @pytest.fixture(autouse=True)

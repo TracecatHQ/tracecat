@@ -17,6 +17,8 @@ from temporalio.worker.workflow_sandbox import (
     SandboxRestrictions,
 )
 
+_MIN_CONCURRENT_WORKFLOW_TASKS = 2
+
 with workflow.unsafe.imports_passed_through():
     import uvloop
     from tracecat_ee.agent.activities import AgentActivities
@@ -28,7 +30,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.agent.mcp.activities import persist_stdio_mcp_connection_activity
     from tracecat.agent.mcp.plugin_tools import log_loaded_internal_tool_plugins
     from tracecat.agent.preset.activities import (
-        load_session_and_agents_activity,
+        prepare_agent_run_activity,
         resolve_agent_config_activity,
         resolve_agent_preset_config_activity,
         resolve_agent_preset_version_ref_activity,
@@ -112,7 +114,7 @@ def get_activities() -> list[Callable[..., object]]:
     agent_activities = AgentActivities()
     activities.extend(agent_activities.get_activities())
     activities.extend(ApprovalManager.get_activities())
-    activities.append(load_session_and_agents_activity)
+    activities.append(prepare_agent_run_activity)
     activities.append(resolve_agent_config_activity)
     activities.append(resolve_agent_preset_config_activity)
     activities.append(resolve_agent_preset_version_ref_activity)
@@ -139,11 +141,22 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         shutdown_event = asyncio.Event()
 
     max_concurrent = int(
-        os.environ.get("TRACECAT__AGENT_MAX_CONCURRENT_ACTIVITIES", 100)
+        os.environ.get("TRACECAT__AGENT_MAX_CONCURRENT_ACTIVITIES") or 100
     )
     threadpool_max_workers = int(
-        os.environ.get("TEMPORAL__THREADPOOL_MAX_WORKERS", 100)
+        os.environ.get("TEMPORAL__THREADPOOL_MAX_WORKERS") or 100
     )
+    # Unset keeps the SDK default: 100 slots and a 500-thread activation pool.
+    workflow_tasks_env = os.environ.get("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS")
+    max_concurrent_workflow_tasks = (
+        int(workflow_tasks_env) if workflow_tasks_env else None
+    )
+    # Workflow caching is always on here, which needs at least 2 slots.
+    if (
+        max_concurrent_workflow_tasks is not None
+        and max_concurrent_workflow_tasks < _MIN_CONCURRENT_WORKFLOW_TASKS
+    ):
+        raise ValueError("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2.")
 
     logger.info("Starting AgentWorker")
     log_loaded_internal_tool_plugins()
@@ -188,11 +201,15 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 workflow_runner=new_sandbox_runner(),
                 interceptors=interceptors,
                 max_concurrent_activities=max_concurrent,
+                max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
                 disable_eager_activity_execution=config.TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION,
                 activity_executor=executor,
                 graceful_shutdown_timeout=timedelta(seconds=30),
             ):
-                logger.info("AgentWorker started, ctrl+c to exit")
+                logger.info(
+                    "AgentWorker started, ctrl+c to exit",
+                    max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
+                )
                 await shutdown_event.wait()
                 logger.info("AgentWorker shutdown requested")
             logger.info("Temporal Worker context exited")

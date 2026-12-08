@@ -113,6 +113,7 @@ from tracecat.triggers.enums import (
     SubscriptionStatus,
     TriggerStatus,
 )
+from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workspaces.schemas import WorkspaceSettings
 
 _UNSET = object()
@@ -4464,6 +4465,27 @@ class CaseEvent(WorkspaceModel):
     )
 
 
+class CaseResponseExecution(WorkspaceModel):
+    """A response execution's case association and reconciliation cursor."""
+
+    __tablename__ = "case_response_execution"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "execution_id"),
+        Index(
+            "ix_case_response_execution_due",
+            "next_check_at",
+            "surrogate_id",
+            postgresql_where=text("next_check_at IS NOT NULL"),
+        ),
+    )
+
+    execution_id: Mapped[str] = mapped_column(String, nullable=False)
+    case_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    next_check_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+
 class CaseEventChange(Base):
     """One field a case event changed, with its value before and after.
 
@@ -4588,8 +4610,8 @@ class CaseEventChange(Base):
 class ChangeSet(WorkspaceModel):
     """The receipt for the changes one transaction made: who made them and why.
 
-    Each change line (a case event, a table row change or a table schema
-    event) points at one change set. Rows are only ever inserted, never
+    Each change line (a case event, a table row change, a table schema event
+    or a workflow event) points at one change set. Rows are only ever inserted, never
     updated.
     """
 
@@ -4758,6 +4780,63 @@ class TableRowChange(Base):
             "via a workflow), which makes this line an override. Set when the "
             "line is written."
         ),
+    )
+
+
+class WorkflowEvent(Base):
+    """One thing someone did to a workflow: created, updated, published or
+    deleted it, or viewed one of its runs.
+
+    Written in the same transaction as the change, with its change set. Rows
+    are only ever inserted. ``workflow_id`` has no foreign key, so a deleted
+    workflow keeps its history. Runs are read from Temporal, not stored here.
+    """
+
+    __tablename__ = "workflow_event"
+    __table_args__ = (
+        # Leads with workspace_id, so a workspace delete's cascade uses it.
+        Index(
+            "ix_workflow_event_workspace_workflow_created_at_seq",
+            "workspace_id",
+            "workflow_id",
+            "created_at",
+            "seq",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    workflow_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        nullable=False,
+        doc="The workflow. No foreign key, so it outlives the workflow.",
+    )
+    type: Mapped[WorkflowEventType] = mapped_column(String, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        doc="What happened; the shape depends on ``type``.",
+    )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "The ``change_set.id`` of the transaction that wrote this event: "
+            "who did it, on whose behalf, and through what. No foreign key, "
+            "like case events."
+        ),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        nullable=False,
+        doc="Write order: the tiebreak between events with one timestamp.",
     )
 
 

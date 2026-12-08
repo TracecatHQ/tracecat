@@ -15,6 +15,7 @@ import tracecat.agent.adapter.vercel
 from tracecat import config
 from tracecat.agent.schemas import AgentOutput
 from tracecat.agent.types import ClaudeSDKMessageTA
+from tracecat.audit.logger import emit_audit_event
 from tracecat.auth.dependencies import (
     WorkspaceActorRouteRole,
     WorkspaceUserRouteRole,
@@ -51,6 +52,7 @@ from tracecat.observability.otel import (
 )
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.case_events import prepare_case_response_run
 from tracecat.response_actions.revert_runs import revert_run_failed
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.settings.service import get_setting
@@ -63,6 +65,7 @@ from tracecat.storage.object import (
 )
 from tracecat.storage.utils import serialize_object
 from tracecat.validation.service import validate_dsl
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.dependencies import (
     UnquotedExecutionID,
@@ -957,6 +960,31 @@ async def get_workflow_execution(
     )
 
 
+async def _record_run_view(
+    *, role: Role, session: AsyncSession, execution_id: str
+) -> None:
+    """Record a deduped run view and its audit event; failures never fail the read."""
+    try:
+        wf_id, _ = exec_id_to_parts(execution_id)
+        recorded = await WorkflowEventsService(session, role=role).record_run_viewed(
+            wf_id, execution_id
+        )
+        if not recorded:
+            return
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        logger.exception("Failed to record run view", wf_exec_id=execution_id)
+        return
+    await emit_audit_event(
+        resource_type="workflow_execution",
+        action="read",
+        data={"workflow_id": str(wf_id), "wf_exec_id": execution_id},
+        role=role,
+        session=session,
+    )
+
+
 @router.get("/{execution_id:path}/compact")
 @require_scope("workflow:read")
 async def get_workflow_execution_compact(
@@ -970,6 +998,9 @@ async def get_workflow_execution_compact(
             "When omitted, reads the latest run of the execution."
         ),
     ),
+    track_view: bool = Query(
+        default=False, description="Record that the current user viewed this run."
+    ),
 ) -> WorkflowExecutionReadCompact[Any, AgentOutput | Any, Any]:
     """Get a workflow execution."""
     selected_run_id = str(run_id) if run_id is not None else None
@@ -980,6 +1011,8 @@ async def get_workflow_execution_compact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow execution not found",
         )
+    if track_view:
+        await _record_run_view(role=role, session=session, execution_id=execution_id)
 
     compact_events = await service.list_workflow_execution_events_compact(
         execution_id, run_id=selected_run_id
@@ -1356,10 +1389,20 @@ async def create_workflow_execution(
     )
     try:
         service = await WorkflowExecutionsService.connect(role=role)
+        execution_id = None
+        if (
+            task is not None
+            and task.response_action_id is not None
+            and task.workflow_id == wf_id
+        ):
+            execution_id = await prepare_case_response_run(
+                session, role, wf_id, task.case_id, task.response_action_id
+            )
         response = service.create_workflow_execution_nowait(
             correlation_id=correlation_id,
             dsl=dsl_input,
             wf_id=wf_id,
+            wf_exec_id=execution_id,
             payload=params.inputs,
             time_anchor=params.time_anchor,
             # For regular workflow executions, use the registry lock from the workflow definition

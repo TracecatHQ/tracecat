@@ -67,7 +67,11 @@ from tracecat.agent.session.search_schemas import (
     AgentSessionPendingCount,
     AgentSessionSearchItem,
 )
-from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    SessionAwaitingApprovalsError,
+    SubagentSessionReadOnlyError,
+)
 from tracecat.agent.session.types import (
     AgentSessionEntity,
     AgentSessionStatusGroup,
@@ -1462,12 +1466,21 @@ async def control_session(
             agent_session=agent_session,
         )
         return await svc.control(session_id, request)
+    except AgentProviderCredentialsNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        ) from e
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    except TracecatValidationError as e:
+    except (
+        SessionAwaitingApprovalsError,
+        SubagentSessionReadOnlyError,
+        TracecatValidationError,
+    ) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
@@ -1483,7 +1496,7 @@ async def control_session(
             status_code=status.HTTP_409_CONFLICT,
             detail="The turn is no longer running",
         ) from e
-    except AgentControlUncertain as e:
+    except (AgentControlUncertain, SessionDispatchUncertain) as e:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Control outcome is unknown; retry with the same ID",

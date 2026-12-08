@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from cachetools import TTLCache
 from temporalio.api.common.v1 import Payload
 from temporalio.common import RawValue
 from temporalio.exceptions import (
@@ -26,9 +27,8 @@ from tracecat.dsl.action import (
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.compiler import (
-    DSLDependencyPlanCache,
-    compile_dsl_dependencies,
     compile_dsl_dependencies_from_mapping,
+    compile_dsl_dependencies_payload,
 )
 from tracecat.dsl.scheduler import DSLScheduler
 from tracecat.dsl.schemas import (
@@ -75,6 +75,11 @@ def _to_raw_dsl(dsl: DSLInput) -> RawValue:
     return RawValue(payload)
 
 
+def _compile_plan(dsl: DSLInput) -> DSLDependencyPlan:
+    """Compile ``dsl`` through the payload path the activity uses."""
+    return compile_dsl_dependencies_payload(_to_raw_dsl(dsl).payload.data)
+
+
 def make_dsl(returns: Any) -> DSLInput:
     return DSLInput(
         title="Dependency compilation",
@@ -111,7 +116,7 @@ def make_dsl(returns: Any) -> DSLInput:
     ],
 )
 def test_compile_return_dependencies(returns: Any, expected_refs: list[str]) -> None:
-    assert compile_dsl_dependencies(make_dsl(returns)).returns == expected_refs
+    assert _compile_plan(make_dsl(returns)).returns == expected_refs
 
 
 @pytest.mark.parametrize(
@@ -221,7 +226,7 @@ def test_compile_activity_does_not_poison_cache_on_error() -> None:
 
 
 def test_dependency_plan_cache_evicts_oldest_entries() -> None:
-    cache = DSLDependencyPlanCache(maxsize=2, ttl=3600.0)
+    cache = TTLCache(maxsize=2, ttl=3600.0)
     raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
     raw_b = _to_raw_dsl(make_dsl("${{ ACTIONS.second.result }}")).payload.data
     raw_c = _to_raw_dsl(make_dsl("${{ ACTIONS.unused.result }}")).payload.data
@@ -233,27 +238,30 @@ def test_dependency_plan_cache_evicts_oldest_entries() -> None:
         calls += 1
         return compile_dsl_dependencies_from_mapping(raw)
 
-    with patch(
-        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-        side_effect=_counting_compile,
+    with (
+        patch("tracecat.dsl.compiler._dependency_plan_cache", cache),
+        patch(
+            "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+            side_effect=_counting_compile,
+        ),
     ):
-        assert cache.compile_payload(raw_a).returns == ["first"]
-        assert cache.compile_payload(raw_b).returns == ["second"]
+        assert compile_dsl_dependencies_payload(raw_a).returns == ["first"]
+        assert compile_dsl_dependencies_payload(raw_b).returns == ["second"]
         assert calls == 2
         assert len(cache) == 2
         # Inserting raw_c exceeds maxsize=2 and evicts oldest entry (raw_a).
-        assert cache.compile_payload(raw_c).returns == ["unused"]
+        assert compile_dsl_dependencies_payload(raw_c).returns == ["unused"]
         assert calls == 3
         assert len(cache) == 2
-        assert cache.compile_payload(raw_b).returns == ["second"]
+        assert compile_dsl_dependencies_payload(raw_b).returns == ["second"]
         assert calls == 3
-        assert cache.compile_payload(raw_a).returns == ["first"]
+        assert compile_dsl_dependencies_payload(raw_a).returns == ["first"]
         assert calls == 4
 
 
 def test_dependency_plan_cache_skips_oversized_payloads() -> None:
     raw_a = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
-    cache = DSLDependencyPlanCache(max_payload_bytes=len(raw_a) - 1)
+    cache = TTLCache(maxsize=512, ttl=3600.0)
     calls = 0
 
     def _counting_compile(raw: dict[str, Any]) -> DSLDependencyPlan:
@@ -261,12 +269,16 @@ def test_dependency_plan_cache_skips_oversized_payloads() -> None:
         calls += 1
         return compile_dsl_dependencies_from_mapping(raw)
 
-    with patch(
-        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-        side_effect=_counting_compile,
+    with (
+        patch("tracecat.dsl.compiler._dependency_plan_cache", cache),
+        patch("tracecat.dsl.compiler._MAX_CACHED_PAYLOAD_BYTES", len(raw_a) - 1),
+        patch(
+            "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+            side_effect=_counting_compile,
+        ),
     ):
-        assert cache.compile_payload(raw_a).returns == ["first"]
-        assert cache.compile_payload(raw_a).returns == ["first"]
+        assert compile_dsl_dependencies_payload(raw_a).returns == ["first"]
+        assert compile_dsl_dependencies_payload(raw_a).returns == ["first"]
     assert calls == 2
     assert len(cache) == 0
 
@@ -274,7 +286,7 @@ def test_dependency_plan_cache_skips_oversized_payloads() -> None:
 def test_dependency_plan_cache_expires_entries_after_ttl() -> None:
     raw_bytes = _to_raw_dsl(make_dsl("${{ ACTIONS.first.result }}")).payload.data
     clock = [100.0]
-    cache = DSLDependencyPlanCache(ttl=60.0, timer=lambda: clock[0])
+    cache = TTLCache(maxsize=512, ttl=60.0, timer=lambda: clock[0])
 
     calls = 0
 
@@ -283,17 +295,20 @@ def test_dependency_plan_cache_expires_entries_after_ttl() -> None:
         calls += 1
         return compile_dsl_dependencies_from_mapping(raw)
 
-    with patch(
-        "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
-        side_effect=_counting_compile,
+    with (
+        patch("tracecat.dsl.compiler._dependency_plan_cache", cache),
+        patch(
+            "tracecat.dsl.compiler.compile_dsl_dependencies_from_mapping",
+            side_effect=_counting_compile,
+        ),
     ):
-        assert cache.compile_payload(raw_bytes).returns == ["first"]
+        assert compile_dsl_dependencies_payload(raw_bytes).returns == ["first"]
         clock[0] = 159.0
-        assert cache.compile_payload(raw_bytes).returns == ["first"]
+        assert compile_dsl_dependencies_payload(raw_bytes).returns == ["first"]
         assert calls == 1
         # Past TTL -> recomputes and refreshes entry.
         clock[0] = 161.0
-        assert cache.compile_payload(raw_bytes).returns == ["first"]
+        assert compile_dsl_dependencies_payload(raw_bytes).returns == ["first"]
         assert calls == 2
 
 
@@ -356,7 +371,7 @@ def test_dependencies_are_per_consumer() -> None:
         ],
         returns="${{ ACTIONS.summarize.result }}",
     )
-    plan = compile_dsl_dependencies(dsl)
+    plan = _compile_plan(dsl)
     assert plan.actions == {
         "fetch": [],
         "transform": ["fetch"],
@@ -375,7 +390,7 @@ def test_action_dependencies_cover_control_expressions() -> None:
         for_each="${{ ACTIONS.first.result }}",
         environment="${{ ACTIONS.second.result }}",
     )
-    assert compile_dsl_dependencies(dsl).actions["unused"] == ["first", "second"]
+    assert _compile_plan(dsl).actions["unused"] == ["first", "second"]
 
 
 @pytest.mark.anyio
@@ -438,7 +453,7 @@ async def test_compilation_is_patch_gated(enabled: bool, failed: bool) -> None:
     workflow = object.__new__(DSLWorkflow)
     workflow.dsl = make_dsl("${{ ACTIONS.first.result }}")
     workflow.start_to_close_timeout = timedelta(seconds=60)
-    plan = None if failed else compile_dsl_dependencies(workflow.dsl)
+    plan = None if failed else _compile_plan(workflow.dsl)
     execute = AsyncMock(return_value=plan)
     with (
         patch(
@@ -477,9 +492,7 @@ async def test_return_context_uses_plan_and_preserves_stored_objects(
     context["ACTIONS"]["first"] = TaskResult(result=stored, result_typename="dict")
     workflow = object.__new__(DSLWorkflow)
     workflow.dsl = make_dsl("${{ ACTIONS.first.result }}")
-    workflow.dependency_plan = (
-        compile_dsl_dependencies(workflow.dsl) if compiled else None
-    )
+    workflow.dependency_plan = _compile_plan(workflow.dsl) if compiled else None
     workflow.context = context
     workflow.workspace_id = UUID(int=1)
     workflow.wf_exec_id = "test-return-execution"

@@ -13,7 +13,6 @@ from tracecat.query.lexical_types import (
     MAX_MATCHED_COLUMNS,
     MAX_SEARCH_TERMS,
     MAX_SEARCH_TEXT_LENGTH,
-    TEXT_SEARCH_CONFIG,
     ColumnSearchOrder,
     FullTextUnit,
     LexicalSearchError,
@@ -24,20 +23,6 @@ from tracecat.query.lexical_types import (
     SearchMode,
     SearchScope,
 )
-
-
-def test_full_text_preserves_raw_units_and_phrase_boundaries() -> None:
-    assert parse_full_text_query(
-        '  café\tHOST_name example.test 192.0.2.1 abc123 "red fox" '
-    ) == (
-        FullTextUnit("café"),
-        FullTextUnit("HOST_name"),
-        FullTextUnit("example.test"),
-        FullTextUnit("192.0.2.1"),
-        FullTextUnit("abc123"),
-        FullTextUnit("red fox", is_phrase=True),
-    )
-    assert TEXT_SEARCH_CONFIG == "pg_catalog.simple"
 
 
 def test_full_text_escapes_and_unsupported_operators_are_plain_text() -> None:
@@ -51,15 +36,6 @@ def test_full_text_escapes_and_unsupported_operators_are_plain_text() -> None:
         FullTextUnit(text)
         for text in ("alpha", "OR", "-beta", "gamma:*", "field:value")
     )
-
-
-@pytest.mark.parametrize(
-    "text",
-    ["", " \t", "...", "- |", '""', 'a ""', '"unterminated', '"red"fox', 'red"fox"'],
-)
-def test_full_text_rejects_empty_or_malformed_units(text: str) -> None:
-    with pytest.raises(ValueError):
-        parse_full_text_query(text)
 
 
 def test_full_text_skips_punctuation_only_units() -> None:

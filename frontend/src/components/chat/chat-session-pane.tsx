@@ -132,7 +132,11 @@ import {
   withoutStreamedError,
 } from "@/lib/chat"
 import type { RunningComposer } from "@/lib/extensions"
-import { useBuilderRegistryActions, useListMcpIntegrations } from "@/lib/hooks"
+import {
+  useBuilderRegistryActions,
+  useListMcpIntegrations,
+  useUnconfiguredRegistryActions,
+} from "@/lib/hooks"
 import { findAgentMention, type MentionRange } from "@/lib/mentions"
 import { useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
@@ -397,6 +401,9 @@ export function ChatSessionPane({
   const sessionMcpEnabled = mcpEnabled && entityType === "copilot"
   const { mcpIntegrations } = useListMcpIntegrations(workspaceId, undefined, {
     enabled: toolsEnabled && sessionMcpEnabled,
+  })
+  const { unconfiguredActions } = useUnconfiguredRegistryActions(workspaceId, {
+    enabled: toolsEnabled,
   })
 
   // Read-only state includes ownership, backend availability, and entitlements.
@@ -1626,7 +1633,9 @@ export function ChatSessionPane({
                   }
                   surface={surface}
                   formsEnabled={formsAccess === "enabled"}
+                  unconfiguredActions={unconfiguredActions}
                   mcpIntegrationsHref={`/workspaces/${workspaceId}/mcp-servers`}
+                  credentialsHref={`/workspaces/${workspaceId}/credentials`}
                 />
               )}
               {isWorkspaceChat && chat && !isReadonly ? (
@@ -2124,10 +2133,10 @@ function AgentTurnFrame({
       <MessageAvatar
         name={agentName}
         aria-label={agentName}
-        icon={<MousePointerClickIcon className="size-4" />}
+        icon={<MousePointerClickIcon className="size-3.5" />}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="pt-1.5 text-xs font-medium">{agentName}</span>
+        <span className="text-sm font-medium leading-6">{agentName}</span>
         {children}
       </div>
     </div>

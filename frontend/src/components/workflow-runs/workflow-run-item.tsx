@@ -64,7 +64,8 @@ export function normalizeRunColumns(
   return RUN_COLUMN_IDS.filter((column) => columns.includes(column))
 }
 
-const TRIGGER_LABELS: Record<string, string> = {
+/** Display labels for run trigger types. */
+export const TRIGGER_LABELS: Record<string, string> = {
   manual: "Manual",
   scheduled: "Schedule",
   webhook: "Webhook",

@@ -3,27 +3,25 @@
 import hashlib
 import re
 import threading
-import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 import orjson
 from cachetools import TTLCache
 from lark import Token, Tree
 
-from tracecat.dsl.common import DSLInput
 from tracecat.dsl.schemas import DSLDependencyPlan
 from tracecat.exceptions import TracecatExpressionError
 from tracecat.expressions.core import Expression, ExprExtractor
 from tracecat.parse import traverse_expressions
 
 _ACTION_REF_PATTERN = re.compile(r"^\.([a-z0-9_]+)(?=\.|\[|$)")
-_DEFAULT_PLAN_CACHE_MAXSIZE = 512
-_DEFAULT_PLAN_CACHE_TTL_SECONDS = 3600.0
+_PLAN_CACHE_MAXSIZE = 512
+_PLAN_CACHE_TTL_SECONDS = 3600.0
 # 64 KiB covers typical 60-action workflows (~22 KiB) with ~3x headroom while
 # excluding dense 150-300 action DAGs (~236 KiB-1.6 MiB) so 512 cached entries
 # stay within a few tens of MiB of worker RAM.
-_DEFAULT_MAX_CACHED_PAYLOAD_BYTES = 64 * 1024
+_MAX_CACHED_PAYLOAD_BYTES = 64 * 1024
 
 
 class _ActionRefExtractor(ExprExtractor[set[str]]):
@@ -72,18 +70,6 @@ def _clone_dependency_plan(plan: DSLDependencyPlan) -> DSLDependencyPlan:
     )
 
 
-def compile_dsl_dependencies(dsl: DSLInput) -> DSLDependencyPlan:
-    """Extract direct action dependencies separately for each consumer."""
-    valid_refs = {action.ref for action in dsl.actions}
-    return DSLDependencyPlan(
-        actions={
-            action.ref: _action_refs(action.model_dump(), valid_refs)
-            for action in dsl.actions
-        },
-        returns=_action_refs(dsl.returns, valid_refs),
-    )
-
-
 def compile_dsl_dependencies_from_mapping(
     raw_dsl: Mapping[str, Any],
 ) -> DSLDependencyPlan:
@@ -116,63 +102,36 @@ def compile_dsl_dependencies_from_mapping(
     )
 
 
-class DSLDependencyPlanCache:
-    """Bounded, thread-safe TTL cache for compiled DSL dependency plans."""
-
-    def __init__(
-        self,
-        *,
-        maxsize: int = _DEFAULT_PLAN_CACHE_MAXSIZE,
-        ttl: float = _DEFAULT_PLAN_CACHE_TTL_SECONDS,
-        max_payload_bytes: int = _DEFAULT_MAX_CACHED_PAYLOAD_BYTES,
-        timer: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._lock = threading.Lock()
-        self._max_payload_bytes = max_payload_bytes
-        self._cache: TTLCache[bytes, DSLDependencyPlan] = TTLCache(  # ty: ignore[invalid-type-form]
-            maxsize=maxsize,
-            ttl=ttl,
-            timer=timer,
-        )
-
-    def compile_payload(self, payload_bytes: bytes) -> DSLDependencyPlan:
-        """Decode and compile a serialized DSL payload, caching bounded successes."""
-        cacheable = len(payload_bytes) <= self._max_payload_bytes
-        digest = hashlib.sha256(payload_bytes).digest() if cacheable else None
-        if digest is not None:
-            with self._lock:
-                cached = self._cache.get(digest)
-                if cached is not None:
-                    return _clone_dependency_plan(cached)
-
-        raw_dsl = orjson.loads(payload_bytes)
-        if not isinstance(raw_dsl, Mapping):
-            raise ValueError("DSL payload must decode to a mapping")
-        plan = compile_dsl_dependencies_from_mapping(raw_dsl)
-        if digest is not None:
-            with self._lock:
-                self._cache[digest] = _clone_dependency_plan(plan)
-            return _clone_dependency_plan(plan)
-        return plan
-
-    def clear(self) -> None:
-        """Clear all cached dependency plans."""
-        with self._lock:
-            self._cache.clear()
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._cache)
-
-
-_dependency_plan_cache = DSLDependencyPlanCache()
+# Bounded, thread-safe TTL cache of compiled plans keyed by payload SHA-256.
+_dependency_plan_cache_lock = threading.Lock()
+_dependency_plan_cache: TTLCache[bytes, DSLDependencyPlan] = TTLCache(  # ty: ignore[invalid-type-form]
+    maxsize=_PLAN_CACHE_MAXSIZE,
+    ttl=_PLAN_CACHE_TTL_SECONDS,
+)
 
 
 def compile_dsl_dependencies_payload(payload_bytes: bytes) -> DSLDependencyPlan:
-    """Compile dependencies from serialized JSON bytes using the shared cache."""
-    return _dependency_plan_cache.compile_payload(payload_bytes)
+    """Decode and compile a serialized DSL payload, caching bounded successes."""
+    cacheable = len(payload_bytes) <= _MAX_CACHED_PAYLOAD_BYTES
+    digest = hashlib.sha256(payload_bytes).digest() if cacheable else None
+    if digest is not None:
+        with _dependency_plan_cache_lock:
+            cached = _dependency_plan_cache.get(digest)
+            if cached is not None:
+                return _clone_dependency_plan(cached)
+
+    raw_dsl = orjson.loads(payload_bytes)
+    if not isinstance(raw_dsl, Mapping):
+        raise ValueError("DSL payload must decode to a mapping")
+    plan = compile_dsl_dependencies_from_mapping(raw_dsl)
+    if digest is not None:
+        with _dependency_plan_cache_lock:
+            _dependency_plan_cache[digest] = _clone_dependency_plan(plan)
+        return _clone_dependency_plan(plan)
+    return plan
 
 
 def clear_dsl_dependency_plan_cache() -> None:
     """Clear the shared DSL dependency plan TTL cache."""
-    _dependency_plan_cache.clear()
+    with _dependency_plan_cache_lock:
+        _dependency_plan_cache.clear()

@@ -5,6 +5,7 @@ No boundary rejects: out-of-bounds values normalize wherever they are seen.
 """
 
 import uuid
+from contextlib import nullcontext
 from unittest.mock import AsyncMock
 
 import pytest
@@ -306,6 +307,8 @@ async def test_action_create_persists_agent_default_timeout() -> None:
             scopes=frozenset({"workflow:create"}),
         ),
     )
+    # The mocked session cannot run the activity snapshot queries.
+    service.events = MagicMock(recording_update=lambda *_: nullcontext())
 
     def create(action_type: str, control_flow: ActionControlFlow | None):
         return service.create_action(

@@ -351,6 +351,7 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
+from tracecat.response_actions.case_events import prepare_case_response_run
 from tracecat.response_actions.check_runs import (
     case_task_run_inputs,
     start_check_run,
@@ -449,11 +450,14 @@ from tracecat.views.schemas import ViewSort, ViewVisibility
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookMethod, WebhookRead, WebhookUpdate
 from tracecat.workflow.case_triggers.schemas import (
+    CASE_TRIGGER_EVENT_TYPES,
     CaseTriggerConfig,
     CaseTriggerRead,
     CaseTriggerUpdate,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.activity import WorkflowActivityService
+from tracecat.workflow.events.schemas import WorkflowActivityPage
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
@@ -2539,54 +2543,55 @@ async def _apply_workflow_yaml_update(
     if yaml_payload is not None and yaml_payload.layout is not None:
         _, _, update_action_positions = extract_layout_positions(yaml_payload.layout)
 
-    if yaml_payload is not None and yaml_payload.definition is not None:
-        # The action graph is being rewritten. Bump graph_version so a builder
-        # holding a stale base_version gets a 409 from the graph API instead of
-        # silently applying graph operations against the old action graph. The
-        # workflow row is held under FOR UPDATE for the lifetime of this session,
-        # so this increment cannot race a concurrent graph mutation.
-        workflow.graph_version += 1
-        await replace_workflow_definition_from_dsl(
-            service=service,
-            workflow=workflow,
-            dsl=yaml_payload.definition,
-            action_positions=update_action_positions,
-        )
-        await service.session.refresh(workflow, ["actions"])
+    async with service.events.recording_update(workflow_id):
+        if yaml_payload is not None and yaml_payload.definition is not None:
+            # The action graph is being rewritten. Bump graph_version so a builder
+            # holding a stale base_version gets a 409 from the graph API instead of
+            # silently applying graph operations against the old action graph. The
+            # workflow row is held under FOR UPDATE for the lifetime of this session,
+            # so this increment cannot race a concurrent graph mutation.
+            workflow.graph_version += 1
+            await replace_workflow_definition_from_dsl(
+                service=service,
+                workflow=workflow,
+                dsl=yaml_payload.definition,
+                action_positions=update_action_positions,
+            )
+            await service.session.refresh(workflow, ["actions"])
 
-    if yaml_payload is not None and yaml_payload.layout is not None:
-        await service.session.refresh(workflow, ["actions"])
-        apply_layout_to_workflow(workflow=workflow, layout=yaml_payload.layout)
-        for action in workflow.actions:
-            service.session.add(action)
+        if yaml_payload is not None and yaml_payload.layout is not None:
+            await service.session.refresh(workflow, ["actions"])
+            apply_layout_to_workflow(workflow=workflow, layout=yaml_payload.layout)
+            for action in workflow.actions:
+                service.session.add(action)
 
-    if yaml_payload is not None and yaml_payload.schedules is not None:
-        schedule_service = WorkflowSchedulesService(service.session, role=role)
-        await replace_workflow_schedules(
-            service=schedule_service,
-            workflow_id=workflow_id,
-            schedules=yaml_payload.schedules,
-        )
-        # The deleted Schedule rows are already flushed, but the eagerly-loaded
-        # workflow.schedules collection still references them; expire it so the
-        # save-update cascade from session.add(workflow) below does not touch
-        # deleted instances.
-        service.session.expire(workflow, ["schedules"])
+        if yaml_payload is not None and yaml_payload.schedules is not None:
+            schedule_service = WorkflowSchedulesService(service.session, role=role)
+            await replace_workflow_schedules(
+                service=schedule_service,
+                workflow_id=workflow_id,
+                schedules=yaml_payload.schedules,
+            )
+            # The deleted Schedule rows are already flushed, but the eagerly-loaded
+            # workflow.schedules collection still references them; expire it so the
+            # save-update cascade from session.add(workflow) below does not touch
+            # deleted instances.
+            service.session.expire(workflow, ["schedules"])
 
-    if yaml_payload is not None and yaml_payload.case_trigger is not None:
-        case_trigger_service = CaseTriggersService(service.session, role=role)
-        await _apply_case_trigger_payload(
-            service=case_trigger_service,
-            workflow_id=workflow_id,
-            case_trigger_payload=yaml_payload.case_trigger,
-            update_mode=update_mode,
-        )
+        if yaml_payload is not None and yaml_payload.case_trigger is not None:
+            case_trigger_service = CaseTriggersService(service.session, role=role)
+            await _apply_case_trigger_payload(
+                service=case_trigger_service,
+                workflow_id=workflow_id,
+                case_trigger_payload=yaml_payload.case_trigger,
+                update_mode=update_mode,
+            )
 
-    update_data = update_params.model_dump(exclude_unset=True)
-    if update_data:
-        for key, value in update_data.items():
-            setattr(workflow, key, value)
-    service.session.add(workflow)
+        update_data = update_params.model_dump(exclude_unset=True)
+        if update_data:
+            for key, value in update_data.items():
+                setattr(workflow, key, value)
+        service.session.add(workflow)
     await service.session.commit()
     await service.session.refresh(workflow)
 
@@ -2686,7 +2691,7 @@ def _build_csv_export_payload(
 
 auth = create_mcp_auth()
 
-_CASE_EVENT_TYPE_VALUES = [event_type.value for event_type in CaseEventType]
+_CASE_EVENT_TYPE_VALUES = [event_type.value for event_type in CASE_TRIGGER_EVENT_TYPES]
 _CASE_EVENT_TYPE_VALUES_CSV = ", ".join(_CASE_EVENT_TYPE_VALUES)
 
 # Named placeholders substituted into the prompt literals below. The prompt
@@ -6352,6 +6357,55 @@ async def list_workflow_executions(
 
 
 @mcp.tool()
+async def list_workflow_activity(
+    workspace_id: uuid.UUID,
+    workflow_id: MCPWorkflowUUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> WorkflowActivityPage:
+    """List who did what to a workflow in the last 7 days, newest first.
+
+    Covers who created, updated, published or deleted the workflow (updates
+    keep old and new settings, schedules and case trigger, and the refs of
+    changed actions), who started each run (with its trigger type and status),
+    and who viewed a run in the UI. Works for a deleted workflow too.
+
+    Args:
+        workspace_id: The workspace ID.
+        workflow_id: The workflow ID (short or full format).
+        limit: Maximum number of activity items to return.
+        cursor: `next_cursor` from a previous page.
+
+    Returns JSON with `items` (each has `type`, `actor` (who did it and how:
+    `actor_type` user, agent, service_account or system, `actor_id`,
+    `actor_name`, `on_behalf_of_user_id`, `via` workflow or mcp), `created_at`,
+    and type-specific fields), `users` (the people the actors name), `since`,
+    and the cursor fields.
+    """
+
+    try:
+        workflow_id = WorkflowUUID.new(workflow_id)
+        _, role = await _resolve_workspace_role(workspace_id)
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+        async with WorkflowActivityService.with_session(role=role) as svc:
+            return await svc.list_activity(workflow_id, page)
+    except ToolError:
+        raise
+    except (ValueError, TracecatNotFoundError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list workflow activity", error=str(e))
+        raise ToolError(f"Failed to list workflow activity: {e}") from None
+
+
+@mcp.tool()
 async def rerun_workflow_execution(
     workspace_id: uuid.UUID,
     execution_id: WorkflowExecutionID,
@@ -7343,7 +7397,10 @@ async def list_triggers(
     row of `config.table_id` that is inserted or updated (`config.operations`)
     and matches `config.filter`. Forms are not listed here, though
     an online form starts its workflow on each submission: `list_forms` lists
-    them, and they are managed with the form tools only.
+    them, and they are managed with the form tools only. Each binding carries
+    `health` (`ok` or `cannot_start`) and a plain-language `health_reason`
+    when its target cannot start (for example, an unpublished or invalid
+    workflow definition, or a deleted workflow or agent preset).
 
     Args:
         workspace_id: The workspace ID.
@@ -7362,7 +7419,9 @@ async def list_triggers(
             sort; a cursor from another sort is refused.
 
     Returns JSON with `items` (id, kind, name, status, config, bindings with
-    target_type, target_id and target_name) and the cursor fields. An
+    target_type, target_id, target_name, health `ok` or `cannot_start`, and
+    health_reason when the target cannot start — e.g. unpublished or invalid
+    workflow definition, or deleted workflow/preset) and the cursor fields. An
     `object_storage` config holds source_id, source_name and key_prefix. A
     `schedule` config holds schedule_id, workflow_id, cron or every, offset,
     start_at, end_at, timeout and inputs. A `webhook` config holds webhook_id,
@@ -7410,6 +7469,9 @@ async def get_trigger(
     trigger_id: uuid.UUID,
 ) -> TriggerRead:
     """Get a trigger with its config and bindings.
+
+    Each binding carries `health` (`ok` or `cannot_start`) and a
+    plain-language `health_reason` when its target cannot start.
 
     Args:
         workspace_id: The workspace ID.
@@ -7734,7 +7796,9 @@ async def create_trigger_binding(
     online one once; its own workflow's binding cannot be changed or removed.
     Its binding also needs `case:read`, since each case event reaches the
     target. A `table` trigger's binding also needs `table:read`, since each
-    row reaches the target.
+    row reaches the target. Binding an unpublished workflow still succeeds
+    and returns `health: "cannot_start"` with a plain-language
+    `health_reason` warning.
 
     Args:
         workspace_id: The workspace ID.
@@ -7743,7 +7807,9 @@ async def create_trigger_binding(
         status: `"online"` (default) or `"offline"`.
 
     Returns the new binding as JSON (id, trigger_id, target_type, target_id,
-    target_name, instruction, status).
+    target_name, instruction, status, health, health_reason). Binding an
+    unpublished workflow still succeeds and returns `health: "cannot_start"`
+    with a plain-language `health_reason` warning.
     """
     async with _triggers_service(
         workspace_id, "create trigger binding", "trigger:update"
@@ -7783,7 +7849,8 @@ async def update_trigger_binding(
         instruction: New instruction (agent bindings only). Omit to leave
             unchanged.
 
-    Returns the saved binding as JSON.
+    Returns the saved binding as JSON (including `health` and `health_reason`
+    when the target cannot start).
     """
     async with _triggers_service(
         workspace_id, "update trigger binding", "trigger:update"
@@ -9959,10 +10026,18 @@ async def run_case_task(
 
         async with get_async_session_context_manager() as session:
             run_text = await render_case_task_run_text(session, role, task)
+            execution_id = (
+                await prepare_case_response_run(
+                    session, role, wf_id, case_id, response_action.id
+                )
+                if response_action is not None
+                else None
+            )
         exec_service = await WorkflowExecutionsService.connect(role=role)
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl_input,
             wf_id=wf_id,
+            wf_exec_id=execution_id,
             payload=payload,
             registry_lock=registry_lock,
             correlation_id=build_case_task_correlation_id(task_id),
@@ -10004,6 +10079,10 @@ async def list_case_events(
     """List activity events for a case. Events are system-generated audit
     entries that track every change to a case — status changes, priority
     changes, assignee changes, comments, tasks, tags, field changes, etc.
+
+    Case response runs, pre- and post-response checks, and revert attempts
+    record both a dispatch and its outcome. These events name the response
+    action and execution; post-checks and reverts also name the source run.
 
     Args:
         workspace_id: The workspace ID.
@@ -13101,7 +13180,7 @@ async def get_variable(
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "variable:read")
         async with VariablesService.with_session(role=role) as svc:
-            variable = await svc.get_variable_by_name(
+            variable = await svc.read_variable_by_name(
                 variable_name, environment=environment
             )
             return _variable_response(variable)
@@ -13351,7 +13430,7 @@ async def get_secret_metadata(
         _, role = await _resolve_workspace_role(workspace_id)
         async with SecretsService.with_session(role=role) as svc:
             try:
-                secret = await svc.get_secret_by_name(
+                secret = await svc.read_secret_by_name(
                     secret_name, environment=environment
                 )
             except TracecatNotFoundError:

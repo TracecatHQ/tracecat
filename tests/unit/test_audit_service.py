@@ -1783,3 +1783,17 @@ def test_sanitize_audit_metadata_drops_non_string_id_list_items():
     # Deliberately ill-typed items to exercise the runtime guard.
     data = cast(AuditMetadata, {"case_ids": [id_a, 42, None]})
     assert sanitize_audit_metadata(data) == {"case_ids": [id_a]}
+
+
+def test_sanitize_audit_metadata_keeps_secret_and_variable_names():
+    data = {
+        "secret_name": "slack",
+        "variable_name": "thresholds",
+        "key_names": ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"],
+        "value": "raw value must be dropped",
+    }
+    assert sanitize_audit_metadata(data) == {
+        "secret_name": "slack",
+        "variable_name": "thresholds",
+        "key_names": ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"],
+    }

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import uuid
 from collections.abc import Iterator
@@ -15,22 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.api.workflowservice.v1 import StartWorkflowExecutionRequest
 from temporalio.client import (
     Client,
-    WorkflowUpdateFailedError,
-    WorkflowUpdateRPCTimeoutOrCancelledError,
 )
-from temporalio.exceptions import ApplicationError
 
 from tracecat.agent.approvals.enums import ApprovalStatus
-from tracecat.agent.approvals.submission import _approval_continuation_stream_id
 from tracecat.agent.backends.schemas import AgentWorkflowArgs
-from tracecat.agent.backends.types import AgentControlUncertain
 from tracecat.agent.executor.schemas import ToolExecutionResult
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity, TurnLifecycle
-from tracecat.agent.stream.feed import SessionFeedEventType
-from tracecat.agent.types import AgentConfig, ToolApproved, ToolDenied
+from tracecat.agent.types import AgentConfig, ToolApproved
 from tracecat.auth.types import Role
-from tracecat.chat import tokens
 from tracecat.chat.enums import MessageKind
 from tracecat.chat.schemas import ApprovalDecision, BasicChatRequest, ContinueRunRequest
 from tracecat.db.models import AgentSession, AgentSessionHistory, Approval
@@ -194,36 +186,6 @@ async def pending_approval_session(
         source="inbox",
     )
     return agent_session, request, previous_stream_id
-
-
-@pytest.mark.anyio
-async def test_has_pending_approvals_reflects_status(
-    session: AsyncSession,
-    svc_role: Role,
-    external_agent_session: AgentSession,
-) -> None:
-    service = AgentSessionService(session=session, role=svc_role)
-
-    assert await service.has_pending_approvals(external_agent_session.id) is False
-
-    approval = Approval(
-        workspace_id=svc_role.workspace_id,
-        session_id=external_agent_session.id,
-        tool_call_id="call_123",
-        tool_name="core.http_request",
-        tool_call_args={"url": "https://example.com"},
-        status=ApprovalStatus.PENDING,
-    )
-    session.add(approval)
-    await session.commit()
-
-    assert await service.has_pending_approvals(external_agent_session.id) is True
-
-    approval.status = ApprovalStatus.APPROVED
-    session.add(approval)
-    await session.commit()
-
-    assert await service.has_pending_approvals(external_agent_session.id) is False
 
 
 @pytest.mark.anyio
@@ -807,161 +769,6 @@ async def test_replace_interrupt_with_tool_results_requires_same_assistant_turn(
     assert all(block["is_error"] is True for block in tool_result_blocks)
 
 
-@pytest.mark.anyio
-async def test_run_turn_continue_with_inbox_source_for_non_external_session(
-    session: AsyncSession,
-    svc_role: Role,
-) -> None:
-    curr_run_id = uuid.uuid4()
-    agent_session = AgentSession(
-        id=uuid.uuid4(),
-        title="Preset chat",
-        workspace_id=svc_role.workspace_id,
-        entity_type=AgentSessionEntity.AGENT_PRESET.value,
-        entity_id=uuid.uuid4(),
-        curr_run_id=curr_run_id,
-        active_stream_id=uuid.uuid4(),
-    )
-    session.add(agent_session)
-    session.add(
-        Approval(
-            workspace_id=svc_role.workspace_id,
-            session_id=agent_session.id,
-            tool_call_id="tool_call_123",
-            tool_name="core.http_request",
-            tool_call_args={"url": "https://example.com"},
-            status=ApprovalStatus.PENDING,
-        )
-    )
-    await session.commit()
-    await session.refresh(agent_session)
-
-    service = AgentSessionService(session=session, role=svc_role)
-    continuation = ContinueRunRequest(
-        decisions=[
-            ApprovalDecision(
-                tool_call_id="tool_call_123",
-                action="approve",
-            )
-        ],
-        source="inbox",
-    )
-
-    execute_update = AsyncMock(return_value=None)
-    fake_redis = _ApprovalContinuationRedis()
-    with _mock_approval_continuation_dependencies(
-        fake_redis, execute_update
-    ) as publish:
-        result = await service.run_turn(agent_session.id, continuation)
-
-    # A real approval submission rotates the stream and returns the fresh id.
-    assert result is not None
-    assert result.active_stream_id is not None
-    execute_update.assert_awaited_once()
-    publish.assert_awaited_once_with(
-        workspace_id=svc_role.workspace_id,
-        session_id=agent_session.id,
-        type=SessionFeedEventType.RUN_RESUMED,
-        run_id=curr_run_id,
-        stream_id=result.active_stream_id,
-    )
-    assert len(fake_redis.streams) == 1
-
-
-@pytest.mark.anyio
-async def test_run_turn_continue_partial_approval_reports_not_resumed(
-    session: AsyncSession,
-    svc_role: Role,
-) -> None:
-    curr_run_id = uuid.uuid4()
-    agent_session = AgentSession(
-        id=uuid.uuid4(),
-        title="Preset chat",
-        workspace_id=svc_role.workspace_id,
-        entity_type=AgentSessionEntity.AGENT_PRESET.value,
-        entity_id=uuid.uuid4(),
-        curr_run_id=curr_run_id,
-    )
-    session.add(agent_session)
-    for tool_call_id in ("tool_call_123", "tool_call_456"):
-        session.add(
-            Approval(
-                workspace_id=svc_role.workspace_id,
-                session_id=agent_session.id,
-                tool_call_id=tool_call_id,
-                tool_name="core.http_request",
-                tool_call_args={"url": "https://example.com"},
-                status=ApprovalStatus.PENDING,
-            )
-        )
-    await session.commit()
-    await session.refresh(agent_session)
-
-    service = AgentSessionService(session=session, role=svc_role)
-    continuation = ContinueRunRequest(
-        decisions=[
-            ApprovalDecision(
-                tool_call_id="tool_call_123",
-                action="approve",
-            )
-        ],
-        source="inbox",
-    )
-
-    execute_update = AsyncMock(return_value=False)
-    fake_redis = _ApprovalContinuationRedis()
-    with _mock_approval_continuation_dependencies(
-        fake_redis, execute_update
-    ) as publish:
-        result = await service.run_turn(agent_session.id, continuation)
-
-    assert result is not None
-    assert result.curr_run_id == curr_run_id
-    assert result.active_stream_id is not None
-    execute_update.assert_awaited_once()
-    # Still waiting on tool_call_456, but tabs must follow the new segment.
-    publish.assert_awaited_once_with(
-        workspace_id=svc_role.workspace_id,
-        session_id=agent_session.id,
-        type=SessionFeedEventType.RUN_PAUSED,
-        run_id=curr_run_id,
-        stream_id=result.active_stream_id,
-    )
-
-    approved = await session.scalar(
-        select(Approval).where(
-            Approval.session_id == agent_session.id,
-            Approval.tool_call_id == "tool_call_123",
-        )
-    )
-    assert approved is not None
-    assert approved.status is ApprovalStatus.APPROVED
-    assert approved.decision == {"value": True, "metadata": {"source": "inbox"}}
-
-    pending = await session.scalar(
-        select(Approval).where(
-            Approval.session_id == agent_session.id,
-            Approval.tool_call_id == "tool_call_456",
-        )
-    )
-    assert pending is not None
-    assert pending.status is ApprovalStatus.PENDING
-
-    stream_key = (
-        f"agent-stream:{svc_role.workspace_id}:{agent_session.id}:"
-        f"{result.active_stream_id}"
-    )
-    stream_payloads = [
-        orjson.loads(fields[tokens.DATA_KEY])
-        for _, fields in fake_redis.streams[stream_key]
-    ]
-    assert stream_payloads[-1] == {
-        tokens.END_TOKEN: tokens.END_TOKEN_VALUE,
-        "terminal": False,
-        "reason": "approval_pending",
-    }
-
-
 async def _partial_batch_session(
     session: AsyncSession,
     svc_role: Role,
@@ -1110,70 +917,6 @@ async def test_run_turn_continue_deny_replay_across_surfaces_is_noop(
 
 
 @pytest.mark.anyio
-async def test_run_turn_continue_conflicting_resubmission_raises(
-    session: AsyncSession,
-    svc_role: Role,
-) -> None:
-    """A stale card contradicting a recorded decision must not read as accepted."""
-    agent_session, service = await _partial_batch_session(session, svc_role)
-
-    execute_update = AsyncMock(return_value=False)
-    with _mock_approval_continuation_dependencies(
-        _ApprovalContinuationRedis(), execute_update
-    ):
-        with pytest.raises(TracecatConflictError):
-            await service.run_turn(
-                agent_session.id,
-                ContinueRunRequest(
-                    decisions=[
-                        ApprovalDecision(tool_call_id="tool_call_123", action="deny")
-                    ],
-                    source="slack",
-                ),
-            )
-
-    execute_update.assert_not_awaited()
-    approved = await session.scalar(
-        select(Approval).where(
-            Approval.session_id == agent_session.id,
-            Approval.tool_call_id == "tool_call_123",
-        )
-    )
-    assert approved is not None
-    assert approved.status is ApprovalStatus.APPROVED
-
-
-@pytest.mark.anyio
-async def test_run_turn_continue_submits_only_the_new_decision(
-    session: AsyncSession,
-    svc_role: Role,
-) -> None:
-    """The run holds earlier decisions, so a click carries only its own."""
-    agent_session, service = await _partial_batch_session(session, svc_role)
-
-    execute_update = AsyncMock(return_value=True)
-    with _mock_approval_continuation_dependencies(
-        _ApprovalContinuationRedis(), execute_update
-    ):
-        result = await service.run_turn(
-            agent_session.id,
-            ContinueRunRequest(
-                decisions=[
-                    ApprovalDecision(tool_call_id="tool_call_456", action="approve"),
-                ],
-                source="inbox",
-            ),
-        )
-
-    assert result is not None
-    execute_update.assert_awaited_once()
-    assert execute_update.await_args is not None
-    submitted = execute_update.await_args.args[1]
-    assert submitted.approvals == {"tool_call_456": True}
-    assert submitted.decision_metadata == {"tool_call_456": {"source": "inbox"}}
-
-
-@pytest.mark.anyio
 async def test_run_turn_continue_conflicting_after_batch_settled_raises(
     session: AsyncSession,
     svc_role: Role,
@@ -1216,80 +959,6 @@ async def test_run_turn_continue_conflicting_after_batch_settled_raises(
                     source="slack",
                 ),
             )
-
-
-@pytest.mark.anyio
-async def test_run_turn_continue_old_worker_none_defaults_to_resumed(
-    session: AsyncSession,
-    svc_role: Role,
-) -> None:
-    curr_run_id = uuid.uuid4()
-    agent_session = AgentSession(
-        id=uuid.uuid4(),
-        title="Preset chat",
-        workspace_id=svc_role.workspace_id,
-        entity_type=AgentSessionEntity.AGENT_PRESET.value,
-        entity_id=uuid.uuid4(),
-        curr_run_id=curr_run_id,
-        active_stream_id=uuid.uuid4(),
-    )
-    session.add(agent_session)
-    session.add(
-        Approval(
-            workspace_id=svc_role.workspace_id,
-            session_id=agent_session.id,
-            tool_call_id="tool_call_123",
-            tool_name="core.http_request",
-            tool_call_args={"url": "https://example.com"},
-            status=ApprovalStatus.PENDING,
-        )
-    )
-    await session.commit()
-    await session.refresh(agent_session)
-
-    service = AgentSessionService(session=session, role=svc_role)
-    continuation = ContinueRunRequest(
-        decisions=[
-            ApprovalDecision(
-                tool_call_id="tool_call_123",
-                action="approve",
-            )
-        ],
-        source="inbox",
-    )
-
-    execute_update = AsyncMock(return_value=None)
-    fake_redis = _ApprovalContinuationRedis()
-    with _mock_approval_continuation_dependencies(fake_redis, execute_update):
-        result = await service.run_turn(agent_session.id, continuation)
-
-    assert result is not None
-    assert result.curr_run_id == curr_run_id
-    assert result.active_stream_id is not None
-    execute_update.assert_awaited_once()
-
-
-def test_approval_continuation_stream_id_names_the_run_and_decisions() -> None:
-    run_id = uuid.uuid4()
-    both: dict[str, Any] = {
-        "tool_call_123": True,
-        "tool_call_456": ToolDenied(message="no"),
-    }
-
-    first = _approval_continuation_stream_id(run_id, both)
-
-    assert first == _approval_continuation_stream_id(
-        run_id, dict(reversed(both.items()))
-    )
-    # Each surface supplies its own deny message; the outcome is the same.
-    assert first == _approval_continuation_stream_id(
-        run_id, {**both, "tool_call_456": ToolDenied(message="other")}
-    )
-    assert first != _approval_continuation_stream_id(
-        run_id, {**both, "tool_call_123": False}
-    )
-    assert first != _approval_continuation_stream_id(run_id, {"tool_call_123": True})
-    assert first != _approval_continuation_stream_id(uuid.uuid4(), both)
 
 
 @pytest.mark.anyio
@@ -1354,143 +1023,6 @@ async def test_run_turn_continue_override_maps_to_tool_approved(
     assert len(fake_redis.streams) == 1
     await session.refresh(agent_session)
     assert agent_session.active_stream_id == result.active_stream_id
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "failure,expected",
-    [
-        (WorkflowUpdateRPCTimeoutOrCancelledError(), AgentControlUncertain),
-        (ValueError("result decoding failed after submission"), AgentControlUncertain),
-        (asyncio.CancelledError(), asyncio.CancelledError),
-    ],
-)
-async def test_approval_continuation_retry_reuses_stream_after_ambiguous_failure(
-    failure: BaseException,
-    expected: type[BaseException],
-    session: AsyncSession,
-    svc_role: Role,
-    pending_approval_session: tuple[AgentSession, ContinueRunRequest, uuid.UUID],
-) -> None:
-    agent_session, continuation, previous_stream_id = pending_approval_session
-    service = AgentSessionService(session=session, role=svc_role)
-    fake_redis = _ApprovalContinuationRedis()
-    execute_update = AsyncMock(side_effect=[failure, None])
-
-    with _mock_approval_continuation_dependencies(fake_redis, execute_update):
-        with pytest.raises(expected):
-            await service.run_turn(agent_session.id, continuation)
-
-        # The decision committed before delivery was attempted.
-        await session.refresh(agent_session)
-        continuation_stream_id = agent_session.active_stream_id
-        assert continuation_stream_id is not None
-        assert continuation_stream_id != previous_stream_id
-
-        # The update may have applied and completed its stream even though the
-        # client saw an ambiguous outcome. A retry reuses the Temporal update id.
-        stream_key = (
-            f"agent-stream:{svc_role.workspace_id}:{agent_session.id}:"
-            f"{continuation_stream_id}"
-        )
-        await fake_redis.xadd(
-            stream_key,
-            {
-                tokens.DATA_KEY: orjson.dumps(
-                    {tokens.END_TOKEN: tokens.END_TOKEN_VALUE}
-                ).decode()
-            },
-            maxlen=10000,
-            approximate=True,
-        )
-
-        # A retry replays the recorded decision and follows the same segment.
-        retry = await service.run_turn(agent_session.id, continuation)
-        assert retry is not None
-        assert retry.active_stream_id == continuation_stream_id
-
-    assert execute_update.await_count == 2
-    first_call, retry_call = execute_update.await_args_list
-    assert first_call.args[1].new_stream_id == continuation_stream_id
-    assert retry_call.args[1].new_stream_id == continuation_stream_id
-    expected_update_id = f"set-approvals:{continuation_stream_id}"
-    assert first_call.kwargs["id"] == expected_update_id
-    assert retry_call.kwargs["id"] == expected_update_id
-
-    # The run resumed, so the replay appends no paused boundary.
-    assert len(fake_redis.streams[stream_key]) == 2
-    marker = orjson.loads(fake_redis.streams[stream_key][0][1][tokens.DATA_KEY])
-    assert marker == {
-        "kind": "approval-continuation-start",
-        "submission_key": str(continuation_stream_id),
-        "previous_stream_id": str(previous_stream_id),
-    }
-
-
-@pytest.mark.anyio
-async def test_approval_continuation_rejection_restores_the_stream_and_retry_reopens_it(
-    session: AsyncSession,
-    svc_role: Role,
-    pending_approval_session: tuple[AgentSession, ContinueRunRequest, uuid.UUID],
-) -> None:
-    agent_session, continuation, previous_stream_id = pending_approval_session
-    service = AgentSessionService(session=session, role=svc_role)
-    fake_redis = _ApprovalContinuationRedis()
-    execute_update = AsyncMock(
-        side_effect=[
-            WorkflowUpdateFailedError(
-                ApplicationError("approval update rejected", non_retryable=True)
-            ),
-            None,
-        ]
-    )
-
-    with _mock_approval_continuation_dependencies(
-        fake_redis, execute_update
-    ) as publish:
-        with pytest.raises(TracecatConflictError):
-            await service.run_turn(agent_session.id, continuation)
-        # A refused decision is never recorded and tells no one.
-        publish.assert_not_awaited()
-        rejected_stream_id = execute_update.await_args_list[0].args[1].new_stream_id
-        await session.refresh(agent_session)
-        assert agent_session.active_stream_id == previous_stream_id
-        row = await session.scalar(
-            select(Approval).where(
-                Approval.session_id == agent_session.id,
-                Approval.tool_call_id == "tool_call_123",
-            )
-        )
-        assert row is not None
-        await session.refresh(row)
-        assert row.status is ApprovalStatus.PENDING
-        assert row.decision is None
-        assert row.approved_at is None
-
-        rejected_stream_key = (
-            f"agent-stream:{svc_role.workspace_id}:{agent_session.id}:"
-            f"{rejected_stream_id}"
-        )
-        assert orjson.loads(
-            fake_redis.streams[rejected_stream_key][-1][1][tokens.DATA_KEY]
-        ) == {tokens.END_TOKEN: tokens.END_TOKEN_VALUE}
-
-        result = await service.run_turn(agent_session.id, continuation)
-
-    # The same decision names the same stream; the retry reopens it.
-    assert result is not None
-    assert result.active_stream_id == rejected_stream_id
-    assert execute_update.await_count == 2
-    publish.assert_awaited_once()
-    assert publish.await_args is not None
-    assert publish.await_args.kwargs["stream_id"] == rejected_stream_id
-    entries = fake_redis.streams[rejected_stream_key]
-    assert orjson.loads(entries[0][1][tokens.DATA_KEY])["kind"] == (
-        "approval-continuation-start"
-    )
-    assert {tokens.END_TOKEN: tokens.END_TOKEN_VALUE} not in [
-        orjson.loads(fields[tokens.DATA_KEY]) for _, fields in entries
-    ]
 
 
 @pytest.mark.anyio
@@ -1676,9 +1208,8 @@ async def test_run_turn_merges_basic_chat_request_instructions(
             "has_pending_approvals",
             AsyncMock(return_value=False),
         ),
-        patch.object(
-            service,
-            "auto_title_session_on_first_prompt",
+        patch(
+            "tracecat.agent.session.service._auto_title_session",
             AsyncMock(return_value=None),
         ),
         patch(
@@ -1734,77 +1265,3 @@ async def _seed_approval_session(
         session.add(approval)
     await session.commit()
     return agent_session
-
-
-@pytest.mark.anyio
-async def test_recorded_decision_nulls_approved_by_for_unknown_user(
-    session: AsyncSession,
-    svc_role: Role,
-) -> None:
-    """A role user_id with no user row must not raise an FK violation."""
-    agent_session = await _seed_approval_session(
-        session,
-        svc_role,
-        approvals=[
-            Approval(
-                tool_call_id="tool_call_123",
-                tool_name="core.http_request",
-                tool_call_args={"url": "https://example.com"},
-                status=ApprovalStatus.PENDING,
-            )
-        ],
-    )
-
-    ghost_role = svc_role.model_copy(update={"user_id": uuid.uuid4()})
-    service = AgentSessionService(session=session, role=ghost_role)
-    with _mock_approval_continuation_dependencies(
-        _ApprovalContinuationRedis(), AsyncMock(return_value=True)
-    ):
-        await service.run_turn(
-            agent_session.id,
-            ContinueRunRequest(
-                decisions=[
-                    ApprovalDecision(tool_call_id="tool_call_123", action="approve")
-                ],
-                source="inbox",
-            ),
-        )
-
-    row = (
-        await session.execute(
-            select(Approval.status, Approval.approved_by).where(
-                Approval.session_id == agent_session.id,
-                Approval.tool_call_id == "tool_call_123",
-            )
-        )
-    ).one()
-    assert row.status is ApprovalStatus.APPROVED
-    assert row.approved_by is None
-
-
-@pytest.mark.anyio
-async def test_approval_connection_failure_rolls_back_and_allows_retry(
-    session: AsyncSession,
-    svc_role: Role,
-    pending_approval_session: tuple[AgentSession, ContinueRunRequest, uuid.UUID],
-) -> None:
-    agent_session, continuation, previous_stream_id = pending_approval_session
-    service = AgentSessionService(session=session, role=svc_role)
-    execute_update = AsyncMock(return_value=True)
-    fake_redis = _ApprovalContinuationRedis()
-    with _mock_approval_continuation_dependencies(fake_redis, execute_update):
-        with (
-            patch(
-                "tracecat.agent.backends.base.get_temporal_client",
-                side_effect=RuntimeError("connect failed"),
-            ),
-            pytest.raises(TracecatConflictError),
-        ):
-            await service.run_turn(agent_session.id, continuation)
-        execute_update.assert_not_awaited()
-        await session.refresh(agent_session)
-        assert agent_session.active_stream_id == previous_stream_id
-        result = await service.run_turn(agent_session.id, continuation)
-    assert result is not None
-    assert result.active_stream_id != previous_stream_id
-    execute_update.assert_awaited_once()

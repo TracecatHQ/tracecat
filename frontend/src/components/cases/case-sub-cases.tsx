@@ -19,7 +19,11 @@ import {
   PRIORITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
-import { CasePropertiesCard } from "@/components/cases/case-related-cases-drawer"
+import {
+  CasePanelEmptyAction,
+  CasePanelEmptyNote,
+} from "@/components/cases/case-panel-empty-action"
+import { CasePropertiesCard } from "@/components/cases/case-related-cases-list"
 import {
   CASE_PANEL_ACTION_ROW_CLASS,
   CASE_PANEL_BOX_CLASS,
@@ -218,9 +222,36 @@ export function CaseSubCasesPanel({
     )
   }
 
+  // With nothing to search, the panel is just its action, boxed like every
+  // other case panel's empty state.
+  const isEmpty =
+    !isLoading &&
+    !error &&
+    subCases.length === 0 &&
+    search.trim() === "" &&
+    debouncedSearch === ""
+
   return (
     <>
-      <div className={cn(CASE_PANEL_BOX_CLASS, "flex flex-col gap-1")}>
+      {isEmpty && canUpdate && (
+        <CasePanelEmptyAction
+          icon={<Plus className="size-4" />}
+          onClick={() => setAddDialogOpen(true)}
+        >
+          Add sub-cases
+        </CasePanelEmptyAction>
+      )}
+      {isEmpty && !canUpdate && (
+        <CasePanelEmptyNote>No sub-cases</CasePanelEmptyNote>
+      )}
+      <div
+        hidden={isEmpty}
+        className={cn(
+          CASE_PANEL_BOX_CLASS,
+          "flex flex-col gap-1",
+          isEmpty && "hidden"
+        )}
+      >
         <div className="flex items-center gap-2 px-2">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <Input

@@ -40,8 +40,8 @@ from tracecat.agent.catalog.types import ModelReplacement
 from tracecat.agent.diagnostics import LLMErrorDiagnostics
 from tracecat.agent.executor.activity import AgentExecutorInput, AgentExecutorResult
 from tracecat.agent.preset.activities import (
-    LoadSessionAndAgentsActivityInput,
-    LoadSessionAndAgentsResult,
+    PrepareAgentRunActivityInput,
+    PrepareAgentRunResult,
     ResolveAgentConfigActivityInput,
     ResolveAgentsConfigActivityInput,
 )
@@ -466,8 +466,12 @@ def mock_resolve_agent_config_activity(
     return resolve_agent_config
 
 
-def mock_load_session_and_agents_activity(
+def mock_prepare_agent_run_activity(
     *,
+    resolve_config: Callable[
+        [ResolveAgentConfigActivityInput], Awaitable[AgentConfigPayload]
+    ]
+    | None = None,
     load_session: Callable[[LoadSessionInput], Awaitable[LoadSessionResult]]
     | None = None,
     resolve_agents: Callable[
@@ -475,12 +479,19 @@ def mock_load_session_and_agents_activity(
     ]
     | None = None,
 ) -> Callable[..., Any]:
-    """Stub merged session + subagent prep, delegating to optional hooks."""
+    """Stub merged root config + session + subagent prep, delegating to optional hooks."""
+    default_resolve_config = mock_resolve_agent_config_activity()
 
-    @activity.defn(name="load_session_and_agents_activity")
-    async def load_session_and_agents(
-        input: LoadSessionAndAgentsActivityInput,
-    ) -> LoadSessionAndAgentsResult:
+    @activity.defn(name="prepare_agent_run_activity")
+    async def prepare_agent_run(
+        input: PrepareAgentRunActivityInput,
+    ) -> PrepareAgentRunResult:
+        resolver = (
+            resolve_config if resolve_config is not None else default_resolve_config
+        )
+        config_payload = await resolver(
+            ResolveAgentConfigActivityInput(role=input.role, source=input.source)
+        )
         session_result = (
             await load_session(
                 LoadSessionInput(role=input.role, session_id=input.session_id)
@@ -503,11 +514,14 @@ def mock_load_session_and_agents_activity(
             )
             follow_latest_versions: bool | None = False
         else:
-            effective_agents = input.agents
+            effective_agents = config_payload.agents
             follow_latest_versions = None
 
         if not effective_agents.subagents:
-            return LoadSessionAndAgentsResult(session=session_result)
+            return PrepareAgentRunResult(
+                config=config_payload,
+                session=session_result,
+            )
         if resolve_agents is None:
             raise RuntimeError("Subagent resolution is not stubbed")
         agents_result = await resolve_agents(
@@ -519,12 +533,13 @@ def mock_load_session_and_agents_activity(
                 follow_latest_versions=follow_latest_versions,
             )
         )
-        return LoadSessionAndAgentsResult(
+        return PrepareAgentRunResult(
+            config=config_payload,
             session=session_result,
             agents=agents_result,
         )
 
-    return load_session_and_agents
+    return prepare_agent_run
 
 
 def _activities(state: _HarnessState) -> list[Callable[..., Any]]:
@@ -615,7 +630,7 @@ def _activities(state: _HarnessState) -> list[Callable[..., Any]]:
 
     return [
         mock_resolve_agent_config_activity(),
-        mock_load_session_and_agents_activity(load_session=load_session),
+        mock_prepare_agent_run_activity(load_session=load_session),
         load_session,
         create_session,
         build_agent_tool_definitions,

@@ -10,17 +10,26 @@ import CodeMirror from "@uiw/react-codemirror"
 import { useTheme } from "next-themes"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { CaseDescriptionEditor } from "@/components/cases/case-description-editor"
-import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
 import { tracecatSyntaxHighlighting } from "@/components/editor/codemirror/syntax-highlight"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  nonDismissableDialogProps,
+} from "@/components/ui/dialog"
 
-// The expandable field editors (long text, JSON) open in the case page's
-// value drawer rather than a dialog, so the chat beside the case stays usable
-// while a value is open.
+// The expandable field editors (long text, JSON) open in panel dialogs sized
+// to their editor. A draft is lost on close, so only the close button, Escape
+// or Save ends one.
 
-// -- Long text drawer --
+// -- Long text dialog --
 
-interface LongTextFieldDrawerProps {
+interface LongTextFieldDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   fieldLabel: string
@@ -29,15 +38,15 @@ interface LongTextFieldDrawerProps {
 }
 
 /**
- * Drawer for editing a LONG_TEXT case field using the rich-text editor.
+ * Dialog for editing a LONG_TEXT case field using the rich-text editor.
  */
-export function LongTextFieldDrawer({
+export function LongTextFieldDialog({
   open,
   onOpenChange,
   fieldLabel,
   initialValue,
   onSave,
-}: LongTextFieldDrawerProps) {
+}: LongTextFieldDialogProps) {
   const [draft, setDraft] = useState(initialValue)
 
   useEffect(() => {
@@ -52,32 +61,37 @@ export function LongTextFieldDrawer({
   }, [draft, onSave, onOpenChange])
 
   return (
-    <CaseValueDrawer
-      open={open}
-      onOpenChange={onOpenChange}
-      title={fieldLabel}
-      description="Edit the rich text content for this field."
-    >
-      <div className="flex h-full flex-col">
-        <div className="min-h-0 flex-1 overflow-hidden">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        size="lg"
+        className="max-w-3xl"
+        {...nonDismissableDialogProps}
+      >
+        <DialogHeader>
+          <DialogTitle className="truncate">{fieldLabel}</DialogTitle>
+          <DialogDescription>
+            Edit the rich text content for this field.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
           <CaseDescriptionEditor
-            className="case-description-editor--dialog"
+            className="case-description-editor--dialog flex-1"
             initialContent={draft}
             onChange={setDraft}
             autoFocus
           />
-        </div>
-        <div className="flex shrink-0 justify-end border-t px-4 py-3">
-          <Button variant="outline" onClick={handleSave}>
+        </DialogBody>
+        <DialogFooter>
+          <Button size="sm" onClick={handleSave}>
             Save
           </Button>
-        </div>
-      </div>
-    </CaseValueDrawer>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
-// -- JSON drawer --
+// -- JSON dialog --
 
 function jsonLinter(view: EditorView): Diagnostic[] {
   const content = view.state.doc.toString()
@@ -95,7 +109,7 @@ function jsonLinter(view: EditorView): Diagnostic[] {
   }
 }
 
-interface JsonFieldDrawerProps {
+interface JsonFieldDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   fieldLabel: string
@@ -104,16 +118,16 @@ interface JsonFieldDrawerProps {
 }
 
 /**
- * Drawer for editing a JSONB case field using a CodeMirror JSON editor
+ * Dialog for editing a JSONB case field using a CodeMirror JSON editor
  * with syntax highlighting, linting, and validation.
  */
-export function JsonFieldDrawer({
+export function JsonFieldDialog({
   open,
   onOpenChange,
   fieldLabel,
   initialValue,
   onSave,
-}: JsonFieldDrawerProps) {
+}: JsonFieldDialogProps) {
   const { resolvedTheme } = useTheme()
   const codeMirrorTheme = resolvedTheme === "dark" ? "dark" : "light"
   const serialized =
@@ -171,21 +185,26 @@ export function JsonFieldDrawer({
   const isValid = validate(draft)
 
   return (
-    <CaseValueDrawer
-      open={open}
-      onOpenChange={onOpenChange}
-      title={fieldLabel}
-      description="Edit the JSON value for this field."
-    >
-      <div className="flex h-full flex-col">
-        <div className="min-h-0 flex-1 overflow-hidden">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        size="lg"
+        className="max-w-2xl"
+        {...nonDismissableDialogProps}
+      >
+        <DialogHeader>
+          <DialogTitle className="truncate">{fieldLabel}</DialogTitle>
+          <DialogDescription>
+            Edit the JSON value for this field.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
           <CodeMirror
             value={draft}
             onChange={(val) => {
               setDraft(val)
               if (error) setError(validate(val) ? null : "Invalid JSON")
             }}
-            height="100%"
+            height="auto"
             theme={codeMirrorTheme}
             extensions={extensions}
             autoFocus
@@ -200,19 +219,17 @@ export function JsonFieldDrawer({
               syntaxHighlighting: true,
               autocompletion: false,
             }}
-            className="h-full overflow-auto font-mono text-sm [&_.cm-editor]:h-full"
+            className="rounded-md border font-mono text-sm [&_.cm-editor]:min-h-[400px]"
           />
-        </div>
-        {error && (
-          <p className="shrink-0 px-4 py-2 text-xs text-destructive">{error}</p>
-        )}
-        <div className="flex shrink-0 justify-end border-t px-4 py-3">
-          <Button variant="outline" onClick={handleSave} disabled={!isValid}>
+          {error && <p className="text-xs text-destructive">{error}</p>}
+        </DialogBody>
+        <DialogFooter>
+          <Button size="sm" onClick={handleSave} disabled={!isValid}>
             Save
           </Button>
-        </div>
-      </div>
-    </CaseValueDrawer>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

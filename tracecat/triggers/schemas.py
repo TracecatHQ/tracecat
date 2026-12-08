@@ -43,6 +43,7 @@ from tracecat.triggers.enums import (
     ProvisioningStatus,
     SubscriptionStatus,
     TableTriggerOperation,
+    TriggerBindingHealth,
     TriggerKind,
     TriggerStatus,
     TriggerTargetType,
@@ -649,6 +650,16 @@ class TriggerBindingRead(Schema):
     target_name: str = Field(description="The workflow title or agent preset name")
     instruction: str | None
     status: TriggerStatus
+    health: TriggerBindingHealth = Field(
+        default=TriggerBindingHealth.OK,
+        description="Whether the target can start when an event arrives (`ok` or"
+        " `cannot_start`).",
+    )
+    health_reason: str | None = Field(
+        default=None,
+        description="Plain-language explanation when `health` is `cannot_start`;"
+        " null when `ok`.",
+    )
     created_at: datetime
     updated_at: datetime
 

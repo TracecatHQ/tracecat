@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from typing import cast
 from unittest.mock import AsyncMock, Mock, patch
@@ -134,6 +135,9 @@ class TestWorkflowImportServiceFolders:
         mock_workflow = Mock()
         mock_workflow.id = uuid.uuid4()
         mock_wf_mgmt.create_db_workflow_from_dsl.return_value = mock_workflow
+        mock_wf_mgmt.events.recording_update = Mock(
+            side_effect=lambda *_args, **_kwargs: contextlib.nullcontext()
+        )
         service.wf_mgmt = mock_wf_mgmt
         service.session.flush = AsyncMock()
         service._ensure_folder_exists = AsyncMock(return_value=uuid.uuid4())

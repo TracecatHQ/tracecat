@@ -6,6 +6,7 @@ import datetime
 
 from temporalio.client import WorkflowExecutionStatus
 
+from tracecat.cases.event_schemas import ResponseRevertEvent
 from tracecat.db.models import ResponseActionRevert
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -15,6 +16,7 @@ from tracecat.response_actions.calls import (
     call_args_of,
     reads_run_result,
 )
+from tracecat.response_actions.case_events import case_of_response_run
 from tracecat.response_actions.check_runs import record_started, start_target
 from tracecat.response_actions.enums import (
     ResponseActionCallKind,
@@ -109,6 +111,9 @@ async def start_revert_run(
     run = await read_finished_run(
         service, executions, wf_exec_id, with_result=reads_run_result(revert_args)
     )
+    case_id = await case_of_response_run(
+        service.session, service.workspace_id, wf_exec_id, run.correlation_id
+    )
     action_args, payload = build_call_payload(
         revert_target,
         revert_args,
@@ -127,10 +132,22 @@ async def start_revert_run(
             response_action,
             ResponseActionCallKind.REVERT,
             action_args=action_args,
-            case_id=run.case_id,
+            case_id=case_id,
         )
         response = await start_target(
-            service, executions, target, payload, correlation_id=run.correlation_id
+            service,
+            executions,
+            target,
+            payload,
+            correlation_id=run.correlation_id,
+            case_id=case_id,
+            case_event=lambda execution_id: ResponseRevertEvent(
+                response_action_id=response_action.id,
+                execution_id=execution_id,
+                source_execution_id=run.wf_exec_id,
+                source_run_id=run.run_id,
+                attempt=revert.attempt,
+            ),
         )
     except Exception:
         await service.session.delete(revert)

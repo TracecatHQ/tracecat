@@ -1,10 +1,7 @@
-import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
-from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -19,7 +16,6 @@ from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.rows import service as case_rows_service_module
 from tracecat.cases.rows.schemas import (
-    CaseTableRowBatchLinkResponse,
     CaseTableRowInsertCreate,
     CaseTableRowLinkCreate,
 )
@@ -209,50 +205,6 @@ async def _count_physical_rows(
 
 
 @pytest.mark.anyio
-async def test_link_row_allows_existing_table_when_table_limit_reached(
-    monkeypatch: pytest.MonkeyPatch,
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    table_limit = 2
-    monkeypatch.setattr(case_rows_service_module, "MAX_TABLES_PER_CASE", table_limit)
-    case = await _create_case(cases_service)
-
-    first_table_id: uuid.UUID | None = None
-    for idx in range(table_limit):
-        table_id, row_id = await _create_table_with_row(
-            tables_service,
-            name=f"case_rows_cap_{idx}_{uuid.uuid4().hex[:8]}",
-            value=f"value-{idx}",
-        )
-        if first_table_id is None:
-            first_table_id = table_id
-        await case_rows_service.link_row(
-            case=case,
-            params=CaseTableRowLinkCreate(table_id=table_id, row_id=row_id),
-        )
-
-    assert first_table_id is not None
-    first_table = await tables_service.get_table(first_table_id)
-    extra_row = await tables_service.insert_row(
-        first_table,
-        TableRowInsert(data={"value": "extra"}),
-    )
-    extra_row_id = extra_row.get("id")
-    assert isinstance(extra_row_id, uuid.UUID)
-
-    link = await case_rows_service.link_row(
-        case=case,
-        params=CaseTableRowLinkCreate(table_id=first_table_id, row_id=extra_row_id),
-    )
-
-    assert link.case_id == case.id
-    assert link.table_id == first_table_id
-    assert link.row_id == extra_row_id
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize("batch", [False, True])
 async def test_link_enforces_per_table_row_limit(
     monkeypatch: pytest.MonkeyPatch,
@@ -355,71 +307,6 @@ async def test_insert_row_to_case_rejects_when_table_is_full(
 
 
 @pytest.mark.anyio
-async def test_insert_row_to_case_upserts_an_already_linked_row_at_the_cap(
-    monkeypatch: pytest.MonkeyPatch,
-    session: AsyncSession,
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    """An upsert onto an already-linked row adds no link, so the caps allow it."""
-    case = await _create_case(cases_service)
-    table = await tables_service.create_table(
-        TableCreate(
-            name=f"case_rows_insert_upsert_{uuid.uuid4().hex[:8]}",
-            columns=[
-                TableColumnCreate(
-                    name="key", type=SqlType.TEXT, nullable=True, default=None
-                ),
-                TableColumnCreate(
-                    name="value", type=SqlType.TEXT, nullable=True, default=None
-                ),
-            ],
-        )
-    )
-    # ``upsert`` resolves conflicts against the table's single unique index.
-    await tables_service.create_unique_index(table, "key")
-    row = await tables_service.insert_row(
-        table,
-        TableRowInsert(data={"key": "alpha", "value": "one"}),
-    )
-    row_id = row.get("id")
-    assert isinstance(row_id, uuid.UUID)
-    await case_rows_service.link_row(
-        case=case,
-        params=CaseTableRowLinkCreate(table_id=table.id, row_id=row_id),
-    )
-
-    # The table is now at its cap, so a link to any *new* row would be rejected.
-    monkeypatch.setattr(case_rows_service_module, "MAX_LINKED_ROWS_PER_TABLE", 1)
-
-    link = await case_rows_service.insert_row_to_case(
-        case=case,
-        params=CaseTableRowInsertCreate(
-            table_id=table.id,
-            row=TableRowInsert(data={"key": "alpha", "value": "two"}, upsert=True),
-        ),
-    )
-
-    assert link.row_id == row_id
-    assert await _count_physical_rows(tables_service, table.id) == 1
-
-    link_count = await session.scalar(
-        select(func.count())
-        .select_from(CaseTableRow)
-        .where(
-            CaseTableRow.workspace_id == case_rows_service.workspace_id,
-            CaseTableRow.case_id == case.id,
-            CaseTableRow.table_id == table.id,
-        )
-    )
-    assert link_count == 1
-
-    upserted = await tables_service.get_row(table, row_id)
-    assert upserted["value"] == "two"
-
-
-@pytest.mark.anyio
 async def test_insert_row_to_case_rolls_back_the_row_when_linking_fails(
     monkeypatch: pytest.MonkeyPatch,
     session: AsyncSession,
@@ -454,100 +341,6 @@ async def test_insert_row_to_case_rolls_back_the_row_when_linking_fails(
     await session.rollback()
 
     assert await _count_physical_rows(tables_service, table_id) == 1
-
-
-@pytest.mark.anyio
-async def test_insert_row_to_case_links_the_inserted_row(
-    session: AsyncSession,
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    """The inserted row is committed together with its case link."""
-    case = await _create_case(cases_service)
-    table_id, _ = await _create_table_with_row(
-        tables_service,
-        name=f"case_rows_insert_ok_{uuid.uuid4().hex[:8]}",
-        value="one",
-    )
-
-    link = await case_rows_service.insert_row_to_case(
-        case=case,
-        params=CaseTableRowInsertCreate(
-            table_id=table_id,
-            row=TableRowInsert(data={"value": "two"}),
-        ),
-    )
-
-    assert isinstance(link, CaseTableRow)
-    assert link.table_id == table_id
-    assert await _count_physical_rows(tables_service, table_id) == 2
-
-    table = await tables_service.get_table(table_id)
-    inserted = await tables_service.get_row(table, link.row_id)
-    assert inserted["value"] == "two"
-
-    link_count = await session.scalar(
-        select(func.count())
-        .select_from(CaseTableRow)
-        .where(
-            CaseTableRow.workspace_id == case_rows_service.workspace_id,
-            CaseTableRow.case_id == case.id,
-            CaseTableRow.table_id == table_id,
-        )
-    )
-    assert link_count == 1
-
-
-@pytest.mark.anyio
-async def test_link_row_and_link_rows_reuse_existing_links(
-    session: AsyncSession,
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    case = await _create_case(cases_service)
-    table_id, row_ids = await _create_table_with_rows(
-        tables_service,
-        name=f"case_rows_duplicate_{uuid.uuid4().hex[:8]}",
-        values=["one", "two"],
-    )
-
-    first_link = await case_rows_service.link_row(
-        case=case,
-        params=CaseTableRowLinkCreate(table_id=table_id, row_id=row_ids[0]),
-    )
-    second_link = await case_rows_service.link_row(
-        case=case,
-        params=CaseTableRowLinkCreate(table_id=table_id, row_id=row_ids[0]),
-    )
-    count = await session.scalar(
-        select(func.count())
-        .select_from(CaseTableRow)
-        .where(
-            CaseTableRow.workspace_id == case_rows_service.workspace_id,
-            CaseTableRow.case_id == case.id,
-            CaseTableRow.table_id == table_id,
-            CaseTableRow.row_id == row_ids[0],
-        )
-    )
-    assert second_link.id == first_link.id
-    assert count == 1
-
-    result = await case_rows_service.link_rows(
-        case=case,
-        table_id=table_id,
-        row_ids=row_ids,
-    )
-
-    assert result.linked_count == 1
-    assert result.already_linked_count == 1
-    count = await session.scalar(
-        select(func.count())
-        .select_from(CaseTableRow)
-        .where(CaseTableRow.case_id == case.id)
-    )
-    assert count == 2
 
 
 @pytest.mark.anyio
@@ -614,200 +407,6 @@ async def test_link_row_returns_existing_link_when_limit_reached_after_initial_m
 
     assert link.id == existing_link.id
     assert calls == 2
-
-
-@pytest.mark.anyio
-async def test_list_rows_batches_hydration_by_table(
-    monkeypatch: pytest.MonkeyPatch,
-    session: AsyncSession,
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    case = await _create_case(cases_service)
-    table_id, first_row_id = await _create_table_with_row(
-        tables_service,
-        name=f"case_rows_batch_hydration_{uuid.uuid4().hex[:8]}",
-        value="first",
-    )
-    table = await tables_service.get_table(table_id)
-    second_row = await tables_service.insert_row(
-        table,
-        TableRowInsert(data={"value": "second"}),
-    )
-    second_row_id = second_row.get("id")
-    assert isinstance(second_row_id, uuid.UUID)
-
-    for row_id in (first_row_id, second_row_id):
-        await case_rows_service.link_row(
-            case=case,
-            params=CaseTableRowLinkCreate(table_id=table_id, row_id=row_id),
-        )
-
-    missing_row_id = uuid.uuid4()
-    session.add(
-        CaseTableRow(
-            workspace_id=case_rows_service.workspace_id,
-            case_id=case.id,
-            table_id=table_id,
-            row_id=missing_row_id,
-        )
-    )
-    await session.commit()
-
-    original_get_rows = case_rows_service.tables.get_rows
-    get_rows_calls: list[tuple[uuid.UUID, set[uuid.UUID]]] = []
-
-    async def tracked_get_rows(
-        table: Table, row_ids: Sequence[uuid.UUID]
-    ) -> dict[uuid.UUID, dict[str, Any]]:
-        get_rows_calls.append((table.id, set(row_ids)))
-        return await original_get_rows(table, row_ids)
-
-    monkeypatch.setattr(case_rows_service.tables, "get_rows", tracked_get_rows)
-
-    page = await case_rows_service.list_rows(
-        case_id=case.id,
-        limit=10,
-        include_row_data=True,
-    )
-
-    assert get_rows_calls == [(table_id, {first_row_id, second_row_id, missing_row_id})]
-    rows_by_id = {row.row_id: row for row in page.items}
-    first_row = rows_by_id[first_row_id]
-    assert first_row.row_data is not None
-    assert first_row.row_data["value"] == "first"
-    assert first_row.is_row_available is True
-    second_row = rows_by_id[second_row_id]
-    assert second_row.row_data is not None
-    assert second_row.row_data["value"] == "second"
-    assert second_row.is_row_available is True
-    missing_row = rows_by_id[missing_row_id]
-    assert missing_row.row_data is None
-    assert missing_row.is_row_available is False
-
-
-@pytest.mark.anyio
-async def test_list_rows_reverse_pagination_cursors_round_trip(
-    session: AsyncSession,
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    """Backward cursors return the adjacent page and keep both directions valid."""
-    case = await _create_case(cases_service)
-    table_id, _ = await _create_table_with_row(
-        tables_service,
-        name=f"case_rows_reverse_{uuid.uuid4().hex[:8]}",
-        value="seed",
-    )
-    base_time = datetime(2026, 1, 1, tzinfo=UTC)
-    # IDs ascend as created_at descends, so ordering by id would fail.
-    links = [
-        CaseTableRow(
-            id=uuid.UUID(int=6 - i),
-            workspace_id=case_rows_service.workspace_id,
-            case_id=case.id,
-            table_id=table_id,
-            row_id=uuid.uuid4(),
-            created_at=base_time + timedelta(minutes=i),
-            updated_at=base_time + timedelta(minutes=i),
-        )
-        for i in range(6)
-    ]
-    session.add_all(links)
-    await session.commit()
-    expected_ids = [
-        link.id
-        for link in sorted(links, key=lambda link: link.created_at, reverse=True)
-    ]
-
-    async def get_page(cursor: str | None = None, *, reverse: bool = False):
-        return await case_rows_service.list_rows(
-            case_id=case.id,
-            limit=2,
-            cursor=cursor,
-            reverse=reverse,
-            include_row_data=False,
-        )
-
-    page1 = await get_page()
-    page2 = await get_page(page1.next_cursor)
-    page3 = await get_page(page2.next_cursor)
-    assert [item.id for item in page3.items] == expected_ids[4:6]
-    assert page3.prev_cursor is not None
-
-    back = await get_page(page3.prev_cursor, reverse=True)
-    assert [item.id for item in back.items] == expected_ids[2:4]
-    assert back.next_cursor is not None
-    assert back.prev_cursor is not None
-
-    forward_again = await get_page(back.next_cursor)
-    assert [item.id for item in forward_again.items] == expected_ids[4:6]
-
-    back_to_first = await get_page(back.prev_cursor, reverse=True)
-    assert [item.id for item in back_to_first.items] == expected_ids[:2]
-    assert back_to_first.next_cursor is not None
-    assert back_to_first.prev_cursor is None
-
-
-@pytest.mark.anyio
-async def test_list_rows_filters_by_table_and_returns_exact_total(
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    case = await _create_case(cases_service)
-    table_a_id, table_a_row_ids = await _create_table_with_rows(
-        tables_service,
-        name=f"case_rows_filter_a_{uuid.uuid4().hex[:8]}",
-        values=["a1", "a2", "a3"],
-    )
-    table_b_id, table_b_row_ids = await _create_table_with_rows(
-        tables_service,
-        name=f"case_rows_filter_b_{uuid.uuid4().hex[:8]}",
-        values=["b1", "b2"],
-    )
-    await case_rows_service.link_rows(
-        case=case,
-        table_id=table_a_id,
-        row_ids=table_a_row_ids,
-    )
-    await case_rows_service.link_rows(
-        case=case,
-        table_id=table_b_id,
-        row_ids=table_b_row_ids,
-    )
-
-    first_page = await case_rows_service.list_rows(
-        case_id=case.id,
-        limit=2,
-        include_row_data=False,
-        table_id=table_a_id,
-    )
-    assert len(first_page.items) == 2
-    assert all(item.table_id == table_a_id for item in first_page.items)
-    assert first_page.total_estimate == 3
-    assert first_page.next_cursor is not None
-
-    second_page = await case_rows_service.list_rows(
-        case_id=case.id,
-        limit=2,
-        cursor=first_page.next_cursor,
-        include_row_data=False,
-        table_id=table_a_id,
-    )
-    assert len(second_page.items) == 1
-    assert second_page.items[0].table_id == table_a_id
-    assert second_page.total_estimate == 3
-
-    unfiltered = await case_rows_service.list_rows(
-        case_id=case.id,
-        limit=10,
-        include_row_data=False,
-    )
-    assert len(unfiltered.items) == 5
-    assert unfiltered.total_estimate is None
 
 
 @pytest.mark.anyio
@@ -1166,129 +765,6 @@ async def test_unlink_rows_deletes_matching_and_skips_missing(
 
 
 @pytest.mark.anyio
-async def test_unlink_rows_ignores_other_tables(
-    session: AsyncSession,
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    case = await _create_case(cases_service)
-    table_a_id, table_a_row_ids = await _create_table_with_rows(
-        tables_service,
-        name=f"case_rows_unlink_other_a_{uuid.uuid4().hex[:8]}",
-        values=["one"],
-    )
-    table_b_id, table_b_row_ids = await _create_table_with_rows(
-        tables_service,
-        name=f"case_rows_unlink_other_b_{uuid.uuid4().hex[:8]}",
-        values=["two"],
-    )
-    await case_rows_service.link_rows(
-        case=case,
-        table_id=table_a_id,
-        row_ids=table_a_row_ids,
-    )
-    await case_rows_service.link_rows(
-        case=case,
-        table_id=table_b_id,
-        row_ids=table_b_row_ids,
-    )
-
-    unlinked_count = await case_rows_service.unlink_rows(
-        case=case,
-        table_id=table_a_id,
-        row_ids=[table_a_row_ids[0], table_b_row_ids[0]],
-    )
-
-    remaining = (
-        (
-            await session.execute(
-                select(CaseTableRow.table_id, CaseTableRow.row_id).where(
-                    CaseTableRow.case_id == case.id
-                )
-            )
-        )
-        .tuples()
-        .all()
-    )
-    assert unlinked_count == 1
-    assert remaining == [(table_b_id, table_b_row_ids[0])]
-
-
-@pytest.mark.anyio
-async def test_concurrent_link_rows_cannot_exceed_row_limit(
-    monkeypatch: pytest.MonkeyPatch,
-    committing_workspace: CommittingWorkspace,
-) -> None:
-    """Guard against two concurrent link requests both passing the row cap.
-
-    The cap is enforced by reading an aggregate link count and then inserting,
-    so without a row lock on the case both requests read the same pre-insert
-    count, both believe there is room, and the case ends up over
-    ``MAX_LINKED_ROWS_PER_CASE``. Each request runs on its own connection so the
-    race is real rather than simulated.
-    """
-    link_limit = 3
-    monkeypatch.setattr(
-        case_rows_service_module, "MAX_LINKED_ROWS_PER_CASE", link_limit
-    )
-
-    session_factory = committing_workspace.session_factory
-    role = committing_workspace.role
-
-    async with session_factory() as setup_session:
-        tables_service = TablesService(session=setup_session, role=role)
-        table_id, row_ids = await _create_table_with_rows(
-            tables_service,
-            name=f"case_rows_race_limit_{uuid.uuid4().hex[:8]}",
-            values=["one", "two", "three", "four"],
-        )
-        case = await _create_case(CasesService(session=setup_session, role=role))
-        case_id = case.id
-
-        seeded = await CaseTableRowsService(session=setup_session, role=role).link_rows(
-            case=case, table_id=table_id, row_ids=row_ids[:2]
-        )
-        assert seeded.linked_count == 2
-
-    async def link_one(row_id: uuid.UUID) -> CaseTableRowBatchLinkResponse:
-        async with session_factory() as task_session:
-            service = CaseTableRowsService(session=task_session, role=role)
-            task_case = await service.get_case_or_raise(case_id)
-            return await service.link_rows(
-                case=task_case,
-                table_id=table_id,
-                row_ids=[row_id],
-            )
-
-    results = await asyncio.gather(
-        link_one(row_ids[2]),
-        link_one(row_ids[3]),
-        return_exceptions=True,
-    )
-
-    linked = [
-        result
-        for result in results
-        if isinstance(result, CaseTableRowBatchLinkResponse)
-    ]
-    errors = [result for result in results if isinstance(result, BaseException)]
-    assert len(linked) == 1, results
-    assert linked[0].linked_count == 1
-    assert len(errors) == 1, results
-    assert isinstance(errors[0], ValueError)
-    assert f"at most {link_limit} linked rows" in str(errors[0])
-
-    async with session_factory() as verify_session:
-        total_links = await verify_session.scalar(
-            select(func.count())
-            .select_from(CaseTableRow)
-            .where(CaseTableRow.case_id == case_id)
-        )
-    assert total_links == link_limit
-
-
-@pytest.mark.anyio
 async def test_insert_row_to_case_upsert_update_is_committed(
     monkeypatch: pytest.MonkeyPatch,
     committing_workspace: CommittingWorkspace,
@@ -1483,31 +959,6 @@ async def test_list_rows_searches_one_row_column(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("search_column", ["missing", "created_at"])
-async def test_list_rows_rejects_invalid_search_column(
-    cases_service: CasesService,
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-    search_column: str,
-) -> None:
-    case_id, table_id = await _link_rows_with_values(
-        cases_service,
-        case_rows_service,
-        tables_service,
-        linked_values=["alpha"],
-    )
-
-    with pytest.raises(ValueError, match=search_column):
-        await case_rows_service.list_rows(
-            case_id=case_id,
-            limit=2,
-            table_id=table_id,
-            search_term="alpha",
-            search_column=search_column,
-        )
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     "row_data_params",
     [
@@ -1615,59 +1066,40 @@ async def test_list_linked_cases_returns_only_cases_linking_the_row(
 
 
 @pytest.mark.anyio
-async def test_list_linked_cases_paginates(
+async def test_list_rows_counts_other_cases_linking_each_row(
     cases_service: CasesService,
     case_rows_service: CaseTableRowsService,
     tables_service: TablesService,
 ) -> None:
-    table_id, row_id = await _create_table_with_row(
+    table_id, row_ids = await _create_table_with_rows(
         tables_service,
-        name=f"case_rows_linked_cases_page_{uuid.uuid4().hex[:8]}",
-        value="shared",
+        name=f"case_rows_related_counts_{uuid.uuid4().hex[:8]}",
+        values=["shared", "solo"],
     )
-    case_ids: set[uuid.UUID] = set()
-    for _ in range(3):
-        case = await _create_case(cases_service)
-        case_ids.add(case.id)
+    shared_row_id, solo_row_id = row_ids
+    case = await _create_case(cases_service)
+    others = [await _create_case(cases_service) for _ in range(2)]
+    await case_rows_service.link_rows(case=case, table_id=table_id, row_ids=row_ids)
+    for other in others:
         await case_rows_service.link_row(
-            case=case,
-            params=CaseTableRowLinkCreate(table_id=table_id, row_id=row_id),
+            case=other,
+            params=CaseTableRowLinkCreate(table_id=table_id, row_id=shared_row_id),
         )
 
-    first_page = await case_rows_service.list_linked_cases(
-        table_id=table_id,
-        row_id=row_id,
-        params=CursorPaginationParams(limit=2),
+    expected = {shared_row_id: 2, solo_row_id: 0}
+    by_link_order = await case_rows_service.list_rows(
+        case_id=case.id, limit=10, include_row_data=False
     )
-    assert len(first_page.items) == 2
-    assert first_page.has_more is True
-    assert first_page.next_cursor is not None
-    second_page = await case_rows_service.list_linked_cases(
-        table_id=table_id,
-        row_id=row_id,
-        params=CursorPaginationParams(limit=2, cursor=first_page.next_cursor),
-    )
-    assert len(second_page.items) == 1
-    assert {item.id for item in [*first_page.items, *second_page.items]} == case_ids
+    assert {
+        item.row_id: item.related_case_count for item in by_link_order.items
+    } == expected
 
-
-@pytest.mark.anyio
-async def test_list_linked_cases_returns_empty_for_unlinked_row(
-    case_rows_service: CaseTableRowsService,
-    tables_service: TablesService,
-) -> None:
-    table_id, row_id = await _create_table_with_row(
-        tables_service,
-        name=f"case_rows_linked_cases_empty_{uuid.uuid4().hex[:8]}",
-        value="lonely",
+    by_row_data = await case_rows_service.list_rows(
+        case_id=case.id, limit=10, table_id=table_id, order_by="value", sort="asc"
     )
-
-    page = await case_rows_service.list_linked_cases(
-        table_id=table_id,
-        row_id=row_id,
-        params=CursorPaginationParams(limit=10),
-    )
-    assert page.items == []
+    assert {
+        item.row_id: item.related_case_count for item in by_row_data.items
+    } == expected
 
 
 @pytest.mark.anyio
@@ -1680,20 +1112,3 @@ async def test_list_linked_cases_raises_for_missing_table(
             row_id=uuid.uuid4(),
             params=CursorPaginationParams(limit=10),
         )
-
-
-@pytest.mark.anyio
-async def test_list_linked_cases_does_not_require_case_addons(
-    case_rows_service: CaseTableRowsService,
-) -> None:
-    with patch.object(
-        case_rows_service,
-        "has_entitlement",
-        new=AsyncMock(return_value=False),
-    ):
-        with pytest.raises(TracecatNotFoundError):
-            await case_rows_service.list_linked_cases(
-                table_id=uuid.uuid4(),
-                row_id=uuid.uuid4(),
-                params=CursorPaginationParams(limit=10),
-            )

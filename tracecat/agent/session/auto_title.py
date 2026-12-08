@@ -76,41 +76,34 @@ def validate_auto_title_eligibility(
     """Return the trimmed prompt when ``agent_session`` should be auto-titled."""
     entity_type = agent_session.entity_type
     prompt = user_prompt.strip()
-    old_title = expected_title
+    log = logger.bind(
+        session_id=str(agent_session.id),
+        entity_type=entity_type,
+        prompt_length=len(prompt),
+        old_title_length=len(expected_title),
+    )
 
     # Automated workflow sessions already carry the workflow title and display
     # the parent workflow alias/title in the UI, so inline LLM titling is redundant.
     if entity_type == AgentSessionEntity.WORKFLOW:
-        logger.debug(
+        log.debug(
             "session_auto_title_skip",
-            session_id=str(agent_session.id),
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(old_title),
             new_title_length=len(agent_session.title),
             reason="workflow_session",
         )
         return None
 
     if agent_session.title != expected_title:
-        logger.info(
+        log.info(
             "session_auto_title_skip",
-            session_id=str(agent_session.id),
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(old_title),
             new_title_length=len(agent_session.title),
             reason="title_changed_since_scheduling",
         )
         return None
 
     if not prompt:
-        logger.info(
+        log.info(
             "session_auto_title_skip",
-            session_id=str(agent_session.id),
-            entity_type=entity_type,
-            prompt_length=0,
-            old_title_length=len(old_title),
             new_title_length=0,
             reason="empty_prompt",
         )
@@ -128,39 +121,33 @@ def resolve_final_auto_title(
     generated_title: str | None,
 ) -> tuple[str, bool] | None:
     """Resolve the final title (with fallback) or log why no update is needed."""
+    log = logger.bind(
+        session_id=str(session_id),
+        entity_type=entity_type,
+        prompt_length=len(prompt),
+        old_title_length=len(expected_title),
+    )
     new_title = generated_title
     used_fallback = False
     if not new_title:
         new_title = fallback_session_title(prompt)
         if not new_title:
-            logger.info(
+            log.info(
                 "session_auto_title_skip",
-                session_id=str(session_id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(expected_title),
                 new_title_length=0,
                 reason="generation_failed_or_empty",
             )
             return None
         used_fallback = True
-        logger.info(
+        log.info(
             "session_auto_title_fallback",
-            session_id=str(session_id),
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(expected_title),
             new_title_length=len(new_title),
             reason="generation_empty",
         )
 
     if new_title == expected_title:
-        logger.info(
+        log.info(
             "session_auto_title_skip",
-            session_id=str(session_id),
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(expected_title),
             new_title_length=len(new_title),
             reason="title_unchanged",
         )
@@ -187,13 +174,13 @@ async def resolve_auto_title_plan(
         return None
 
     entity_type = agent_session.entity_type
-    logger.info(
-        "session_auto_title_attempt",
+    log = logger.bind(
         session_id=str(agent_session.id),
         entity_type=entity_type,
         prompt_length=len(prompt),
         old_title_length=len(expected_title),
     )
+    log.info("session_auto_title_attempt")
 
     service_role = build_auto_title_service_role(role)
     try:
@@ -202,12 +189,8 @@ async def resolve_auto_title_plan(
             role=service_role,
         )
     except AUTO_TITLE_EXPECTED_ERRORS as e:
-        logger.warning(
+        log.warning(
             "session_auto_title_failure",
-            session_id=str(agent_session.id),
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(expected_title),
             error=str(e),
             error_type=type(e).__name__,
         )
@@ -234,9 +217,15 @@ async def persist_auto_title(
     expected_title: str,
     new_title: str,
     used_fallback: bool,
-    agent_session: AgentSession | None = None,
 ) -> str | None:
     """Persist ``new_title`` with a compare-and-set guard on ``expected_title``."""
+    log = logger.bind(
+        session_id=str(session_id),
+        entity_type=entity_type,
+        prompt_length=prompt_length,
+        old_title_length=len(expected_title),
+        new_title_length=len(new_title),
+    )
     try:
         result = await session.execute(
             update(AgentSession)
@@ -251,44 +240,16 @@ async def persist_auto_title(
         await session.commit()
     except SQLAlchemyError as e:
         await session.rollback()
-        logger.warning(
+        log.warning(
             "session_auto_title_failure",
-            session_id=str(session_id),
-            entity_type=entity_type,
-            prompt_length=prompt_length,
-            old_title_length=len(expected_title),
-            new_title_length=len(new_title),
             error=str(e),
             error_type=type(e).__name__,
         )
         return None
 
-    updated_session_id = result.scalar_one_or_none()
-    if updated_session_id is not None:
-        if agent_session is not None:
-            agent_session.title = new_title
-        logger.info(
-            "session_auto_title_success",
-            session_id=str(session_id),
-            entity_type=entity_type,
-            prompt_length=prompt_length,
-            old_title_length=len(expected_title),
-            new_title_length=len(new_title),
-            used_fallback=used_fallback,
-        )
+    if result.scalar_one_or_none() is not None:
+        log.info("session_auto_title_success", used_fallback=used_fallback)
         return new_title
 
-    current_title_length = len(new_title)
-    if agent_session is not None:
-        await session.refresh(agent_session)
-        current_title_length = len(agent_session.title)
-    logger.info(
-        "session_auto_title_skip",
-        session_id=str(session_id),
-        entity_type=entity_type,
-        prompt_length=prompt_length,
-        old_title_length=len(expected_title),
-        new_title_length=current_title_length,
-        reason="compare_and_set_guard_failed",
-    )
+    log.info("session_auto_title_skip", reason="compare_and_set_guard_failed")
     return None
