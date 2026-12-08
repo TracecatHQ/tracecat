@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette import status
 
 from tracecat.agent.adapter.vercel import UIMessage
@@ -58,7 +59,11 @@ from tracecat.agent.session.schemas import (
     AgentSessionForkRequest,
     AgentSessionUpdate,
 )
-from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    SessionAwaitingApprovalsError,
+    SubagentSessionReadOnlyError,
+)
 from tracecat.agent.session.types import (
     AgentSessionEntity,
     SessionAccess,
@@ -76,6 +81,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CaseSeverity, CaseStatus
 from tracecat.chat.schemas import (
     ApprovalDecision,
+    ChatPageContext,
     ChatResponse,
     ContinueRunRequest,
     VercelChatRequest,
@@ -1955,6 +1961,20 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentSteerControl(type="steer", id=uuid.UUID(int=1), text="Stop"),
         ),
         (
+            {
+                "type": "steer",
+                "id": str(uuid.UUID(int=4)),
+                "text": "Follow up",
+                "page_context": {"kind": "form", "id": str(uuid.UUID(int=5))},
+            },
+            AgentSteerControl(
+                type="steer",
+                id=uuid.UUID(int=4),
+                text="Follow up",
+                page_context=ChatPageContext(kind="form", id=uuid.UUID(int=5)),
+            ),
+        ),
+        (
             {"type": "withdraw", "id": str(uuid.UUID(int=2))},
             AgentWithdrawControl(type="withdraw", id=uuid.UUID(int=2)),
         ),
@@ -1963,10 +1983,10 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentCancelControl(type="cancel", id=uuid.UUID(int=3)),
         ),
     ],
-    ids=["steer", "withdraw", "cancel"],
+    ids=["steer", "steer-with-page-context", "withdraw", "cancel"],
 )
 def test_control_session_dispatches_each_type_to_the_service(
-    body: dict[str, str],
+    body: dict[str, Any],
     expected: AgentSteerControl | AgentWithdrawControl | AgentCancelControl,
 ) -> None:
     agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
@@ -2036,6 +2056,26 @@ def test_control_session_dispatches_each_type_to_the_service(
             503,
             "Control outcome is unknown; retry with the same ID",
         ),
+        (
+            SessionDispatchUncertain("Dispatch requires reconciliation"),
+            503,
+            "Control outcome is unknown; retry with the same ID",
+        ),
+        (
+            SessionAwaitingApprovalsError("Pending approvals"),
+            400,
+            "Pending approvals",
+        ),
+        (
+            SubagentSessionReadOnlyError("Subagent sessions are read-only"),
+            400,
+            "Subagent sessions are read-only",
+        ),
+        (
+            AgentProviderCredentialsNotFoundError("Configure provider credentials"),
+            409,
+            "Configure provider credentials",
+        ),
     ],
 )
 async def test_control_session_maps_control_outcomes(
@@ -2068,6 +2108,48 @@ async def test_control_session_maps_control_outcomes(
             )
 
     assert (exc_info.value.status_code, exc_info.value.detail) == (code, detail)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error_kind", ["pydantic", "value_error"])
+async def test_control_session_does_not_map_internal_value_errors_to_400(
+    error_kind: str,
+) -> None:
+    agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
+    internal_error: Exception
+    if error_kind == "pydantic":
+        try:
+            AgentSteerControl.model_validate({"type": "steer"})
+        except ValidationError as validation_error:
+            internal_error = validation_error
+        else:
+            raise AssertionError("Expected ValidationError")
+    else:
+        internal_error = ValueError("Internal config resolution fault")
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        get_session=AsyncMock(return_value=agent_session),
+        control=AsyncMock(side_effect=internal_error),
+    )
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService",
+            return_value=fake_svc,
+        ),
+        patch(
+            "tracecat.agent.session.router.require_workspace_chat_entitlement_for_entity",
+            AsyncMock(return_value=None),
+        ),
+    ):
+        raw_control_session = cast(Any, control_session).__wrapped__
+        with pytest.raises(type(internal_error)):
+            await raw_control_session(
+                session_id=agent_session.id,
+                request=AgentSteerControl(type="steer", id=uuid.uuid4(), text="Stop"),
+                role=_control_role(agent_session.workspace_id),
+                session=AsyncMock(),
+            )
 
 
 @pytest.mark.anyio
