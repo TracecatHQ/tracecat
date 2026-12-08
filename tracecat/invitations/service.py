@@ -58,6 +58,9 @@ from tracecat.identifiers import OrganizationID, UserID
 from tracecat.invitations.enums import InvitationStatus
 from tracecat.invitations.schemas import InvitationCreate
 from tracecat.logger import logger
+from tracecat.organization.management import (
+    invalidate_single_tenant_user_defaults_cache,
+)
 from tracecat.service import BaseOrgService
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -535,6 +538,7 @@ async def accept_invitation_for_user(
             groups=invitation.groups,
         )
         await session.commit()
+        invalidate_single_tenant_user_defaults_cache(user_id)
     except TracecatAuthorizationError:
         # Expected user errors are not audit failures.
         raise

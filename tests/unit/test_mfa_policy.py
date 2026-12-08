@@ -22,6 +22,7 @@ from tracecat.db.models import (
     OrganizationMembership,
     OrganizationSetting,
     User,
+    WebAuthnCredential,
 )
 from tracecat.settings import service as settings_service
 
@@ -267,5 +268,106 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
                 delete(User).where(
                     cast(Any, User.id).in_([member_user_id, orphan_user_id])
                 )
+            )
+            await db.commit()
+
+
+@pytest.mark.anyio
+async def test_user_has_credentials_caches_and_invalidates_per_user() -> None:
+    """user_has_credentials caches per user_id via auth pool and invalidates cleanly."""
+    user_a_id = uuid.uuid4()
+    user_b_id = uuid.uuid4()
+
+    async with get_async_session_bypass_rls_context_manager() as db:
+        db.add_all(
+            [
+                User(
+                    id=user_a_id,
+                    email=f"mfa-cred-a-{uuid.uuid4().hex[:8]}@example.com",
+                    hashed_password="x",
+                    is_active=True,
+                    is_superuser=False,
+                    is_verified=True,
+                ),
+                User(
+                    id=user_b_id,
+                    email=f"mfa-cred-b-{uuid.uuid4().hex[:8]}@example.com",
+                    hashed_password="x",
+                    is_active=True,
+                    is_superuser=False,
+                    is_verified=True,
+                ),
+            ]
+        )
+        await db.commit()
+
+    auth_engine = get_async_auth_engine()
+    queries: list[str] = []
+
+    def _on_execute(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _ctx: Any,
+        _execmany: bool,
+    ) -> None:
+        if "webauthn_credential" in statement:
+            queries.append(statement)
+
+    event.listen(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
+    mfa_policy.clear_mfa_policy_cache()
+    try:
+        # Cold misses: 1 query per distinct user.
+        assert await mfa_policy.user_has_credentials(user_a_id) is False
+        assert await mfa_policy.user_has_credentials(user_b_id) is False
+        assert len(queries) == 2
+
+        # Warm hits: 0 additional queries.
+        assert await mfa_policy.user_has_credentials(user_a_id) is False
+        assert await mfa_policy.user_has_credentials(user_b_id) is False
+        assert len(queries) == 2
+
+        # Enroll a credential for user A only and invalidate user A.
+        async with get_async_session_bypass_rls_context_manager() as db:
+            db.add(
+                WebAuthnCredential(
+                    user_id=user_a_id,
+                    credential_id=uuid.uuid4().bytes,
+                    public_key=b"pk",
+                    sign_count=0,
+                    aaguid=uuid.UUID(int=0),
+                    name="Key A",
+                )
+            )
+            await db.commit()
+
+        mfa_policy.invalidate_user_credentials_cache(user_a_id)
+        queries.clear()
+
+        # User A re-queries and returns True; user B stays cached (0 queries) and False.
+        assert await mfa_policy.user_has_credentials(user_a_id) is True
+        assert len(queries) == 1
+        assert await mfa_policy.user_has_credentials(user_b_id) is False
+        assert len(queries) == 1
+
+        # Remove credential for user A and invalidate -> flips back to False.
+        async with get_async_session_bypass_rls_context_manager() as db:
+            await db.execute(
+                delete(WebAuthnCredential).where(
+                    WebAuthnCredential.user_id == user_a_id
+                )
+            )
+            await db.commit()
+
+        mfa_policy.invalidate_user_credentials_cache(user_a_id)
+        assert await mfa_policy.user_has_credentials(user_a_id) is False
+        assert len(queries) == 2
+    finally:
+        event.remove(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
+        mfa_policy.clear_mfa_policy_cache()
+        async with get_async_session_bypass_rls_context_manager() as db:
+            await db.execute(
+                delete(User).where(cast(Any, User.id).in_([user_a_id, user_b_id]))
             )
             await db.commit()

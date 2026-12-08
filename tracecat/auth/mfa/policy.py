@@ -22,7 +22,7 @@ from tracecat.auth.mfa.constants import (
     ORG_MFA_REQUIRED_KEY,
     PLATFORM_ADMIN_MFA_REQUIRED_KEY,
 )
-from tracecat.db.engine import get_async_session_auth_context_manager
+from tracecat.db.engine import SupportsExecute, get_async_session_auth_context_manager
 from tracecat.db.models import (
     AccessToken,
     PlatformSetting,
@@ -82,9 +82,15 @@ async def _org_policy_requires_mfa(user_id: uuid.UUID) -> bool:
 
 
 def clear_mfa_policy_cache() -> None:
-    """Make committed policy or membership changes visible to the next request."""
+    """Make committed policy, membership, or credential changes visible immediately."""
     platform_admin_requires_mfa.cache_clear()
     _org_policy_requires_mfa.cache_clear()
+    user_has_credentials.cache_clear()
+
+
+def invalidate_user_credentials_cache(user_id: uuid.UUID) -> None:
+    """Evict one user's cached WebAuthn credential existence after enroll/delete/reset."""
+    user_has_credentials.cache_invalidate(user_id)
 
 
 async def mfa_required_by_policy(user: User) -> bool:
@@ -102,15 +108,26 @@ def platform_admin_mfa_bypassed(user: User) -> bool:
     return user.is_superuser and config.TRACECAT__PLATFORM_ADMIN_MFA_BYPASS
 
 
-async def user_has_credentials(session: AsyncSession, user_id: uuid.UUID) -> bool:
+async def _query_user_has_credentials(
+    session: SupportsExecute, user_id: uuid.UUID
+) -> bool:
     result = await session.execute(
         select(exists().where(WebAuthnCredential.user_id == user_id))
     )
     return bool(result.scalar())
 
 
+@alru_cache(ttl=MFA_POLICY_CACHE_TTL_SECONDS, maxsize=4096)
+async def user_has_credentials(user_id: uuid.UUID) -> bool:
+    """Whether ``user_id`` has at least one enrolled WebAuthn security key (cached)."""
+    async with get_async_session_auth_context_manager() as session:
+        return await _query_user_has_credentials(session, user_id)
+
+
 async def get_session_mfa_state(
-    session: AsyncSession, user: User, access_token: AccessToken
+    session: AsyncSession,  # noqa: ARG001
+    user: User,
+    access_token: AccessToken,
 ) -> SessionMfaState:
     if access_token.mfa_verified_at is not None:
         return SessionMfaState.VERIFIED
@@ -120,7 +137,7 @@ async def get_session_mfa_state(
         user.id
     ):
         return SessionMfaState.NOT_REQUIRED
-    if await user_has_credentials(session, user.id):
+    if await user_has_credentials(user.id):
         return SessionMfaState.CHALLENGE_REQUIRED
     if await mfa_required_by_policy(user):
         return SessionMfaState.ENROLLMENT_REQUIRED
@@ -157,7 +174,7 @@ async def ensure_can_enable_mfa_policy(
 
     if reason := webauthn_unavailable_reason():
         raise TracecatValidationError(reason)
-    if not await user_has_credentials(session, user_id):
+    if not await _query_user_has_credentials(session, user_id):
         raise TracecatValidationError(
             "Register a security key in Settings > Security before requiring one."
         )

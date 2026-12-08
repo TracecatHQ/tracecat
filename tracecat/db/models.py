@@ -922,7 +922,8 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
         "OAuthAccount",
         back_populates="user",
         cascade="all, delete",
-        lazy="selectin",
+        lazy="select",
+        passive_deletes=True,
     )
     workspaces: Mapped[list[Workspace]] = relationship(
         "Workspace",

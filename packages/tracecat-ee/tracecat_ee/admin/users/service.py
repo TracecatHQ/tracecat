@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped
 
 from tracecat.audit.logger import audit_log
+from tracecat.auth.mfa.policy import invalidate_user_credentials_cache
 from tracecat.auth.schemas import UserCreate, UserRole
 from tracecat.auth.users import get_user_db_context, get_user_manager_context
 from tracecat.cases.user_removal import record_user_unassigned
@@ -24,6 +25,7 @@ from tracecat.db.models import (
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.organization.management import (
     ensure_single_tenant_user_defaults_for_session,
+    invalidate_single_tenant_user_defaults_cache,
 )
 from tracecat.service import BasePlatformService
 from tracecat_ee.cases.views.ownership import delete_personal_case_views
@@ -66,6 +68,7 @@ class AdminUserService(BasePlatformService):
                 allow_new_members=True,
             )
             await self.session.commit()
+            invalidate_single_tenant_user_defaults_cache(user.id)
         except IntegrityError as e:
             await self.session.rollback()
             if not is_unique_violation(e, "ix_user_email", "ix_user_email_lower"):
@@ -111,6 +114,7 @@ class AdminUserService(BasePlatformService):
             allow_new_members=True,
         )
         await self.session.commit()
+        invalidate_single_tenant_user_defaults_cache(user.id)
         await self.session.refresh(user)
         return AdminUserRead.model_validate(user)
 
@@ -146,6 +150,7 @@ class AdminUserService(BasePlatformService):
 
         user.is_superuser = False
         await self.session.commit()
+        invalidate_single_tenant_user_defaults_cache(user.id)
         await self.session.refresh(user)
         return AdminUserRead.model_validate(user)
 
@@ -212,3 +217,5 @@ class AdminUserService(BasePlatformService):
             raise ValueError(
                 "Cannot delete user because related records still reference them"
             ) from e
+        invalidate_user_credentials_cache(user_id)
+        invalidate_single_tenant_user_defaults_cache(user_id)

@@ -46,6 +46,7 @@ RLS_BYPASS_OFF = "off"
 RLS_UNSET_VALUE = ""
 
 _RLS_CONTEXT_INFO_KEY = "tracecat_rls_context"
+_RLS_APPLIED_CONTEXT_INFO_KEY = "tracecat_rls_applied_context"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +100,13 @@ def _normalize_rls_context(
 def _cache_rls_context(session: AsyncSession, context: _RLSContext) -> None:
     """Store RLS context on the sync session so event hooks can reapply it."""
     session.sync_session.info[_RLS_CONTEXT_INFO_KEY] = context
+
+
+def _clear_applied_rls_context(session: sqlalchemy.orm.Session) -> None:
+    """Drop the active-transaction applied RLS marker so the next apply runs."""
+    info = session.info
+    if isinstance(info, dict):
+        info.pop(_RLS_APPLIED_CONTEXT_INFO_KEY, None)
 
 
 _RLS_CONTEXT_SQL = text(
@@ -155,14 +163,46 @@ async def _apply_rls_context_async(
 @event.listens_for(sqlalchemy.orm.Session, "after_begin")
 def _reapply_rls_context_after_begin(
     session: sqlalchemy.orm.Session,
-    transaction: sqlalchemy.orm.SessionTransaction,  # noqa: ARG001
+    transaction: sqlalchemy.orm.SessionTransaction,
     connection: Connection,
 ) -> None:
     """Reapply cached RLS context whenever a new transaction begins."""
+    _clear_applied_rls_context(session)
     context = session.info.get(_RLS_CONTEXT_INFO_KEY)
     if not isinstance(context, _RLSContext):
         return
     _apply_rls_context_sync(connection, context)
+    if isinstance(session.info, dict) and not transaction.nested:
+        session.info[_RLS_APPLIED_CONTEXT_INFO_KEY] = context
+
+
+@event.listens_for(sqlalchemy.orm.Session, "after_commit")
+def _clear_applied_rls_context_after_commit(session: sqlalchemy.orm.Session) -> None:
+    """Clear applied RLS marker when a top-level transaction commits."""
+    _clear_applied_rls_context(session)
+
+
+@event.listens_for(sqlalchemy.orm.Session, "after_soft_rollback")
+def _clear_applied_rls_context_after_rollback(
+    session: sqlalchemy.orm.Session,
+    previous_transaction: sqlalchemy.orm.SessionTransaction,  # noqa: ARG001
+) -> None:
+    """Clear applied RLS marker on top-level or savepoint rollback.
+
+    PostgreSQL reverts ``set_config(..., true)`` on ``ROLLBACK TO SAVEPOINT``,
+    so any subsequent ``set_rls_context`` in the outer transaction must execute.
+    """
+    _clear_applied_rls_context(session)
+
+
+@event.listens_for(sqlalchemy.orm.Session, "after_transaction_end")
+def _clear_applied_rls_context_after_transaction_end(
+    session: sqlalchemy.orm.Session,
+    transaction: sqlalchemy.orm.SessionTransaction,
+) -> None:
+    """Clear applied RLS marker when a savepoint or top-level transaction ends."""
+    if transaction.nested or not session.in_transaction():
+        _clear_applied_rls_context(session)
 
 
 async def set_rls_context(
@@ -192,6 +232,25 @@ async def set_rls_context(
         bypass=bypass,
     )
 
+    info = session.sync_session.info
+    in_transaction = session.in_transaction() is True
+    in_nested = session.in_nested_transaction() is True
+    if (
+        isinstance(info, dict)
+        and in_transaction
+        and not in_nested
+        and info.get(_RLS_APPLIED_CONTEXT_INFO_KEY) == context
+        and info.get(_RLS_CONTEXT_INFO_KEY) == context
+    ):
+        logger.trace(
+            "Skipping unchanged RLS context in active transaction",
+            org_id=context.org_id,
+            workspace_id=context.workspace_id,
+            user_id=context.user_id,
+            bypass=context.bypass,
+        )
+        return
+
     logger.trace(
         "Setting RLS context",
         org_id=context.org_id,
@@ -204,13 +263,22 @@ async def set_rls_context(
     # session has no active transaction yet, ``session.execute`` begins one and
     # would otherwise fire ``_reapply_rls_context_after_begin`` right before
     # executing the exact same ``SELECT set_config(...)`` a second time.
-    info = session.sync_session.info
     if isinstance(info, dict):
         info.pop(_RLS_CONTEXT_INFO_KEY, None)
+        info.pop(_RLS_APPLIED_CONTEXT_INFO_KEY, None)
     try:
         await _apply_rls_context_async(session, context)
     finally:
         _cache_rls_context(session, context)
+
+    # Only mark as applied in PostgreSQL after execute succeeds outside a
+    # savepoint (savepoint rollback reverts transaction-local set_config).
+    if (
+        isinstance(info, dict)
+        and session.in_transaction() is True
+        and session.in_nested_transaction() is False
+    ):
+        info[_RLS_APPLIED_CONTEXT_INFO_KEY] = context
 
 
 async def set_rls_context_from_role(

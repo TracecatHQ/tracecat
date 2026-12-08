@@ -45,6 +45,7 @@ from temporalio.worker import Worker
 from tests.database import TEST_DB_CONFIG
 from tests.support.executor_backend import TestBackend
 from tracecat import config
+from tracecat.auth.mfa.policy import clear_mfa_policy_cache
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import (
     ADMIN_SCOPES,
@@ -78,10 +79,14 @@ from tracecat.executor import backends as executor_backends
 from tracecat.executor.backends import ExecutorBackend
 from tracecat.executor.enums import ExecutorBackendType
 from tracecat.logger import logger
+from tracecat.organization.management import (
+    invalidate_single_tenant_user_defaults_cache,
+)
 from tracecat.registry.repositories.schemas import RegistryRepositoryCreate
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.secrets import secrets_manager
 from tracecat.tiers import defaults as tier_defaults
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.workspaces.service import WorkspaceService
 
 # Test-specific organization ID (not UUID(0) since we removed that default)
@@ -1332,6 +1337,9 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
         try:
             yield async_session
         finally:
+            invalidate_org_entitlement_cache()
+            invalidate_single_tenant_user_defaults_cache()
+            clear_mfa_policy_cache()
             try:
                 await async_session.close()
                 # Rollback the outer transaction, invalidating everything done in the test

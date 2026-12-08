@@ -66,6 +66,7 @@ from tracecat.exceptions import (
 from tracecat.identifiers import SessionID, UserID
 from tracecat.organization.management import (
     delete_organization_with_cleanup,
+    invalidate_single_tenant_user_defaults_cache,
     validate_organization_delete_confirmation,
 )
 from tracecat.organization.schemas import (
@@ -233,6 +234,7 @@ class OrgService(BaseOrgService):
         )
         if commit:
             await self.session.commit()
+        invalidate_single_tenant_user_defaults_cache(user.id)
 
     @require_scope("org:member:read")
     async def list_member_access(self) -> dict[UserID, OrgMemberAccess]:

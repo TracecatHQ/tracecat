@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 from typing import cast as type_cast
 
+from async_lru import alru_cache
 from pydantic import UUID4
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +19,10 @@ from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org
 from tracecat.cases.service import CaseFieldsService
-from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.engine import (
+    get_async_session_auth_context_manager,
+    get_async_session_bypass_rls_context_manager,
+)
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.locks import lock_mcp_refresh_token_users
 from tracecat.db.models import (
@@ -41,11 +45,19 @@ from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.settings.service import SettingsService
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.tiers.service import TierService
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.service import WorkspaceService
+
+SINGLE_TENANT_USER_DEFAULTS_CACHE_MAXSIZE: Final = 4096
+SINGLE_TENANT_USER_DEFAULTS_CACHE_TTL_SECONDS: Final = 30
+
+
+class _SingleTenantDefaultsRepairRequired(Exception):
+    """Internal sentinel indicating single-tenant user defaults must be repaired."""
 
 
 @dataclass(frozen=True)
@@ -54,6 +66,66 @@ class SingleTenantUserDefaultsResult:
 
     organization_id: OrganizationID | None
     changed: bool
+
+
+@alru_cache(
+    maxsize=SINGLE_TENANT_USER_DEFAULTS_CACHE_MAXSIZE,
+    ttl=SINGLE_TENANT_USER_DEFAULTS_CACHE_TTL_SECONDS,
+)
+async def _get_verified_single_tenant_org_id_cached(
+    user_id: uuid.UUID,
+    is_superuser: bool,
+) -> OrganizationID:
+    """Verify steady-state single-tenant membership/role without mutating state.
+
+    Raises ``_SingleTenantDefaultsRepairRequired`` whenever the default org,
+    membership, or superuser owner role is missing so non-steady states are
+    never cached and fall through to the caller's transactional repair path.
+    """
+    async with get_async_session_auth_context_manager() as session:
+        org_result = await session.execute(
+            select(Organization.id).order_by(Organization.created_at.asc()).limit(1)
+        )
+        organization_id = org_result.scalar_one_or_none()
+        if organization_id is None:
+            raise _SingleTenantDefaultsRepairRequired
+
+        membership_result = await session.execute(
+            select(
+                exists().where(
+                    OrganizationMembership.user_id == user_id,
+                    OrganizationMembership.organization_id == organization_id,
+                )
+            )
+        )
+        if not membership_result.scalar():
+            raise _SingleTenantDefaultsRepairRequired
+
+        if is_superuser:
+            role_result = await session.execute(
+                select(DBRole.slug)
+                .join(UserRoleAssignment, UserRoleAssignment.role_id == DBRole.id)
+                .where(
+                    UserRoleAssignment.user_id == user_id,
+                    UserRoleAssignment.organization_id == organization_id,
+                    UserRoleAssignment.workspace_id.is_(None),
+                )
+            )
+            if role_result.scalar_one_or_none() != "organization-owner":
+                raise _SingleTenantDefaultsRepairRequired
+
+        return organization_id
+
+
+def invalidate_single_tenant_user_defaults_cache(
+    user_id: uuid.UUID | None = None,
+) -> None:
+    """Evict cached single-tenant defaults after membership or role mutations."""
+    if user_id is None:
+        _get_verified_single_tenant_org_id_cached.cache_clear()
+        return
+    _get_verified_single_tenant_org_id_cached.cache_invalidate(user_id, False)
+    _get_verified_single_tenant_org_id_cached.cache_invalidate(user_id, True)
 
 
 async def ensure_organization_defaults(
@@ -291,6 +363,8 @@ async def delete_organization_with_cleanup(
 
     await session.delete(organization)
     await session.flush()
+    invalidate_single_tenant_user_defaults_cache()
+    invalidate_org_entitlement_cache(organization.id)
 
 
 async def get_default_organization_id(session: AsyncSession) -> OrganizationID:
@@ -306,9 +380,9 @@ async def get_default_organization_id(session: AsyncSession) -> OrganizationID:
         NoResultFound: If no organization exists.
     """
     result = await session.execute(
-        select(Organization).order_by(Organization.created_at.asc()).limit(1)
+        select(Organization.id).order_by(Organization.created_at.asc()).limit(1)
     )
-    return result.scalar_one().id
+    return result.scalar_one()
 
 
 async def ensure_default_organization() -> OrganizationID:
@@ -379,6 +453,8 @@ async def ensure_single_tenant_user_defaults(
             allow_new_members=allow_new_members,
         )
         await session.commit()
+    if result.changed:
+        invalidate_single_tenant_user_defaults_cache(user_id)
     return result.organization_id
 
 
@@ -401,6 +477,19 @@ async def ensure_single_tenant_user_defaults_for_session(
     """
     if config.TRACECAT__EE_MULTI_TENANT:
         return SingleTenantUserDefaultsResult(organization_id=None, changed=False)
+
+    if organization_id is None and not allow_new_members:
+        try:
+            cached_org_id = await _get_verified_single_tenant_org_id_cached(
+                user_id, is_superuser
+            )
+        except _SingleTenantDefaultsRepairRequired:
+            pass
+        else:
+            return SingleTenantUserDefaultsResult(
+                organization_id=cached_org_id,
+                changed=False,
+            )
 
     if organization_id is None:
         try:

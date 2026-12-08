@@ -59,6 +59,11 @@ _ctx_auth_pool_session: ContextVar[AsyncSession | None] = ContextVar(
 )
 
 
+def is_in_auth_pool_session() -> bool:
+    """Return whether the current task already holds an auth-bulkhead session."""
+    return _ctx_auth_pool_session.get() is not None
+
+
 class SupportsExecute(Protocol):
     """Read surface shared by request sessions and auth handles.
 

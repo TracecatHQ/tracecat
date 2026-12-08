@@ -38,6 +38,7 @@ from pydantic import EmailStr
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from tracecat_ee.cases.views.ownership import delete_personal_case_views
 from tracecat_ee.views.service import delete_personal_views
 
@@ -50,7 +51,10 @@ from tracecat.auth.ip_allowlist_enforcement import (
     current_client_ip,
     is_ip_allowed_for_org,
 )
-from tracecat.auth.mfa.policy import get_session_mfa_state
+from tracecat.auth.mfa.policy import (
+    get_session_mfa_state,
+    invalidate_user_credentials_cache,
+)
 from tracecat.auth.schemas import UserCreate, UserUpdate
 from tracecat.auth.secrets import get_user_auth_secret
 from tracecat.auth.types import PlatformRole, Role
@@ -78,7 +82,10 @@ from tracecat.exceptions import TracecatAuthorizationError, TracecatNotFoundErro
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.organization.domains import normalize_domain
-from tracecat.organization.management import ensure_single_tenant_user_defaults
+from tracecat.organization.management import (
+    ensure_single_tenant_user_defaults,
+    invalidate_single_tenant_user_defaults_cache,
+)
 from tracecat.settings.service import get_setting_from_bypass_session
 
 
@@ -931,6 +938,8 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         await delete_personal_case_views(session, user.id)
         await delete_personal_views(session, user.id)
         await record_user_unassigned(session, user.id, actor_id=actor_id)
+        invalidate_user_credentials_cache(user.id)
+        invalidate_single_tenant_user_defaults_cache(user.id)
 
     async def saml_callback(
         self,
@@ -1000,8 +1009,46 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         return user
 
 
+class TracecatSQLAlchemyUserDatabase(SQLAlchemyUserDatabase[User, uuid.UUID]):
+    """User database adapter that loads ``User.oauth_accounts`` only on OAuth paths.
+
+    ``User.oauth_accounts`` uses ``lazy="select"`` so ordinary ``User`` lookups
+    (cookie auth, case assignees, comments, member lists) do not issue an extra
+    ``SELECT oauth_account.*`` query. OAuth login and account-linking paths
+    explicitly load ``oauth_accounts`` here before accessing it.
+    """
+
+    async def get_by_oauth_account(self, oauth: str, account_id: str) -> User | None:
+        if self.oauth_account_table is None:
+            raise NotImplementedError()
+
+        statement = (
+            select(User)
+            .options(selectinload(User.oauth_accounts))
+            .join(OAuthAccount)
+            .where(cast(Any, OAuthAccount.oauth_name) == oauth)
+            .where(cast(Any, OAuthAccount.account_id) == account_id)
+        )
+        return await self._get_user(statement)
+
+    async def add_oauth_account(self, user: User, create_dict: dict[str, Any]) -> User:
+        if self.oauth_account_table is None:
+            raise NotImplementedError()
+
+        await self.session.refresh(user)
+        await self.session.refresh(user, attribute_names=["oauth_accounts"])
+        oauth_account = OAuthAccount(**create_dict)
+        self.session.add(oauth_account)
+        user.oauth_accounts.append(oauth_account)
+        self.session.add(user)
+
+        await self.session.commit()
+
+        return user
+
+
 async def get_user_db(session: AsyncSession = Depends(get_async_session)):
-    yield SQLAlchemyUserDatabase(session, User, OAuthAccount)
+    yield TracecatSQLAlchemyUserDatabase(session, User, OAuthAccount)
 
 
 async def get_access_token_db(
