@@ -238,24 +238,12 @@ class AgentCatalogCustomerRates(AgentCatalogBaseTokenRates):
         return tier if tier and tier.model_dump(exclude_none=True) else None
 
 
-class ModelProfile(AgentCatalogBaseTokenRates):
-    """Facts a first-party platform row's metadata carries for metering and runtimes."""
-
-    # Metadata also carries tier rates in ``*_above_*`` keys and capability flags.
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
-    max_input_tokens: int = Field(gt=0)
-    max_output_tokens: int = Field(gt=0)
-    reasoning_levels: tuple[ReasoningLevel, ...] = Field(min_length=1)
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CatalogModelFacts:
     """What a model's catalog row says of it: its limits, whether it reasons and
     reads images, and the reasoning levels it accepts.
 
-    Unlike ``ModelProfile``, which first-party rows must satisfy, this reads any
-    row: each fact is None when the row does not state it.
+    It reads any row: each fact is None when the row does not state it.
     """
 
     max_input_tokens: int | None = None
