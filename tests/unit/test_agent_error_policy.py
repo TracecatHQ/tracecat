@@ -284,6 +284,8 @@ def test_agent_activity_classification(
         )
     c = _agent_activity_classification(error)
     assert (c.owner, c.kind, c.retry_disposition) == (owner, kind, retry)
+    if kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID:
+        assert c == invalid_agent_configuration()
 
 
 @pytest.mark.parametrize(

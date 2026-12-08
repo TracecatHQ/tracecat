@@ -221,6 +221,7 @@ async def test_upsert_catalog_entry_platform_refresh_and_custom_provider(
         first.id is not None
         and first.organization_id is None
         and first.custom_provider_id is None
+        and first.model_name == "gpt-4o"
     )
     second = await service.upsert_catalog_entry(
         org_id=None,

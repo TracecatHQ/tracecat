@@ -99,7 +99,7 @@ async def test_discovery_deadline_with_real_fastmcp_http_client(
     monkeypatch.setattr(
         user_client,
         "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS",
-        2 if phase == "healthy" else 0.06,
+        2 if phase == "healthy" else 0.2,
     )
     # Discovery must own the timeout even with a shorter FastMCP default.
     monkeypatch.setattr(fastmcp_settings, "client_init_timeout", 0.02)

@@ -650,6 +650,7 @@ def test_a_bots_app_manifest_comes_from_the_admin_as_is(
 @pytest.mark.parametrize(
     ("method", "path", "params", "json_body"),
     [
+        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", None, None),
         ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": ""}, None),
         ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": "   "}, None),
         (
