@@ -1,14 +1,19 @@
 "use client"
 
 import { AlertTriangleIcon, Loader2Icon } from "lucide-react"
-import { useEffect, useState } from "react"
+import {
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import { type SyncOperationRead, workflowsListSyncOperations } from "@/client"
 import { Button } from "@/components/ui/button"
 import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card"
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { GitSyncNotice } from "@/components/workspace-sync/git-sync-change-list"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 import { sendSyncOperationCommand } from "@/lib/workspace-sync-command"
@@ -101,29 +106,34 @@ function ApplyingOperationIndicator({
 }: {
   operation: SyncOperationRead
 }) {
-  const [open, setOpen] = useState(false)
+  const { open, onOpenChange, hoverOpened, hoverProps } = useHoverPopover()
   const label = operation.direction === "push" ? "Pushing…" : "Pulling…"
   return (
-    <HoverCard open={open} onOpenChange={setOpen} openDelay={100}>
-      <HoverCardTrigger asChild>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
         <Button
           type="button"
           variant="ghost"
           className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-          onClick={() => setOpen((current) => !current)}
+          {...hoverProps}
         >
           <Loader2Icon className="size-3.5 animate-spin" />
           {label}
         </Button>
-      </HoverCardTrigger>
-      <HoverCardContent
+      </PopoverTrigger>
+      <PopoverContent
+        portal
         side="top"
         align="end"
         className="w-72 p-3 text-xs shadow-none"
+        {...hoverProps}
+        onOpenAutoFocus={(event) => {
+          if (hoverOpened) event.preventDefault()
+        }}
       >
         {getApplyingMessage(operation)}
-      </HoverCardContent>
-    </HoverCard>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -134,26 +144,31 @@ function FailedOperationIndicator({
   workspaceId: string
   operation: SyncOperationRead
 }) {
-  const [open, setOpen] = useState(false)
+  const { open, onOpenChange, hoverOpened, hoverProps } = useHoverPopover()
   const retry = useSyncOperationRetry(workspaceId, operation)
   const direction = operation.direction === "push" ? "push" : "pull"
   return (
-    <HoverCard open={open} onOpenChange={setOpen} openDelay={100}>
-      <HoverCardTrigger asChild>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
         <Button
           type="button"
           variant="ghost"
           className="h-7 gap-1.5 px-2 text-xs text-rose-500 hover:text-rose-600"
-          onClick={() => setOpen((current) => !current)}
+          {...hoverProps}
         >
           <AlertTriangleIcon className="size-3.5 fill-red-500 stroke-white" />
           {direction === "push" ? "Push failed" : "Pull failed"}
         </Button>
-      </HoverCardTrigger>
-      <HoverCardContent
+      </PopoverTrigger>
+      <PopoverContent
+        portal
         side="top"
         align="end"
         className="w-80 border-rose-300 bg-rose-50 p-3 text-xs text-rose-600 shadow-none dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300"
+        {...hoverProps}
+        onOpenAutoFocus={(event) => {
+          if (hoverOpened) event.preventDefault()
+        }}
       >
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
@@ -180,9 +195,86 @@ function FailedOperationIndicator({
             </Button>
           </div>
         </div>
-      </HoverCardContent>
-    </HoverCard>
+      </PopoverContent>
+    </Popover>
   )
+}
+
+function useHoverPopover(): {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  hoverOpened: boolean
+  hoverProps: {
+    onPointerEnter: (event: ReactPointerEvent) => void
+    onPointerLeave: (event: ReactPointerEvent) => void
+  }
+} {
+  const [open, setOpen] = useState(false)
+  const [hoverOpened, setHoverOpened] = useState(false)
+  const openRef = useRef(false)
+  const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  )
+
+  function clearOpenTimer() {
+    if (openTimer.current !== undefined) {
+      clearTimeout(openTimer.current)
+      openTimer.current = undefined
+    }
+  }
+
+  function clearCloseTimer() {
+    if (closeTimer.current !== undefined) {
+      clearTimeout(closeTimer.current)
+      closeTimer.current = undefined
+    }
+  }
+
+  useEffect(
+    () => () => {
+      clearOpenTimer()
+      clearCloseTimer()
+    },
+    []
+  )
+
+  function onOpenChange(nextOpen: boolean) {
+    clearOpenTimer()
+    clearCloseTimer()
+    openRef.current = nextOpen
+    setHoverOpened(false)
+    setOpen(nextOpen)
+  }
+
+  const hoverProps = {
+    onPointerEnter: (event: ReactPointerEvent) => {
+      if (event.pointerType !== "mouse") return
+      clearCloseTimer()
+      if (openRef.current) return
+      clearOpenTimer()
+      openTimer.current = setTimeout(() => {
+        openTimer.current = undefined
+        if (openRef.current) return
+        openRef.current = true
+        setHoverOpened(true)
+        setOpen(true)
+      }, 100)
+    },
+    onPointerLeave: (event: ReactPointerEvent) => {
+      if (event.pointerType !== "mouse") return
+      clearOpenTimer()
+      clearCloseTimer()
+      closeTimer.current = setTimeout(() => {
+        closeTimer.current = undefined
+        openRef.current = false
+        setHoverOpened(false)
+        setOpen(false)
+      }, 150)
+    },
+  }
+
+  return { open, onOpenChange, hoverOpened, hoverProps }
 }
 
 function RetryNotice({

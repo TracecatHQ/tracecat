@@ -192,14 +192,19 @@ it("shows a retryable push failure inside Push actions without an alert bar", as
   })
 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-  await user.click(chip)
+  chip.focus()
+  expect(chip).toHaveFocus()
+  await user.keyboard("{Enter}")
   expect(
     await screen.findByText("Last push did not finish")
   ).toBeInTheDocument()
   expect(
     screen.getByText("The push could not be completed.")
   ).toBeInTheDocument()
-  await user.click(screen.getByRole("button", { name: "Retry" }))
+  const retry = screen.getByRole("button", { name: "Retry" })
+  expect(retry).toHaveFocus()
+  expect(retry).not.toHaveAttribute("tabindex", "-1")
+  await user.click(retry)
   await waitFor(() =>
     expect(workflowsRetrySyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -209,6 +214,40 @@ it("shows a retryable push failure inside Push actions without an alert bar", as
     )
   )
   view.unmount()
+})
+
+it("opens the failure card on mouse hover without moving focus off the chip", async () => {
+  const failed: SyncOperationRead = {
+    ...operation,
+    status: "failed",
+    stage: "applying",
+    can_retry: true,
+    error: "The push could not be completed.",
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  const view = mountIndicator()
+  const actions = screen.getByRole("group", { name: "Push actions" })
+  const chip = await within(actions).findByRole("button", {
+    name: "Push failed",
+  })
+  chip.focus()
+  jest.useFakeTimers()
+  try {
+    const user = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    })
+    await user.hover(chip)
+    act(() => {
+      jest.advanceTimersByTime(100)
+    })
+    expect(screen.getByText("Last push did not finish")).toBeInTheDocument()
+    expect(chip).toHaveFocus()
+  } finally {
+    view.unmount()
+    jest.useRealTimers()
+  }
 })
 
 it("shows pull import and retry errors in the failure card", async () => {
