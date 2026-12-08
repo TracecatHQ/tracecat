@@ -598,9 +598,8 @@ def test_content_pack_dir_defaults_to_the_source_checkout(
 
             reloaded_config = importlib.reload(tracecat_config)
 
-            assert reloaded_config.TRACECAT__CONTENT_PACK_DIR == str(
-                repo_root / "content" / "builtin"
-            )
+            content_pack_dir = Path(reloaded_config.TRACECAT__CONTENT_PACK_DIR)
+            assert content_pack_dir.resolve() == repo_root / "content" / "builtin"
     finally:
         importlib.reload(tracecat_config)
 

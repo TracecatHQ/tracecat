@@ -297,13 +297,15 @@ not code that gets imported, and keeping them out of `packages/` means neither t
 wheel build nor a development bind mount can serve a stale copy."""
 
 TRACECAT__CONTENT_PACK_DIR = os.environ.get("TRACECAT__CONTENT_PACK_DIR") or str(
-    Path(__file__).resolve().parents[1] / "content" / "builtin"
+    Path(__file__).parents[1] / "content" / "builtin"
 )
 """Directory holding the built-in content pack (manifest, skills, workflows).
 
 Images copy `content/builtin` here and set the variable, because production
 installs the package without the repository tree. Unset, it falls back to the
-source checkout's `content/builtin` for local runs and tests."""
+source checkout's `content/builtin` for local runs and tests. The fallback is
+pure path arithmetic: this module is imported inside the Temporal workflow
+sandbox, which rejects filesystem calls such as `Path.resolve()`."""
 
 TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS = int(
     os.environ.get("TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS") or 8
