@@ -18,6 +18,7 @@ import {
   getAgentStatusMetadata,
   type SessionListItem,
 } from "@/lib/agents"
+import { getPendingApprovalIds, toUIMessage } from "@/lib/chat"
 import { retryHandler, type TracecatApiError } from "@/lib/errors"
 import {
   type InfiniteData,
@@ -201,6 +202,22 @@ function vercelSessionToListItem(
 ): SessionListItem {
   const createdById = "created_by" in chat ? chat.created_by : chat.user_id
   const lastError = "last_error" in chat ? (chat.last_error ?? null) : null
+  const pendingApprovalCount = getPendingApprovalIds(
+    (chat.messages ?? []).map(toUIMessage)
+  ).size
+  let derivedStatus: AgentDerivedStatus = "UNKNOWN"
+  let statusGroup: SessionListItem["statusGroup"] = "completed"
+  let statusLabel = ""
+  if (pendingApprovalCount > 0) {
+    derivedStatus = "PENDING_APPROVAL"
+    statusGroup = "approval_required"
+    statusLabel = getAgentStatusMetadata("PENDING_APPROVAL").label
+  } else if (lastError) {
+    derivedStatus = "FAILED"
+    statusGroup = "error"
+    statusLabel = getAgentStatusMetadata("FAILED").label
+  }
+  const metadata = getAgentStatusMetadata(derivedStatus)
   return {
     id: chat.id,
     title: chat.title,
@@ -211,12 +228,12 @@ function vercelSessionToListItem(
     parent_workflow: null,
     trigger: null,
     created_by: createdById ? { id: createdById, email: "" } : null,
-    statusGroup: lastError ? "error" : "completed",
-    derivedStatus: lastError ? "FAILED" : "UNKNOWN",
-    statusLabel: "",
-    statusPriority: 8,
-    statusTone: "neutral",
-    pendingApprovalCount: 0,
+    statusGroup,
+    derivedStatus,
+    statusLabel,
+    statusPriority: metadata.priority,
+    statusTone: metadata.tone,
+    pendingApprovalCount,
     lastError,
     channelThread: null,
   }

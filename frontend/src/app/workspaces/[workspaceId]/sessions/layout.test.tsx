@@ -15,6 +15,10 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: () => true,
+}))
+
 jest.mock("@/components/nav/controls-header", () => ({
   ControlsHeader: () => <div data-testid="controls-header" />,
 }))

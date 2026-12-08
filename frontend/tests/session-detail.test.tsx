@@ -178,6 +178,27 @@ describe("SessionDetail", () => {
       "true"
     )
   })
+
+  it("enables stream resume when session status is unknown", () => {
+    render(
+      <SessionDetail
+        sessionId="session-1"
+        parentSessionId="session-1"
+        session={sessionItem({
+          derivedStatus: "UNKNOWN",
+          statusLabel: "",
+          statusPriority: 8,
+          statusTone: "neutral",
+          pendingApprovalCount: 0,
+        })}
+      />
+    )
+
+    expect(screen.getByTestId("chat-session-pane")).toHaveAttribute(
+      "data-resume",
+      "true"
+    )
+  })
 })
 
 describe("SessionDetail model badge", () => {

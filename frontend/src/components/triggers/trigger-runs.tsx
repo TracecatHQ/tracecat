@@ -13,6 +13,7 @@ import type {
   TriggerRunRead,
   TriggerStoppedEventRead,
 } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { getExecutionStatusIcon } from "@/components/executions/nav"
 import {
   FilterMultiSelect,
@@ -340,7 +341,10 @@ export function StartedByTrigger({
   target: TriggerRunTarget
   className?: string
 }) {
-  const { data: origin } = useTriggerRunOrigin(workspaceId, target)
+  const canReadTriggers = useScopeCheck("trigger:read")
+  const { data: origin } = useTriggerRunOrigin(workspaceId, target, {
+    enabled: canReadTriggers === true,
+  })
   if (!origin) {
     return null
   }
