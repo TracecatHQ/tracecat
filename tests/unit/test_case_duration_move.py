@@ -1,0 +1,141 @@
+"""The one-off move of stored duration definitions to change anchors."""
+
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.auth.types import Role
+from tracecat.cases.durations import move as move_module
+from tracecat.cases.durations.move import (
+    MOVE_DONE_SETTING_KEY,
+    move_definitions,
+    move_is_done,
+    start_move_unless_done,
+)
+from tracecat.cases.durations.schemas import (
+    CaseDurationChangeAnchor,
+    CaseDurationEventAnchor,
+    CaseDurationEventFilters,
+)
+from tracecat.cases.durations.service import CaseDurationDefinitionService
+from tracecat.cases.enums import CaseEventType
+from tracecat.db.models import CaseDurationDefinition, PlatformSetting
+
+pytestmark = pytest.mark.usefixtures("db")
+
+
+@pytest.fixture(autouse=True)
+def stub_case_duration_entitlements() -> Iterator[None]:
+    with patch.object(
+        CaseDurationDefinitionService,
+        "has_entitlement",
+        new=AsyncMock(return_value=True),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
+async def clear_move_marker(session: AsyncSession) -> None:
+    await session.execute(
+        delete(PlatformSetting).where(PlatformSetting.key == MOVE_DONE_SETTING_KEY)
+    )
+    await session.commit()
+
+
+async def _store_event_definition(
+    session: AsyncSession,
+    role: Role,
+    name: str,
+    start: CaseDurationEventAnchor,
+    end: CaseDurationEventAnchor,
+) -> CaseDurationDefinition:
+    """Store a definition as it was stored before the move."""
+    service = CaseDurationDefinitionService(session=session, role=role)
+    assert role.workspace_id is not None
+    entity = CaseDurationDefinition(
+        workspace_id=role.workspace_id,
+        name=name,
+        **service._anchor_attributes(start, "start"),
+        **service._anchor_attributes(end, "end"),
+    )
+    session.add(entity)
+    await session.commit()
+    return entity
+
+
+@pytest.mark.anyio
+async def test_move_converts_value_anchors_and_records_done(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    viewed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_VIEWED)
+    time_to_close = await _store_event_definition(
+        session, svc_role, "Time to close", created, closed
+    )
+    time_to_view = await _store_event_definition(
+        session, svc_role, "Time to view", to_high, viewed
+    )
+    assert not await move_is_done(session)
+
+    report = await move_definitions(session)
+
+    assert report.definitions_moved == 2
+    assert report.definitions_seen >= 2
+    assert await move_is_done(session)
+    service = CaseDurationDefinitionService(session=session, role=svc_role)
+    close = await service.get_definition(time_to_close.id)
+    view = await service.get_definition(time_to_view.id)
+    # Occurrences stay event anchors; value changes become change anchors.
+    assert close.start_anchor == created
+    assert close.end_anchor == CaseDurationChangeAnchor(
+        field="status", to_values=["closed"], ignore_creation=True
+    )
+    assert view.start_anchor == CaseDurationChangeAnchor(
+        field="priority", to_values=["high"], ignore_creation=True
+    )
+    assert view.end_anchor == viewed
+
+    # A second run changes nothing.
+    again = await move_definitions(session)
+    assert again.definitions_moved == 0
+
+
+@pytest.mark.anyio
+async def test_start_skips_once_the_move_is_done(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @asynccontextmanager
+    async def test_session():
+        yield session
+
+    monkeypatch.setattr(
+        move_module, "get_async_session_bypass_rls_context_manager", test_session
+    )
+    client = AsyncMock()
+
+    assert await start_move_unless_done(client, "background") is True
+    assert client.start_workflow.await_count == 1
+    assert client.start_workflow.await_args.kwargs["id"] == move_module.MOVE_WORKFLOW_ID
+
+    await move_definitions(session)
+    client.start_workflow.reset_mock()
+
+    assert await start_move_unless_done(client, "background") is False
+    client.start_workflow.assert_not_awaited()
+    assert (
+        await session.scalar(
+            select(PlatformSetting.value).where(
+                PlatformSetting.key == MOVE_DONE_SETTING_KEY
+            )
+        )
+        == b"true"
+    )

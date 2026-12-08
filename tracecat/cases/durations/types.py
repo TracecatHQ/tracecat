@@ -61,3 +61,11 @@ class ProbePlan:
     start_anchors: list[CaseDurationAnchor]
     end_probes: list[EndProbe]
     rows: list[PlannedDefinition]
+
+
+@dataclass(frozen=True, slots=True)
+class CaseDurationMoveReport:
+    """What the one-off move of stored definitions to change anchors did."""
+
+    definitions_seen: int
+    definitions_moved: int

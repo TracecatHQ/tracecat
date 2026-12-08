@@ -9,6 +9,14 @@ from temporalio.worker import Worker
 
 from tracecat import config
 from tracecat.background.sandbox import new_sandbox_runner
+from tracecat.cases.change_line_backfill.workflow import (
+    case_event_change_backfill_activity,
+)
+from tracecat.cases.durations.move import case_duration_move_lifespan
+from tracecat.cases.durations.move_workflow import (
+    CaseDurationMoveWorkflow,
+    move_case_duration_definitions_activity,
+)
 from tracecat.cases.triggers.dispatcher import (
     CaseTriggerDispatcher,
     case_trigger_dispatcher_lifespan,
@@ -98,6 +106,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     TriggerEventDispatcher,
                     ManagedSnsReconciler,
                     ScheduleTriggerWorkflow,
+                    CaseDurationMoveWorkflow,
                 ],
                 workflow_runner=new_sandbox_runner(),
                 activities=[
@@ -121,6 +130,8 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     wait_for_managed_sns_work,
                     reconcile_managed_sns_batch,
                     start_schedule_targets,
+                    case_event_change_backfill_activity,
+                    move_case_duration_definitions_activity,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
                 disable_eager_activity_execution=True,
@@ -128,6 +139,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             ),
             search_schedule_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             row_change_partitions_lifespan(),
+            case_duration_move_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(
                 client, config.TRACECAT__BACKGROUND_QUEUE
