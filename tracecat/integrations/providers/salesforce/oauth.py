@@ -59,6 +59,10 @@ class SalesforceACProvider(AuthorizationCodeOAuthProvider):
         SALESFORCE_TOKEN_ENDPOINT_HELP
     )
 
+    def _use_pkce(self) -> bool:
+        # External client apps require PKCE for the web server flow by default.
+        return True
+
     def _get_token_endpoint_auth_method(self) -> str | None:
         return "client_secret_post"
 
