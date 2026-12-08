@@ -764,8 +764,10 @@ services:
 
   tunnel-server:
     # Serves native tunnels: site agents dial in on the public port, and
-    # executors reach it on port 8080. Enable with the tunnels profile.
-    image: ${TRACECAT__TUNNEL_SERVER_IMAGE}
+    # executors reach it on port 8080. Enable with the tunnels profile and set
+    # TRACECAT__TUNNEL_SERVER_IMAGE; without it Compose reports that
+    # tunnel-server has no image.
+    image: ${TRACECAT__TUNNEL_SERVER_IMAGE:-}
     profiles: ["tunnels"]
     restart: unless-stopped
     networks:
@@ -776,7 +778,7 @@ services:
     environment:
       TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
       TRACECAT__SERVICE_KEY: ${TRACECAT__SERVICE_KEY} # Sensitive
-      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST}
+      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST:-}
       TRACECAT__TUNNEL_PUBLIC_PORT: ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}
     depends_on:
       api:
