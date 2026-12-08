@@ -112,6 +112,68 @@ describe("useCaseDurations", () => {
     await waitFor(() => expect(result.current.caseDurations).toEqual([]))
   })
 
+  it("keeps the last durations when a reread fails", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    jest
+      .mocked(listCaseDurations)
+      .mockResolvedValueOnce([duration("2026-12-08T11:00:00Z")])
+      .mockRejectedValueOnce(new Error("unavailable"))
+
+    const { result, rerender } = renderHook(
+      ({ caseVersion }: { caseVersion: number }) =>
+        useCaseDurations({ caseId, workspaceId, caseVersion, enabled: true }),
+      { initialProps: { caseVersion: 1 }, wrapper: wrapper(queryClient) }
+    )
+    await waitFor(() => expect(result.current.caseDurations).toHaveLength(1))
+
+    rerender({ caseVersion: 2 })
+    await waitFor(() => expect(result.current.caseDurationsError).toBeTruthy())
+
+    expect(result.current.caseDurations?.[0]?.ended_at).toBe(
+      "2026-12-08T11:00:00Z"
+    )
+  })
+
+  it("rereads a cached case when it is shown again", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    jest
+      .mocked(listCaseDurations)
+      .mockResolvedValueOnce([duration(null)])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([duration("2026-12-08T11:00:00Z")])
+
+    const { result, rerender } = renderHook(
+      ({ id, caseVersion }: { id: string; caseVersion: number }) =>
+        useCaseDurations({
+          caseId: id,
+          workspaceId,
+          caseVersion,
+          enabled: true,
+        }),
+      {
+        initialProps: { id: caseId, caseVersion: 1 },
+        wrapper: wrapper(queryClient),
+      }
+    )
+    await waitFor(() => expect(result.current.caseDurations).toHaveLength(1))
+    rerender({ id: "other-case", caseVersion: 2 })
+    await waitFor(() => expect(result.current.caseDurations).toEqual([]))
+
+    // Back to the first case: its fetch since then is a newer version.
+    rerender({ id: caseId, caseVersion: 3 })
+
+    await waitFor(() =>
+      expect(result.current.caseDurations?.[0]?.ended_at).toBe(
+        "2026-12-08T11:00:00Z"
+      )
+    )
+    expect(listCaseDurations).toHaveBeenCalledTimes(3)
+  })
+
   it("does not read before the case has loaded", () => {
     const queryClient = new QueryClient()
     renderHook(

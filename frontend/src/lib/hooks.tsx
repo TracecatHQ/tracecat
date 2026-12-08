@@ -4325,10 +4325,10 @@ export function useBatchDeleteCases({ workspaceId }: { workspaceId: string }) {
 /**
  * A case's computed durations, read after a given fetch of the case.
  *
- * `caseVersion` is the case query's `dataUpdatedAt`. It is part of the query
- * key, so every completed case fetch starts a new durations read, after that
- * fetch. A read already in flight for an older version can't stand in for it,
- * as it could if the key stayed the same and the query were only re-enabled.
+ * `caseVersion` is the case query's `dataUpdatedAt`. Each newer version of
+ * the case cancels any read still in flight for an older version, so its
+ * pre-change result never lands, and reads again. Between versions the
+ * durations stay fresh, and a failed reread keeps the last values on screen.
  */
 export function useCaseDurations({
   caseId,
@@ -4341,26 +4341,52 @@ export function useCaseDurations({
   caseVersion: number
   enabled: boolean
 }) {
+  const isEnabled = Boolean(caseId && workspaceId) && caseVersion > 0 && enabled
+  const queryClient = useQueryClient()
   const {
     data: caseDurations,
     isLoading: caseDurationsIsLoading,
     error: caseDurationsError,
+    refetch,
   } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: [...caseDurationsQueryKey(caseId, workspaceId), caseVersion],
+    queryKey: caseDurationsQueryKey(caseId, workspaceId),
     queryFn: async () => await listCaseDurations(workspaceId, caseId),
-    enabled: Boolean(caseId && workspaceId) && caseVersion > 0 && enabled,
-    // Keep showing the last durations while the next version of the same
-    // case loads; another case starts empty rather than showing these.
-    placeholderData: (previousData, previousQuery) => {
-      const [, previousCaseId, previousWorkspaceId] =
-        previousQuery?.queryKey ?? []
-      return previousCaseId === caseId && previousWorkspaceId === workspaceId
-        ? previousData
-        : undefined
-    },
-    // A focus refetch also refetches the case, which starts a new version.
+    enabled: isEnabled,
+    // Durations change only with the case; a newer case version rereads them.
+    staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
   })
+  // The case version each case's durations were last requested for.
+  const requestedVersions = useRef(new Map<string, number>())
+  const hasDurations = caseDurations !== undefined
+  useEffect(() => {
+    if (!isEnabled) {
+      return
+    }
+    const key = `${workspaceId}:${caseId}`
+    const requested = requestedVersions.current.get(key)
+    requestedVersions.current.set(key, caseVersion)
+    if (requested === caseVersion) {
+      return
+    }
+    // Without durations yet, the query's own first read is already after
+    // this version of the case.
+    if (requested === undefined && !hasDurations) {
+      return
+    }
+    // Cancel first: a refetch alone would join a first read still in flight.
+    void queryClient
+      .cancelQueries({ queryKey: caseDurationsQueryKey(caseId, workspaceId) })
+      .then(() => refetch())
+  }, [
+    isEnabled,
+    workspaceId,
+    caseId,
+    caseVersion,
+    hasDurations,
+    queryClient,
+    refetch,
+  ])
 
   return {
     caseDurations,

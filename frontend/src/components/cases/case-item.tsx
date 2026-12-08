@@ -82,6 +82,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { User } from "@/lib/auth"
 import { formatCaseFieldDisplayLabel } from "@/lib/case-field-display"
+import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { useQueryClient } from "@/lib/query"
 import { durationToHumanReadable, formatISODurationCompact } from "@/lib/time"
@@ -194,6 +195,12 @@ export function CaseItem({
   const isColumns = layout === "columns"
   const workspaceId = useWorkspaceId()
   const queryClient = useQueryClient()
+  // Refetch the list and, if this case is open in a panel, the case itself
+  // with its events and durations.
+  const refreshCaseQueries = async () => {
+    invalidateCaseActivityQueries(queryClient, caseData.id, workspaceId)
+    await queryClient.invalidateQueries({ queryKey: ["cases"] })
+  }
   const priorityConfig = PRIORITIES[caseData.priority]
   const severityConfig = SEVERITIES[caseData.severity]
   const verdictConfig = caseData.verdict ? VERDICTS[caseData.verdict] : null
@@ -393,7 +400,7 @@ export function CaseItem({
         })
       }
       // Invalidate to refetch - optimistic state will be reset by useEffect when new data arrives
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       // Revert optimistic update on error
       setOptimisticTags(null)
@@ -418,7 +425,7 @@ export function CaseItem({
         title: "Status updated",
         description: `Case status changed to ${STATUSES[status].label}`,
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update status:", error)
       toast({
@@ -441,7 +448,7 @@ export function CaseItem({
         title: "Priority updated",
         description: `Case priority changed to ${PRIORITIES[priority].label}`,
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update priority:", error)
       toast({
@@ -464,7 +471,7 @@ export function CaseItem({
         title: "Severity updated",
         description: `Case severity changed to ${SEVERITIES[severity].label}`,
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update severity:", error)
       toast({
@@ -489,7 +496,7 @@ export function CaseItem({
           ? `Case verdict changed to ${VERDICTS[verdict].label}`
           : "Case verdict cleared",
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update verdict:", error)
       toast({
@@ -519,7 +526,7 @@ export function CaseItem({
           ? `Case assigned to ${assigneeName}`
           : "Case unassigned",
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update assignee:", error)
       toast({
@@ -547,7 +554,7 @@ export function CaseItem({
           ? "Dropdown value updated"
           : "Dropdown value cleared",
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update dropdown:", error)
       toast({
