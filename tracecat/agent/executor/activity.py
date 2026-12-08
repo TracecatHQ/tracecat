@@ -74,7 +74,6 @@ from tracecat.agent.diagnostics import LLMErrorDiagnostics
 from tracecat.agent.error_policy import (
     agent_executor_protocol_failed,
     agent_executor_timed_out,
-    agent_model_context_window_too_small,
     agent_runtime_failure,
     invalid_agent_configuration,
 )
@@ -901,7 +900,10 @@ class SandboxedAgentExecutor:
 
         except ModelContextWindowTooSmallError as e:
             logger.error("Agent model context window is too small", error=str(e))
-            _record_failure(result, str(e), agent_model_context_window_too_small(e))
+            # The message names only the model, its window and the minimum.
+            _record_failure(
+                result, str(e), invalid_agent_configuration(e, message=str(e))
+            )
         except AgentSandboxValidationError as e:
             logger.error("Agent configuration is invalid", error=str(e))
             _record_failure(result, str(e), invalid_agent_configuration(e))
