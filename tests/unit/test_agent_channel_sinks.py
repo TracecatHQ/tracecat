@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -10,9 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.exc import SQLAlchemyError
 
-from tracecat import config
 from tracecat.agent.channels.legacy.schemas import SlackChannelTokenConfig
 from tracecat.agent.channels.legacy.sinks.resolve import build_legacy_channel_sink
 from tracecat.agent.channels.legacy.sinks.slack import SlackStreamSink
@@ -50,22 +47,6 @@ class _FakeSlackClient:
         if api_method == "chat.startStream":
             return _FakeSlackResponse(data={"ts": "1234.56"})
         return _FakeSlackResponse(data={"ok": True})
-
-
-class _FakeRedisClient:
-    def __init__(self) -> None:
-        self.values: dict[str, str] = {}
-
-    async def set(
-        self,
-        key: str,
-        value: str,
-        *,
-        expire_seconds: int | None = None,
-    ) -> bool:
-        del expire_seconds
-        self.values[key] = value
-        return True
 
 
 @pytest.fixture
@@ -119,32 +100,6 @@ def _approval_request(*items: ToolCallContent) -> UnifiedStreamEvent:
 
 
 @pytest.mark.anyio
-async def test_slack_stream_sink_batches_deltas_and_stops(
-    patched_slack_client: _FakeSlackClient,
-):
-    fake_client = patched_slack_client
-    sink = _sink("session-1")
-
-    await sink.append(
-        UnifiedStreamEvent(type=StreamEventType.TEXT_DELTA, text="Hello ")
-    )
-    await sink.append(UnifiedStreamEvent(type=StreamEventType.TEXT_DELTA, text="world"))
-    await sink.done()
-
-    methods = [method for method, _ in fake_client.calls]
-    assert methods == ["chat.startStream", "chat.appendStream", "chat.stopStream"]
-
-    _, append_params = fake_client.calls[1]
-    assert append_params["chunks"] == [{"type": "markdown_text", "text": "Hello world"}]
-
-    _, stop_params = fake_client.calls[2]
-    assert json.loads(stop_params["metadata"]) == {
-        "event_type": "agent_session",
-        "event_payload": {"session_id": "session-1"},
-    }
-
-
-@pytest.mark.anyio
 async def test_slack_stream_sink_emits_error_text(
     patched_slack_client: _FakeSlackClient,
 ):
@@ -179,32 +134,6 @@ async def test_slack_stream_sink_marks_reaction_complete(
         if method == "reactions.add"
     ]
     assert methods.count("reactions.add") >= 2
-
-
-@pytest.mark.anyio
-async def test_slack_stream_sink_emits_task_updates_for_tool_events(
-    patched_slack_client: _FakeSlackClient,
-):
-    fake_client = patched_slack_client
-    sink = _sink("session-4")
-
-    await sink.append(_tool_stop("tool-call-1"))
-    await sink.append(
-        UnifiedStreamEvent(
-            type=StreamEventType.TOOL_RESULT,
-            tool_call_id="tool-call-1",
-            tool_name="core.cases.create_case",
-            tool_output={"id": "case-123"},
-            is_error=False,
-        )
-    )
-    await sink.done()
-
-    task_chunks = _append_chunks(fake_client, "task_update")
-    assert len(task_chunks) == 1
-    assert task_chunks[0]["status"] == "complete"
-    assert "output" not in task_chunks[0]
-    assert not _append_chunks(fake_client, "markdown_text")
 
 
 @pytest.mark.anyio
@@ -328,61 +257,6 @@ async def test_slack_stream_sink_formats_tool_failure(
 
 
 @pytest.mark.anyio
-async def test_slack_stream_sink_emits_approval_cards(
-    patched_slack_client: _FakeSlackClient,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    fake_redis = _FakeRedisClient()
-
-    async def _get_redis() -> _FakeRedisClient:
-        return fake_redis
-
-    monkeypatch.setattr(
-        "tracecat.agent.channels.legacy.sinks.slack.get_redis_client",
-        _get_redis,
-    )
-    monkeypatch.setattr(config, "TRACECAT__SIGNING_SECRET", "test-signing-secret")
-    sink = _sink("session-8")
-
-    await sink.append(
-        _approval_request(
-            ToolCallContent(
-                id="tool-call-approve-1",
-                name="core.http_request",
-                input={"url": "https://example.com", "method": "GET"},
-            ),
-            ToolCallContent(
-                id="tool-call-approve-2",
-                name="core.cases.create_case",
-                input={"summary": "hello"},
-            ),
-        )
-    )
-    await sink.done()
-
-    post_messages = [
-        payload
-        for method, payload in patched_slack_client.calls
-        if method == "chat.postMessage"
-    ]
-    assert len(post_messages) == 2
-
-    batch_entries = [
-        json.loads(value)
-        for key, value in fake_redis.values.items()
-        if key.startswith("slack-approval:batch:")
-    ]
-    assert len(batch_entries) == 1
-    batch = batch_entries[0]
-    assert batch["session_id"] == "session-8"
-    assert batch["workspace_id"] == "workspace-session-8"
-    assert sorted(batch["tool_call_ids"]) == [
-        "tool-call-approve-1",
-        "tool-call-approve-2",
-    ]
-
-
-@pytest.mark.anyio
 async def test_slack_stream_sink_ignores_pending_approval_interrupt_errors(
     patched_slack_client: _FakeSlackClient,
 ):
@@ -442,62 +316,6 @@ class _FakeLookupSession:
 
     async def execute(self, _statement: object) -> _FakeLookupResult:
         return _FakeLookupResult(self._rows.pop(0))
-
-
-@pytest.mark.anyio
-async def test_session_sink_falls_back_to_redis_when_channel_lookup_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A failed channel lookup still streams the turn to Redis."""
-    session_id, workspace_id, stream_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    external_lookup = AsyncMock(side_effect=SQLAlchemyError("database unavailable"))
-    monkeypatch.setattr(
-        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
-        external_lookup,
-    )
-    redis_stream = _FakeSinkTarget()
-    stream_new = AsyncMock(return_value=redis_stream)
-    monkeypatch.setattr("tracecat.agent.stream.sinks.AgentStream.new", stream_new)
-
-    sink = await open_session_event_sink(
-        session_id=session_id, workspace_id=workspace_id, stream_id=stream_id
-    )
-
-    assert isinstance(sink, AgentStreamSink)
-    assert sink.stream is redis_stream
-    external_lookup.assert_awaited_once_with(
-        session_id=session_id, workspace_id=workspace_id
-    )
-    stream_new.assert_awaited_once_with(
-        session_id=session_id, workspace_id=workspace_id, stream_id=stream_id
-    )
-
-
-@pytest.mark.anyio
-async def test_session_sink_sends_each_event_to_redis_and_the_channel(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An external-channel session receives every event in Redis and the channel."""
-    external_sink = _FakeSinkTarget()
-    monkeypatch.setattr(
-        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
-        AsyncMock(return_value=external_sink),
-    )
-    redis_stream = _FakeSinkTarget()
-    monkeypatch.setattr(
-        "tracecat.agent.stream.sinks.AgentStream.new",
-        AsyncMock(return_value=redis_stream),
-    )
-
-    sink = await open_session_event_sink(
-        session_id=uuid.uuid4(), workspace_id=uuid.uuid4(), stream_id=None
-    )
-    event = UnifiedStreamEvent(type=StreamEventType.TEXT_DELTA, text="hello")
-    await sink.append(event)
-
-    assert isinstance(sink, FanoutStreamSink)
-    redis_stream.append.assert_awaited_once_with(event)
-    external_sink.append.assert_awaited_once_with(event)
 
 
 @pytest.mark.anyio

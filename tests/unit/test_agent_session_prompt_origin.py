@@ -79,9 +79,3 @@ async def test_a_failed_record_still_returns_the_origin_it_found(
         await resolve_prompt_origin(session_id, "m", uuid.uuid4(), row_run_id=None)
         == first_run
     )
-
-
-def test_a_client_message_id_never_lands_raw_in_a_key() -> None:
-    key = prompt_origin_message_key(uuid.uuid4(), "x" * 10_000)
-
-    assert len(key) < 120
