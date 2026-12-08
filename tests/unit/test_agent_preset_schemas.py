@@ -376,6 +376,11 @@ def test_orm_agents_default_validates_against_schema(
     )
 
 
+def test_agents_config_rejects_misspelled_subagents_field() -> None:
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        AgentSubagentsConfig.model_validate({"subagent": [{"preset": "analyst"}]})
+
+
 @pytest.mark.parametrize(
     "field_name",
     ["retries", "enable_thinking", "enable_internet_access", "use_in_chat"],

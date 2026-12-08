@@ -60,6 +60,12 @@ def test_agent_otel_config_rejects_extra_fields(payload: dict[str, Any]) -> None
         AgentOtelConfig.model_validate(payload)
 
 
+@pytest.mark.parametrize("interval", [0, -1])
+def test_agent_otel_config_rejects_non_positive_interval(interval: int) -> None:
+    with pytest.raises(ValidationError):
+        AgentOtelConfig(metric_export_interval_ms=interval)
+
+
 def test_agent_otel_config_rejects_empty_resource_attribute() -> None:
     with pytest.raises(ValidationError, match="cannot be empty"):
         AgentOtelConfig(resource_attributes={"service.name": "  "})

@@ -647,6 +647,61 @@ def test_a_bots_app_manifest_comes_from_the_admin_as_is(
     )
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "params", "json_body"),
+    [
+        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": ""}, None),
+        (
+            "PUT",
+            "/agent/channel-bots/{bot_id}/routes",
+            None,
+            {**ROUTE_BODY, "provider_channel_id": ""},
+        ),
+        (
+            "PUT",
+            "/agent/channel-bots/{bot_id}/routes",
+            None,
+            {**ROUTE_BODY, "provider_channel_id": "C 1"},
+        ),
+        (
+            "PUT",
+            "/agent/channel-bots/{bot_id}/routes",
+            None,
+            {**ROUTE_BODY, "provider_channel_id": "C" * 256},
+        ),
+        ("DELETE", "/agent/channel-bots/{bot_id}/routes", {}, None),
+        (
+            "DELETE",
+            "/agent/channel-bots/{bot_id}/routes",
+            {"provider_channel_id": "  "},
+            None,
+        ),
+        ("GET", "/agent/channel-bots/routes", {"q": "x" * 256}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/routes", {"limit": "0"}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/routes", {"limit": "201"}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "0"}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "201"}, None),
+    ],
+)
+def test_channel_bot_routes_reject_invalid_request_bounds(
+    client: TestClient,
+    admin: AsyncMock,
+    method: str,
+    path: str,
+    params: dict[str, str] | None,
+    json_body: dict[str, object] | None,
+) -> None:
+    response = client.request(
+        method,
+        path.format(bot_id=uuid.uuid4()),
+        params=params,
+        json=json_body,
+    )
+
+    assert response.status_code == 422
+    assert admin.mock_calls == []
+
+
 def test_a_platform_reconnect_can_replace_the_default_agent(
     client: TestClient, admin: AsyncMock
 ) -> None:

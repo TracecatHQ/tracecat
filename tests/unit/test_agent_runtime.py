@@ -2927,8 +2927,7 @@ class TestClaudeAgentRuntimeParallelApprovals:
                 context=make_hook_context(),
             )
         )
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.05)
         # Siblings may still be streaming, so the turn stays alive.
         interrupt.assert_not_awaited()
 
