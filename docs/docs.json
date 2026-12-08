@@ -261,6 +261,7 @@
               "tools/cloudflare_zero_trust",
               "tools/cloudflare_zones",
               "tools/confluence",
+              "tools/coralogix",
               "tools/cribl",
               "tools/crowdsec",
               "tools/crowdstrike",

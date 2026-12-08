@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Close case
+  description: Close a Coralogix case that no longer requires action. Calls POST /mgmt/openapi/5/cases/closed/v1/{id}.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/cases-service/close-a-case/
+  namespace: tools.coralogix
+  name: close_case
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    id:
+      type: str
+      description: Case UUID or readable identifier (e.g. `CASE-123`).
+    resolutionCode:
+      # Discriminated union (`systemCode` or `customCodeId`) documented as `ResolutionCode`.
+      type: dict[str, Any] | None
+      description: 'Optional `ResolutionCode` object (`{systemCode: "..."}` or `{customCodeId: "..."}`).'
+      default: null
+    resolutionReason:
+      type: str | None
+      description: Optional resolution reason (up to 500 characters).
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/cases/closed/v1/${{ FN.url_encode(inputs.id) }}
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        resolutionCode: ${{ inputs.resolutionCode }}
+        resolutionReason: ${{ inputs.resolutionReason }}
+  returns: ${{ steps.request.result }}

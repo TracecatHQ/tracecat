@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: Update case comment
+  description: Update an existing comment event on a Coralogix case. Calls PUT /mgmt/openapi/5/cases/events/v1/{event_id}/comments.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/case-events-service/update-a-comment-event/
+  namespace: tools.coralogix
+  name: update_case_comment
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    event_id:
+      type: str
+      description: Comment event UUID to update.
+    caseId:
+      type: str | None
+      description: Optional case UUID or readable identifier (e.g. `CASE-123`) that owns the event.
+      default: null
+    text:
+      type: str | None
+      description: Updated comment text (up to 10,000 characters). May be omitted when `attachments` are provided.
+      default: null
+    attachments:
+      type: list[dict[str, Any]] | None
+      description: Optional list of `CommentAttachment` objects (`file`, `log`, or `customWidget`; up to 100 items).
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/cases/events/v1/${{ FN.url_encode(inputs.event_id) }}/comments
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        caseId: ${{ inputs.caseId }}
+        text: ${{ inputs.text }}
+        attachments: ${{ inputs.attachments }}
+  returns: ${{ steps.request.result }}

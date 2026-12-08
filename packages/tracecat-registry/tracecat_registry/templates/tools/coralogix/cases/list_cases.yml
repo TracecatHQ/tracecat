@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: List cases
+  description: List Coralogix cases using filters, pagination, and custom ordering. Calls POST /mgmt/openapi/5/cases/cases/v1.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/cases-service/list-cases-with-filters/
+  namespace: tools.coralogix
+  name: list_cases
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    filters:
+      # Nested `CaseFilters` query object documented by Cases Service.
+      type: dict[str, Any] | None
+      description: Optional `CaseFilters` object (`statuses`, `priorities`, `categories`, `assignees`, `dateRange`, `textSearch`, `labels`, `alertFilters`, `groupings`, `impactedEntities`, `indicatorTypes`, `linkingFilters`, `resolutionCodes`, `breached`).
+      default: null
+    orderBys:
+      type: list[dict[str, Any]] | None
+      description: Optional ordered list of up to 7 `CaseOrderBy` objects (`field`, `direction`, optional `textSortMode`).
+      default: null
+    orderBy:
+      # Nested `CaseOrderBy` object documented by Cases Service.
+      type: dict[str, Any] | None
+      description: Optional single-column `CaseOrderBy` object (ignored when `orderBys` is non-empty).
+      default: null
+    pagination:
+      # Nested `PaginationRequest` object documented by Cases Service.
+      type: dict[str, Any] | None
+      description: Optional pagination object (`pageSize`, `pageToken`, `skip`).
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/cases/cases/v1
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        filters: ${{ inputs.filters }}
+        orderBys: ${{ inputs.orderBys }}
+        orderBy: ${{ inputs.orderBy }}
+        pagination: ${{ inputs.pagination }}
+  returns: ${{ steps.request.result }}
