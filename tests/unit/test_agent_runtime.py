@@ -4059,9 +4059,12 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
                 session_id=sdk_session_id,
                 event={"type": "message_start", "message": {"id": "msg_1"}},
             )
-            # Allow the single message_start flush to settle before delta streaming.
+            # Allow the single message_start flush (including its EOF check) to finish
+            # before delta streaming begins.
             while runtime._last_seen_byte_offset < len(user_bytes):
                 await asyncio.sleep(0)
+            async with runtime._session_flush_lock:
+                pass
             in_delta_phase = True
             for i in range(20):
                 yield StreamEvent(
