@@ -13,10 +13,12 @@ definition:
     account_id:
       type: str
       description: "The ID of the user."
-    message:
-      type: str | None
-      description: "A message associated with the block, for example `On 6-month suspension`."
-      default: null
+    payload:
+      # Generic: Atlassian accepts an omitted `message` or a string, not `null`, and a
+      # literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request body. Documented field: `message` (optional string), a message associated with the block, for example `On 6-month suspension`. Send an empty object to use the default message."
+      default: {}
   steps:
     - ref: request
       action: core.http_request
@@ -27,6 +29,5 @@ definition:
           Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
           Accept: application/json
           Content-Type: application/json
-        payload:
-          message: ${{ inputs.message }}
+        payload: ${{ inputs.payload }}
   returns: ${{ steps.request.result }}

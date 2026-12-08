@@ -48,11 +48,11 @@ The ID of the user.
 
 </ParamField>
 
-<ParamField path="message" type="string | null">
+<ParamField path="payload" type="object">
 
-A message associated with the block, for example `On 6-month suspension`.
+API-native request body. Documented field: `message` (optional string), a message associated with the block, for example `On 6-month suspension`. Send an empty object to use the default message.
 
-Default: `null`.
+Default: `{}`.
 
 </ParamField>
 
