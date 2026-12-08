@@ -453,7 +453,9 @@ class TriggerOutboxDispatcher:
             return True
         key = (organization_id, entitlement)
         if (entitled := self._org_entitled.get(key)) is None:
-            entitled = await is_org_entitled(session, organization_id, entitlement)
+            entitled = await is_org_entitled(
+                session, organization_id, entitlement, use_cache=False
+            )
             self._org_entitled[key] = entitled
         return entitled
 

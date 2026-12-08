@@ -1503,8 +1503,13 @@ async def test_each_kind_needs_its_own_entitlement(
     await outbox.commit()
 
     async def _entitled(
-        _session: AsyncSession, _org: uuid.UUID, entitlement: Entitlement
+        _session: AsyncSession,
+        _org: uuid.UUID,
+        entitlement: Entitlement,
+        *,
+        use_cache: bool = True,
     ) -> bool:
+        assert use_cache is False
         return entitlement is Entitlement.OBJECT_TRIGGERS
 
     with patch.object(dispatch, "is_org_entitled", _entitled):

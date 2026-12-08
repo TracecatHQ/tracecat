@@ -404,16 +404,19 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
             OrganizationTierUpdate(entitlement_overrides={"forms": True}),
         )
 
-        # Org A immediately reflects the committed override; Org B stays warm & unchanged.
+        # Org A was evicted (1 fresh load reflects the committed override);
+        # Org B stays warm & unchanged (0 additional queries).
         statements.clear()
         assert await is_org_entitled(session, org_a_id, Entitlement.FORMS) is True
+        assert len(statements) == 1
         assert (
             await is_org_entitled(session, org_b_id, Entitlement.CASE_ADDONS) is False
         )
         assert await is_org_entitled(session, org_b_id, Entitlement.TUNNELS) is True
-        assert statements == []
+        assert len(statements) == 1
 
         # Explicit per-org invalidation evicts only org A, leaving org B cached.
+        statements.clear()
         invalidate_org_entitlement_cache(org_a_id)
         assert await is_org_entitled(session, org_a_id, Entitlement.FORMS) is True
         assert len(statements) == 1
@@ -533,6 +536,39 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
             async with get_async_session_auth_context_manager() as active_auth:
                 assert is_auth_pool_session(active_auth) is True
                 assert is_auth_pool_session(main_session) is False
+
+        # Durable consumers passing use_cache=False bypass stale cached denials
+        # immediately (e.g. worker A enables CASE_ADDONS and queues a backfill
+        # consumed by worker B before worker B's 30s cache expires).
+        async with get_async_session_bypass_rls_context_manager() as main_session:
+            assert (
+                await is_org_entitled(main_session, org_id, Entitlement.FORMS) is False
+            )
+            await main_session.execute(
+                delete(OrganizationTier).where(
+                    OrganizationTier.organization_id == org_id
+                )
+            )
+            assert tier_id is not None
+            main_session.add(
+                OrganizationTier(
+                    organization_id=org_id,
+                    tier_id=tier_id,
+                    entitlement_overrides={"forms": True},
+                )
+            )
+            await main_session.commit()
+            # Cached call still returns stale False without invalidation...
+            assert (
+                await is_org_entitled(main_session, org_id, Entitlement.FORMS) is False
+            )
+            # ...while use_cache=False reads the live committed True immediately.
+            assert (
+                await is_org_entitled(
+                    main_session, org_id, Entitlement.FORMS, use_cache=False
+                )
+                is True
+            )
     finally:
         event.remove(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
         invalidate_org_entitlement_cache()

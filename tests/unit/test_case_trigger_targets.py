@@ -130,7 +130,12 @@ class _Entitlements:
         self.checked: list[Entitlement] = []
 
     async def is_org_entitled(
-        self, _: AsyncSession, __: uuid.UUID, entitlement: Entitlement
+        self,
+        _: AsyncSession,
+        __: uuid.UUID,
+        entitlement: Entitlement,
+        *,
+        use_cache: bool = True,  # noqa: ARG002
     ) -> bool:
         self.checked.append(entitlement)
         if entitlement == Entitlement.TRIGGER_TARGETS:

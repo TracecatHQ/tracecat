@@ -187,15 +187,26 @@ async def is_org_entitled(
     session: SupportsExecute,
     org_id: OrganizationID,
     entitlement: Entitlement,
+    *,
+    use_cache: bool = True,
 ) -> bool:
-    """Check if an organization has a specific entitlement."""
+    """Check if an organization has a specific entitlement.
+
+    Pass ``use_cache=False`` on durable background consumers and tier-mutation
+    transition checks where a stale cross-worker cached denial would
+    permanently discard queued work or skip a backfill.
+    """
     if not config.TRACECAT__EE_MULTI_TENANT:
         # Single-tenant mode: use static OSS/self-host defaults instead of DB tiers.
         return bool(
             getattr(tier_defaults.DEFAULT_ENTITLEMENTS, entitlement.value, False)
         )
 
-    enabled = await _get_org_entitlements(session, org_id)
+    enabled = (
+        await _get_org_entitlements(session, org_id)
+        if use_cache
+        else await _resolve_org_entitlements(session, org_id)
+    )
     return entitlement.value in enabled
 
 

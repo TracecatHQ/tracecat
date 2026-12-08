@@ -421,6 +421,7 @@ class CaseDurationSyncConsumer:
                 session,
                 organization_id,
                 Entitlement.CASE_ADDONS,
+                use_cache=False,
             )
         except DefaultTierNotConfiguredError:
             logger.debug(

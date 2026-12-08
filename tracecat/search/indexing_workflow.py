@@ -76,7 +76,10 @@ async def index_search_collection(work: CollectionWork) -> IndexingProgress:
             organization_id=work.organization_id
         ) as session:
             entitled = await is_org_entitled(
-                session, work.organization_id, Entitlement.SEMANTIC_SEARCH
+                session,
+                work.organization_id,
+                Entitlement.SEMANTIC_SEARCH,
+                use_cache=False,
             )
         if not entitled:
             return IndexingProgress(outcome=IndexingOutcome.UNAVAILABLE)

@@ -877,7 +877,10 @@ class CaseTriggerOutboxDispatcher:
             return False
         if (entitled := self._org_entitled.get(role.organization_id)) is None:
             entitled = await is_org_entitled(
-                session, role.organization_id, Entitlement.CASE_ADDONS
+                session,
+                role.organization_id,
+                Entitlement.CASE_ADDONS,
+                use_cache=False,
             )
             self._org_entitled[role.organization_id] = entitled
         return entitled
@@ -893,7 +896,10 @@ class CaseTriggerOutboxDispatcher:
             return False
         if (entitled := self._org_targets_entitled.get(role.organization_id)) is None:
             entitled = await is_org_entitled(
-                session, role.organization_id, Entitlement.TRIGGER_TARGETS
+                session,
+                role.organization_id,
+                Entitlement.TRIGGER_TARGETS,
+                use_cache=False,
             )
             self._org_targets_entitled[role.organization_id] = entitled
         return entitled
