@@ -1374,17 +1374,24 @@ async def test_delete_lets_the_backend_prepare_and_clean_up(outcome: str):
 
 
 @pytest.mark.anyio
-async def test_a_cancelled_delete_still_finishes_its_cleanup():
+@pytest.mark.parametrize("phase", ["cleanup", "commit"])
+async def test_a_cancelled_delete_still_finishes_its_cleanup(phase: str):
     ctx = context()
     assert isinstance(ctx.db, AsyncMock)
     service = AgentSessionService(ctx.db, ctx.role)
     started, release = asyncio.Event(), asyncio.Event()
     finished: list[bool] = []
 
-    async def cleanup() -> None:
+    async def pause() -> None:
         started.set()
         await release.wait()
         finished.append(True)
+
+    if phase == "commit":
+        ctx.db.commit.side_effect = pause
+        cleanup = AsyncMock()
+    else:
+        cleanup = AsyncMock(side_effect=pause)
 
     provider = Mock(spec=DefaultBackend)
     provider.prepare_delete = AsyncMock(return_value=cleanup)
@@ -1399,36 +1406,9 @@ async def test_a_cancelled_delete_still_finishes_its_cleanup():
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await deleting
+    cleanup.assert_awaited_once_with()
     assert finished == [True]
     ctx.db.commit.assert_awaited_once()
-
-
-@pytest.mark.anyio
-async def test_a_delete_cancelled_during_its_commit_still_cleans_up():
-    ctx = context()
-    assert isinstance(ctx.db, AsyncMock)
-    service = AgentSessionService(ctx.db, ctx.role)
-    committing, release = asyncio.Event(), asyncio.Event()
-
-    async def commit() -> None:
-        committing.set()
-        await release.wait()
-
-    ctx.db.commit.side_effect = commit
-    cleanup = AsyncMock()
-    provider = Mock(spec=DefaultBackend)
-    provider.prepare_delete = AsyncMock(return_value=cleanup)
-    with patch(
-        "tracecat.agent.session.service.find_agent_backend", return_value=provider
-    ):
-        deleting = asyncio.ensure_future(service.delete_session(ctx.session))
-        await committing.wait()
-        deleting.cancel()
-        await asyncio.sleep(0)
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await deleting
-    cleanup.assert_awaited_once_with()
 
 
 @pytest.mark.anyio
@@ -1927,15 +1907,16 @@ async def test_backend_maps_execution_lifecycle(status, expected):
 
 
 @pytest.mark.anyio
-async def test_backend_missing_execution_keeps_reconnect_terminal():
+@pytest.mark.parametrize(
+    "method", ["get_turn_lifecycle", "get_turn_lifecycle_for_control"]
+)
+async def test_backend_missing_execution_is_terminal(method: str):
     handle = Mock(
         describe=AsyncMock(side_effect=RPCError("gone", RPCStatusCode.NOT_FOUND, b""))
     )
     client = Mock(get_workflow_handle_for=Mock(return_value=handle))
     with patch("tracecat.agent.backends.base.get_temporal_client", return_value=client):
-        assert (
-            await DefaultBackend().get_turn_lifecycle(uuid4()) == TurnLifecycle.FAILED
-        )
+        assert await getattr(DefaultBackend(), method)(uuid4()) == TurnLifecycle.FAILED
 
 
 @pytest.mark.anyio
@@ -1956,17 +1937,6 @@ async def test_control_lookup_outage_is_uncertain_not_finished(code):
         pytest.raises(AgentControlUncertain),
     ):
         await DefaultBackend().get_turn_lifecycle_for_control(uuid4())
-
-
-@pytest.mark.anyio
-async def test_control_lookup_missing_execution_is_finished():
-    handle = Mock(
-        describe=AsyncMock(side_effect=RPCError("gone", RPCStatusCode.NOT_FOUND, b""))
-    )
-    client = Mock(get_workflow_handle_for=Mock(return_value=handle))
-    with patch("tracecat.agent.backends.base.get_temporal_client", return_value=client):
-        lifecycle = await DefaultBackend().get_turn_lifecycle_for_control(uuid4())
-    assert lifecycle == TurnLifecycle.FAILED
 
 
 @pytest.mark.anyio
@@ -2020,14 +1990,26 @@ async def test_backend_approval_errors_preserve_outcome_without_sdk_context(
 
 
 @pytest.mark.anyio
-async def test_backend_connection_failure_is_definitive_before_submission():
+@pytest.mark.parametrize("stage", ["connect", "handle"])
+async def test_pre_submission_failure_is_definitive(stage: str):
     submission = WorkflowApprovalSubmission(approvals={}, new_stream_id=uuid4())
-    with patch(
-        "tracecat.agent.backends.base.get_temporal_client",
-        side_effect=RPCError("connection unavailable", RPCStatusCode.UNAVAILABLE, b""),
-    ):
-        with pytest.raises(AgentControlRejected):
+    get_client = (
+        AsyncMock(
+            side_effect=RPCError(
+                "connection unavailable", RPCStatusCode.UNAVAILABLE, b""
+            )
+        )
+        if stage == "connect"
+        else AsyncMock(
+            return_value=Mock(
+                get_workflow_handle_for=Mock(side_effect=ValueError("invalid workflow"))
+            )
+        )
+    )
+    with patch("tracecat.agent.backends.base.get_temporal_client", new=get_client):
+        with pytest.raises(AgentControlRejected) as caught:
             await DefaultBackend().submit_approvals(uuid4(), submission)
+    assert caught.value.__context__ is None
 
 
 @pytest.mark.anyio
@@ -2049,19 +2031,6 @@ async def test_default_cancel_keeps_workflow_control_when_executor_signal_fails(
     assert (
         handle.execute_update.await_args.args[0] is DurableAgentWorkflow.request_cancel
     )
-
-
-@pytest.mark.anyio
-async def test_handle_construction_failure_is_definitive_before_submission():
-    client = Mock(
-        get_workflow_handle_for=Mock(side_effect=ValueError("invalid workflow"))
-    )
-    with patch("tracecat.agent.backends.base.get_temporal_client", return_value=client):
-        with pytest.raises(AgentControlRejected) as caught:
-            await DefaultBackend().submit_approvals(
-                uuid4(), WorkflowApprovalSubmission(approvals={}, new_stream_id=uuid4())
-            )
-    assert caught.value.__context__ is None
 
 
 @pytest.mark.anyio

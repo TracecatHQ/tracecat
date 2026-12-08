@@ -902,6 +902,7 @@ async def test_discovery_contacts_servers_concurrently(
     names = ["first", "second", "third"]
     in_flight = 0
     all_started = asyncio.Event()
+    finished = {name: asyncio.Event() for name in names}
 
     async def discover(
         self: UserMCPClient, name: str, config: MCPHttpServerConfig
@@ -912,8 +913,11 @@ async def test_discovery_contacts_servers_concurrently(
             all_started.set()
         # Sequential discovery would never get past the first server.
         await all_started.wait()
-        # Finish in reverse order.
-        await asyncio.sleep(0.01 * (len(names) - names.index(name)))
+        # Finish in reverse order deterministically without sleeping.
+        idx = names.index(name)
+        if idx + 1 < len(names):
+            await finished[names[idx + 1]].wait()
+        finished[name].set()
         return _named_tool(name)
 
     monkeypatch.setattr(UserMCPClient, "_discover_server_tools", discover)
@@ -993,6 +997,7 @@ async def test_discovery_caps_servers_in_flight(
     names = [f"s{i}" for i in range(6)]
     in_flight = 0
     peak = 0
+    batch_full = asyncio.Event()
 
     async def discover(
         self: UserMCPClient, name: str, config: MCPHttpServerConfig
@@ -1000,7 +1005,10 @@ async def test_discovery_caps_servers_in_flight(
         nonlocal in_flight, peak
         in_flight += 1
         peak = max(peak, in_flight)
-        await asyncio.sleep(0.01)
+        if in_flight == 2:
+            batch_full.set()
+        await batch_full.wait()
+        await asyncio.sleep(0)
         in_flight -= 1
         return _named_tool(name)
 
@@ -1012,3 +1020,8 @@ async def test_discovery_caps_servers_in_flight(
     )
     assert peak == 2
     assert list(result.definitions) == [f"mcp__{n}__search" for n in names]
+
+
+def test_parse_user_mcp_tool_name_rejects_non_mcp_prefix() -> None:
+    assert UserMCPClient.parse_user_mcp_tool_name("core.http_request") is None
+    assert UserMCPClient.parse_user_mcp_tool_name("mcp__only_two_parts") is None
