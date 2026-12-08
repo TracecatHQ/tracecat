@@ -202,14 +202,18 @@ RUN set -eu; \
     tar -xzf rg.tar.gz --no-same-owner "${rg}/rg"; \
     tar -xzf yr.tar.gz --no-same-owner yr; \
     tar -xzf betterleaks.tar.gz --no-same-owner betterleaks; \
-    install -m 0755 "${rg}/rg" yr betterleaks yq /usr/local/bin/; \
+    install -m 0755 "${rg}/rg" betterleaks yq /usr/local/bin/; \
+    install -D -m 0755 yr /usr/local/libexec/yara-x/yr; \
     7zz e -y -bd -o/usr/local/share/yara-forge yara-forge.zip packages/core/yara-rules-core.yar > /dev/null; \
     chmod 0644 /usr/local/share/yara-forge/yara-rules-core.yar; \
-    yr compile --disable-warnings -o /usr/local/share/yara-forge/yara-rules-core.yarc \
+    /usr/local/libexec/yara-x/yr compile --disable-warnings \
+        -o /usr/local/share/yara-forge/yara-rules-core.yarc \
         /usr/local/share/yara-forge/yara-rules-core.yar; \
     cd /; \
     rm -rf /tmp/tools; \
-    rg --version; yr --version; betterleaks version; yq --version
+    rg --version; betterleaks version; yq --version
+
+COPY --chmod=755 docker/sandbox/yr /usr/local/bin/yr
 
 # With no network, exercise each tool so a broken install fails the build.
 RUN --network=none set -eu; \
@@ -226,7 +230,12 @@ RUN --network=none set -eu; \
     7z a -bd -pinfected sample.7z sample.txt > /dev/null; \
     7z t -bd -pinfected sample.7z > /dev/null; \
     if betterleaks dir --no-banner --log-level error leak.ini > /dev/null; then exit 1; fi; \
+    yr --version; \
     yr scan -C /usr/local/share/yara-forge/yara-rules-core.yarc sample.txt > /dev/null; \
+    # The wrapper keeps a scan within a small per-user thread cap on any host.
+    chmod 0755 "${dir}"; \
+    setpriv --reuid=65534 --regid=65534 --clear-groups bash -c \
+        'ulimit -u 16 && yr scan -C /usr/local/share/yara-forge/yara-rules-core.yarc sample.txt' > /dev/null; \
     cd /; \
     rm -rf "${dir}"
 
