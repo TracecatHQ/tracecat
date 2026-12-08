@@ -27,6 +27,14 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 /** The wizard writes connections to the default environment. */
 const ENVIRONMENT = "default"
 
+/**
+ * While the pack is not installed yet, poll this often so the setup dialog
+ * opens as soon as the startup apply finishes.
+ */
+const INSTALL_POLL_INTERVAL_MS = 2_000
+/** Stop polling after this many fetches (~60 s), for workspaces startup apply skips. */
+const INSTALL_POLL_MAX_FETCHES = 30
+
 /** Query key for the workspace's content pack status. */
 export function contentPackQueryKey(workspaceId: string) {
   return ["workspace", workspaceId, "content-pack"] as const
@@ -46,6 +54,17 @@ export function useContentPack(
     queryKey: contentPackQueryKey(workspaceId),
     queryFn: async () => await contentPackGetContentPack({ workspaceId }),
     enabled: !!workspaceId && (options?.enabled ?? true),
+    // A user can land before the startup apply finishes. Poll briefly until it
+    // reports installed; managed-rollout workspaces never install.
+    refetchInterval: (query) => {
+      const install = query.state.data?.install
+      if (!install || install.installed || install.has_managed_target) {
+        return false
+      }
+      return query.state.dataUpdateCount < INSTALL_POLL_MAX_FETCHES
+        ? INSTALL_POLL_INTERVAL_MS
+        : false
+    },
   })
   return {
     contentPack,
