@@ -362,7 +362,13 @@ describe("GitSyncView connected", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
 
     const bar = screen.getByRole("group", { name: "Push actions" })
-    expect(bar).toHaveClass("sticky", "bottom-0", "border-t", "bg-background")
+    expect(bar).toHaveClass(
+      "sticky",
+      "bottom-0",
+      "bg-background",
+      "px-2",
+      "py-2"
+    )
     expect(
       within(bar).getByRole("button", { name: "Push and open PR" })
     ).toBeEnabled()
