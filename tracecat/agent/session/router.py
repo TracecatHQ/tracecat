@@ -104,8 +104,6 @@ from tracecat.exceptions import (
 from tracecat.logger import logger
 from tracecat.observability.otel import set_current_span_attributes
 from tracecat.pagination import CursorPaginatedResponse
-from tracecat.tiers.entitlements import check_entitlement
-from tracecat.tiers.enums import Entitlement
 
 router = APIRouter(prefix="/agent/sessions", tags=["agent-sessions"])
 
@@ -576,13 +574,7 @@ async def search_sessions(
         description="Only sessions updated at or before this time (ISO 8601)",
     ),
 ) -> CursorPaginatedResponse[AgentSessionSearchItem]:
-    """Search the sessions shown on the Sessions page, with cursor pagination.
-
-    Filtering by case requires the case add-ons entitlement.
-    """
-    if case_id is not None:
-        await check_entitlement(session, role, Entitlement.CASE_ADDONS)
-
+    """Search the sessions shown on the Sessions page, with cursor pagination."""
     svc = AgentSessionSearchService(session, role)
     try:
         return await svc.list_items(

@@ -192,6 +192,16 @@ args:
   ip_address: ${{ TRIGGER.ip_address }}
 ```
 
+```yaml response_actions/delete-database.yml
+version: 1
+type: response_action
+id: 3c9e1f70-5d2b-4a86-b1c4-8e0d7a2f6b15
+ref: delete_database
+title: Delete database
+agent: rds-operator
+prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
+```
+
 | Field | Value |
 | --- | --- |
 | `id` | A UUID. Use any new UUID in a file you write by hand. |
@@ -200,11 +210,13 @@ args:
 | `workflow_alias` | Alias of the workflow to run. A push writes this when the workflow has an alias. |
 | `workflow_id` | The `id` in the workflow's `definition.yml`. A push writes this when the workflow has no alias. |
 | `action` | Registry action to run, such as a Python UDF or YAML template. |
+| `agent` | Slug of the agent to run. |
+| `prompt` | What the agent is asked to do. Required with `agent`, which takes no `args`. |
 | `args` | Saved inputs. Optional. |
 | `icon`, `icon_color` | Workflows only. `icon_color` applies to `lucide:` icons. |
 
-- Set exactly one of `workflow_alias`, `workflow_id`, or `action`.
-- A pull imports response actions after workflows. The preview fails when a response action names a workflow that is in neither the commit nor the workspace.
+- Set exactly one of `workflow_alias`, `workflow_id`, `action`, or `agent`.
+- A pull imports response actions after workflows. The preview fails when a response action names a workflow or agent that is in neither the commit nor the workspace.
 - A pull updates the existing response action for the same workflow or action in place.
 - The preview fails when a pull changes the `ref` of a response action that a case type or case task uses. Add a response action with a new `ref` instead.
 - `Push` on the `Response actions` page exports every response action and the workflows they run.

@@ -12,7 +12,7 @@ definition:
   expects:
     base_url:
       type: str | None
-      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089).
+      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089). Used only when the `splunk.base_url` workspace variable is not set.
       default: null
     owner:
       type: str
@@ -60,7 +60,7 @@ definition:
     - ref: list_collections
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.splunk.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/config
+        url: ${{ VARS.splunk.base_url || inputs.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/config
         method: GET
         verify_ssl: ${{ inputs.verify_ssl }}
         headers:

@@ -1225,7 +1225,16 @@ export function useWorkflowExecution(
   }
 }
 
-export function useCompactWorkflowExecution(workflowExecutionId?: string) {
+/**
+ * Compact history of a workflow execution.
+ *
+ * A reset keeps the execution ID and starts a new run, so pass `runId` to read
+ * an earlier attempt; the latest run is read when it is omitted.
+ */
+export function useCompactWorkflowExecution(
+  workflowExecutionId?: string,
+  runId?: string
+) {
   const workspaceId = useWorkspaceId()
   const {
     data: execution,
@@ -1233,12 +1242,15 @@ export function useCompactWorkflowExecution(workflowExecutionId?: string) {
     error: executionError,
   } = useQuery<WorkflowExecutionReadCompact | null, ApiError>({
     enabled: !!workflowExecutionId,
-    queryKey: ["compact-workflow-execution", workflowExecutionId],
+    queryKey: runId
+      ? ["compact-workflow-execution", workflowExecutionId, runId]
+      : ["compact-workflow-execution", workflowExecutionId],
     queryFn: async () => {
       if (!workflowExecutionId) return null
       return await workflowExecutionsGetWorkflowExecutionCompact({
         workspaceId,
         executionId: workflowExecutionId,
+        runId,
       })
     },
     // Add retry logic for potential 404s when the execution hasn't been fully registered

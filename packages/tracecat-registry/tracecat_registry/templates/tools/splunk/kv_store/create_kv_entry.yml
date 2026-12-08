@@ -21,7 +21,7 @@ definition:
         Example: {"username": "john", "email": "john@example.com", "active": true}
     base_url:
       type: str | None
-      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089).
+      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089). Used only when the `splunk.base_url` workspace variable is not set.
       default: null
     owner:
       type: str
@@ -39,7 +39,7 @@ definition:
     - ref: create_entry
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.splunk.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/data/${{ inputs.collection }}
+        url: ${{ VARS.splunk.base_url || inputs.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/data/${{ inputs.collection }}
         method: POST
         verify_ssl: ${{ inputs.verify_ssl }}
         headers:

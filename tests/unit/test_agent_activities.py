@@ -1657,6 +1657,7 @@ class TestBuildToolDefinitionsActivity:
 @pytest.fixture
 def session_service() -> Iterator[AsyncMock]:
     service = AsyncMock()
+    service.prepare_auto_title = AsyncMock(return_value=None)
     with patch(
         "tracecat.agent.session.activities.AgentSessionService.with_session",
         return_value=_service_ctx(service),
@@ -2205,39 +2206,135 @@ class TestCreateSessionActivity:
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("created", [True, False])
-    async def test_auto_titles_only_new_session_with_initial_prompt(
+    async def test_auto_titles_only_new_non_workflow_session_after_releasing_db(
         self,
-        session_service: AsyncMock,
         mock_role: Role,
         mock_session_id: uuid.UUID,
         created: bool,
     ):
-        """An initial prompt auto-titles new sessions but not existing ones."""
+        """New non-workflow sessions resolve auto-title and release DB before LLM."""
         input = CreateSessionInput(
             role=mock_role,
             session_id=mock_session_id,
-            entity_type=AgentSessionEntity.WORKFLOW,
+            entity_type=AgentSessionEntity.EXTERNAL_CHANNEL,
             entity_id=uuid.uuid4(),
             initial_user_prompt="Investigate login failures",
         )
-        mock_agent_session = _agent_session()
-        session_service.get_or_create_session.return_value = (
-            mock_agent_session,
-            created,
+        mock_agent_session = _agent_session(
+            entity_type=AgentSessionEntity.EXTERNAL_CHANNEL.value
         )
-        session_service.auto_title_session_on_first_prompt = AsyncMock()
+        events: list[str] = []
+        plan = MagicMock()
+        service = AsyncMock()
+        service.get_or_create_session.return_value = (mock_agent_session, created)
 
-        result = await create_session_activity(input)
+        async def fake_prepare(*args: object, **kwargs: object) -> object:
+            del args, kwargs
+            events.append("prepare_auto_title")
+            return plan
+
+        service.prepare_auto_title = AsyncMock(side_effect=fake_prepare)
+
+        @asynccontextmanager
+        async def tracked_with_session(*, role: Role) -> AsyncIterator[AsyncMock]:
+            del role
+            events.append("db_open")
+            try:
+                yield service
+            finally:
+                events.append("db_close")
+
+        async def fake_complete(received_plan: object) -> str:
+            assert received_plan is plan
+            events.append("complete_auto_title")
+            return "Investigate login failures"
+
+        stream = MagicMock()
+        stream.clear_buffer = AsyncMock()
+        with (
+            patch(
+                "tracecat.agent.session.activities.AgentSessionService.with_session",
+                tracked_with_session,
+            ),
+            patch(
+                "tracecat.agent.session.activities.complete_auto_title",
+                AsyncMock(side_effect=fake_complete),
+            ) as complete_mock,
+            patch(
+                "tracecat.agent.session.activities.AgentStream.new",
+                AsyncMock(return_value=stream),
+            ),
+            patch(
+                "tracecat.agent.session.activities.is_channel_linked",
+                AsyncMock(return_value=False),
+            ),
+        ):
+            result = await create_session_activity(input)
 
         assert result.success is True
         if created:
-            session_service.auto_title_session_on_first_prompt.assert_awaited_once_with(
+            service.prepare_auto_title.assert_awaited_once_with(
                 mock_agent_session,
                 "Investigate login failures",
                 expected_title=mock_agent_session.title,
             )
+            complete_mock.assert_awaited_once_with(plan)
+            assert events == [
+                "db_open",
+                "prepare_auto_title",
+                "db_close",
+                "complete_auto_title",
+            ]
         else:
-            session_service.auto_title_session_on_first_prompt.assert_not_awaited()
+            service.prepare_auto_title.assert_not_awaited()
+            complete_mock.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_skips_auto_title_for_workflow_sessions(
+        self,
+        session_service: AsyncMock,
+        mock_role: Role,
+        mock_session_id: uuid.UUID,
+    ):
+        """Automated workflow sessions keep the workflow title and skip LLM titling."""
+        input = CreateSessionInput(
+            role=mock_role,
+            session_id=mock_session_id,
+            title="Webhook Triage Workflow",
+            entity_type=AgentSessionEntity.WORKFLOW,
+            entity_id=uuid.uuid4(),
+            initial_user_prompt="Investigate login failures",
+        )
+        mock_agent_session = _agent_session(
+            title="Webhook Triage Workflow",
+            entity_type=AgentSessionEntity.WORKFLOW.value,
+        )
+        session_service.get_or_create_session.return_value = (
+            mock_agent_session,
+            True,
+        )
+        stream = MagicMock()
+        stream.clear_buffer = AsyncMock()
+
+        with (
+            patch(
+                "tracecat.agent.session.activities.complete_auto_title",
+                AsyncMock(),
+            ) as complete_mock,
+            patch(
+                "tracecat.agent.session.activities.AgentStream.new",
+                AsyncMock(return_value=stream),
+            ),
+            patch(
+                "tracecat.agent.session.activities.is_channel_linked",
+                AsyncMock(return_value=False),
+            ),
+        ):
+            result = await create_session_activity(input)
+
+        assert result.success is True
+        session_service.prepare_auto_title.assert_not_awaited()
+        complete_mock.assert_not_awaited()
 
 
 class TestLoadSessionActivity:

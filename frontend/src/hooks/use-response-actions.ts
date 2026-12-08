@@ -30,6 +30,9 @@ import {
 const RESPONSE_ACTIONS_PAGE_SIZE = 50
 const RESPONSE_ACTIONS_PICKER_PAGE_SIZE = 200
 
+/** Query parameter naming the response action open in the editor drawer. */
+export const RESPONSE_ACTION_EDIT_PARAM = "edit"
+
 /** Query key prefix shared by every response action query in a workspace. */
 export function responseActionsQueryKey(workspaceId: string) {
   return ["response-actions", workspaceId] as const
@@ -168,6 +171,19 @@ export function useResponseActionMutations(workspaceId: string) {
       }),
     onSuccess: invalidate,
   })
+  const updateResponseActionAgent = useMutation<
+    ResponseActionRead,
+    ApiError,
+    { responseActionId: string; agent: string; prompt: string }
+  >({
+    mutationFn: async ({ responseActionId, agent, prompt }) =>
+      await responseActionsUpdateResponseAction({
+        workspaceId,
+        responseActionId,
+        requestBody: { agent, prompt },
+      }),
+    onSuccess: invalidate,
+  })
   const updateResponseActionCall = useMutation<
     ResponseActionRead,
     ApiError,
@@ -241,6 +257,7 @@ export function useResponseActionMutations(workspaceId: string) {
   return {
     createResponseAction,
     updateResponseActionArgs,
+    updateResponseActionAgent,
     updateResponseActionCall,
     updateResponseActionDetails,
     updateResponseActionIcon,

@@ -5,6 +5,7 @@ import {
   CheckIcon,
   ClockPlusIcon,
   ListChecksIcon,
+  MousePointerClickIcon,
   PencilLineIcon,
   ShapesIcon,
   ShieldIcon,
@@ -13,6 +14,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useState } from "react"
 import type {
   ApiError,
@@ -36,13 +38,7 @@ import {
   DEFEND_TACTIC_ICONS,
   DEFEND_TACTICS,
 } from "@/components/response-actions/defend-techniques"
-import {
-  ResponseActionCallDialog,
-  type ResponseActionCallKind,
-} from "@/components/response-actions/response-action-call-dialog"
-import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
-import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
-import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
+import { ResponseActionEditorDrawer } from "@/components/response-actions/response-action-editor-drawer"
 import { ResponseActionsTable } from "@/components/response-actions/response-actions-table"
 import {
   AlertDialog,
@@ -64,12 +60,14 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useDebounce } from "@/hooks/use-debounce"
 import {
+  RESPONSE_ACTION_EDIT_PARAM,
+  useAllResponseActions,
   useResponseActionMutations,
   useResponseActions,
 } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-type KindFilter = "all" | "workflow" | "action"
+type KindFilter = "all" | "workflow" | "action" | "agent"
 type TacticFilter = "all" | DefendTactic
 type RevertibleFilter = "all" | "true" | "false"
 
@@ -98,18 +96,27 @@ export function ResponseActionsDashboard() {
   const [pendingDelete, setPendingDelete] = useState<ResponseActionRead | null>(
     null
   )
-  const [editingIcon, setEditingIcon] = useState<ResponseActionRead | null>(
-    null
-  )
-  const [editingDetails, setEditingDetails] =
-    useState<ResponseActionRead | null>(null)
-  const [editingCall, setEditingCall] = useState<{
-    responseAction: ResponseActionRead
-    kind: ResponseActionCallKind
-  } | null>(null)
-  const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
-    null
-  )
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const editingId = searchParams?.get(RESPONSE_ACTION_EDIT_PARAM) ?? null
+  const { responseActions: allResponseActions } =
+    useAllResponseActions(workspaceId)
+  const editing =
+    allResponseActions.find((item) => item.id === editingId) ?? null
+
+  function setEditingId(id: string | null) {
+    const params = new URLSearchParams(searchParams?.toString())
+    if (id) {
+      params.set(RESPONSE_ACTION_EDIT_PARAM, id)
+    } else {
+      params.delete(RESPONSE_ACTION_EDIT_PARAM)
+    }
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : (pathname ?? ""), {
+      scroll: false,
+    })
+  }
 
   const {
     responseActions,
@@ -140,6 +147,7 @@ export function ResponseActionsDashboard() {
         { value: "all", label: "All types", icon: ShapesIcon },
         { value: "workflow", label: "Workflows", icon: WorkflowIcon },
         { value: "action", label: "Actions", icon: SquareFunctionIcon },
+        { value: "agent", label: "Agents", icon: MousePointerClickIcon },
       ],
       widthClassName: "w-[150px]",
     },
@@ -264,12 +272,7 @@ export function ResponseActionsDashboard() {
             sort={sort}
             onSortChange={setSort}
             onDelete={setPendingDelete}
-            onEditInputs={setEditingInputs}
-            onEditCall={(responseAction, kind) =>
-              setEditingCall({ responseAction, kind })
-            }
-            onEditIcon={setEditingIcon}
-            onEditDetails={setEditingDetails}
+            onEdit={(responseAction) => setEditingId(responseAction.id)}
             hasNextPage={hasNextPage}
             isFetchingNextPage={isFetchingNextPage}
             onLoadMore={() => void fetchNextPage()}
@@ -277,35 +280,11 @@ export function ResponseActionsDashboard() {
         </div>
       )}
 
-      {editingIcon ? (
-        <ResponseActionIconDialog
-          key={editingIcon.id}
-          responseAction={editingIcon}
-          onClose={() => setEditingIcon(null)}
-        />
-      ) : null}
-      {editingDetails ? (
-        <ResponseActionDetailsDialog
-          key={editingDetails.id}
-          responseAction={editingDetails}
-          onClose={() => setEditingDetails(null)}
-        />
-      ) : null}
-      {editingCall ? (
-        <ResponseActionCallDialog
-          key={`${editingCall.responseAction.id}:${editingCall.kind}`}
-          responseAction={editingCall.responseAction}
-          kind={editingCall.kind}
-          onClose={() => setEditingCall(null)}
-        />
-      ) : null}
-      {editingInputs ? (
-        <ResponseActionInputsDialog
-          key={editingInputs.id}
-          responseAction={editingInputs}
-          onClose={() => setEditingInputs(null)}
-        />
-      ) : null}
+      <ResponseActionEditorDrawer
+        responseAction={editing}
+        canManage={canManage}
+        onClose={() => setEditingId(null)}
+      />
 
       <AlertDialog
         open={pendingDelete !== null}
@@ -318,9 +297,8 @@ export function ResponseActionsDashboard() {
             <AlertDialogTitle>Remove response action</AlertDialogTitle>
             <AlertDialogDescription>
               {pendingDelete?.title} will no longer be available to case tasks
-              and comment commands. The{" "}
-              {pendingDelete?.kind === "workflow" ? "workflow" : "action"}{" "}
-              itself is not deleted.
+              and comment commands. The {pendingDelete?.kind ?? "action"} itself
+              is not deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

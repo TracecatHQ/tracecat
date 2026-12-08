@@ -398,6 +398,7 @@ def test_run_udf_supports_legacy_registry_context_and_sdk_gateway_transport(
     monkeypatch.setenv("TRACECAT__WORKSPACE_ID", "workspace-id")
     monkeypatch.setenv("TRACECAT__WORKFLOW_ID", "workflow-id")
     monkeypatch.setenv("TRACECAT__RUN_ID", "run-id")
+    monkeypatch.setenv("TRACECAT__ENVIRONMENT", "staging")
     monkeypatch.setenv("TRACECAT__EXECUTOR_TOKEN", "executor-token")
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", FakeTransport)
     monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
@@ -418,6 +419,7 @@ def test_run_udf_supports_legacy_registry_context_and_sdk_gateway_transport(
         workspace_id="workspace-id",
         workflow_id="workflow-id",
         run_id="run-id",
+        environment="staging",
         api_url="http://api:8000",
         token="executor-token",
     )
@@ -1296,7 +1298,8 @@ def _write_synthetic_registry(tmp_path: Path, client_src: str) -> None:
             "from dataclasses import dataclass\n"
             "@dataclass\n"
             "class RegistryContext:\n"
-            "    workspace_id: str; workflow_id: str; run_id: str; api_url: str; token: str\n"
+            "    workspace_id: str; workflow_id: str; run_id: str; environment: str\n"
+            "    api_url: str; token: str\n"
             "def set_context(ctx): pass\n"
         ),
         "_internal/__init__.py": "",

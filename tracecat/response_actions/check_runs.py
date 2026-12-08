@@ -89,18 +89,25 @@ async def start_check_run(
     response_action = await service.get_response_action(response_action_id)
     payload, task = await build_run_inputs(service, response_action, params)
     target = await service.build_call_target(
-        response_action, ResponseActionCallKind.CHECK
+        response_action,
+        ResponseActionCallKind.CHECK,
+        case_id=task.case_id if task is not None else None,
     )
-    if response_action.check_workflow_id is not None:
-        payload = build_check_inputs(response_action.check_args, inputs=payload)
-    response = executions.create_workflow_execution_nowait(
-        dsl=target.dsl,
-        wf_id=target.wf_id,
-        payload=payload,
-        registry_lock=target.registry_lock,
-        correlation_id=(
-            build_case_task_correlation_id(task.id) if task is not None else None
-        ),
-    )
+    async with service.starting(target):
+        if response_action.check_workflow_id is not None:
+            payload = build_check_inputs(response_action.check_args, inputs=payload)
+        response = executions.create_workflow_execution_nowait(
+            dsl=target.dsl,
+            wf_id=target.wf_id,
+            payload=payload,
+            registry_lock=target.registry_lock,
+            correlation_id=(
+                build_case_task_correlation_id(task.id) if task is not None else None
+            ),
+            on_start_failed=service.background_start_cleanup(target),
+        )
     await service.record_check(response["wf_exec_id"])
+    await service.record_agent_run(target, response["wf_exec_id"])
+    if target.agent_session_id is not None:
+        response["agent_session_id"] = target.agent_session_id
     return response

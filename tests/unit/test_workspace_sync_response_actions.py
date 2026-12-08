@@ -11,7 +11,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
 from tracecat.cases.service import CasesService, CaseTasksService
-from tracecat.db.models import ResponseAction, Workflow
+from tracecat.db.models import AgentPreset, ResponseAction, Workflow
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.response_actions.enums import ResponseActionErrorCode
@@ -534,3 +534,81 @@ async def test_revert_and_check_round_trip(
     await adapter.import_specs(sync, with_call(revert=None, check=None))
     assert (row.revert_workflow_id, row.revert_args) == (None, None)
     assert (row.check_action_name, row.check_args) == (None, None)
+
+
+async def test_agent_targets_round_trip(session: AsyncSession, svc_role: Role) -> None:
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    agent = AgentPreset(
+        workspace_id=svc_role.workspace_id,
+        name="RDS operator",
+        slug="rds-operator",
+        model_name="test-model",
+        model_provider="openai",
+    )
+    session.add(agent)
+    await session.flush()
+    source_id = str(uuid.uuid4())
+    response_action = ResponseActionResourceSpec(
+        id=source_id,
+        ref="delete_database",
+        agent="rds-operator",
+        prompt="Delete ${{ TRIGGER.db_instance_id }}.",
+        check=ResponseActionCallSpec(
+            agent="rds-operator", prompt="Confirm ${{ TRIGGER.db_instance_id }} exists."
+        ),
+        revert=ResponseActionCallSpec(
+            agent="rds-operator",
+            prompt="Restore from ${{ RUN.result.output.snapshot }}.",
+        ),
+    )
+
+    await adapter.import_specs(
+        sync, WorkspaceSpec(response_actions={source_id: response_action})
+    )
+    (row,) = await _response_actions(session, svc_role)
+    assert (row.agent_preset_id, row.prompt) == (agent.id, response_action.prompt)
+    assert row.check_agent_preset_id == row.revert_agent_preset_id == agent.id
+    assert row.action_name is None and row.workflow_id is None
+
+    (projected,) = (await adapter.project(sync)).specs.values()
+    projected = cast(ResponseActionResourceSpec, projected)
+    assert (projected.agent, projected.prompt) == ("rds-operator", row.prompt)
+    assert projected.revert == response_action.revert
+    assert projected.check == response_action.check
+
+    # Agents are not unique targets, so later pulls find the row by its own ID
+    def with_update(**update: object) -> WorkspaceSpec:
+        update["id"] = str(row.id)
+        return WorkspaceSpec(
+            response_actions={str(row.id): response_action.model_copy(update=update)}
+        )
+
+    # An agent the workspace does not have blocks the pull
+    with pytest.raises(TracecatValidationError, match="revert agent"):
+        await adapter.import_specs(
+            sync,
+            with_update(
+                revert=ResponseActionCallSpec(agent="missing", prompt="Restore.")
+            ),
+        )
+    # So does a prompt that reads a context it may not
+    with pytest.raises(TracecatValidationError, match="RUN"):
+        await adapter.import_specs(
+            sync, with_update(prompt="Delete ${{ RUN.inputs.db_instance_id }}.")
+        )
+    with pytest.raises(ValueError, match="needs a prompt"):
+        ResponseActionCallSpec(agent="rds-operator")
+    with pytest.raises(ValueError, match="not args"):
+        ResponseActionCallSpec(agent="rds-operator", prompt="Go.", args={"a": 1})
+
+    # A new target replaces the agent, and a file without them removes them
+    await adapter.import_specs(
+        sync,
+        with_update(
+            revert=ResponseActionCallSpec(action="core.http_request"), check=None
+        ),
+    )
+    assert (row.revert_agent_preset_id, row.revert_prompt) == (None, None)
+    assert row.revert_action_name == "core.http_request"
+    assert (row.check_agent_preset_id, row.check_prompt) == (None, None)

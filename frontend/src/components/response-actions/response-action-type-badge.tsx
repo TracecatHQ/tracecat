@@ -1,6 +1,7 @@
 import {
   LayoutTemplateIcon,
   type LucideIcon,
+  MousePointerClickIcon,
   SquareFunctionIcon,
   WorkflowIcon,
   ZapIcon,
@@ -19,6 +20,11 @@ const WORKFLOW_TYPE: ResponseActionTypeDisplay = {
   icon: WorkflowIcon,
 }
 
+const AGENT_TYPE: ResponseActionTypeDisplay = {
+  label: "Agent",
+  icon: MousePointerClickIcon,
+}
+
 // Same icons as the type filter on the actions page.
 const ACTION_TYPES: Record<string, ResponseActionTypeDisplay> = {
   udf: { label: "Python UDF", icon: SquareFunctionIcon },
@@ -30,7 +36,7 @@ const UNKNOWN_ACTION_TYPE: ResponseActionTypeDisplay = {
   icon: ZapIcon,
 }
 
-/** Badge naming what a response action runs: a workflow, a Python UDF, or a YAML template. */
+/** Badge naming what a response action runs: a workflow, an agent, a Python UDF, or a YAML template. */
 export function ResponseActionTypeBadge({
   responseAction,
   className,
@@ -39,7 +45,9 @@ export function ResponseActionTypeBadge({
   className?: string
 }) {
   let display = WORKFLOW_TYPE
-  if (responseAction.kind !== "workflow") {
+  if (responseAction.kind === "agent") {
+    display = AGENT_TYPE
+  } else if (responseAction.kind !== "workflow") {
     display =
       ACTION_TYPES[responseAction.action_type ?? ""] ?? UNKNOWN_ACTION_TYPE
   }

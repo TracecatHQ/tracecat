@@ -234,6 +234,30 @@ class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
         default=False,
         description="Whether the run checks a run of a response action.",
     )
+    agent_name: str | None = Field(
+        default=None,
+        description=(
+            "Name of the agent the run ran, when a response action ran, "
+            "reverted or checked with an agent."
+        ),
+    )
+    agent_preset_id: uuid.UUID | None = Field(
+        default=None, description="ID of the agent the run ran."
+    )
+    agent_session_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The session the agent ran in. Null until the agent starts. The "
+            "session holds the agent's messages, tool calls and approval "
+            "requests."
+        ),
+    )
+    awaiting_approval: bool = Field(
+        default=False,
+        description=(
+            "Whether the agent waits for a tool call to be approved in its session."
+        ),
+    )
 
     @staticmethod
     def from_dataclass(
@@ -283,6 +307,13 @@ class WorkflowExecutionObjectField(StrEnum):
 
 class WorkflowExecutionObjectRequest(BaseModel):
     event_id: int = Field(..., ge=1, description="Temporal history event ID")
+    run_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    )
     field: WorkflowExecutionObjectField = Field(
         default=WorkflowExecutionObjectField.ACTION_RESULT
     )
@@ -298,6 +329,13 @@ class WorkflowExecutionObjectRequest(BaseModel):
 
 class WorkflowExecutionCollectionPageRequest(BaseModel):
     event_id: int = Field(..., ge=1, description="Temporal history event ID")
+    run_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    )
     field: WorkflowExecutionObjectField = Field(
         default=WorkflowExecutionObjectField.ACTION_RESULT
     )
@@ -1092,6 +1130,8 @@ class WorkflowExecutionCreateResponse(TypedDict):
     trace_id: NotRequired[str]
     payload: NotRequired[Any]
     """The HTTP request body of the request that triggered the workflow."""
+    agent_session_id: NotRequired[uuid.UUID]
+    """The session the run's agent runs in, for a response action's agent."""
 
 
 class WorkflowDispatchResponse(TypedDict):

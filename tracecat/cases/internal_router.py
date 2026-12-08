@@ -1098,26 +1098,33 @@ async def _run_response_action(
     response_action: ResponseAction,
     inputs: dict[str, Any] | None,
 ) -> CaseTaskRunResponse:
-    """Run a task's registry action as a one-step workflow run."""
+    """Run a task's registry action or agent as a one-step workflow run."""
     inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
     run_text = await render_case_task_run_text(session, role, task)
     try:
-        target = await ResponseActionsService(session, role=role).build_run_target(
-            response_action
+        response_actions = ResponseActionsService(session, role=role)
+        target = await response_actions.build_run_target(
+            response_action, case_id=task.case_id
         )
-        exec_service = await WorkflowExecutionsService.connect(
-            role=role, session=session
-        )
-        response = await exec_service.create_workflow_execution_wait_for_start(
-            dsl=target.dsl,
-            wf_id=target.wf_id,
-            payload={**inputs, "case_id": str(task.case_id), "task_id": str(task.id)},
-            registry_lock=target.registry_lock,
-            correlation_id=build_case_task_correlation_id(task.id),
-            trigger_chain=await current_trigger_chain(session, role.workspace_id),
-        )
+        async with response_actions.starting(target):
+            exec_service = await WorkflowExecutionsService.connect(
+                role=role, session=session
+            )
+            response = await exec_service.create_workflow_execution_wait_for_start(
+                dsl=target.dsl,
+                wf_id=target.wf_id,
+                payload={
+                    **inputs,
+                    "case_id": str(task.case_id),
+                    "task_id": str(task.id),
+                },
+                registry_lock=target.registry_lock,
+                correlation_id=build_case_task_correlation_id(task.id),
+                trigger_chain=await current_trigger_chain(session, role.workspace_id),
+            )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    await response_actions.record_agent_run(target, response["wf_exec_id"])
     await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     return CaseTaskRunResponse(
         task_id=task.id,
@@ -1149,7 +1156,7 @@ async def run_task(
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
     if (
         response_action := task.response_action
-    ) is not None and response_action.action_name:
+    ) is not None and response_action.workflow_id is None:
         return await _run_response_action(
             session=session,
             role=role,

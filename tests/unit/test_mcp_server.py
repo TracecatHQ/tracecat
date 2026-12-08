@@ -5166,8 +5166,10 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     case_id = uuid.uuid4()
     task_id = uuid.uuid4()
     response_action_id = uuid.uuid4()
+    # An agent runs the same way a registry action does, in its own session
+    agent_session_id = uuid.uuid4()
     response_action = SimpleNamespace(
-        id=response_action_id, action_name="core.transform.reshape"
+        id=response_action_id, workflow_id=None, agent_preset_id=uuid.uuid4()
     )
     existing_task = SimpleNamespace(
         position=None,
@@ -5190,13 +5192,23 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         def __init__(self, session, role):
             pass
 
-        async def build_run_target(self, target):
+        async def build_run_target(self, target, *, case_id):
             built["target"] = target
+            built["case_id"] = case_id
             return SimpleNamespace(
                 dsl="dsl",
                 wf_id=mcp_server.WorkflowUUID.new(response_action_id),
                 registry_lock=None,
+                agent_session_id=agent_session_id,
             )
+
+        @contextlib.asynccontextmanager
+        async def starting(self, target):
+            built["guarded"] = target.agent_session_id
+            yield
+
+        async def record_agent_run(self, target, wf_exec_id):
+            built["recorded"] = wf_exec_id
 
     started: dict[str, Any] = {}
     execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
@@ -5242,6 +5254,11 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     assert payload["execution_id"] == execution_id
     # Run inputs reach the action through TRIGGER, never as its arguments
     assert built["target"] is response_action
+    # The agent's session is listed under the case and returned to the caller
+    assert built["case_id"] == case_id
+    assert built["guarded"] == agent_session_id
+    assert built["recorded"] == execution_id
+    assert payload["agent_session_id"] == str(agent_session_id)
     assert started["payload"] == {
         "value": "override",
         "case_id": str(case_id),
@@ -5484,6 +5501,62 @@ async def test_response_action_tools_call_service(monkeypatch):
     assert started["check"][0] == "reshape"
     assert started["check"][1].inputs == {"host_id": "host-1"}
     assert started["check"][1].case_task_id == task_id
+
+    assert checked["agent_session_id"] is None
+
+    # An agent target: a preset slug and a prompt, in every slot
+    await _tool(mcp_server.list_response_actions)(
+        workspace_id=workspace_id, kind="agent"
+    )
+    assert calls["list"]["kind"] == mcp_server.ResponseActionKind.AGENT
+    agent_revert = {
+        "agent": "rds-operator",
+        "prompt": "Restore from ${{ RUN.result.output.snapshot }}.",
+    }
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        agent="rds-operator",
+        prompt="Delete ${{ TRIGGER.db_instance_id }}.",
+        revert=agent_revert,
+    )
+    assert (calls["create"].agent, calls["create"].prompt) == (
+        "rds-operator",
+        "Delete ${{ TRIGGER.db_instance_id }}.",
+    )
+    assert calls["create"].revert.model_dump(exclude_none=True) == agent_revert
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_response_action)(
+            workspace_id=workspace_id, agent="rds-operator"
+        )
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id="reshape",
+        agent="dba",
+        prompt="Drop it.",
+        check=agent_revert | {"prompt": "Confirm it exists."},
+    )
+    assert calls["update"][1].model_fields_set == {"agent", "prompt", "check"}
+    assert (calls["update"][1].agent, calls["update"][1].prompt) == ("dba", "Drop it.")
+    assert calls["update"][1].check.agent == "rds-operator"
+
+    # A check or a revert that an agent runs returns the agent's session
+    agent_session_id = uuid.uuid4()
+
+    async def _start_agent_check_run(svc, executions, response_action_id, params):
+        return {
+            "message": "started",
+            "wf_id": uuid.uuid4(),
+            "wf_exec_id": "wf_1/exec_4",
+            "agent_session_id": agent_session_id,
+        }
+
+    monkeypatch.setattr(mcp_server, "start_check_run", _start_agent_check_run)
+    checked = _payload(
+        await _tool(mcp_server.check_response_action_run)(
+            workspace_id=workspace_id, response_action_id="reshape"
+        )
+    )
+    assert checked["agent_session_id"] == str(agent_session_id)
 
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
@@ -10389,10 +10462,10 @@ def _patch_execution_read(
             return SimpleNamespace(id=wf_id)
 
     class _ExecService:
-        async def get_execution(self, _execution_id):
+        async def get_execution(self, _execution_id, *, run_id=None):
             return SimpleNamespace(
                 id=execution_id,
-                run_id=uuid.uuid4(),
+                run_id=run_id or str(uuid.uuid4()),
                 status=WorkflowExecutionStatus.COMPLETED,
                 start_time=datetime.now(UTC),
                 close_time=datetime.now(UTC),
@@ -10400,7 +10473,12 @@ def _patch_execution_read(
                 history_length=len(events),
             )
 
-        async def list_workflow_execution_events_compact(self, _execution_id):
+        async def list_workflow_execution_events_compact(
+            self, _execution_id, *, run_id=None
+        ):
+            # A reset run's earlier attempt has its own history
+            if run_id is not None:
+                return [_compact_event("attempt", result=run_id)]
             return events
 
     async def _connect(*, role):
@@ -10414,6 +10492,40 @@ def _patch_execution_read(
     )
     monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
     return execution_id
+
+
+@pytest.mark.anyio
+async def test_execution_tools_read_the_run_selected_by_run_id(monkeypatch) -> None:
+    execution_id = _patch_execution_read(
+        monkeypatch, [_compact_event("latest", result="latest")]
+    )
+    workspace_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+
+    latest = _payload(
+        await _tool(mcp_server.get_workflow_execution)(
+            workspace_id=workspace_id, execution_id=execution_id
+        )
+    )
+    assert [event["action_ref"] for event in latest["events"]] == ["latest"]
+
+    earlier = _payload(
+        await _tool(mcp_server.get_workflow_execution)(
+            workspace_id=workspace_id, execution_id=execution_id, run_id=run_id
+        )
+    )
+    assert earlier["run_id"] == str(run_id)
+    assert [event["action_ref"] for event in earlier["events"]] == ["attempt"]
+
+    result = _payload(
+        await _tool(mcp_server.get_execution_action_result)(
+            workspace_id=workspace_id,
+            execution_id=execution_id,
+            action_ref="attempt",
+            run_id=run_id,
+        )
+    )
+    assert json.loads(result["result"]) == str(run_id)
 
 
 def test_window_result_text_pages_by_bytes() -> None:
@@ -12752,6 +12864,16 @@ async def test_search_agent_sessions_forwards_filters(
     assert kwargs["search"] == "triage"
     assert kwargs["order_by"] == "updated_at"
     assert kwargs["case_id"] is None
+
+    # Filtering by case needs no entitlement
+    case_id = uuid.uuid4()
+    assert (
+        await _tool(mcp_server.search_agent_sessions)(
+            workspace_id=workspace_id, case_id=case_id
+        )
+        == page
+    )
+    assert list_items.await_args_list[1].kwargs["case_id"] == case_id
 
 
 @pytest.mark.anyio

@@ -99,7 +99,13 @@ async def call_command(
     ] = None,
     base_url: Annotated[
         str | None,
-        Field(..., description="Base URL for the Falcon API"),
+        Field(
+            ...,
+            description=(
+                "Base URL for the Falcon API. Used only when the "
+                "`crowdstrike.base_url` workspace variable is not set."
+            ),
+        ),
     ] = None,
     extra_kwargs: Annotated[
         dict[str, Any] | None,
@@ -110,12 +116,14 @@ async def call_command(
     params = params or {}
     extra_kwargs = extra_kwargs or {}
 
-    # Resolve base_url: parameter takes precedence, then workspace variable
-    resolved_base_url = base_url
-    if not resolved_base_url:
-        resolved_base_url = await ctx.variables.aio.get_or_default(
-            "crowdstrike", "base_url", None
+    # The run environment's workspace variable takes precedence over the
+    # base_url parameter.
+    resolved_base_url = (
+        await ctx.variables.aio.get_or_default(
+            "crowdstrike", "base_url", None, environment=ctx.environment
         )
+        or base_url
+    )
 
     falcon = APIHarnessV2(
         base_url=resolved_base_url,
