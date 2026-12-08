@@ -168,6 +168,37 @@ describe("buildChatToolIndex", () => {
     ).toEqual(["tools.acme.missing"])
   })
 
+  it("marks a selected tool that lost its credentials", () => {
+    const index = buildChatToolIndex({
+      registryActions: [registryAction("tools.acme.missing")],
+      selectedTools: ["tools.acme.missing"],
+      mcpIntegrations: [],
+      selectedMcpIntegrations: [],
+      mcpEnabled: true,
+      defaultTools: new Set(),
+      formsEnabled: false,
+      unconfiguredActions: new Set(["tools.acme.missing"]),
+    })
+    expect(index.byKey.get("tools.acme.missing")?.description).toBe(
+      "Credentials are not set up. Add them or remove this tool."
+    )
+  })
+
+  it("marks a selected MCP integration that is not connected", () => {
+    const index = buildChatToolIndex({
+      registryActions: [],
+      selectedTools: [],
+      mcpIntegrations: [{ ...runrevealIntegration, state: "reauth_required" }],
+      selectedMcpIntegrations: [runrevealIntegration.id],
+      mcpEnabled: true,
+      defaultTools: new Set(),
+      formsEnabled: false,
+    })
+    expect(index.byKey.get(`mcp:${runrevealIntegration.id}`)?.description).toBe(
+      "This MCP integration is not connected. Reconnect it or remove it."
+    )
+  })
+
   it("lists a selected tool the registry no longer has", () => {
     const index = buildChatToolIndex({
       registryActions: [],

@@ -224,8 +224,16 @@ export function buildChatToolIndex({
       (formsEnabled || !key.startsWith("core.forms.")) &&
       !defaultTools.has(key) &&
       !unconfiguredActions?.has(key)
-    if (offered || selected.has(key)) {
+    if (offered) {
       actions.push(action)
+      listed.add(key)
+    } else if (selected.has(key)) {
+      actions.push({
+        ...action,
+        description: unconfiguredActions?.has(key)
+          ? "Credentials are not set up. Add them or remove this tool."
+          : "This tool is no longer available.",
+      })
       listed.add(key)
     }
   }
@@ -240,11 +248,15 @@ export function buildChatToolIndex({
     const selectedIntegrations = new Set(selectedMcpIntegrations)
     const listedIntegrations = new Set<string>()
     for (const integration of mcpIntegrations) {
-      if (
-        integration.state === "connected" ||
-        selectedIntegrations.has(integration.id)
-      ) {
+      if (integration.state === "connected") {
         integrations.push(integration)
+        listedIntegrations.add(integration.id)
+      } else if (selectedIntegrations.has(integration.id)) {
+        integrations.push({
+          ...integration,
+          description:
+            "This MCP integration is not connected. Reconnect it or remove it.",
+        })
         listedIntegrations.add(integration.id)
       }
     }
