@@ -69,9 +69,14 @@ Changing a duration applies right away to every case, including its history.
 ## Durations from before field changes
 
 Durations defined on event types such as `Status changed` or `Tag added` now use the equivalent field change.
-After an upgrade, the background worker records the field changes of older cases once, then moves existing durations onto field changes, so they keep their values.
-Until it finishes, durations on field changes can show as not started for cases from before the upgrade.
-Durations synced from Git with version 1 specs move the same way. The next export writes them as version 2.
+After an upgrade, the background worker records the field changes of older cases, waits a day, records any changes made during the upgrade, and then moves existing durations onto field changes, so they keep their values.
+Until the move, durations keep their event types, including ones you create or edit.
+Durations you build on a field change before then can show as not started for cases from before the upgrade.
+Durations synced from Git with version 1 specs move the same way. After the move, the next export writes them as version 2.
+
+<Note>
+Rolling back to a version before durations on field changes is safe until the move runs, a day after the upgrade. After that, moved durations need the newer version.
+</Note>
 
 ## Read durations from workflows
 

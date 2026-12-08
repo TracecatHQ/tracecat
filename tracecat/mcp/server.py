@@ -11412,8 +11412,9 @@ async def create_case_duration_definition(
     `types` (user, agent, service_account, system), `via` (direct, workflow,
     mcp) and `overrides_only`. `ignore_creation` skips the values a case was
     created with. `selection` picks the first or last match; the end only
-    counts matches at or after the start. An event anchor on a value change
-    (such as status_changed) is stored as the equivalent change anchor.
+    counts matches at or after the start. Once the one-off move after an
+    upgrade has run, an event anchor on a value change (such as
+    status_changed) is stored as the equivalent change anchor.
 
     Returns JSON with the created definition.
     """
