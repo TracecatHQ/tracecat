@@ -15,7 +15,10 @@ import type {
   TableColumnRead,
 } from "@/client"
 import { CaseRelatedCasesList } from "@/components/cases/case-related-cases-list"
-import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
+import {
+  CaseValueDrawer,
+  DRAWER_AUTOFOCUS_ATTRIBUTE,
+} from "@/components/cases/case-value-drawer"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import {
@@ -226,11 +229,16 @@ function CaseRowProfileDrawerContent({
   // A table switch asks for its first row, and a page step for an edge row,
   // which are only known once loaded.
   useEffect(() => {
-    if (rowsPending || rows.length === 0) return
-    if (pendingEdge !== null || target.rowId === null) {
+    if (rowsPending) return
+    if (rows.length > 0 && (pendingEdge !== null || target.rowId === null)) {
       const edgeRow = pendingEdge === "last" ? rows[rows.length - 1] : rows[0]
       setPendingEdge(null)
       onTargetChange({ tableId: target.tableId, rowId: edgeRow.row_id })
+      return
+    }
+    if (pendingEdge !== null) setPendingEdge(null)
+    if (foundIndex >= 0) {
+      if (rescannedKey !== null) setRescannedKey(null)
       return
     }
     if (!isSearching) return
@@ -402,6 +410,8 @@ function CaseRowProfileDrawerContent({
       <div
         ref={rootRef}
         tabIndex={-1}
+        // The arrow keys step rows from here; the table select would take them.
+        {...{ [DRAWER_AUTOFOCUS_ATTRIBUTE]: "" }}
         className="flex h-full flex-col focus:outline-none"
       >
         {/* The drawer's close button sits in this bar's top-right corner. */}

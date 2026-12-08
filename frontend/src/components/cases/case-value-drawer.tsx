@@ -92,6 +92,20 @@ interface CaseValueDrawerShellProps {
  * taking it over, or Escape while focus is inside it. Nothing outside dismisses
  * it: Escape elsewhere on the page stays that surface's own.
  */
+/** Marks the element a drawer focuses on open, instead of its first control. */
+export const DRAWER_AUTOFOCUS_ATTRIBUTE = "data-drawer-autofocus"
+
+function focusMarkedTarget(event: Event) {
+  if (!(event.currentTarget instanceof Element)) return
+  const target = event.currentTarget.querySelector(
+    `[${DRAWER_AUTOFOCUS_ATTRIBUTE}]`
+  )
+  if (target instanceof HTMLElement) {
+    event.preventDefault()
+    target.focus({ preventScroll: true })
+  }
+}
+
 function CaseValueDrawerShell({
   open,
   onClose,
@@ -120,6 +134,7 @@ function CaseValueDrawerShell({
         onInteractOutside={preventDismiss}
         onFocusOutside={preventDismiss}
         onEscapeKeyDown={keepOpenOnEscape}
+        onOpenAutoFocus={focusMarkedTarget}
         {...{ [DRAWER_ATTRIBUTE]: "" }}
       >
         <SheetHeader

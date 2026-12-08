@@ -24,6 +24,7 @@ jest.mock("@/components/cases/case-related-cases-list", () => ({
 }))
 
 jest.mock("@/components/cases/case-value-drawer", () => ({
+  DRAWER_AUTOFOCUS_ATTRIBUTE: "data-drawer-autofocus",
   CaseValueDrawer: ({
     open,
     title,
@@ -140,9 +141,9 @@ function renderDrawer(
   onTargetChange = jest.fn(),
   onClose = jest.fn()
 ) {
-  const drawer = () => (
+  const drawer = (current = target) => (
     <CaseRowProfileDrawer
-      target={target}
+      target={current}
       onTargetChange={onTargetChange}
       onClose={onClose}
       caseId="case-1"
@@ -151,7 +152,11 @@ function renderDrawer(
     />
   )
   const view = render(drawer())
-  return { onTargetChange, onClose, rerender: () => view.rerender(drawer()) }
+  return {
+    onTargetChange,
+    onClose,
+    rerender: (next = target) => view.rerender(drawer(next)),
+  }
 }
 
 beforeEach(() => {
@@ -256,6 +261,31 @@ describe("CaseRowProfileDrawer", () => {
     expect(
       screen.queryByText("This row is no longer linked to the case.")
     ).not.toBeInTheDocument()
+  })
+
+  it("rewinds to the first page when a later page empties", () => {
+    setRows([], false, { currentPage: 1 })
+    renderDrawer({ tableId: "table-1", rowId: "r201" })
+
+    expect(goToFirstPage).toHaveBeenCalledTimes(1)
+  })
+
+  it("rewinds again for a row found by an earlier rewind", () => {
+    const page1 = [makeRow("r201", { hostname: "web-201" })]
+    setRows(page1, false, { currentPage: 1 })
+    const { rerender } = renderDrawer({ tableId: "table-1", rowId: "r1" })
+    expect(goToFirstPage).toHaveBeenCalledTimes(1)
+
+    setRows(ROWS)
+    rerender()
+    expect(
+      screen.getByRole("heading", { name: "gateway-01" })
+    ).toBeInTheDocument()
+
+    setRows(page1, false, { currentPage: 1 })
+    rerender({ tableId: "table-1", rowId: "r201" })
+    rerender({ tableId: "table-1", rowId: "r1" })
+    expect(goToFirstPage).toHaveBeenCalledTimes(2)
   })
 
   it("steps past the page's last row onto the next page", async () => {
