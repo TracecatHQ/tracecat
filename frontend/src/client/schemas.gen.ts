@@ -60074,8 +60074,6 @@ export const $WorkflowUpdatedActivity = {
   type: "object",
   required: ["created_at"],
   title: "WorkflowUpdatedActivity",
-  description:
-    "One update, or consecutive updates by one actor within a few minutes, merged.",
 } as const
 
 export const $WorkspaceAgentModelAccessRead = {

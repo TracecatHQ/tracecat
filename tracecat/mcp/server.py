@@ -2533,62 +2533,59 @@ async def _apply_workflow_yaml_update(
             layout=yaml_payload.layout,
         )
 
-    before = await service.events.capture(workflow_id)
-
     update_action_positions: dict[str, tuple[float, float]] | None = None
     if yaml_payload is not None and yaml_payload.layout is not None:
         _, _, update_action_positions = extract_layout_positions(yaml_payload.layout)
 
-    if yaml_payload is not None and yaml_payload.definition is not None:
-        # The action graph is being rewritten. Bump graph_version so a builder
-        # holding a stale base_version gets a 409 from the graph API instead of
-        # silently applying graph operations against the old action graph. The
-        # workflow row is held under FOR UPDATE for the lifetime of this session,
-        # so this increment cannot race a concurrent graph mutation.
-        workflow.graph_version += 1
-        await replace_workflow_definition_from_dsl(
-            service=service,
-            workflow=workflow,
-            dsl=yaml_payload.definition,
-            action_positions=update_action_positions,
-        )
-        await service.session.refresh(workflow, ["actions"])
+    async with service.events.recording_update(workflow_id):
+        if yaml_payload is not None and yaml_payload.definition is not None:
+            # The action graph is being rewritten. Bump graph_version so a builder
+            # holding a stale base_version gets a 409 from the graph API instead of
+            # silently applying graph operations against the old action graph. The
+            # workflow row is held under FOR UPDATE for the lifetime of this session,
+            # so this increment cannot race a concurrent graph mutation.
+            workflow.graph_version += 1
+            await replace_workflow_definition_from_dsl(
+                service=service,
+                workflow=workflow,
+                dsl=yaml_payload.definition,
+                action_positions=update_action_positions,
+            )
+            await service.session.refresh(workflow, ["actions"])
 
-    if yaml_payload is not None and yaml_payload.layout is not None:
-        await service.session.refresh(workflow, ["actions"])
-        apply_layout_to_workflow(workflow=workflow, layout=yaml_payload.layout)
-        for action in workflow.actions:
-            service.session.add(action)
+        if yaml_payload is not None and yaml_payload.layout is not None:
+            await service.session.refresh(workflow, ["actions"])
+            apply_layout_to_workflow(workflow=workflow, layout=yaml_payload.layout)
+            for action in workflow.actions:
+                service.session.add(action)
 
-    if yaml_payload is not None and yaml_payload.schedules is not None:
-        schedule_service = WorkflowSchedulesService(service.session, role=role)
-        await replace_workflow_schedules(
-            service=schedule_service,
-            workflow_id=workflow_id,
-            schedules=yaml_payload.schedules,
-        )
-        # The deleted Schedule rows are already flushed, but the eagerly-loaded
-        # workflow.schedules collection still references them; expire it so the
-        # save-update cascade from session.add(workflow) below does not touch
-        # deleted instances.
-        service.session.expire(workflow, ["schedules"])
+        if yaml_payload is not None and yaml_payload.schedules is not None:
+            schedule_service = WorkflowSchedulesService(service.session, role=role)
+            await replace_workflow_schedules(
+                service=schedule_service,
+                workflow_id=workflow_id,
+                schedules=yaml_payload.schedules,
+            )
+            # The deleted Schedule rows are already flushed, but the eagerly-loaded
+            # workflow.schedules collection still references them; expire it so the
+            # save-update cascade from session.add(workflow) below does not touch
+            # deleted instances.
+            service.session.expire(workflow, ["schedules"])
 
-    if yaml_payload is not None and yaml_payload.case_trigger is not None:
-        case_trigger_service = CaseTriggersService(service.session, role=role)
-        await _apply_case_trigger_payload(
-            service=case_trigger_service,
-            workflow_id=workflow_id,
-            case_trigger_payload=yaml_payload.case_trigger,
-            update_mode=update_mode,
-        )
+        if yaml_payload is not None and yaml_payload.case_trigger is not None:
+            case_trigger_service = CaseTriggersService(service.session, role=role)
+            await _apply_case_trigger_payload(
+                service=case_trigger_service,
+                workflow_id=workflow_id,
+                case_trigger_payload=yaml_payload.case_trigger,
+                update_mode=update_mode,
+            )
 
-    update_data = update_params.model_dump(exclude_unset=True)
-    if update_data:
-        for key, value in update_data.items():
-            setattr(workflow, key, value)
-    service.session.add(workflow)
-    # Owns the event for the schedules and case trigger it rewrites too.
-    await service.events.record_workflow_updated(workflow_id, before)
+        update_data = update_params.model_dump(exclude_unset=True)
+        if update_data:
+            for key, value in update_data.items():
+                setattr(workflow, key, value)
+        service.session.add(workflow)
     await service.session.commit()
     await service.session.refresh(workflow)
 

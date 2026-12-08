@@ -9,7 +9,8 @@ that changed, never their definitions.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -20,7 +21,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 from tracecat.auth.types import Role
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.change_sets.service import ChangeSetService
-from tracecat.change_sets.values import cap_jsonable, json_equal
+from tracecat.change_sets.values import cap_jsonable, changed_values, json_equal
 from tracecat.db.models import (
     Action,
     CaseTrigger,
@@ -32,7 +33,7 @@ from tracecat.db.models import (
 from tracecat.identifiers import action as action_identifiers
 from tracecat.identifiers.workflow import WorkflowID
 from tracecat.service import BaseWorkspaceService
-from tracecat.workflow.events.enums import WorkflowEventType
+from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 from tracecat.workflow.events.schemas import (
     RunViewedEvent,
     WorkflowDefinitionChange,
@@ -41,9 +42,12 @@ from tracecat.workflow.events.schemas import (
     WorkflowSettingsChange,
     WorkflowUpdatedEvent,
 )
-from tracecat.workflow.events.types import WorkflowState
+from tracecat.workflow.events.types import ALL_SECTIONS, WorkflowState
 
 RUN_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
+
+_RECORDING_KEY = "tracecat.workflow_events.recording"
+"""``Session.info`` key: workflows with an open ``recording_update`` block."""
 
 _METADATA_COLUMNS = (
     Workflow.title,
@@ -91,38 +95,29 @@ _CASE_TRIGGER_COLUMNS = (
 def _settings(
     columns: Sequence[InstrumentedAttribute[Any]], values: Sequence[Any]
 ) -> dict[str, Any]:
-    """Column values as capped JSON, by column name."""
-    return {
-        column.key: cap_jsonable(value)
-        for column, value in zip(columns, values, strict=True)
-    }
+    """Column values as the database returns them, by column name."""
+    return {column.key: value for column, value in zip(columns, values, strict=True)}
 
 
-def _changed_keys(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
-    return [
-        key
-        for key in dict.fromkeys([*old, *new])
-        if not json_equal(old.get(key), new.get(key))
-    ]
+def _capped(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Settings as capped JSON, for storing in event data."""
+    return {key: cap_jsonable(value) for key, value in settings.items()}
 
 
-def settings_change(
+def _settings_change(
     old: Mapping[str, Any], new: Mapping[str, Any]
 ) -> WorkflowSettingsChange | None:
-    """The settings whose value changed, or None if none did."""
-    keys = _changed_keys(old, new)
-    if not keys:
+    """The settings whose value changed, capped, or None if none did."""
+    if (change := changed_values(old, new)) is None:
         return None
-    return WorkflowSettingsChange(
-        old={key: old.get(key) for key in keys},
-        new={key: new.get(key) for key in keys},
-    )
+    return WorkflowSettingsChange(old=_capped(change.old), new=_capped(change.new))
 
 
 def _definition_change(
     before: WorkflowState, after: WorkflowState
 ) -> WorkflowDefinitionChange | None:
     kept = before.actions.keys() & after.actions.keys()
+    settings = changed_values(before.definition, after.definition)
     change = WorkflowDefinitionChange(
         actions_added=sorted(after.actions.keys() - before.actions.keys()),
         actions_removed=sorted(before.actions.keys() - after.actions.keys()),
@@ -131,14 +126,9 @@ def _definition_change(
             for ref in kept
             if not json_equal(before.actions[ref], after.actions[ref])
         ),
-        settings=_changed_keys(before.definition, after.definition),
+        settings=list(settings.new) if settings is not None else [],
     )
-    if not (
-        change.actions_added
-        or change.actions_removed
-        or change.actions_edited
-        or change.settings
-    ):
+    if change == WorkflowDefinitionChange():
         return None
     return change
 
@@ -153,9 +143,13 @@ def _schedule_changes(
         new = after.get(schedule_id)
         if old is None or new is None:
             changes.append(
-                WorkflowScheduleChange(schedule_id=schedule_id, old=old, new=new)
+                WorkflowScheduleChange(
+                    schedule_id=schedule_id,
+                    old=_capped(old) if old is not None else None,
+                    new=_capped(new) if new is not None else None,
+                )
             )
-        elif change := settings_change(old, new):
+        elif change := _settings_change(old, new):
             changes.append(
                 WorkflowScheduleChange(
                     schedule_id=schedule_id, old=change.old, new=change.new
@@ -169,17 +163,12 @@ def workflow_updated_event(
 ) -> WorkflowUpdatedEvent | None:
     """What changed between two states of a workflow, or None if nothing did."""
     event = WorkflowUpdatedEvent(
-        metadata=settings_change(before.metadata, after.metadata),
+        metadata=_settings_change(before.metadata, after.metadata),
         definition=_definition_change(before, after),
         schedules=_schedule_changes(before.schedules, after.schedules),
-        case_trigger=settings_change(before.case_trigger, after.case_trigger),
+        case_trigger=_settings_change(before.case_trigger, after.case_trigger),
     )
-    if (
-        event.metadata is None
-        and event.definition is None
-        and not event.schedules
-        and event.case_trigger is None
-    ):
+    if event == WorkflowUpdatedEvent():
         return None
     return event
 
@@ -212,20 +201,63 @@ class WorkflowEventsService(BaseWorkspaceService):
             )
         )
 
-    async def capture(self, workflow_id: WorkflowID) -> WorkflowState:
+    async def capture(
+        self,
+        workflow_id: WorkflowID,
+        sections: frozenset[WorkflowUpdateSection] = ALL_SECTIONS,
+    ) -> WorkflowState:
         """Read the settings an update event compares, as the database holds them now.
 
         Reads columns, not loaded objects, so pending writes are flushed and
         bulk updates are seen.
+
+        Args:
+            workflow_id: The workflow to read.
+            sections: The parts to read; the others are left empty.
         """
-        workflow = (
-            await self.session.execute(
-                sa.select(*_METADATA_COLUMNS, *_DEFINITION_COLUMNS).where(
-                    Workflow.workspace_id == self.workspace_id,
-                    Workflow.id == workflow_id,
+        metadata: dict[str, Any] = {}
+        definition: dict[str, Any] = {}
+        if sections & {
+            WorkflowUpdateSection.METADATA,
+            WorkflowUpdateSection.DEFINITION,
+        }:
+            workflow = (
+                await self.session.execute(
+                    sa.select(*_METADATA_COLUMNS, *_DEFINITION_COLUMNS).where(
+                        Workflow.workspace_id == self.workspace_id,
+                        Workflow.id == workflow_id,
+                    )
                 )
-            )
-        ).one_or_none()
+            ).one_or_none()
+            if workflow is not None:
+                metadata_size = len(_METADATA_COLUMNS)
+                if WorkflowUpdateSection.METADATA in sections:
+                    metadata = _settings(_METADATA_COLUMNS, workflow[:metadata_size])
+                if WorkflowUpdateSection.DEFINITION in sections:
+                    definition = _settings(
+                        _DEFINITION_COLUMNS, workflow[metadata_size:]
+                    )
+        return WorkflowState(
+            metadata=metadata,
+            definition=definition,
+            actions=(
+                await self._capture_actions(workflow_id)
+                if WorkflowUpdateSection.ACTIONS in sections
+                else {}
+            ),
+            schedules=(
+                await self._capture_schedules(workflow_id)
+                if WorkflowUpdateSection.SCHEDULES in sections
+                else {}
+            ),
+            case_trigger=(
+                await self._capture_case_trigger(workflow_id)
+                if WorkflowUpdateSection.CASE_TRIGGER in sections
+                else {}
+            ),
+        )
+
+    async def _capture_actions(self, workflow_id: WorkflowID) -> dict[str, Any]:
         actions = (
             await self.session.execute(
                 sa.select(Action.id, Action.upstream_edges, *_ACTION_COLUMNS).where(
@@ -234,6 +266,27 @@ class WorkflowEventsService(BaseWorkspaceService):
                 )
             )
         ).all()
+        # Edges name their source by ID, which a definition rewrite changes.
+        refs_by_id = {str(row.id): action_identifiers.ref(row.title) for row in actions}
+        return {
+            refs_by_id[str(row.id)]: {
+                **_settings(_ACTION_COLUMNS, row[2:]),
+                "upstream_edges": [
+                    {
+                        **edge,
+                        "source_id": refs_by_id.get(
+                            edge.get("source_id", ""), edge.get("source_id")
+                        ),
+                    }
+                    for edge in row.upstream_edges or []
+                ],
+            }
+            for row in actions
+        }
+
+    async def _capture_schedules(
+        self, workflow_id: WorkflowID
+    ) -> dict[uuid.UUID, dict[str, Any]]:
         schedules = (
             await self.session.execute(
                 sa.select(Schedule.id, *_SCHEDULE_COLUMNS).where(
@@ -242,6 +295,9 @@ class WorkflowEventsService(BaseWorkspaceService):
                 )
             )
         ).all()
+        return {row.id: _settings(_SCHEDULE_COLUMNS, row[1:]) for row in schedules}
+
+    async def _capture_case_trigger(self, workflow_id: WorkflowID) -> dict[str, Any]:
         case_trigger = (
             await self.session.execute(
                 sa.select(*_CASE_TRIGGER_COLUMNS).where(
@@ -250,62 +306,55 @@ class WorkflowEventsService(BaseWorkspaceService):
                 )
             )
         ).one_or_none()
+        if case_trigger is None:
+            return {}
+        return _settings(_CASE_TRIGGER_COLUMNS, case_trigger)
 
-        metadata_size = len(_METADATA_COLUMNS)
-        # Edges name their source by ID, which a definition rewrite changes.
-        refs_by_id = {str(row.id): action_identifiers.ref(row.title) for row in actions}
-        return WorkflowState(
-            metadata=(
-                _settings(_METADATA_COLUMNS, workflow[:metadata_size])
-                if workflow is not None
-                else {}
-            ),
-            definition=(
-                _settings(_DEFINITION_COLUMNS, workflow[metadata_size:])
-                if workflow is not None
-                else {}
-            ),
-            actions={
-                refs_by_id[str(row.id)]: {
-                    **_settings(_ACTION_COLUMNS, row[2:]),
-                    "upstream_edges": [
-                        {
-                            **edge,
-                            "source_id": refs_by_id.get(
-                                edge.get("source_id", ""), edge.get("source_id")
-                            ),
-                        }
-                        for edge in row.upstream_edges or []
-                    ],
-                }
-                for row in actions
-            },
-            schedules={
-                row.id: _settings(_SCHEDULE_COLUMNS, row[1:]) for row in schedules
-            },
-            case_trigger=(
-                _settings(_CASE_TRIGGER_COLUMNS, case_trigger)
-                if case_trigger is not None
-                else {}
-            ),
+    @asynccontextmanager
+    async def recording_update(
+        self,
+        workflow_id: WorkflowID,
+        sections: frozenset[WorkflowUpdateSection] = ALL_SECTIONS,
+    ) -> AsyncIterator[None]:
+        """Record a ``workflow_updated`` event for the writes made inside the block.
+
+        Captures on entry and records on clean exit, so commit after the block.
+        A block nested in another for the same workflow on this session does
+        nothing: the outermost block records one event for both.
+
+        Args:
+            workflow_id: The workflow the block changes.
+            sections: The parts the block can change, nested blocks included.
+                Empty records nothing, as for a workflow created in the block.
+        """
+        recording: set[WorkflowID] = self.session.sync_session.info.setdefault(
+            _RECORDING_KEY, set()
         )
+        if workflow_id in recording:
+            yield
+            return
+        recording.add(workflow_id)
+        try:
+            before = await self.capture(workflow_id, sections)
+            yield
+            await self.record_workflow_updated(workflow_id, before, sections)
+        finally:
+            recording.discard(workflow_id)
 
     async def record_workflow_updated(
-        self, workflow_id: WorkflowID, before: WorkflowState
-    ) -> bool:
+        self,
+        workflow_id: WorkflowID,
+        before: WorkflowState,
+        sections: frozenset[WorkflowUpdateSection] = ALL_SECTIONS,
+    ) -> None:
         """Write a ``workflow_updated`` event for what changed since ``before``.
 
         Call it after the writes, before the commit. Writes nothing when no
         recorded setting changed, such as for a layout-only edit.
-
-        Returns:
-            Whether an event was written.
         """
-        event = workflow_updated_event(before, await self.capture(workflow_id))
-        if event is None:
-            return False
-        await self.add_event(workflow_id, event)
-        return True
+        after = await self.capture(workflow_id, sections)
+        if (event := workflow_updated_event(before, after)) is not None:
+            await self.add_event(workflow_id, event)
 
     async def record_run_viewed(self, workflow_id: WorkflowID, wf_exec_id: str) -> bool:
         """Write a ``run_viewed`` event in the caller's transaction.
@@ -372,8 +421,7 @@ class WorkflowEventsService(BaseWorkspaceService):
         *,
         since: datetime,
         limit: int,
-        before_created_at: datetime | None = None,
-        before_seq: int = 0,
+        before: tuple[datetime, int] | None = None,
     ) -> Sequence[tuple[WorkflowEvent, ChangeSet | None]]:
         """A workflow's stored events since ``since``, newest first, each with its change set.
 
@@ -383,9 +431,8 @@ class WorkflowEventsService(BaseWorkspaceService):
             workflow_id: The workflow, live or deleted.
             since: Oldest ``created_at`` to include.
             limit: Maximum events to return.
-            before_created_at: Only events strictly older than the
-                ``(before_created_at, before_seq)`` position.
-            before_seq: Write-order tiebreak at ``before_created_at``.
+            before: Only events strictly older than this ``(created_at, seq)``
+                position.
         """
         statement = (
             sa.select(WorkflowEvent, ChangeSet)
@@ -400,10 +447,9 @@ class WorkflowEventsService(BaseWorkspaceService):
                 WorkflowEvent.created_at >= since,
             )
         )
-        if before_created_at is not None:
+        if before is not None:
             statement = statement.where(
-                sa.tuple_(WorkflowEvent.created_at, WorkflowEvent.seq)
-                < (before_created_at, before_seq)
+                sa.tuple_(WorkflowEvent.created_at, WorkflowEvent.seq) < before
             )
         statement = statement.order_by(
             WorkflowEvent.created_at.desc(), WorkflowEvent.seq.desc()

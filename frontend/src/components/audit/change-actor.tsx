@@ -259,7 +259,8 @@ function AgentLink({
   )
 }
 
-function WorkflowLink({
+/** Link children to a workflow run for viewers allowed to see it; else render them plain. */
+export function WorkflowLink({
   wfExecId,
   children,
 }: {

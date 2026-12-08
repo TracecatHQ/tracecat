@@ -33,8 +33,8 @@ jest.mock("@/hooks/use-entitlements", () => ({
 
 const mockUseExecution = jest.fn()
 jest.mock("@/lib/hooks", () => ({
-  useCompactWorkflowExecution: (id?: string, runId?: string) =>
-    mockUseExecution(id, runId),
+  useCompactWorkflowExecution: (id?: string, options?: { runId?: string }) =>
+    mockUseExecution(id, options?.runId),
 }))
 
 jest.mock("@/components/json-viewer", () => ({

@@ -23,6 +23,7 @@ from tracecat.workflow.actions.schemas import (
     ActionUpdate,
 )
 from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.types import DRAFT_SECTIONS
 from tracecat.workspace_sync.enums import SyncResourceType
 
 
@@ -119,7 +120,6 @@ class WorkflowActionService(BaseWorkspaceService):
             resource_type=SyncResourceType.WORKFLOW,
             local_id=workflow_id,
         )
-        before = await self.events.capture(workflow_id)
         control_flow = params.control_flow or ActionControlFlow()
         if PlatformAction.is_agent(params.type) and (
             "timeout" not in control_flow.retry_policy.model_fields_set
@@ -139,8 +139,8 @@ class WorkflowActionService(BaseWorkspaceService):
             position_y=params.position_y,
             upstream_edges=params.upstream_edges,
         )
-        self.session.add(action)
-        await self.events.record_workflow_updated(workflow_id, before)
+        async with self.events.recording_update(workflow_id, DRAFT_SECTIONS):
+            self.session.add(action)
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -164,11 +164,10 @@ class WorkflowActionService(BaseWorkspaceService):
                     "An action can only be locked to a run of its own workflow."
                 )
         workflow_id = WorkflowUUID.new(action.workflow_id)
-        before = await self.events.capture(workflow_id)
-        for field, value in set_fields.items():
-            setattr(action, field, value)
-        self.session.add(action)
-        await self.events.record_workflow_updated(workflow_id, before)
+        async with self.events.recording_update(workflow_id, DRAFT_SECTIONS):
+            for field, value in set_fields.items():
+                setattr(action, field, value)
+            self.session.add(action)
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -191,7 +190,6 @@ class WorkflowActionService(BaseWorkspaceService):
         )
         deleted_action_id = str(action.id)
         workflow_id = action.workflow_id
-        before = await self.events.capture(WorkflowUUID.new(workflow_id))
 
         # Build JSONB subquery to filter out edges referencing deleted action
         # This is equivalent to:
@@ -225,7 +223,6 @@ class WorkflowActionService(BaseWorkspaceService):
             )
             .values(upstream_edges=filtered_edges)
         )
-        await self.session.execute(update_stmt)
 
         # Delete the action
         delete_stmt = delete(Action).where(
@@ -233,8 +230,11 @@ class WorkflowActionService(BaseWorkspaceService):
             Action.workflow_id == workflow_id,
             Action.id == action.id,
         )
-        await self.session.execute(delete_stmt)
-        await self.events.record_workflow_updated(WorkflowUUID.new(workflow_id), before)
+        async with self.events.recording_update(
+            WorkflowUUID.new(workflow_id), DRAFT_SECTIONS
+        ):
+            await self.session.execute(update_stmt)
+            await self.session.execute(delete_stmt)
         await self.session.commit()
 
     @require_scope("workflow:update")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -220,9 +221,10 @@ def _assert_wire_event(
 
 
 async def _workflow_update(mp: pytest.MonkeyPatch, role: Role):
-    mp.setattr(WorkflowEventsService, "capture", AsyncMock(return_value=None))
     mp.setattr(
-        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
     )
     workflow_id = WorkflowUUID.new_uuid4()
     session = _session()
@@ -263,9 +265,10 @@ def _edit_source() -> SimpleNamespace:
 
 
 async def _workflow_edit(mp: pytest.MonkeyPatch, role: Role):
-    mp.setattr(WorkflowEventsService, "capture", AsyncMock(return_value=None))
     mp.setattr(
-        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
     )
     source = _edit_source()
     original = build_workflow_edit_document(cast(Any, source))

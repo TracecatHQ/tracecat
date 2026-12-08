@@ -1,3 +1,4 @@
+import contextlib
 import json
 import uuid
 from types import SimpleNamespace
@@ -35,8 +36,11 @@ def no_managed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
         AsyncMock(return_value=None),
     )
     # Workflow events read and write the database; test_workflow_events covers them.
-    monkeypatch.setattr(WorkflowEventsService, "capture", AsyncMock())
-    monkeypatch.setattr(WorkflowEventsService, "record_workflow_updated", AsyncMock())
+    monkeypatch.setattr(
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
+    )
 
 
 class _ScalarResult:

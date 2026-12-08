@@ -6,13 +6,28 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from tracecat.workflow.events.enums import WorkflowUpdateSection
+
+ALL_SECTIONS = frozenset(WorkflowUpdateSection)
+"""Every part of a workflow an update event compares."""
+
+DRAFT_SECTIONS = frozenset(
+    {
+        WorkflowUpdateSection.METADATA,
+        WorkflowUpdateSection.DEFINITION,
+        WorkflowUpdateSection.ACTIONS,
+    }
+)
+"""The workflow's settings and its draft actions, which action and graph edits change."""
+
 
 @dataclass(frozen=True, slots=True)
 class WorkflowState:
-    """What a workflow update event compares: its settings at one moment, as JSON.
+    """What a workflow update event compares: its settings at one moment.
 
-    Each section maps a setting name to the JSON it holds, so these are plain
-    dictionaries. Layout is left out, so layout-only changes are not activity.
+    Each section maps a setting name to its value as the database returns it,
+    so these are plain dictionaries. Sections not captured are empty. Layout
+    is left out, so layout-only changes are not activity.
     """
 
     metadata: dict[str, Any]

@@ -18901,9 +18901,6 @@ export type WorkflowUpdate = {
   error_handler?: string | null
 }
 
-/**
- * One update, or consecutive updates by one actor within a few minutes, merged.
- */
 export type WorkflowUpdatedActivity = {
   type?: "workflow_updated"
   /**

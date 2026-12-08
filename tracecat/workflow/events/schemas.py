@@ -148,7 +148,7 @@ class WorkflowCreatedActivity(WorkflowActivityBase, WorkflowCreatedEvent):
 
 
 class WorkflowUpdatedActivity(WorkflowActivityBase, WorkflowUpdatedEvent):
-    """One update, or consecutive updates by one actor within a few minutes, merged."""
+    pass
 
 
 class WorkflowPublishedActivity(WorkflowActivityBase, WorkflowPublishedEvent):

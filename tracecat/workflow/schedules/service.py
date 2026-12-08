@@ -29,6 +29,7 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.storage.object import InlineObject
 from tracecat.temporal.errors import raise_application_error_from_classification
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.workflow.events.enums import WorkflowUpdateSection
 from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.schedules import bridge
 from tracecat.workflow.schedules.reconciliation import ScheduleChanges
@@ -40,6 +41,7 @@ from tracecat.workflow.schedules.schemas import (
 
 # The trigger name column is 255 characters.
 _NAME_MAX = 255
+_SCHEDULE_SECTIONS = frozenset({WorkflowUpdateSection.SCHEDULES})
 
 
 def _describe_interval(every: timedelta) -> str:
@@ -298,29 +300,28 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         """
         title = await self._lock_workflow(params.workflow_id)
         workflow_uuid = WorkflowUUID.new(params.workflow_id)
-        # A caller that defers the commit owns the workflow event.
-        before = await self.events.capture(workflow_uuid) if commit else None
-        trigger_id = await self._add_trigger(
-            workflow_id=workflow_uuid,
-            status=params.status,
-            name=trigger_name
-            or default_trigger_name(title, cron=params.cron, every=params.every),
-        )
-        schedule = Schedule(
-            workspace_id=self.workspace_id,
-            workflow_id=workflow_uuid,
-            trigger_id=trigger_id,
-            inputs=params.inputs or {},
-            every=params.every,
-            offset=params.offset,
-            start_at=params.start_at,
-            end_at=params.end_at,
-            timeout=params.timeout,
-            cron=params.cron,
-            status=params.status,
-        )
-        self.session.add(schedule)
-        await self.session.flush()
+        async with self.events.recording_update(workflow_uuid, _SCHEDULE_SECTIONS):
+            trigger_id = await self._add_trigger(
+                workflow_id=workflow_uuid,
+                status=params.status,
+                name=trigger_name
+                or default_trigger_name(title, cron=params.cron, every=params.every),
+            )
+            schedule = Schedule(
+                workspace_id=self.workspace_id,
+                workflow_id=workflow_uuid,
+                trigger_id=trigger_id,
+                inputs=params.inputs or {},
+                every=params.every,
+                offset=params.offset,
+                start_at=params.start_at,
+                end_at=params.end_at,
+                timeout=params.timeout,
+                cron=params.cron,
+                status=params.status,
+            )
+            self.session.add(schedule)
+            await self.session.flush()
 
         role_copy = self.role.model_copy(
             update={
@@ -369,8 +370,6 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         else:
             AfterCommitQueue.of(self.session).add(_create_schedule)
 
-        if before is not None:
-            await self.events.record_workflow_updated(workflow_uuid, before)
         # Ensure the SQLAlchemy instance is persistent before refresh.
         # Commit will implicitly flush; when commit=False we must flush explicitly
         # or SQLAlchemy will raise "Instance is not persistent within this Session".
@@ -490,12 +489,11 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         """
         schedule_id = schedule.id
         workflow_id = WorkflowUUID.new(schedule.workflow_id)
-        before = await self.events.capture(workflow_id)
-        for key, value in params.model_dump(exclude_unset=True).items():
-            # Safety: params have been validated
-            setattr(schedule, key, value)
-        self.session.add(schedule)
-        await self.events.record_workflow_updated(workflow_id, before)
+        async with self.events.recording_update(workflow_id, _SCHEDULE_SECTIONS):
+            for key, value in params.model_dump(exclude_unset=True).items():
+                # Safety: params have been validated
+                setattr(schedule, key, value)
+            self.session.add(schedule)
 
         if schedule.trigger_id is None:
             title = await self.session.scalar(
@@ -596,12 +594,9 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         """
         schedule = await self._get_schedule_with_workflow_lock(schedule_id)
         workflow_id = WorkflowUUID.new(schedule.workflow_id)
-        # A caller that defers the commit owns the workflow event.
-        before = await self.events.capture(workflow_id) if commit else None
-        # The database trigger on schedule deletes its trigger row and binding.
-        await self.session.delete(schedule)
-        if before is not None:
-            await self.events.record_workflow_updated(workflow_id, before)
+        async with self.events.recording_update(workflow_id, _SCHEDULE_SECTIONS):
+            # The database trigger on schedule deletes its trigger row and binding.
+            await self.session.delete(schedule)
         logger.info("Deleted schedule", schedule_id=schedule_id)
 
         # After-commit callback to delete Temporal schedule

@@ -459,17 +459,12 @@ def _edit_role() -> Role:
     )
 
 
-_CAPTURED_STATE = object()
-"""What ``_events_stub().capture`` returns, for asserting it is passed on."""
-
-
-def _events_stub(
-    record_workflow_updated: AsyncMock | None = None,
-) -> SimpleNamespace:
+def _events_stub() -> SimpleNamespace:
     """Stand-in for ``WorkflowsManagementService.events`` on fake services."""
     return SimpleNamespace(
-        capture=AsyncMock(return_value=_CAPTURED_STATE),
-        record_workflow_updated=record_workflow_updated or AsyncMock(return_value=None),
+        recording_update=MagicMock(
+            side_effect=lambda *args, **kwargs: contextlib.nullcontext()
+        )
     )
 
 
@@ -2993,7 +2988,6 @@ async def test_edit_workflow_rejects_excluded_nested_fields_in_parent_replace(
 async def test_persist_workflow_edit_document_applies_metadata_with_definition_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    record_updated = AsyncMock(return_value=None)
     workflow = _workflow_stub(status="offline", alias=None)
     original_document = draft.build_workflow_edit_document(
         cast(draft._WorkflowEditDocumentSource, workflow)
@@ -3039,10 +3033,9 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
         _replace_definition_from_dsl,
     )
 
+    events = _events_stub()
     service = SimpleNamespace(
-        session=_FakeSession(),
-        workspace_id=uuid.uuid4(),
-        events=_events_stub(record_updated),
+        session=_FakeSession(), workspace_id=uuid.uuid4(), events=events
     )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
@@ -3055,7 +3048,7 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
     assert captured["workflow"] is workflow
     assert workflow.status == "online"
     assert workflow.alias == "new-alias"
-    record_updated.assert_awaited_once_with(workflow.id, _CAPTURED_STATE)
+    events.recording_update.assert_called_once_with(workflow.id)
 
 
 @pytest.mark.anyio

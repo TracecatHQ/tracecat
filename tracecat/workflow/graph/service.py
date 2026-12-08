@@ -6,6 +6,7 @@ Implements the canonical graph API with optimistic concurrency.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -28,6 +29,7 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.guard import ensure_unmanaged
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.types import DRAFT_SECTIONS
 from tracecat.workflow.management.layout import (
     GeneratedWorkflowLayout,
     WorkflowActionLayoutInput,
@@ -284,25 +286,22 @@ class WorkflowGraphService(BaseWorkspaceService):
                 },
             )
 
-        workflow_id = WorkflowUUID.new(workflow.id)
-        before = (
-            await self.events.capture(workflow_id)
-            if any(self._is_structural(op) for op in operations)
-            else None
+        structural = any(self._is_structural(op) for op in operations)
+        # Layout-only operations are not activity.
+        recording = (
+            self.events.recording_update(WorkflowUUID.new(workflow.id), DRAFT_SECTIONS)
+            if structural
+            else nullcontext()
         )
-        # Apply operations
-        should_bump_version = False
-        for op in operations:
-            should_bump_version = should_bump_version or self._is_structural(op)
-            await self._apply_operation(workflow, op)
+        async with recording:
+            for op in operations:
+                await self._apply_operation(workflow, op)
 
-        # Increment graph version only for structural mutations
-        # Don't call session.add() - workflow is already tracked and dirty attributes
-        # will be flushed on commit. Explicit add() causes cascade issues with deleted actions.
-        if should_bump_version:
-            workflow.graph_version += 1
-        if before is not None:
-            await self.events.record_workflow_updated(workflow_id, before)
+            # Increment graph version only for structural mutations
+            # Don't call session.add() - workflow is already tracked and dirty attributes
+            # will be flushed on commit. Explicit add() causes cascade issues with deleted actions.
+            if structural:
+                workflow.graph_version += 1
         await self.session.commit()
 
         # Refresh to get updated actions

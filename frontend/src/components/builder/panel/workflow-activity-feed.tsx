@@ -2,8 +2,6 @@
 
 import type { LucideIcon } from "lucide-react"
 import {
-  AlertCircle,
-  Clock,
   EyeIcon,
   GitCommitHorizontalIcon,
   PencilIcon,
@@ -11,40 +9,30 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react"
-import Link from "next/link"
 import { useMemo } from "react"
-import type {
-  WorkflowActivityPage,
-  WorkflowScheduleChange,
-  WorkflowSettingsChange,
-  WorkflowUpdatedActivity,
+import {
+  type WorkflowActivityPage,
+  type WorkflowScheduleChange,
+  type WorkflowSettingsChange,
+  type WorkflowUpdatedActivity,
+  workflowsGetWorkflowActivity,
 } from "@/client"
 import {
   ActorVia,
   EventActor,
   getFeedActor,
   getOnBehalfOf,
-  usersById,
+  WorkflowLink,
 } from "@/components/audit/change-actor"
+import { HistoryPagesView } from "@/components/audit/history-pages"
 import { EventIcon } from "@/components/cases/cases-feed-event"
 import { getExecutionStatusIcon } from "@/components/executions/nav"
 import { InlineDotSeparator } from "@/components/separator"
 import { RUN_STATUS_OPTIONS } from "@/components/triggers/trigger-runs"
-import { Button } from "@/components/ui/button"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
-import { useWorkflowActivity } from "@/hooks/use-workflow-activity"
+import { TRIGGER_LABELS } from "@/components/workflow-runs/workflow-run-item"
+import { useHistoryPages } from "@/hooks/use-history-pages"
 import type { User } from "@/lib/auth"
-import {
-  getWorkflowExecutionUrl,
-  executionId as parseExecutionId,
-} from "@/lib/event-history"
+import { formatChangeValue } from "@/lib/change-values"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type WorkflowActivityEvent = WorkflowActivityPage["items"][number]
@@ -65,55 +53,21 @@ const DATE_HEADER_FORMATTER = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
 })
 
-const MAX_VALUE_LENGTH = 80
+const PAGE_SIZE = 50
 
 function formatFieldName(field: string): string {
   return field.replace(/_/g, " ")
 }
 
-/** A stored setting value as short text. */
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") {
-    return "none"
-  }
-  let text: string
-  if (typeof value === "string") {
-    text = value
-  } else if (
-    Array.isArray(value) &&
-    value.every((item) => typeof item === "string")
-  ) {
-    text = value.length > 0 ? value.join(", ") : "none"
-  } else {
-    text = JSON.stringify(value)
-  }
-  return text.length > MAX_VALUE_LENGTH
-    ? `${text.slice(0, MAX_VALUE_LENGTH)}…`
-    : text
-}
-
 /** A schedule's settings as "every PT1H" or "cron 0 9 * * *". */
 function describeSchedule(settings: { [key: string]: unknown }): string {
   if (settings.cron) {
-    return `cron ${formatValue(settings.cron)}`
+    return `cron ${formatChangeValue(settings.cron)}`
   }
   if (settings.every) {
-    return `every ${formatValue(settings.every)}`
+    return `every ${formatChangeValue(settings.every)}`
   }
   return "schedule"
-}
-
-function RunLink({ wfExecId }: { wfExecId: string }) {
-  const workspaceId = useWorkspaceId()
-  const { wf, exec } = parseExecutionId(wfExecId)
-  return (
-    <Link
-      href={getWorkflowExecutionUrl("", workspaceId, wf, exec)}
-      className="font-medium hover:underline"
-    >
-      run
-    </Link>
-  )
 }
 
 function SettingLines({
@@ -128,8 +82,8 @@ function SettingLines({
       {Object.keys(change.new).map((key) => (
         <li key={key}>
           {label ? `${label} ` : ""}
-          {formatFieldName(key)}: {formatValue(change.old[key])} →{" "}
-          {formatValue(change.new[key])}
+          {formatFieldName(key)}: {formatChangeValue(change.old[key])} →{" "}
+          {formatChangeValue(change.new[key])}
         </li>
       ))}
     </>
@@ -154,24 +108,27 @@ function ScheduleLine({ change }: { change: WorkflowScheduleChange }) {
 /** The changes an update made: old and new settings, and action refs. */
 function WorkflowUpdateDetails({ event }: { event: WorkflowUpdatedActivity }) {
   const { metadata, definition, schedules, case_trigger } = event
+  const definitionLines = definition
+    ? [
+        { label: "Added actions", values: definition.actions_added },
+        { label: "Edited actions", values: definition.actions_edited },
+        { label: "Removed actions", values: definition.actions_removed },
+        {
+          label: "Changed definition",
+          values: definition.settings?.map(formatFieldName),
+        },
+      ]
+    : []
   return (
     <ul className="ml-6 mt-1 space-y-0.5 text-xs text-muted-foreground">
       {metadata && <SettingLines change={metadata} />}
-      {definition && definition.actions_added?.length ? (
-        <li>Added actions: {definition.actions_added.join(", ")}</li>
-      ) : null}
-      {definition && definition.actions_edited?.length ? (
-        <li>Edited actions: {definition.actions_edited.join(", ")}</li>
-      ) : null}
-      {definition && definition.actions_removed?.length ? (
-        <li>Removed actions: {definition.actions_removed.join(", ")}</li>
-      ) : null}
-      {definition && definition.settings?.length ? (
-        <li>
-          Changed definition:{" "}
-          {definition.settings.map(formatFieldName).join(", ")}
-        </li>
-      ) : null}
+      {definitionLines.map(({ label, values }) =>
+        values?.length ? (
+          <li key={label}>
+            {label}: {values.join(", ")}
+          </li>
+        ) : null
+      )}
       {schedules?.map((change) => (
         <ScheduleLine key={change.schedule_id} change={change} />
       ))}
@@ -228,7 +185,10 @@ function WorkflowActivityItem({
       icon = EyeIcon
       content = (
         <>
-          {actor} viewed a <RunLink wfExecId={event.wf_exec_id} />
+          {actor} viewed a{" "}
+          <WorkflowLink wfExecId={event.wf_exec_id}>
+            <span className="font-medium">run</span>
+          </WorkflowLink>
         </>
       )
       break
@@ -238,9 +198,14 @@ function WorkflowActivityItem({
       content = (
         <>
           {event.actor?.actor_type === "user" ? <>{actor} started a </> : "A "}
-          <RunLink wfExecId={event.wf_exec_id} />{" "}
+          <WorkflowLink wfExecId={event.wf_exec_id}>
+            <span className="font-medium">run</span>
+          </WorkflowLink>{" "}
           <span className="text-muted-foreground">
-            via {formatFieldName(event.trigger_type)}
+            via{" "}
+            {(
+              TRIGGER_LABELS[event.trigger_type] ?? event.trigger_type
+            ).toLowerCase()}
           </span>
           {status && (
             <span className="ml-1 inline-flex items-center gap-1 align-middle text-muted-foreground">
@@ -284,7 +249,7 @@ function WorkflowActivityItem({
   )
 }
 
-function groupEventsByDate(events: WorkflowActivityEvent[]) {
+function groupEventsByDate(events: readonly WorkflowActivityEvent[]) {
   const groups = new Map<string, WorkflowActivityEvent[]>()
   for (const event of events) {
     const date = new Date(event.created_at).toDateString()
@@ -301,113 +266,56 @@ function groupEventsByDate(events: WorkflowActivityEvent[]) {
   }))
 }
 
-function loadMoreLabel(isFetching: boolean, hasError: boolean): string {
-  if (isFetching) {
-    return "Loading..."
-  }
-  return hasError ? "More activity could not be loaded. Retry" : "Load more"
-}
-
 /**
  * Workflow activity from the last 7 days, laid out like the case activity
  * feed: grouped by day with one line per event, newest first.
  */
 export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
-  const {
-    activityItems,
-    activityUsers,
-    activityIsLoading,
-    activityError,
-    hasNextPage,
-    isFetchingNextPage,
-    isFetchNextPageError,
-    fetchNextPage,
-  } = useWorkflowActivity(workflowId)
-  const users = useMemo(() => usersById(activityUsers ?? []), [activityUsers])
-
+  const workspaceId = useWorkspaceId()
+  const history = useHistoryPages<WorkflowActivityEvent>({
+    queryKey: ["workflow-activity", workspaceId, workflowId],
+    fetchPage: (cursor) =>
+      workflowsGetWorkflowActivity({
+        workspaceId,
+        workflowId,
+        limit: PAGE_SIZE,
+        cursor,
+      }),
+    enabled: Boolean(workspaceId && workflowId),
+  })
   const groupedEvents = useMemo(
-    () => groupEventsByDate(activityItems ?? []),
-    [activityItems]
+    () => groupEventsByDate(history.items),
+    [history.items]
   )
 
-  if (activityIsLoading) {
-    return (
+  return (
+    <HistoryPagesView history={history} empty="No activity in the last 7 days.">
       <div className="space-y-4">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="space-y-2">
-            <Skeleton className="h-6 w-full" />
-            <Skeleton className="h-4 w-3/4" />
+        {groupedEvents.map(({ date, events: dateEvents }) => (
+          <div key={date.toISOString()} className="space-y-2">
+            <div className="sticky top-0 z-10 -mt-2 bg-background py-2">
+              <div className="text-sm font-medium">
+                {DATE_HEADER_FORMATTER.format(date)}
+              </div>
+            </div>
+            <div className="relative">
+              <div
+                className="absolute inset-y-0 left-2 w-px bg-border"
+                aria-hidden="true"
+              />
+              <div className="space-y-2">
+                {dateEvents.map((event, index) => (
+                  <WorkflowActivityItem
+                    key={`${event.type}-${event.created_at}-${index}`}
+                    event={event}
+                    users={history.users}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
         ))}
       </div>
-    )
-  }
-
-  // A failed later page keeps the loaded pages and its Load more retry.
-  if (activityError && activityItems === undefined) {
-    return (
-      <div className="flex items-center justify-center p-8">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <AlertCircle className="size-4" />
-          <span>Failed to load activity</span>
-        </div>
-      </div>
-    )
-  }
-
-  if (groupedEvents.length === 0) {
-    return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <Clock className="size-6" />
-          </EmptyMedia>
-          <EmptyTitle>No activity in the last 7 days</EmptyTitle>
-          <EmptyDescription>
-            Edits, publishes, deletes, runs and run views will appear here.
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    )
-  }
-
-  return (
-    <div className="space-y-4">
-      {groupedEvents.map(({ date, events: dateEvents }) => (
-        <div key={date.toISOString()} className="space-y-2">
-          <div className="sticky top-0 z-10 -mt-2 bg-background py-2">
-            <div className="text-sm font-medium">
-              {DATE_HEADER_FORMATTER.format(date)}
-            </div>
-          </div>
-          <div className="relative">
-            <div
-              className="absolute inset-y-0 left-2 w-px bg-border"
-              aria-hidden="true"
-            />
-            <div className="space-y-2">
-              {dateEvents.map((event, index) => (
-                <WorkflowActivityItem
-                  key={`${event.type}-${event.created_at}-${index}`}
-                  event={event}
-                  users={users}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      ))}
-      {hasNextPage && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7"
-          disabled={isFetchingNextPage}
-          onClick={fetchNextPage}
-        >
-          {loadMoreLabel(isFetchingNextPage, isFetchNextPageError)}
-        </Button>
-      )}
-    </div>
+    </HistoryPagesView>
   )
 }

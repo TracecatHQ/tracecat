@@ -1,6 +1,6 @@
 """add workflow event
 
-Revision ID: c7e2a9d41b58
+Revision ID: 3fc29035be5d
 Revises: b6aa55b5d6d0
 Create Date: 2026-12-02 00:00:00.000000
 
@@ -22,7 +22,7 @@ from tracecat.db.tenant_rls import (
 )
 
 # revision identifiers, used by Alembic.
-revision: str = "c7e2a9d41b58"
+revision: str = "3fc29035be5d"
 down_revision: str | None = "b6aa55b5d6d0"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

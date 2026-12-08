@@ -1,4 +1,4 @@
-"""Workflow activity: stored events with change sets, run-view dedupe, grouping and run merging."""
+"""Workflow activity: stored events with change sets, run-view dedupe and run merging."""
 
 from __future__ import annotations
 
@@ -8,8 +8,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import cast
 
+import orjson
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.api.workflow.v1 import WorkflowExecutionInfo
 from temporalio.client import WorkflowExecution, WorkflowExecutionStatus
@@ -42,10 +43,10 @@ from tracecat.workflow.events import activity as activity_module
 from tracecat.workflow.events import service as events_service
 from tracecat.workflow.events.activity import (
     WorkflowActivityService,
-    _ActivityPosition,
     _encode_cursor,
+    _EventCursor,
     _run_started_activity,
-    merge_workflow_updates,
+    _RunCursor,
 )
 from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workflow.events.schemas import (
@@ -375,7 +376,7 @@ async def test_standalone_schedule_edits_record_old_and_new(
 
 
 @pytest.mark.anyio
-async def test_deferred_schedule_writes_leave_the_event_to_their_caller(
+async def test_nested_recording_writes_one_event(
     session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def _noop(*_args: object, **_kwargs: object) -> None:
@@ -384,13 +385,21 @@ async def test_deferred_schedule_writes_leave_the_event_to_their_caller(
     monkeypatch.setattr(bridge, "delete_schedule", _noop)
     wf_id = await _create_workflow(session, svc_role)
     schedule = await _add_schedule(session, svc_role, wf_id)
+    schedules = WorkflowSchedulesService(session, role=svc_role)
 
-    await WorkflowSchedulesService(session, role=svc_role).delete_schedule(
-        schedule.id, commit=False
-    )
+    async with schedules.events.recording_update(wf_id):
+        await session.execute(
+            update(Workflow).where(Workflow.id == wf_id).values(title="Renamed")
+        )
+        # Its own block reads only schedules; the outer block's sections win.
+        await schedules.delete_schedule(schedule.id, commit=False)
     await session.commit()
 
-    assert await _updates(session, wf_id) == []
+    [recorded] = await _updates(session, wf_id)
+    assert recorded.metadata == WorkflowSettingsChange(
+        old={"title": "Activity test"}, new={"title": "Renamed"}
+    )
+    assert [change.schedule_id for change in recorded.schedules] == [schedule.id]
 
 
 @pytest.mark.anyio
@@ -450,15 +459,18 @@ async def test_case_trigger_edits_record_old_and_new(
     await service.update_case_trigger(
         wf_id, CaseTriggerUpdate(tag_filters=["phishing"]), create_missing_tags=True
     )
-    # A caller that defers the commit owns the event, so this one writes none.
+    # A deferred commit still records, in the caller's transaction.
     await service.update_case_trigger(
         wf_id, CaseTriggerUpdate(tag_filters=[]), commit=False
     )
     await session.commit()
 
-    [update] = await _updates(session, wf_id)
-    assert update.case_trigger == WorkflowSettingsChange(
+    added, removed = await _updates(session, wf_id)
+    assert added.case_trigger == WorkflowSettingsChange(
         old={"tag_filters": []}, new={"tag_filters": ["phishing"]}
+    )
+    assert removed.case_trigger == WorkflowSettingsChange(
+        old={"tag_filters": ["phishing"]}, new={"tag_filters": []}
     )
     stored = await session.scalar(
         select(CaseTrigger.tag_filters).where(CaseTrigger.workflow_id == wf_id)
@@ -551,54 +563,8 @@ def test_run_started_activity_names_trigger_user_or_system() -> None:
     assert by_webhook.actor.actor_type == ChangeActorType.SYSTEM
 
 
-def test_merge_workflow_updates_keeps_net_change() -> None:
-    schedule_id = uuid.uuid4()
-    added_schedule_id = uuid.uuid4()
-    older = WorkflowUpdatedEvent(
-        metadata=WorkflowSettingsChange(old={"title": "A"}, new={"title": "B"}),
-        definition=WorkflowDefinitionChange(actions_added=["x"]),
-        schedules=[
-            WorkflowScheduleChange(
-                schedule_id=schedule_id, old={"cron": "1"}, new={"cron": "2"}
-            ),
-            WorkflowScheduleChange(
-                schedule_id=added_schedule_id, old=None, new={"cron": "5"}
-            ),
-        ],
-    )
-    newer = WorkflowUpdatedEvent(
-        metadata=WorkflowSettingsChange(
-            old={"title": "B", "status": "offline"},
-            new={"title": "A", "status": "online"},
-        ),
-        definition=WorkflowDefinitionChange(actions_edited=["x", "y"]),
-        schedules=[
-            WorkflowScheduleChange(
-                schedule_id=schedule_id, old={"cron": "2"}, new={"cron": "3"}
-            ),
-            WorkflowScheduleChange(
-                schedule_id=added_schedule_id, old={"cron": "5"}, new=None
-            ),
-        ],
-    )
-
-    merged = merge_workflow_updates(older, newer)
-
-    assert merged.metadata == WorkflowSettingsChange(
-        old={"status": "offline"}, new={"status": "online"}
-    )
-    assert merged.definition == WorkflowDefinitionChange(
-        actions_added=["x"], actions_edited=["y"]
-    )
-    assert merged.schedules == [
-        WorkflowScheduleChange(
-            schedule_id=schedule_id, old={"cron": "1"}, new={"cron": "3"}
-        )
-    ]
-
-
 @pytest.mark.anyio
-async def test_list_activity_groups_one_actors_consecutive_updates(
+async def test_list_activity_lists_each_update_on_its_own(
     session: AsyncSession,
     svc_role: Role,
     service_account_role: Role,
@@ -612,12 +578,6 @@ async def test_list_activity_groups_one_actors_consecutive_updates(
     await by_user.update_workflow(wf_id, WorkflowUpdate(description="D"))
     await by_account.update_workflow(wf_id, WorkflowUpdate(title="Three"))
     await by_user.update_workflow(wf_id, WorkflowUpdate(title="Four"))
-    events = await _events(session, wf_id)
-    now = datetime.now(UTC)
-    # The oldest of the user's first run of updates is outside the window.
-    for event, minutes_ago in zip(events[-5:], (20, 14, 13, 12, 11), strict=True):
-        event.created_at = now - timedelta(minutes=minutes_ago)
-    await session.commit()
 
     service = WorkflowActivityService(session, role=svc_role)
     for limit in (1, 2, 10):
@@ -631,18 +591,16 @@ async def test_list_activity_groups_one_actors_consecutive_updates(
             if not page.has_more:
                 break
             cursor = page.next_cursor
-        assert all(isinstance(item, WorkflowUpdatedActivity) for item in items)
         updates = [item for item in items if isinstance(item, WorkflowUpdatedActivity)]
         assert [
             update.metadata.new if update.metadata else None for update in updates
         ] == [
             {"title": "Four"},
             {"title": "Three"},
-            {"title": "Two", "description": "D"},
+            {"description": "D"},
+            {"title": "Two"},
             {"title": "One"},
         ]
-        assert updates[2].metadata is not None
-        assert updates[2].metadata.old["title"] == "One"
 
 
 @pytest.mark.anyio
@@ -1010,8 +968,7 @@ async def test_list_activity_rejects_bad_cursors(
 
     def cursor_at(created_at: datetime) -> str:
         return _encode_cursor(
-            wf_id,
-            _ActivityPosition(created_at=created_at, is_event=False, seq=0, run_id="x"),
+            _RunCursor(workflow_id=wf_id, created_at=created_at, run_id="x")
         )
 
     # Rounding or UTC conversion of either extreme would overflow.
@@ -1021,11 +978,27 @@ async def test_list_activity_rejects_bad_cursors(
     # Stored events are referenced by public ID, not the shared sequence.
     assert '"seq"' not in base64.urlsafe_b64decode(other_page.next_cursor).decode()
     unknown_event = _encode_cursor(
-        wf_id,
-        _ActivityPosition(created_at=now, is_event=True, seq=1, run_id=""),
-        event_id=uuid.uuid4(),
+        _EventCursor(workflow_id=wf_id, created_at=now, event_id=uuid.uuid4())
     )
-    for cursor in ("not-a-cursor", other_page.next_cursor, future, unknown_event):
+    # A cursor names an event or a run, never both.
+    both = base64.urlsafe_b64encode(
+        orjson.dumps(
+            {
+                "kind": "run",
+                "workflow_id": str(wf_id),
+                "created_at": now.isoformat(),
+                "run_id": "x",
+                "event_id": str(uuid.uuid4()),
+            }
+        )
+    ).decode()
+    for cursor in (
+        "not-a-cursor",
+        other_page.next_cursor,
+        future,
+        unknown_event,
+        both,
+    ):
         with pytest.raises(PaginationError):
             await service.list_activity(wf_id, PageParams(cursor=cursor))
     # A cursor the sliding window has passed ends the feed.

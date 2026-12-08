@@ -109,6 +109,7 @@ from tracecat.workflow.events.schemas import (
     WorkflowPublishedEvent,
 )
 from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.types import DRAFT_SECTIONS
 from tracecat.workflow.executions.enums import ExecutionType, TriggerType
 from tracecat.workflow.executions.rerun import (
     WorkflowRerunPlan,
@@ -669,7 +670,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
         )
         result = await self.session.execute(statement)
         workflow = result.scalar_one()
-        before = await self.events.capture(workflow_uuid)
         if "object" in set_fields:
             graph = RFGraph.model_validate(set_fields["object"])
             normalized_graph = graph.normalize_action_ids()
@@ -679,11 +679,11 @@ class WorkflowsManagementService(BaseWorkspaceService):
         if "expects" in set_fields:
             workflow.expects_order = expects_key_order(set_fields["expects"])
 
-        for key, value in set_fields.items():
-            # Safe because params has been validated
-            setattr(workflow, key, value)
-        self.session.add(workflow)
-        await self.events.record_workflow_updated(workflow_uuid, before)
+        async with self.events.recording_update(workflow_uuid):
+            for key, value in set_fields.items():
+                # Safe because params has been validated
+                setattr(workflow, key, value)
+            self.session.add(workflow)
         await self.session.commit()
         await self.session.refresh(workflow)
         return workflow
@@ -1405,24 +1405,26 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 },
             )
 
-        before = await self.events.capture(WorkflowUUID.new(workflow.id))
         dsl = DSLInput.model_validate(definition.content)
-        for field, value in self._workflow_fields_from_dsl(dsl).items():
-            setattr(workflow, field, value)
-        workflow.alias = definition.alias
-        workflow.version = definition.version
-        workflow.registry_lock = definition.registry_lock
-        workflow.graph_version += 1
+        async with self.events.recording_update(
+            WorkflowUUID.new(workflow.id), DRAFT_SECTIONS
+        ):
+            for field, value in self._workflow_fields_from_dsl(dsl).items():
+                setattr(workflow, field, value)
+            workflow.alias = definition.alias
+            workflow.version = definition.version
+            workflow.registry_lock = definition.registry_lock
+            workflow.graph_version += 1
 
-        await self.session.execute(
-            sa.delete(Action).where(
-                Action.workspace_id == self.workspace_id,
-                Action.workflow_id == workflow.id,
+            await self.session.execute(
+                sa.delete(Action).where(
+                    Action.workspace_id == self.workspace_id,
+                    Action.workflow_id == workflow.id,
+                )
             )
-        )
-        await self.create_actions_from_dsl(dsl, workflow.id)
-        await self.session.flush()
-        await self.session.refresh(workflow, ["actions"])
+            await self.create_actions_from_dsl(dsl, workflow.id)
+            await self.session.flush()
+            await self.session.refresh(workflow, ["actions"])
 
         layout = auto_generate_layout(
             [
@@ -1442,7 +1444,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
             for item in layout["actions"]
             if item["ref"] in ref_to_action_id
         ]
-        await self.events.record_workflow_updated(WorkflowUUID.new(workflow.id), before)
         graph_service = WorkflowGraphService(self.session, role=self.role)
         await graph_service.apply_operations_to_locked_workflow(
             workflow,
@@ -1678,13 +1679,16 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 self.session.add(workflow)
                 await self.session.flush()
 
+            workflow_uuid = WorkflowUUID.new(workflow.id)
             case_trigger_service = CaseTriggersService(self.session, role=self.role)
-            await case_trigger_service.upsert_case_trigger(
-                WorkflowUUID.new(workflow.id),
-                external_defn.case_trigger,
-                create_missing_tags=True,
-                commit=False,
-            )
+            # Setting up a new workflow is part of creating it, not an update.
+            async with self.events.recording_update(workflow_uuid, frozenset()):
+                await case_trigger_service.upsert_case_trigger(
+                    workflow_uuid,
+                    external_defn.case_trigger,
+                    create_missing_tags=True,
+                    commit=False,
+                )
         await self.session.commit()
         # Keep server-generated fields loaded for response serialization.
         await self.session.refresh(workflow)
