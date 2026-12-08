@@ -286,7 +286,7 @@ TRACECAT__TUNNEL_AGENT_IMAGE=<agent-image>
 
 `TRACECAT__TUNNEL_PUBLIC_HOST` is the hostname or IP address agents dial. The `tunnel-server` service publishes `TRACECAT__TUNNEL_PUBLIC_PORT`; pick another port if Caddy already uses `443`. Without `TRACECAT__TUNNEL_AGENT_IMAGE`, Tracecat shows only the Linux command.
 
-On Kubernetes, enable the tunnel server in the Helm chart. See [Tunnels](/self-hosting/kubernetes#tunnels).
+On Kubernetes, enable `tunnelServer` in the Helm chart. This needs a chart release with tunnel server support.
 
 ## Route actions through a tunnel
 
