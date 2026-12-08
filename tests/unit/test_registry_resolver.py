@@ -2,12 +2,29 @@
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tracecat.exceptions import EntitlementRequired, RegistryError
+from tracecat.auth.types import Role
+from tracecat.dsl.common import create_default_execution_context
+from tracecat.dsl.schemas import ActionStatement, RunActionInput, RunContext
+from tracecat.exceptions import (
+    EntitlementRequired,
+    RegistryError,
+    RegistryValidationError,
+)
 from tracecat.executor import registry_resolver
+from tracecat.executor import service as executor_service
+from tracecat.executor.schemas import (
+    ActionImplementation,
+    ExecutorResultSuccess,
+    ResolvedContext,
+)
+from tracecat.expressions.expectations import create_expectation_model
+from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.registry.actions.schemas import TemplateActionDefinition
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.versions.schemas import (
     RegistryVersionManifest,
@@ -848,3 +865,458 @@ class TestCollectActionSecretsFromManifest:
             )
 
         assert "not bound in registry_lock" in str(exc_info.value)
+
+
+def _make_template_definition_dict(
+    *,
+    namespace: str,
+    name: str,
+    expects: dict[str, dict],
+    step_args: dict[str, object] | None = None,
+    step_action: str = "core.bench.noop",
+) -> dict:
+    args = (
+        step_args
+        if step_args is not None
+        else {field_name: f"${{{{ inputs.{field_name} }}}}" for field_name in expects}
+    )
+    return {
+        "name": name,
+        "namespace": namespace,
+        "title": f"{namespace}.{name}",
+        "description": "Test template",
+        "display_group": "Testing",
+        "expects": expects,
+        "steps": [
+            {
+                "ref": "run",
+                "action": step_action,
+                "args": args,
+            }
+        ],
+        "returns": "${{ steps.run.result }}",
+    }
+
+
+def _make_template_manifest(
+    action_name: str,
+    expects: dict[str, dict],
+    *,
+    step_action: str = "core.bench.noop",
+) -> RegistryVersionManifest:
+    namespace, name = action_name.rsplit(".", 1)
+    return _make_manifest(
+        {
+            action_name: {
+                "type": "template",
+                "template_action": {
+                    "definition": _make_template_definition_dict(
+                        namespace=namespace,
+                        name=name,
+                        expects=expects,
+                        step_action=step_action,
+                    )
+                },
+            },
+            step_action: {
+                "type": "udf",
+                "url": "tracecat_registry",
+                "module": "tracecat_registry.test",
+                "name": "noop",
+            },
+        }
+    )
+
+
+class TestTemplateActionModelCache:
+    """Tests for cached template definitions and compiled Pydantic args models."""
+
+    @pytest.mark.anyio
+    async def test_template_action_caches_definition_and_args_model_across_invocations(
+        self,
+    ):
+        """Repeated template executions reuse both TemplateActionDefinition and args_model."""
+        action_name = "tools.acme.notify"
+        step_action = "core.bench.noop"
+        manifest = _make_template_manifest(
+            action_name,
+            expects={
+                "message": {"type": "str"},
+                "tags": {"type": "list[str]", "default": ["default"]},
+            },
+            step_action=step_action,
+        )
+        entry = registry_resolver.ManifestCacheEntry(manifest=manifest)
+        lock = RegistryLock(
+            origins={"tracecat_registry": "1.0.0"},
+            actions={
+                action_name: "tracecat_registry",
+                step_action: "tracecat_registry",
+            },
+        )
+        org_id = uuid.uuid4()
+        ws_id = uuid.uuid4()
+        role = Role(
+            type="service",
+            user_id=uuid.uuid4(),
+            organization_id=org_id,
+            workspace_id=ws_id,
+            service_id="tracecat-executor",
+        )
+        ctx = executor_service.DispatchActionContext(role=role)
+        run_input = RunActionInput(
+            task=ActionStatement(ref="t1", action=action_name, args={"message": "hi"}),
+            exec_context=create_default_execution_context(),
+            run_context=RunContext(
+                wf_id=WorkflowUUID.from_legacy("wf-" + "0" * 32),
+                wf_exec_id="wf-" + "0" * 32 + ":exec-" + "0" * 32,
+                wf_run_id=uuid.uuid4(),
+                environment="default",
+                logical_time=datetime.now(UTC),
+            ),
+            registry_lock=lock,
+        )
+
+        class _EchoBackend:
+            async def execute(self, **kwargs: object) -> ExecutorResultSuccess:
+                rc = kwargs["resolved_context"]
+                assert isinstance(rc, ResolvedContext)
+                return ExecutorResultSuccess(result=dict(rc.evaluated_args))
+
+        with (
+            patch.object(
+                registry_resolver,
+                "_get_manifest_entry",
+                new_callable=AsyncMock,
+                return_value=entry,
+            ),
+            patch.object(
+                executor_service,
+                "_mint_action_executor_token",
+                return_value="tok",
+            ),
+            patch.object(
+                TemplateActionDefinition,
+                "model_validate",
+                wraps=TemplateActionDefinition.model_validate,
+            ) as validate_spy,
+            patch.object(
+                executor_service,
+                "create_expectation_model",
+                wraps=create_expectation_model,
+            ) as create_model_spy,
+        ):
+            impl = await registry_resolver.resolve_action(action_name, lock, org_id)
+            assert impl.get_cached_template_definition() is not None
+
+            resolved = ResolvedContext(
+                action_impl=impl,
+                evaluated_args={"message": "hello"},
+                workspace_id=str(ws_id),
+                workflow_id=str(run_input.run_context.wf_id),
+                run_id=str(run_input.run_context.wf_run_id),
+                executor_token="tok",
+            )
+            first = await executor_service._execute_template_action(
+                backend=_EchoBackend(),  # ty: ignore[invalid-argument-type]
+                input=run_input,
+                ctx=ctx,
+                resolved_context=resolved,
+                timeout=30.0,
+                provenance={},
+            )
+            # Mutate returned default list to verify cached defaults stay isolated.
+            first["tags"].append("mutated")
+
+            second = await executor_service._execute_template_action(
+                backend=_EchoBackend(),  # ty: ignore[invalid-argument-type]
+                input=run_input,
+                ctx=ctx,
+                resolved_context=resolved,
+                timeout=30.0,
+                provenance={},
+            )
+
+        assert validate_spy.call_count == 0
+        assert create_model_spy.call_count == 1
+        assert create_model_spy.call_args.kwargs["include_ui_metadata"] is False
+        assert second == {"message": "hello", "tags": ["default"]}
+        assert impl.get_cached_template_args_model() is not None
+
+    @pytest.mark.anyio
+    async def test_org_templates_with_same_action_name_never_share_cached_args_model(
+        self,
+    ):
+        """Org A and Org B templates with identical action names stay strictly isolated."""
+        org_a = uuid.uuid4()
+        org_b = uuid.uuid4()
+        vid_a = uuid.uuid4()
+        vid_b = uuid.uuid4()
+        custom_origin = "git+ssh://git@github.com/shared/custom.git"
+        action_name = "acme.custom.dispatch"
+        step_action = "core.bench.noop"
+
+        entry_a = registry_resolver.ManifestCacheEntry(
+            manifest=_make_template_manifest(
+                action_name,
+                expects={"ticket_id": {"type": "int"}},
+                step_action=step_action,
+            )
+        )
+        entry_b = registry_resolver.ManifestCacheEntry(
+            manifest=_make_template_manifest(
+                action_name,
+                expects={"channel": {"type": 'enum["ops", "sec"]'}},
+                step_action=step_action,
+            )
+        )
+
+        lock_a = RegistryLock(
+            origins={custom_origin: "v1"},
+            actions={action_name: custom_origin, step_action: custom_origin},
+        )
+        lock_b = RegistryLock(
+            origins={custom_origin: "v2"},
+            actions={action_name: custom_origin, step_action: custom_origin},
+        )
+
+        async def resolve_id(
+            _origin: str, _version: str, organization_id: uuid.UUID | None
+        ) -> uuid.UUID:
+            return vid_a if organization_id == org_a else vid_b
+
+        async def load_entry(
+            _version_id: uuid.UUID, organization_id: uuid.UUID | None
+        ) -> registry_resolver.ManifestCacheEntry:
+            return entry_a if organization_id == org_a else entry_b
+
+        class _EchoBackend:
+            async def execute(self, **kwargs: object) -> ExecutorResultSuccess:
+                rc = kwargs["resolved_context"]
+                assert isinstance(rc, ResolvedContext)
+                return ExecutorResultSuccess(result=dict(rc.evaluated_args))
+
+        def _make_ctx_and_input(
+            org_id: uuid.UUID, lock: RegistryLock
+        ) -> tuple[executor_service.DispatchActionContext, RunActionInput, uuid.UUID]:
+            ws_id = uuid.uuid4()
+            role = Role(
+                type="service",
+                user_id=uuid.uuid4(),
+                organization_id=org_id,
+                workspace_id=ws_id,
+                service_id="tracecat-executor",
+            )
+            run_input = RunActionInput(
+                task=ActionStatement(ref="t1", action=action_name, args={}),
+                exec_context=create_default_execution_context(),
+                run_context=RunContext(
+                    wf_id=WorkflowUUID.from_legacy("wf-" + "0" * 32),
+                    wf_exec_id="wf-" + "0" * 32 + ":exec-" + "0" * 32,
+                    wf_run_id=uuid.uuid4(),
+                    environment="default",
+                    logical_time=datetime.now(UTC),
+                ),
+                registry_lock=lock,
+            )
+            return executor_service.DispatchActionContext(role=role), run_input, ws_id
+
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                side_effect=resolve_id,
+            ),
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                side_effect=load_entry,
+            ),
+            patch.object(
+                executor_service,
+                "_mint_action_executor_token",
+                return_value="tok",
+            ),
+        ):
+            impl_a = await registry_resolver.resolve_action(action_name, lock_a, org_a)
+            impl_b = await registry_resolver.resolve_action(action_name, lock_b, org_b)
+
+            ctx_a, input_a, ws_a = _make_ctx_and_input(org_a, lock_a)
+            ctx_b, input_b, ws_b = _make_ctx_and_input(org_b, lock_b)
+
+            res_a = await executor_service._execute_template_action(
+                backend=_EchoBackend(),  # ty: ignore[invalid-argument-type]
+                input=input_a,
+                ctx=ctx_a,
+                resolved_context=ResolvedContext(
+                    action_impl=impl_a,
+                    evaluated_args={"ticket_id": 42},
+                    workspace_id=str(ws_a),
+                    workflow_id=str(input_a.run_context.wf_id),
+                    run_id=str(input_a.run_context.wf_run_id),
+                    executor_token="tok",
+                ),
+                timeout=30.0,
+                provenance={},
+            )
+            res_b = await executor_service._execute_template_action(
+                backend=_EchoBackend(),  # ty: ignore[invalid-argument-type]
+                input=input_b,
+                ctx=ctx_b,
+                resolved_context=ResolvedContext(
+                    action_impl=impl_b,
+                    evaluated_args={"channel": "sec"},
+                    workspace_id=str(ws_b),
+                    workflow_id=str(input_b.run_context.wf_id),
+                    run_id=str(input_b.run_context.wf_run_id),
+                    executor_token="tok",
+                ),
+                timeout=30.0,
+                provenance={},
+            )
+
+            assert res_a == {"ticket_id": 42}
+            assert res_b == {"channel": "sec"}
+            assert impl_a is not impl_b
+            assert (
+                impl_a.get_cached_template_definition()
+                is not impl_b.get_cached_template_definition()
+            )
+            assert (
+                impl_a.get_cached_template_args_model()
+                is not impl_b.get_cached_template_args_model()
+            )
+
+            # Cross-org payloads must fail validation against the other org's cached model.
+            with pytest.raises(RegistryValidationError):
+                await executor_service._execute_template_action(
+                    backend=_EchoBackend(),  # ty: ignore[invalid-argument-type]
+                    input=input_a,
+                    ctx=ctx_a,
+                    resolved_context=ResolvedContext(
+                        action_impl=impl_a,
+                        evaluated_args={"channel": "sec"},
+                        workspace_id=str(ws_a),
+                        workflow_id=str(input_a.run_context.wf_id),
+                        run_id=str(input_a.run_context.wf_run_id),
+                        executor_token="tok",
+                    ),
+                    timeout=30.0,
+                    provenance={},
+                )
+
+    def test_action_implementation_cache_invalidates_on_copy_and_preserves_equality(
+        self,
+    ):
+        """model_copy with a new template_definition drops stale cache; equality ignores cache."""
+        raw_a = _make_template_definition_dict(
+            namespace="tools.test",
+            name="one",
+            expects={"x": {"type": "int"}},
+        )
+        raw_b = _make_template_definition_dict(
+            namespace="tools.test",
+            name="one",
+            expects={"y": {"type": "str"}},
+        )
+        impl_cached = ActionImplementation(
+            type="template",
+            action_name="tools.test.one",
+            template_definition=raw_a,
+        )
+        impl_uncached = ActionImplementation(
+            type="template",
+            action_name="tools.test.one",
+            template_definition=raw_a,
+        )
+        parsed_a = TemplateActionDefinition.model_validate(raw_a)
+        model_a = create_expectation_model(parsed_a.expects, include_ui_metadata=False)
+        impl_cached.cache_template_action(parsed_a, args_model=model_a)
+
+        assert impl_cached == impl_uncached
+        assert "_compiled_template" not in impl_cached.model_dump()
+        assert impl_cached.get_cached_template_definition() is parsed_a
+        assert impl_cached.get_cached_template_args_model() is model_a
+
+        # Replacing template_definition via model_copy must not expose stale cache.
+        copied = impl_cached.model_copy(update={"template_definition": raw_b})
+        assert copied.get_cached_template_definition() is None
+        assert copied.get_cached_template_args_model() is None
+
+    @pytest.mark.anyio
+    async def test_invalid_template_expects_raises_at_execution_and_is_not_cached(
+        self,
+    ):
+        """Invalid expects type fails with RegistryValidationError at runtime, not resolve."""
+        action_name = "tools.acme.bad_schema"
+        step_action = "core.bench.noop"
+        manifest = _make_template_manifest(
+            action_name,
+            expects={"broken": {"type": "list"}},
+            step_action=step_action,
+        )
+        entry = registry_resolver.ManifestCacheEntry(manifest=manifest)
+        lock = RegistryLock(
+            origins={"tracecat_registry": "1.0.0"},
+            actions={
+                action_name: "tracecat_registry",
+                step_action: "tracecat_registry",
+            },
+        )
+        org_id = uuid.uuid4()
+        ws_id = uuid.uuid4()
+        role = Role(
+            type="service",
+            user_id=uuid.uuid4(),
+            organization_id=org_id,
+            workspace_id=ws_id,
+            service_id="tracecat-executor",
+        )
+        run_input = RunActionInput(
+            task=ActionStatement(ref="t1", action=action_name, args={}),
+            exec_context=create_default_execution_context(),
+            run_context=RunContext(
+                wf_id=WorkflowUUID.from_legacy("wf-" + "0" * 32),
+                wf_exec_id="wf-" + "0" * 32 + ":exec-" + "0" * 32,
+                wf_run_id=uuid.uuid4(),
+                environment="default",
+                logical_time=datetime.now(UTC),
+            ),
+            registry_lock=lock,
+        )
+
+        class _NoopBackend:
+            async def execute(self, **_kwargs: object) -> ExecutorResultSuccess:
+                return ExecutorResultSuccess(result={})
+
+        with patch.object(
+            registry_resolver,
+            "_get_manifest_entry",
+            new_callable=AsyncMock,
+            return_value=entry,
+        ):
+            impl = await registry_resolver.resolve_action(action_name, lock, org_id)
+
+        assert impl.get_cached_template_definition() is not None
+        assert impl.get_cached_template_args_model() is None
+
+        with pytest.raises(RegistryValidationError):
+            await executor_service._execute_template_action(
+                backend=_NoopBackend(),  # ty: ignore[invalid-argument-type]
+                input=run_input,
+                ctx=executor_service.DispatchActionContext(role=role),
+                resolved_context=ResolvedContext(
+                    action_impl=impl,
+                    evaluated_args={"broken": []},
+                    workspace_id=str(ws_id),
+                    workflow_id=str(run_input.run_context.wf_id),
+                    run_id=str(run_input.run_context.wf_run_id),
+                    executor_token="tok",
+                ),
+                timeout=30.0,
+                provenance={},
+            )
+
+        assert impl.get_cached_template_args_model() is None

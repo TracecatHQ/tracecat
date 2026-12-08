@@ -5,7 +5,12 @@ import lark
 import pytest
 from pydantic import ValidationError
 
-from tracecat.expressions.expectations import ExpectedField, create_expectation_model
+from tracecat.expressions.expectations import (
+    ExpectedField,
+    create_expectation_model,
+    parse_type,
+    type_parser,
+)
 from tracecat.workflow.management.utils import build_trigger_inputs_schema
 
 _SCHEMA: dict[str, dict[str, Any]] = {
@@ -425,3 +430,14 @@ def test_trigger_input_schema_default_values_are_applied():
     assert validated_instance_complete.message == "Custom message"
     assert validated_instance_complete.threshold == 0.75
     assert validated_instance_complete.tags == ["custom", "tags"]
+
+
+def test_type_parser_uses_lalr_and_handles_nested_unions_and_references():
+    """type_parser runs with LALR and parses multi-way/nested unions cleanly."""
+    assert type_parser.options.parser == "lalr"
+    assert parse_type("int | str | None", "f") == int | str | None
+    assert parse_type("list[int | str]", "f") == list[int | str]
+    assert parse_type("dict[str, list[int | None]]", "f") == dict[str, list[int | None]]
+    assert parse_type("dict | None", "f") == dict[str, Any] | None
+    assert parse_type("$MyRef", "f") == "$MyRef"
+    assert parse_type("$int", "f") == "$int"

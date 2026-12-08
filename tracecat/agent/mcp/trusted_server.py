@@ -83,6 +83,10 @@ from tracecat.agent.resources.tools import (
     resolve_resource_tool_call,
 )
 from tracecat.agent.tokens import MCPTokenClaims, UserMCPServerClaim, verify_mcp_token
+from tracecat.agent.tool_search import (
+    ALWAYS_LOAD_MAX_TOOLS,
+    ANTHROPIC_ALWAYS_LOAD_META_KEY,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.concurrency import gather_or_cancel
@@ -750,6 +754,7 @@ def _build_scoped_tool(
     description: str,
     parameters_json_schema: dict[str, Any],
     registry_tool: bool = False,
+    always_load: bool = False,
     claims: MCPTokenClaims,
 ) -> TracecatScopedTool:
     schema = (
@@ -757,11 +762,13 @@ def _build_scoped_tool(
         if registry_tool
         else parameters_json_schema
     )
+    meta = {ANTHROPIC_ALWAYS_LOAD_META_KEY: True} if always_load else None
     return TracecatScopedTool(
         name=tool_name,
         description=description,
         parameters=schema,
         claims=claims,
+        meta=meta,
     )
 
 
@@ -894,6 +901,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     registry_tool_count = 0
     internal_tool_count = 0
     user_mcp_tool_count = 0
+    always_load_set = frozenset(claims.always_load_actions[:ALWAYS_LOAD_MAX_TOOLS])
 
     registry_action_names = _registry_action_names(claims)
     registry_coro = (
@@ -923,6 +931,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
                     description=definition.description,
                     parameters_json_schema=definition.parameters_json_schema,
                     registry_tool=True,
+                    always_load=canonical_mcp_tool_name(action_name) in always_load_set,
                     claims=claims,
                 )
             )
@@ -939,6 +948,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
                     tool_name=action_name_to_mcp_tool_name(tool_name),
                     description=definition.description,
                     parameters_json_schema=definition.parameters_json_schema,
+                    always_load=canonical_mcp_tool_name(tool_name) in always_load_set,
                     claims=claims,
                 )
             )
@@ -950,6 +960,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
             description=definition.description,
             parameters_json_schema=definition.parameters_json_schema,
             registry_tool=True,
+            always_load=canonical_mcp_tool_name(definition.name) in always_load_set,
             claims=claims,
         )
         for definition in resource_definitions
@@ -974,6 +985,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
                     tool_name=tool_name,
                     description=definition.description,
                     parameters_json_schema=definition.parameters_json_schema,
+                    always_load=canonical_mcp_tool_name(tool_name) in always_load_set,
                     claims=claims,
                 )
             )

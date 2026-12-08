@@ -920,39 +920,41 @@ class AgentSessionService(BaseWorkspaceService):
         entity_type = AgentSessionEntity(agent_session.entity_type)
         match entity_type:
             case AgentSessionEntity.CASE:
-                stmt = select(Case).where(
+                stmt = select(Case.id, Case.summary, Case.severity, Case.status).where(
                     Case.id == agent_session.entity_id,
                     Case.workspace_id == self.workspace_id,
                 )
                 result = await self.session.execute(stmt)
-                case = result.scalar_one_or_none()
-                if case is None:
+                case_row = result.tuples().one_or_none()
+                if case_row is None:
                     return None
+                case_id, summary, severity, status = case_row
                 return ArtifactAdapter.validate_python(
                     {
                         "type": "case",
-                        "id": str(case.id),
-                        "title": case.summary,
-                        "severity": case.severity.value,
-                        "status": case.status.value,
+                        "id": str(case_id),
+                        "title": summary,
+                        "severity": severity.value,
+                        "status": status.value,
                     }
                 )
             case AgentSessionEntity.WORKFLOW:
-                stmt = select(Workflow).where(
+                stmt = select(Workflow.id, Workflow.title, Workflow.status).where(
                     Workflow.id == agent_session.entity_id,
                     Workflow.workspace_id == self.workspace_id,
                 )
                 result = await self.session.execute(stmt)
-                workflow = result.scalar_one_or_none()
-                if workflow is None:
+                workflow_row = result.tuples().one_or_none()
+                if workflow_row is None:
                     return None
+                workflow_id, title, status = workflow_row
                 return ArtifactAdapter.validate_python(
                     {
                         "type": "workflow",
-                        "id": str(workflow.id),
-                        "title": workflow.title,
+                        "id": str(workflow_id),
+                        "title": title,
                         "color": "#64748b",
-                        "isPublished": workflow.status == "online",
+                        "isPublished": status == "online",
                     }
                 )
             case _:
