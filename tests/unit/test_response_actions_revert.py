@@ -3,11 +3,15 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecutionStatus
 
 from tracecat.auth.types import Role
-from tracecat.db.models import ResponseAction, Workflow
+from tracecat.cases.event_schemas import ResponseRunEvent
+from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
+from tracecat.cases.service import CasesService, CaseTasksService
+from tracecat.db.models import CaseEvent, ResponseAction, Workflow
 from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -26,6 +30,7 @@ from tracecat.response_actions.calls import (
     validate_call_args,
     validate_prompt,
 )
+from tracecat.response_actions.case_events import record_response_dispatch
 from tracecat.response_actions.check_runs import start_check_run
 from tracecat.response_actions.enums import ResponseActionCallKind
 from tracecat.response_actions.revert_runs import start_revert_run
@@ -461,7 +466,7 @@ class _Executions:
         return self.inputs, self.result
 
     def create_workflow_execution_nowait(self, **kwargs: Any) -> dict[str, Any]:
-        wf_exec_id = generate_exec_id(kwargs["wf_id"])
+        wf_exec_id = kwargs.get("wf_exec_id") or generate_exec_id(kwargs["wf_id"])
         self.runs[wf_exec_id] = _Execution(status=WorkflowExecutionStatus.RUNNING)
         self.started.append(kwargs)
         return {
@@ -478,6 +483,66 @@ async def _revert(
         service, cast(WorkflowExecutionsService, executions), wf_exec_id
     )
     return response["wf_exec_id"]
+
+
+async def test_case_response_calls_record_phase_and_source(
+    service: ResponseActionsService,
+) -> None:
+    action, _ = await _delete_database(service)
+    case = await CasesService(service.session, role=service.role).create_case(
+        CaseCreate(
+            summary="Case with a response",
+            description="",
+            status="new",
+            priority="unknown",
+            severity="unknown",
+        )
+    )
+    case_id = case.id
+    task = await CaseTasksService(service.session, role=service.role).create_task(
+        case_id, CaseTaskCreate(title="Respond", response_action_id=action.id)
+    )
+    # A comment-started source has no task correlation. Its verified case
+    # association was recorded by the comment outbox.
+    source_id = generate_exec_id(WorkflowUUID.new(action.id))
+    await record_response_dispatch(
+        service.session,
+        service.role,
+        case_id,
+        ResponseRunEvent(response_action_id=action.id, execution_id=source_id),
+    )
+    await service.session.commit()
+    executions = _Executions(
+        runs={source_id: _Execution()},
+        inputs={"db_instance_id": "db-1"},
+        result={"final_snapshot_id": "snap-1"},
+    )
+    pre_check_id = await _check(
+        service,
+        executions,
+        action,
+        ResponseActionCheckRunCreate(
+            case_task_id=task.id, inputs={"db_instance_id": "db-1"}
+        ),
+    )
+    check_id = await _check(
+        service, executions, action, ResponseActionCheckRunCreate(wf_exec_id=source_id)
+    )
+    revert_id = await _revert(service, executions, source_id)
+    rows = (
+        await service.session.scalars(
+            select(CaseEvent).where(CaseEvent.case_id == case_id)
+        )
+    ).all()
+    dispatches = {row.type.value: row.data for row in rows}
+    assert dispatches["response_action_pre_check"]["execution_id"] == pre_check_id
+    assert "source_execution_id" not in dispatches["response_action_pre_check"]
+    assert dispatches["response_action_post_check"]["execution_id"] == check_id
+    assert dispatches["response_action_post_check"]["source_execution_id"] == source_id
+    assert dispatches["response_action_post_check"]["source_run_id"] == "run-1"
+    assert dispatches["response_action_revert"]["execution_id"] == revert_id
+    assert dispatches["response_action_revert"]["source_execution_id"] == source_id
+    assert dispatches["response_action_revert"]["attempt"] == 1
 
 
 async def test_revert_runs_the_revert_workflow_once(

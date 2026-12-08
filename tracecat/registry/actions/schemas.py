@@ -200,6 +200,18 @@ class RegistryActionAvailability(BaseModel):
     )
 
 
+class RegistryActionReadinessRead(BaseModel):
+    """Registry actions whose required credentials a workspace has not set up."""
+
+    unconfigured_actions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Actions missing a required workspace secret, secret key, or "
+            "connected OAuth integration"
+        ),
+    )
+
+
 class RegistryActionReadMinimal(BaseModel):
     """API minimal read model for a registered action."""
 

@@ -102,6 +102,7 @@ from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.query.errors import TracecatQueryOverflowError, TracecatQueryTimeoutError
 from tracecat.query.lexical_types import LexicalSearchError, SearchMode
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.case_events import prepare_case_response_run
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.chain_context import current_trigger_chain
@@ -1110,9 +1111,13 @@ async def _run_response_action(
             exec_service = await WorkflowExecutionsService.connect(
                 role=role, session=session
             )
+            execution_id = await prepare_case_response_run(
+                session, role, target.wf_id, task.case_id, response_action.id
+            )
             response = await exec_service.create_workflow_execution_wait_for_start(
                 dsl=target.dsl,
                 wf_id=target.wf_id,
+                wf_exec_id=execution_id,
                 payload={
                     **inputs,
                     "case_id": str(task.case_id),
@@ -1202,9 +1207,17 @@ async def run_task(
     exec_service = await WorkflowExecutionsService.connect(role=role, session=session)
     run_text = await render_case_task_run_text(session, role, task)
     try:
+        execution_id = (
+            await prepare_case_response_run(
+                session, role, wf_id, case_id, response_action.id
+            )
+            if response_action is not None
+            else None
+        )
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl,
             wf_id=wf_id,
+            wf_exec_id=execution_id,
             payload=inputs,
             registry_lock=(
                 RegistryLock.model_validate(defn.registry_lock)

@@ -18,6 +18,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.pagination import Page, PageParams, PaginationError
+from tracecat.response_actions.case_events import prepare_case_response_run
 from tracecat.response_actions.check_runs import (
     build_run_inputs,
     start_check_run,
@@ -207,9 +208,17 @@ async def create_response_action_run(
                 else None
             )
             executions = await WorkflowExecutionsService.connect(role=role)
+            execution_id = (
+                await prepare_case_response_run(
+                    session, role, target.wf_id, task.case_id, response_action.id
+                )
+                if task is not None
+                else None
+            )
             response = executions.create_workflow_execution_nowait(
                 dsl=target.dsl,
                 wf_id=target.wf_id,
+                wf_exec_id=execution_id,
                 payload=payload,
                 registry_lock=target.registry_lock,
                 correlation_id=(

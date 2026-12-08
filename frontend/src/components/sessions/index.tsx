@@ -46,7 +46,14 @@ export function SessionsLayout({
   viewPanel,
   viewActions,
 }: SessionsLayoutProps) {
-  const { sessions, selectedId, setSelectedId, isLoading, error } = list
+  const {
+    sessions,
+    selectedId,
+    selectedSession,
+    setSelectedId,
+    isLoading,
+    error,
+  } = list
   const { setSelectedSession, setChatOpen, registerOnClose } = useSessionChat()
   const canDeleteApproval = useScopeCheck("agent:delete")
   const {
@@ -61,9 +68,6 @@ export function SessionsLayout({
   useEffect(() => {
     selectedIdRef.current = selectedId
   }, [selectedId])
-
-  // Sync selected session with layout context
-  const selectedSession = sessions.find((s) => s.id === selectedId) ?? null
 
   // Register callback to clear selection when chat is closed from layout
   useEffect(() => {
