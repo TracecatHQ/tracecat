@@ -393,4 +393,40 @@ describe("StartedByTrigger", () => {
     await waitFor(() => expect(container).toBeEmptyDOMElement())
     expect(triggersGetTriggerRunOrigin).not.toHaveBeenCalled()
   })
+
+  it("hides a cached origin if trigger:read is later revoked", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-1",
+      name: "New uploads",
+      kind: "object_storage",
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { container, rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <StartedByTrigger
+          workspaceId="workspace-1"
+          target={{ sessionId: "s" }}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByRole("link", { name: "New uploads" })
+    ).toBeInTheDocument()
+
+    mockCanReadTriggers = false
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <StartedByTrigger
+          workspaceId="workspace-1"
+          target={{ sessionId: "s" }}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(container).toBeEmptyDOMElement()
+  })
 })

@@ -345,7 +345,7 @@ export function StartedByTrigger({
   const { data: origin } = useTriggerRunOrigin(workspaceId, target, {
     enabled: canReadTriggers === true,
   })
-  if (!origin) {
+  if (canReadTriggers !== true || !origin) {
     return null
   }
   const label = origin.name ?? "a deleted trigger"
