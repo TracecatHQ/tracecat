@@ -299,7 +299,7 @@ tunnelServer:
     tag: <tunnel-server-image-tag>
 ```
 
-The chart exposes port `8443` through a `LoadBalancer` Service by default. See the chart's `values.yaml` for the Service type and the agent image.
+`tunnelServer.enabled` sets `TRACECAT__TUNNEL_GATEWAY_BACKEND=server` on the `api`, executor and agent services. Keep `tunnels.enabled`, the Pangolin gateway backend, off; the chart refuses to install with both on. The chart exposes port `8443` through a `LoadBalancer` Service by default. See the chart's `values.yaml` for the Service type and the agent image.
 
 ## Route actions through a tunnel
 
