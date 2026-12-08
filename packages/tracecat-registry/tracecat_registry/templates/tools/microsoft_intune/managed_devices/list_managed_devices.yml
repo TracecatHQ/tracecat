@@ -1,0 +1,63 @@
+type: action
+definition:
+  title: List managed devices
+  description: >-
+    List properties and relationships of the managedDevice objects enrolled in
+    Microsoft Intune. Least privileged permission:
+    DeviceManagementManagedDevices.Read.All for delegated (work or school
+    account) and application. Requires a Microsoft Intune license. Available in
+    the global service, US Government L4 and US Government L5 (DOD); not
+    available in China operated by 21Vianet.
+  display_group: Microsoft Intune
+  doc_url: https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list?view=graph-rest-1.0
+  namespace: tools.microsoft_intune
+  name: list_managed_devices
+  secrets:
+    - type: oauth
+      provider_id: microsoft_intune
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_intune
+      grant_type: client_credentials
+      optional: true
+  expects:
+    filter:
+      type: str | None
+      description: OData $filter expression.
+      default: null
+    select:
+      type: list[str] | None
+      description: Properties to return ($select).
+      default: null
+    top:
+      type: int | None
+      description: Maximum number of results to return in one page ($top).
+      default: null
+    skip_token:
+      type: str | None
+      description: Opaque continuation token taken from the `$skiptoken` in a previous response's `@odata.nextLink`.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph v1.0 API root. If omitted, uses the workspace
+        variable `microsoft_intune.base_url`, then
+        https://graph.microsoft.com/v1.0. National clouds:
+        https://graph.microsoft.us/v1.0 (US Government L4) and
+        https://dod-graph.microsoft.us/v1.0 (US Government L5 DOD).
+      default: null
+  steps:
+    - ref: list_managed_devices
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_intune.base_url || "https://graph.microsoft.com/v1.0" }}/deviceManagement/managedDevices
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_USER_TOKEN || SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_SERVICE_TOKEN }}
+        params:
+          $filter: ${{ inputs.filter if inputs.filter else None }}
+          $select: ${{ FN.join(inputs.select, ",") if inputs.select else None }}
+          $top: ${{ inputs.top }}
+          $skiptoken: ${{ inputs.skip_token if inputs.skip_token else None }}
+  returns: ${{ steps.list_managed_devices.result }}

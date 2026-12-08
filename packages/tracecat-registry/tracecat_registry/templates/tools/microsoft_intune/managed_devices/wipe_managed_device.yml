@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: Wipe managed device
+  description: >-
+    Wipe a device, resetting it to factory settings unless `keepUserData` or
+    `keepEnrollmentData` is set. This cannot be undone. Returns `204 No
+    Content`. Least privileged permission:
+    DeviceManagementManagedDevices.PrivilegedOperations.All for delegated (work
+    or school account) and application. Requires a Microsoft Intune license.
+    Available in the global service, US Government L4 and US Government L5
+    (DOD); not available in China operated by 21Vianet.
+  display_group: Microsoft Intune
+  doc_url: https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-wipe?view=graph-rest-1.0
+  namespace: tools.microsoft_intune
+  name: wipe_managed_device
+  secrets:
+    - type: oauth
+      provider_id: microsoft_intune
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_intune
+      grant_type: client_credentials
+      optional: true
+  expects:
+    managedDeviceId:
+      type: str
+      description: >-
+        The unique identifier of the Intune managed device.
+    payload:
+      # Generic: every wipe option is optional and Microsoft Graph does not document
+      # null as accepted for them, so only the options the caller sets are sent.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. All properties are optional:
+        keepEnrollmentData (Boolean), keepUserData (Boolean),
+        macOsUnlockCode (String), persistEsimDataPlan (Boolean). Leave empty
+        for a full wipe.
+      default: {}
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph v1.0 API root. If omitted, uses the workspace
+        variable `microsoft_intune.base_url`, then
+        https://graph.microsoft.com/v1.0. National clouds:
+        https://graph.microsoft.us/v1.0 (US Government L4) and
+        https://dod-graph.microsoft.us/v1.0 (US Government L5 DOD).
+      default: null
+  steps:
+    - ref: wipe_managed_device
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_intune.base_url || "https://graph.microsoft.com/v1.0" }}/deviceManagement/managedDevices/${{ FN.url_encode(inputs.managedDeviceId) }}/wipe
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_USER_TOKEN || SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_SERVICE_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.wipe_managed_device.result }}

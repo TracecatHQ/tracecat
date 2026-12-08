@@ -8,6 +8,8 @@ import {
   getModelProviderIconId,
   MicrosoftGraphIcon,
   MicrosoftIcon,
+  MicrosoftIntuneIcon,
+  MicrosoftOneDriveIcon,
   MicrosoftOutlookIcon,
   OnePasswordIcon,
   providerIcons,
@@ -81,6 +83,35 @@ describe("Microsoft registry icon mappings", () => {
   it("renders the Microsoft Outlook mark for the microsoft_outlook provider", () => {
     const Icon = providerIcons.microsoft_outlook
     expect(renderedFragmentIds(<Icon />)).toContain(OUTLOOK_GRADIENT_ID)
+  })
+})
+
+describe("Microsoft Intune and OneDrive icons", () => {
+  it.each([
+    ["microsoft_intune", "Microsoft Intune"],
+    ["microsoft_onedrive", "Microsoft OneDrive"],
+  ])("maps the %s provider and tool namespace to its mark", (id, title) => {
+    const Icon = providerIcons[id]
+    expect(Icon).toBeDefined()
+    expect(svgTitle(<Icon />)).toBe(title)
+    expect(svgTitle(getIcon(`tools.${id}`))).toBe(title)
+  })
+
+  it("keeps the Intune gradients distinct from other Microsoft marks", () => {
+    const { container } = render(
+      <>
+        <MicrosoftGraphIcon />
+        <MicrosoftOutlookIcon />
+        <MicrosoftIntuneIcon />
+        <MicrosoftOneDriveIcon />
+      </>
+    )
+    const declared = Array.from(
+      container.querySelectorAll("clipPath, linearGradient, radialGradient")
+    ).map((element) => element.id)
+    expect(new Set(declared).size).toBe(declared.length)
+    const referenced = referencedFragmentIds(container)
+    expect(referenced.filter((id) => !declared.includes(id))).toEqual([])
   })
 })
 

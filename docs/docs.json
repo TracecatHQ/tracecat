@@ -333,6 +333,8 @@
               "tools/microsoft_entra",
               "tools/microsoft_graph_sdk",
               "tools/microsoft_graph_security",
+              "tools/microsoft_intune",
+              "tools/microsoft_onedrive",
               "tools/microsoft_outlook",
               "tools/microsoft_sentinel",
               "tools/microsoft_teams",

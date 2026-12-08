@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: List risky user history
+  description: >-
+    Get the riskyUserHistoryItems from the history navigation property, which
+    records each change to a user's risk state. Least privileged permission:
+    IdentityRiskyUser.Read.All for delegated (work or school account) and
+    application. It is not in the default delegated scopes of the Microsoft
+    Entra connection; add it before connecting. Requires Microsoft Entra ID P2.
+    Available in the global service, US Government L4 and US Government L5
+    (DOD); not available in China operated by 21Vianet.
+  display_group: Microsoft Entra
+  doc_url: https://learn.microsoft.com/en-us/graph/api/riskyuser-list-history?view=graph-rest-1.0
+  namespace: tools.microsoft_entra
+  name: list_risky_user_history
+  secrets:
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: client_credentials
+      optional: true
+  expects:
+    riskyUserId:
+      type: str
+      description: >-
+        The unique identifier of the risky user, which is the user's
+        Microsoft Entra object ID.
+    select:
+      type: list[str] | None
+      description: Properties to return ($select).
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the
+        workspace variable `microsoft_entra.base_url`, then
+        https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and
+        https://dod-graph.microsoft.us (US Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+  steps:
+    - ref: list_risky_user_history
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identityProtection/riskyUsers/${{ FN.url_encode(inputs.riskyUserId) }}/history
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
+        params:
+          $select: ${{ FN.join(inputs.select, ",") if inputs.select else None }}
+  returns: ${{ steps.list_risky_user_history.result }}
