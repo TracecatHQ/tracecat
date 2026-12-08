@@ -387,6 +387,8 @@ import {
   listCaseDurations,
 } from "@/lib/case-durations"
 import {
+  activeCaseCommentInvocationIds,
+  activeCaseCommentThreadInvocationIds,
   CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS,
   caseCommentQueryKeys,
   hasActiveCaseCommentInvocations,
@@ -4345,25 +4347,29 @@ export function useCaseFields(workspaceId: string, enabled = true) {
   }
 }
 /**
- * Refetch a case's durations when its comment agent invocations settle.
+ * Refetch a case's durations each time a comment agent invocation settles.
  *
  * An agent's reply is written after the comment mutation returns, and a
- * reply can start or end a duration. Comment polling sees the invocation
- * finish; this turns that into one durations refresh.
+ * reply can start or end a duration. Comment polling sees each invocation
+ * leave the pending or running state; each time one does, durations refetch
+ * once, even while other invocations are still running.
  */
 function useRefreshDurationsWhenInvocationsSettle(
-  hasActiveInvocations: boolean,
+  activeInvocationIds: string[],
   caseId: string,
   workspaceId: string
 ) {
   const queryClient = useQueryClient()
-  const wasActive = useRef(hasActiveInvocations)
+  const activeKey = [...activeInvocationIds].sort().join(",")
+  const previous = useRef(activeKey)
   useEffect(() => {
-    if (wasActive.current && !hasActiveInvocations) {
+    const before = previous.current ? previous.current.split(",") : []
+    const now = new Set(activeKey ? activeKey.split(",") : [])
+    if (before.some((id) => !now.has(id))) {
       invalidateCaseDurationQueries(queryClient, caseId, workspaceId)
     }
-    wasActive.current = hasActiveInvocations
-  }, [hasActiveInvocations, queryClient, caseId, workspaceId])
+    previous.current = activeKey
+  }, [activeKey, queryClient, caseId, workspaceId])
 }
 
 export function useCaseComments({
@@ -4385,7 +4391,7 @@ export function useCaseComments({
         : false,
   })
   useRefreshDurationsWhenInvocationsSettle(
-    hasActiveCaseCommentInvocations(caseComments),
+    activeCaseCommentInvocationIds(caseComments),
     caseId,
     workspaceId
   )
@@ -4416,7 +4422,7 @@ export function useCaseCommentThreads({
         : false,
   })
   useRefreshDurationsWhenInvocationsSettle(
-    hasActiveCaseCommentThreadInvocations(caseCommentThreads),
+    activeCaseCommentThreadInvocationIds(caseCommentThreads),
     caseId,
     workspaceId
   )

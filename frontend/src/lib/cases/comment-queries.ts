@@ -22,6 +22,32 @@ function commentHasActiveInvocation(comment: CaseCommentRead): boolean {
   )
 }
 
+function activeInvocationIds(comment: CaseCommentRead): string[] {
+  return (comment.mentions ?? []).flatMap(({ invocation }) =>
+    invocation &&
+    (invocation.status === "pending" || invocation.status === "running")
+      ? [invocation.id]
+      : []
+  )
+}
+
+/** IDs of the pending or running invocations in flat comment data. */
+export function activeCaseCommentInvocationIds(
+  comments: CaseCommentRead[] | undefined
+): string[] {
+  return (comments ?? []).flatMap(activeInvocationIds)
+}
+
+/** IDs of the pending or running invocations in threaded comment data. */
+export function activeCaseCommentThreadInvocationIds(
+  threads: CaseCommentThreadRead[] | undefined
+): string[] {
+  return (threads ?? []).flatMap(({ comment, replies }) => [
+    ...activeInvocationIds(comment),
+    ...(replies ?? []).flatMap(activeInvocationIds),
+  ])
+}
+
 /** Return whether flat comment data contains a pending or running invocation. */
 export function hasActiveCaseCommentInvocations(
   comments: CaseCommentRead[] | undefined

@@ -206,34 +206,76 @@ describe("case comment query behavior", () => {
     unmount()
   })
 
-  it("refreshes durations once when an agent invocation settles", async () => {
-    const queryClient = createQueryClient()
-    const durationsKey = caseDurationsQueryKey(caseId, workspaceId)
-    queryClient.setQueryData(durationsKey, [])
-    // clearAllMocks keeps queued responses from earlier tests; drop them.
-    jest
-      .mocked(casesListCommentThreads)
-      .mockReset()
-      .mockResolvedValueOnce([makeThread(makeComment("source", "running"))])
-      .mockResolvedValue([makeThread(makeComment("source", "succeeded"))])
+  it.each([
+    {
+      view: "flat comments",
+      listMock: () => jest.mocked(casesListComments),
+      wrap: (comments: CaseCommentRead[]) => comments,
+      useView: (): unknown => useCaseComments({ caseId, workspaceId }),
+    },
+    {
+      view: "comment threads",
+      listMock: () => jest.mocked(casesListCommentThreads),
+      wrap: (comments: CaseCommentRead[]) =>
+        comments.map((comment) => makeThread(comment)),
+      useView: (): unknown => useCaseCommentThreads({ caseId, workspaceId }),
+    },
+  ])(
+    "refreshes durations once each time an agent invocation settles ($view)",
+    async ({ listMock, wrap, useView }) => {
+      const queryClient = createQueryClient()
+      const durationsKey = caseDurationsQueryKey(caseId, workspaceId)
+      const durationRefreshes = jest.spyOn(queryClient, "invalidateQueries")
+      const countDurationRefreshes = () =>
+        durationRefreshes.mock.calls.filter(
+          ([filters]) => filters?.queryKey?.[0] === durationsKey[0]
+        ).length
+      // clearAllMocks keeps queued responses from earlier tests; drop them.
+      const list = listMock() as jest.Mock
+      list
+        .mockReset()
+        .mockResolvedValueOnce(
+          wrap([makeComment("a", "running"), makeComment("b", "running")])
+        )
+        .mockResolvedValueOnce(
+          wrap([makeComment("a", "succeeded"), makeComment("b", "running")])
+        )
+        .mockResolvedValue(
+          wrap([makeComment("a", "succeeded"), makeComment("b", "failed")])
+        )
 
-    const { unmount } = renderHook(
-      () => useCaseCommentThreads({ caseId, workspaceId }),
-      { wrapper: createWrapper(queryClient) }
-    )
-    await flushImmediateTimers()
-    // Still running: the agent reply hasn't been written yet.
-    expect(queryClient.getQueryState(durationsKey)?.isInvalidated).toBe(false)
+      const { unmount } = renderHook(useView, {
+        wrapper: createWrapper(queryClient),
+      })
+      await flushImmediateTimers()
+      // Both still running: no agent reply has been written yet.
+      expect(countDurationRefreshes()).toBe(0)
 
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS)
-    })
-    await waitFor(() =>
-      expect(queryClient.getQueryState(durationsKey)?.isInvalidated).toBe(true)
-    )
+      // One settles while the other keeps running.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(
+          CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
+        )
+      })
+      await waitFor(() => expect(countDurationRefreshes()).toBe(1))
 
-    unmount()
-  })
+      // The other settles; polling then stops.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(
+          CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
+        )
+      })
+      await waitFor(() => expect(countDurationRefreshes()).toBe(2))
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(
+          CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS * 3
+        )
+      })
+      expect(countDurationRefreshes()).toBe(2)
+
+      unmount()
+    }
+  )
 
   it("invalidates flat and threaded caches from comment and agent-tool entry points", async () => {
     const queryClient = createQueryClient()
