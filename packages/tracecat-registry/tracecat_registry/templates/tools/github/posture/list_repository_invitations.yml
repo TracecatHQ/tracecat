@@ -47,6 +47,7 @@ definition:
       args:
         url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/repos/${{ FN.url_encode(inputs.owner) }}/${{ FN.url_encode(inputs.repo) }}/invitations
         method: GET
+        follow_redirects: true
         headers:
           Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
           Accept: application/vnd.github+json
