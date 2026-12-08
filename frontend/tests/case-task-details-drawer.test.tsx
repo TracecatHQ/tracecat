@@ -141,6 +141,8 @@ describe("CaseTaskDetailsDrawer", () => {
   beforeEach(() => {
     mockHasEntitlement.mockReturnValue(true)
     mockUseExecution.mockReset()
+    mockCheck.mockReset()
+    mockRevert.mockReset()
   })
 
   it("links a workflow run to its execution view", () => {
@@ -392,6 +394,40 @@ describe("CaseTaskDetailsDrawer", () => {
       "wf_abc/exec_123",
       expect.anything()
     )
+  })
+
+  it("offers both a check and a revert on a finished run", () => {
+    renderDrawer([
+      makeRun({
+        revertible: true,
+        checkable: true,
+        response_action_id: "ra-1",
+      }),
+      // A run that cannot be checked: still running, or itself a check
+      makeRun({ id: "wf_abc/exec_2", status: "RUNNING" }),
+      makeRun({ id: "wf_abc/exec_3", check: true, response_action_id: "ra-1" }),
+    ])
+
+    expect(screen.getByRole("button", { name: "Revert" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Check run" }))
+    expect(mockCheck).not.toHaveBeenCalled()
+    const dialog = screen.getByRole("alertdialog")
+    expect(dialog).toHaveTextContent("Check this run?")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check" }))
+
+    // The check is of the run, not of the inputs the task would start one with
+    expect(mockCheck).toHaveBeenCalledWith(
+      { responseActionId: "ra-1", wfExecId: "wf_abc/exec_123" },
+      expect.anything()
+    )
+    expect(mockRevert).not.toHaveBeenCalled()
+  })
+
+  it("offers no check on a run whose response action has none", () => {
+    renderDrawer([makeRun({ revertible: true, response_action_id: "ra-1" })])
+
+    expect(screen.getByRole("button", { name: "Revert" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Check run" })).toBeNull()
   })
 
   it("keeps focus on the run row once a started revert removes its control", () => {

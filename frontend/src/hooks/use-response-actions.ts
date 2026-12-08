@@ -284,19 +284,34 @@ export function useRunResponseAction(workspaceId: string) {
   })
 }
 
-/** Start the check of a run of a response action on behalf of a case task. */
+/**
+ * What a check of a response action is started from: a case task, before a
+ * run, or a completed run, whose inputs and result the check reads.
+ */
+export type ResponseActionCheckRunTarget = { responseActionId: string } & (
+  | { caseTaskId: string }
+  | { wfExecId: string }
+)
+
+/**
+ * Start the check of a run of a response action, before the run on behalf of
+ * a case task, or after it from the completed run.
+ */
 export function useCheckResponseActionRun(workspaceId: string) {
   const queryClient = useQueryClient()
   return useMutation<
     WorkflowExecutionCreateResponse,
     ApiError,
-    { responseActionId: string; caseTaskId: string }
+    ResponseActionCheckRunTarget
   >({
-    mutationFn: async ({ responseActionId, caseTaskId }) =>
+    mutationFn: async ({ responseActionId, ...of }) =>
       await responseActionsCreateResponseActionCheckRun({
         workspaceId,
         responseActionId,
-        requestBody: { case_task_id: caseTaskId },
+        requestBody:
+          "wfExecId" in of
+            ? { wf_exec_id: of.wfExecId }
+            : { case_task_id: of.caseTaskId },
       }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),

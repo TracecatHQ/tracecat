@@ -814,16 +814,19 @@ class ResponseActionResourceSpec(BaseModel):
     check: ResponseActionCallSpec | None = Field(
         default=None,
         description=(
-            "Workflow, action or agent that checks a run before it starts, "
-            "such as one that looks the target up. Its `args` or `prompt` "
-            "read the inputs the run would start with from `TRIGGER`."
+            "Workflow, action or agent that checks a run before it starts "
+            "or after it finished, such as one that looks the target up. Its "
+            "`args` or `prompt` read the inputs of the run from `TRIGGER` and "
+            "what a finished run returned from `RUN.result`, which is empty "
+            "before the run."
         ),
     )
     revert: ResponseActionCallSpec | None = Field(
         default=None,
         description=(
             "Workflow, action or agent that undoes a run. Its `args` or "
-            "`prompt` read the run from `RUN.inputs` and `RUN.result`, such as "
+            "`prompt` read the run's inputs from `TRIGGER` and what it "
+            "returned from `RUN.result`, such as "
             "`${{ RUN.result.snapshot_id }}`. An agent's run returns its "
             "answer in `RUN.result.output`."
         ),

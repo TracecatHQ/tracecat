@@ -128,11 +128,12 @@ def test_eval_jsonpath():
     )
 
 
-def test_run_expression_reads_run_inputs_and_result():
+def test_run_expression_reads_the_run_result():
     operand: dict[str, Any] = {
-        ExprContext.RUN: {"inputs": {"host": "a"}, "result": {"ids": [1, 2]}},
+        ExprContext.TRIGGER: {"host": "a"},
+        ExprContext.RUN: {"result": {"ids": [1, 2]}},
     }
-    assert TemplateExpression("${{ RUN.inputs.host }}", operand=operand).result() == "a"
+    assert TemplateExpression("${{ TRIGGER.host }}", operand=operand).result() == "a"
     assert TemplateExpression("${{ RUN.result.ids[1] }}", operand=operand).result() == 2
     assert (
         TemplateExpression("${{ RUN.result.missing || 'x' }}", operand=operand).result()

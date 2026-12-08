@@ -5500,6 +5500,23 @@ async def test_response_action_tools_call_service(monkeypatch):
     assert started["check"][0] == "reshape"
     assert started["check"][1].inputs == {"host_id": "host-1"}
     assert started["check"][1].case_task_id == task_id
+    assert started["check"][1].wf_exec_id is None
+    # A check of a finished run reads that run, so it takes no inputs
+    await _tool(mcp_server.check_response_action_run)(
+        workspace_id=workspace_id,
+        response_action_id="reshape",
+        execution_id="wf_1/exec_1",
+    )
+    assert started["check"][1].wf_exec_id == "wf_1/exec_1"
+    assert started["check"][1].inputs is None
+    assert required_scopes == ["workflow:execute"] * 4
+    with pytest.raises(ToolError, match="cannot be combined"):
+        await _tool(mcp_server.check_response_action_run)(
+            workspace_id=workspace_id,
+            response_action_id="reshape",
+            execution_id="wf_1/exec_1",
+            inputs={"host_id": "host-1"},
+        )
 
     assert checked["agent_session_id"] is None
 

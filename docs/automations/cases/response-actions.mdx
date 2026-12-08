@@ -102,11 +102,11 @@ A revert is the workflow, action, or agent that undoes a run of a response actio
 The `Revertible` column shows `True` for a response action with a revert. Filter the list with the `Revertible` filter.
 Select `Nothing` under `Runs` to remove the revert.
 
-Revert inputs read the run with `RUN` expressions. A workflow's inputs and an agent's prompt accept `RUN` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+Revert inputs read the run with `TRIGGER` and `RUN.result` expressions. A workflow's inputs and an agent's prompt accept `TRIGGER`, `RUN`, and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
 
 | Expression | Value |
 | --- | --- |
-| `${{ RUN.inputs.<field> }}` | A field of the trigger payload the run started with |
+| `${{ TRIGGER.<field> }}` | A field of the trigger payload the run started with, as in the run itself |
 | `${{ RUN.result.<field> }}` | A field of what the run returned: the workflow's output schema, the action's result, or the agent's `output`, `duration`, `usage`, and `session_id` |
 
 | Revert target | What the inputs are |
@@ -120,7 +120,7 @@ Git sync writes the revert to the response action's YAML file. Set one of `workf
 revert:
   workflow_alias: restore_database
   args:
-    db_instance_id: ${{ RUN.inputs.db_instance_id }}
+    db_instance_id: ${{ TRIGGER.db_instance_id }}
     snapshot_id: ${{ RUN.result.final_snapshot_id }}
 ```
 
@@ -129,7 +129,7 @@ An agent revert takes a `prompt` in place of `args`:
 ```yaml
 revert:
   agent: rds-operator
-  prompt: Restore ${{ RUN.inputs.db_instance_id }} from ${{ RUN.result.output.final_snapshot_id }}.
+  prompt: Restore ${{ TRIGGER.db_instance_id }} from ${{ RUN.result.output.final_snapshot_id }}.
 ```
 
 ## Revert a run
@@ -146,34 +146,48 @@ A revert run that reads a field the run lacks does not start.
 
 ## Set a check
 
-A check is the workflow, action, or agent that checks a run before you start it, such as a lookup that confirms the target exists.
+A check is the workflow, action, or agent that checks a run, such as a lookup that confirms the target exists. Run it before you start a run, or on a finished run to confirm what the run did.
 
 1. Select the response action, then `Add check` or the row under `Check`.
 2. Under `Runs`, select `Workflow`, `Action`, or `Agent`, then pick the workflow, enter the action name, or pick the agent.
 3. Enter the inputs as YAML, or the prompt of an agent.
 4. Select `Save`.
 
-Check inputs read the inputs the run would start with through `TRIGGER` expressions. A workflow's inputs and an agent's prompt accept `TRIGGER` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+Check inputs read the run with `TRIGGER` and `RUN.result` expressions, as revert inputs do. A workflow's inputs and an agent's prompt accept `TRIGGER`, `RUN`, and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
 A check workflow with empty inputs starts with the inputs of the run.
+
+| Expression | Check before a run | Check on a finished run |
+| --- | --- | --- |
+| `${{ TRIGGER.<field> }}` | A field of the inputs the run would start with | A field of the inputs the run started with |
+| `${{ RUN.result.<field> }}` | Empty | A field of what the run returned |
+
+`RUN.result` is empty before a run, so a check that reads it with no fallback gets an empty value there. Fall back to the inputs with `||` to use one check both before and after a run.
 
 ```yaml
 check:
   action: tools.aws_boto3.call_api
   args:
     service_name: rds
-    method_name: describe_db_instances
+    method_name: describe_db_snapshots
     region_name: ${{ TRIGGER.region }}
     params:
-      DBInstanceIdentifier: ${{ TRIGGER.db_instance_id }}
+      DBSnapshotIdentifier: ${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}
 ```
 
 ## Check a run
 
+Check before a run:
+
 1. Open the case task.
 2. Under `Response action`, select `Check`.
 
+Check a finished run:
+
+1. Open the case task the run started from.
+2. Under `Runs`, select `Check` on the completed run.
+
 The check run appears under `Runs`, marked `Check`. Select it to read its inputs, result, and error, or to open the session of an agent check.
-A check does not start the run, and the run does not depend on it.
+A check does not start the run, and the run does not depend on it. A revert or a check cannot itself be checked.
 
 ## Set inputs
 
