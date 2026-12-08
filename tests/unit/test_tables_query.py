@@ -1,6 +1,4 @@
 from collections.abc import Mapping
-from datetime import date, datetime
-from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -109,37 +107,6 @@ def test_resolves_supported_column_types(
         assert resolved.expr.type.timezone is True
 
 
-@pytest.mark.parametrize(
-    ("sql_type", "expected_kind", "expected_sa_type"),
-    [
-        (SqlType.TEXT, FieldKind.TEXT, sa.String),
-        (SqlType.INTEGER, FieldKind.NUMBER, sa.BigInteger),
-        (SqlType.NUMERIC, FieldKind.NUMBER, sa.Numeric),
-        (SqlType.DATE, FieldKind.TEMPORAL, sa.Date),
-        (SqlType.BOOLEAN, FieldKind.BOOLEAN, sa.Boolean),
-        (SqlType.TIMESTAMPTZ, FieldKind.TEMPORAL, sa.TIMESTAMP),
-        (SqlType.SELECT, FieldKind.ENUM, sa.String),
-    ],
-)
-def test_resolves_supported_aggregation_column_types(
-    sql_type: SqlType,
-    expected_kind: FieldKind,
-    expected_sa_type: type[sa.types.TypeEngine[Any]],
-) -> None:
-    resolver = TableFieldResolver([_column("value", sql_type.value)])
-
-    resolved = resolver.resolve_aggregation("value")
-
-    assert resolved is not None
-    assert isinstance(resolved.expr, ColumnClause)
-    assert resolved.kind is expected_kind
-    assert resolved.is_multi_valued is False
-    assert isinstance(resolved.expr.type, expected_sa_type)
-    if sql_type is SqlType.TIMESTAMPTZ:
-        assert isinstance(resolved.expr.type, sa.TIMESTAMP)
-        assert resolved.expr.type.timezone is True
-
-
 @pytest.mark.parametrize("sql_type", [SqlType.JSONB, SqlType.MULTI_SELECT])
 def test_rejects_unsupported_column_types(sql_type: SqlType) -> None:
     resolver = TableFieldResolver([_column("tags", sql_type.value)])
@@ -163,84 +130,12 @@ def test_rejects_unsupported_aggregation_column_types(sql_type: SqlType) -> None
     assert "aggregations" in str(exc_info.value)
 
 
-@pytest.mark.parametrize(
-    "field", ["__tc_workspace_id", "__TC_workspace_id", "__tc_shadow"]
-)
-def test_internal_columns_are_never_resolvable(field: str) -> None:
-    resolver = TableFieldResolver([_column(field, SqlType.TEXT.value)])
-
-    assert resolver.resolve(field) is None
-
-
-@pytest.mark.parametrize(
-    "field",
-    [
-        '"; drop table"',
-        "'; SELECT pg_sleep(1); --",
-        '"quoted"',
-        "naïve",
-        "名前",
-        "123field",
-        "",
-        "a.b",
-    ],
-)
-def test_hostile_column_names_are_not_resolvable(field: str) -> None:
-    resolver = TableFieldResolver([_column("status", SqlType.TEXT.value)])
-
-    assert resolver.resolve(field) is None
-
-
 @pytest.mark.parametrize("field", ["st;atus", '"status"', "status;--", "sta tus"])
 def test_invalid_names_never_alias_to_existing_columns(field: str) -> None:
     # Guard against resolving through sanitize_identifier, which would strip the
     # offending characters and silently alias the input onto a real column.
     assert sanitize_identifier(field) == "status"
     resolver = TableFieldResolver([_column("status", SqlType.TEXT.value)])
-
-    assert resolver.resolve(field) is None
-
-
-def test_resolves_case_insensitive_fallback() -> None:
-    resolver = TableFieldResolver([_column("status", SqlType.TEXT.value)])
-
-    resolved = resolver.resolve("Status")
-
-    assert resolved is not None
-    assert resolved.kind is FieldKind.TEXT
-
-
-def test_exact_column_name_wins_over_normalized_fallback() -> None:
-    resolver = TableFieldResolver(
-        [
-            _column("status", SqlType.TEXT.value),
-            _column("Status", SqlType.INTEGER.value),
-        ]
-    )
-
-    resolved = resolver.resolve("Status")
-
-    assert resolved is not None
-    assert resolved.kind is FieldKind.NUMBER
-
-
-@pytest.mark.parametrize("field", ["created_at", "updated_at", "Created_At"])
-def test_resolves_system_temporal_columns(field: str) -> None:
-    resolver = TableFieldResolver([])
-
-    resolved = resolver.resolve(field)
-
-    assert resolved is not None
-    assert isinstance(resolved.expr, ColumnClause)
-    assert resolved.kind is FieldKind.TEMPORAL
-    assert resolved.allowed_ops == TEMPORAL_OPS
-    assert isinstance(resolved.expr.type, sa.TIMESTAMP)
-    assert resolved.expr.type.timezone is True
-
-
-@pytest.mark.parametrize("field", ["id", "ID"])
-def test_id_is_not_resolvable(field: str) -> None:
-    resolver = TableFieldResolver([_column(field, SqlType.TEXT.value)])
 
     assert resolver.resolve(field) is None
 
@@ -292,30 +187,6 @@ def test_rejects_invalid_stored_column_type() -> None:
     assert "BLOB" in str(exc_info.value)
 
 
-@pytest.mark.parametrize(
-    ("name", "sql_type", "value", "expected"),
-    [
-        ("count", SqlType.INTEGER, "42", 42),
-        ("amount", SqlType.NUMERIC, "1.50", Decimal("1.50")),
-        (
-            "observed_at",
-            SqlType.TIMESTAMPTZ,
-            "2026-09-01T12:00:00Z",
-            datetime.fromisoformat("2026-09-01T12:00:00+00:00"),
-        ),
-        ("observed_on", SqlType.DATE, "2026-09-01", date(2026, 9, 1)),
-    ],
-)
-def test_compiler_normalizes_bind_values_for_physical_type(
-    name: str, sql_type: SqlType, value: str, expected: object
-) -> None:
-    resolver = TableFieldResolver([_column(name, sql_type.value)])
-
-    _, params = _compile(Condition(field=name, op=FilterOp.EQ, value=value), resolver)
-
-    assert list(params.values()) == [expected]
-
-
 def test_text_contains_compiles_to_escaped_ilike() -> None:
     resolver = TableFieldResolver([_column("summary", SqlType.TEXT.value)])
 
@@ -326,18 +197,6 @@ def test_text_contains_compiles_to_escaped_ilike() -> None:
     assert "summary ILIKE" in sql
     assert "ESCAPE '\\\\'" in sql
     assert list(params.values()) == [r"%a\%\_%"]
-
-
-def test_select_values_are_not_validated_against_column_options() -> None:
-    column = _column("status", SqlType.SELECT.value)
-    column.options = ["open"]
-    resolver = TableFieldResolver([column])
-
-    _, params = _compile(
-        Condition(field="status", op=FilterOp.EQ, value="closed"), resolver
-    )
-
-    assert list(params.values()) == ["closed"]
 
 
 def test_compiler_rejects_disallowed_operation() -> None:

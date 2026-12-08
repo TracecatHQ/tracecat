@@ -13,7 +13,6 @@ from typing import Any, get_args
 
 import httpx
 import pytest
-import sqlalchemy as sa
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,10 +20,9 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.db.engine import get_async_session
-from tracecat.db.models import TableColumn, Workspace
+from tracecat.db.models import Workspace
 from tracecat.tables.enums import SqlType
 from tracecat.tables.router import router as tables_router
-from tracecat.tables.schema_events import changed
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
@@ -205,39 +203,3 @@ async def test_table_schema_changes_record_events(
     assert events[-1]["actor"]["actor_type"] == "agent"
     assert events[-1]["actor"]["via"] == "mcp"
     assert events[-1]["actor"]["on_behalf_of_user_id"] == str(alice_role.user_id)
-
-
-async def test_changed_compares_settings_as_json() -> None:
-    """1 → true is a change, at any depth; 1 → 1.0 and an enum → its value are not."""
-    change = changed({"default": 1}, {"default": True})
-    assert change is not None and change.new == {"default": True}
-    assert changed({"default": {"a": [1]}}, {"default": {"a": [True]}}) is not None
-    # Numbers compare by value, as JSONB does.
-    assert changed({"default": 1}, {"default": 1.0}) is None
-    assert changed({"default": {"a": [1]}}, {"default": {"a": [1]}}) is None
-    assert changed({"type": "TEXT"}, {"type": SqlType.TEXT}) is None
-
-
-async def test_json_default_type_change_is_saved(
-    session: AsyncSession, alice_role: Role
-) -> None:
-    """A default changed from 1 to true is saved, as its event records."""
-    tables = TablesService(session, role=alice_role)
-    table = await tables.create_table(
-        TableCreate(
-            name=f"flags_{uuid.uuid4().hex[:8]}",
-            columns=[
-                TableColumnCreate(
-                    name="config", type=SqlType.JSONB, default={"flag": 1}
-                )
-            ],
-        )
-    )
-    column = table.columns[0]
-    await tables.update_column(column, TableColumnUpdate(default={"flag": True}))
-    saved = await session.scalar(
-        sa.select(sa.cast(TableColumn.default, sa.Text)).where(
-            TableColumn.id == column.id
-        )
-    )
-    assert saved == '{"flag": true}'

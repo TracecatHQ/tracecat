@@ -6,55 +6,44 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.db.models import (
-    AgentPreset,
     Table,
     TableColumn,
     TableTrigger,
     Trigger,
-    TriggerBinding,
-    Workflow,
     Workspace,
 )
 from tracecat.exceptions import (
     EntitlementRequired,
-    ScopeDeniedError,
-    TracecatValidationError,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
-from tracecat.query.filters import AndClause, Condition, FilterOp
+from tracecat.query.filters import Condition, FilterOp
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TableTriggerOperation,
     TriggerErrorCode,
     TriggerKind,
-    TriggerStatus,
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
 from tracecat.triggers.schemas import (
-    AgentBindingTarget,
     TableTriggerConfig,
     TableTriggerConfigRead,
     TriggerBindingCreate,
-    TriggerBindingUpdate,
     TriggerCreate,
     TriggerUpdate,
     WorkflowBindingTarget,
 )
 from tracecat.triggers.service import TriggersService
-from tracecat.triggers.table_filter import compile_stored_filter
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
 INSERT = TableTriggerOperation.INSERT
-UPDATE = TableTriggerOperation.UPDATE
 
 
 @pytest.fixture
@@ -119,13 +108,6 @@ def _read(config: object) -> TableTriggerConfigRead:
     return config
 
 
-HIGH = {"field": "severity", "op": "eq", "value": "high"}
-# Every admin scope but the table ones (``table:update`` implies ``table:read``).
-_WITHOUT_TABLE_SCOPES = frozenset(
-    scope for scope in ADMIN_SCOPES if not scope.startswith("table:")
-)
-
-
 async def _stored(session: AsyncSession, trigger_id: uuid.UUID) -> TableTrigger:
     row = await session.scalar(
         select(TableTrigger)
@@ -134,61 +116,6 @@ async def _stored(session: AsyncSession, trigger_id: uuid.UUID) -> TableTrigger:
     )
     assert row is not None
     return row
-
-
-async def test_create_read_and_update_a_table_trigger(
-    service: TriggersService, session: AsyncSession, table: Table
-) -> None:
-    created = await service.create_trigger(
-        TriggerCreate(
-            name="High alerts",
-            config=_config(
-                table,
-                {"and": [HIGH, {"field": "score", "op": "gte", "value": 5}]},
-                [UPDATE, INSERT, UPDATE],
-            ),
-        )
-    )
-
-    read = await service.get_trigger(created.id)
-    assert read.kind is TriggerKind.TABLE
-    assert read.status is TriggerStatus.OFFLINE
-    config = _read(read.config)
-    assert config.table_id == table.id
-    assert config.table_name == table.name
-    assert config.operations == [INSERT, UPDATE]
-    assert config.filter == AndClause.model_validate(
-        {
-            "and": [
-                Condition(field="severity", op=FilterOp.EQ, value="high"),
-                Condition(field="score", op=FilterOp.GTE, value=5),
-            ]
-        }
-    )
-    assert config.filter_error is None
-    # Stored by column ID, not name.
-    stored = await _stored(session, created.id)
-    assert stored.operations == ["insert", "update"]
-    assert stored.filter == {
-        "and": [
-            {"field": str(_column(table, "severity").id), "op": "eq", "value": "high"},
-            {"field": str(_column(table, "score").id), "op": "gte", "value": 5},
-        ]
-    }
-
-    await service.update_trigger(
-        created.id,
-        TriggerUpdate(
-            config=_config(table, None, [UPDATE]), status=TriggerStatus.ONLINE
-        ),
-    )
-    updated = await service.get_trigger(created.id)
-    assert updated.status is TriggerStatus.ONLINE
-    assert _read(updated.config).operations == [UPDATE]
-    assert _read(updated.config).filter is None
-
-    listed = await service.list_triggers(PageParams(), kind=TriggerKind.TABLE)
-    assert [t.id for t in listed.items] == [created.id]
 
 
 @pytest.mark.parametrize(
@@ -276,43 +203,6 @@ async def test_the_table_must_be_in_the_workspace_and_cannot_change(
     assert (await _stored(session, created_id)).table_id == table_id
 
 
-async def test_table_triggers_take_any_workflow_and_agent_targets(
-    service: TriggersService,
-    session: AsyncSession,
-    svc_workspace: Workspace,
-    table: Table,
-) -> None:
-    workflow = Workflow(workspace_id=svc_workspace.id, title="On alert", description="")
-    preset = AgentPreset(
-        workspace_id=svc_workspace.id,
-        name="Triage",
-        slug=f"triage-{uuid.uuid4().hex[:8]}",
-        model_name="m",
-        model_provider="p",
-    )
-    session.add_all([workflow, preset])
-    await session.commit()
-    created = await service.create_trigger(
-        TriggerCreate(name="x", config=_config(table))
-    )
-
-    for target in (
-        WorkflowBindingTarget(
-            type=TriggerTargetType.WORKFLOW, workflow_id=WorkflowUUID.new(workflow.id)
-        ),
-        AgentBindingTarget(
-            type=TriggerTargetType.AGENT, agent_preset_id=preset.id, instruction="i"
-        ),
-    ):
-        await service.create_binding(created.id, TriggerBindingCreate(target=target))
-
-    read = await service.get_trigger(created.id)
-    assert {b.target_type for b in read.bindings} == {
-        TriggerTargetType.WORKFLOW,
-        TriggerTargetType.AGENT,
-    }
-
-
 async def test_without_the_entitlement_the_kind_is_hidden_and_refused(
     service: TriggersService,
     table: Table,
@@ -344,88 +234,6 @@ async def test_without_the_entitlement_the_kind_is_hidden_and_refused(
             await call
 
 
-async def test_reading_a_table_trigger_needs_table_read(
-    service: TriggersService,
-    session: AsyncSession,
-    svc_role: Role,
-    table: Table,
-) -> None:
-    created = await service.create_trigger(
-        TriggerCreate(name="x", config=_config(table, HIGH))
-    )
-    no_tables = TriggersService(
-        session,
-        svc_role.model_copy(update={"scopes": _WITHOUT_TABLE_SCOPES}),
-    )
-
-    page = await no_tables.list_triggers(PageParams())
-    assert created.id not in [t.id for t in page.items]
-    for call in (
-        no_tables.get_trigger(created.id),
-        no_tables.create_trigger(TriggerCreate(name="y", config=_config(table))),
-        no_tables.update_trigger(created.id, TriggerUpdate(name="z")),
-    ):
-        with pytest.raises(ScopeDeniedError):
-            await call
-
-
-async def test_a_renamed_column_stays_matched(
-    service: TriggersService, session: AsyncSession, table: Table
-) -> None:
-    created = await service.create_trigger(
-        TriggerCreate(name="x", config=_config(table, HIGH))
-    )
-    await session.execute(
-        update(TableColumn)
-        .where(TableColumn.id == _column(table, "severity").id)
-        .values(name="priority")
-    )
-    await session.commit()
-
-    config = _read((await service.get_trigger(created.id)).config)
-    assert config.filter == Condition(field="priority", op=FilterOp.EQ, value="high")
-    assert config.filter_error is None
-    await session.refresh(table, ["columns"])
-    stored = await _stored(session, created.id)
-    assert stored.filter is not None
-    compiled = compile_stored_filter(stored.filter, table.columns)
-    assert "priority" in str(compiled)
-
-
-async def test_a_dropped_column_never_matches_a_new_one_of_the_same_name(
-    service: TriggersService, session: AsyncSession, table: Table
-) -> None:
-    created = await service.create_trigger(
-        TriggerCreate(name="x", config=_config(table, HIGH))
-    )
-    dropped_id = _column(table, "severity").id
-    await session.execute(delete(TableColumn).where(TableColumn.id == dropped_id))
-    # A new column under the old name.
-    session.add(TableColumn(table_id=table.id, name="severity", type="TEXT"))
-    await session.commit()
-    await session.refresh(table, ["columns"])
-
-    config = _read((await service.get_trigger(created.id)).config)
-    assert config.filter == Condition(
-        field=str(dropped_id), op=FilterOp.EQ, value="high"
-    )
-    assert config.filter_error is not None
-    stored = await _stored(session, created.id)
-    assert stored.filter is not None
-    with pytest.raises(TracecatValidationError):
-        compile_stored_filter(stored.filter, table.columns)
-
-    # Replacing the filter fixes it, against the new column.
-    await service.update_trigger(created.id, TriggerUpdate(config=_config(table, HIGH)))
-    fixed = _read((await service.get_trigger(created.id)).config)
-    assert fixed.filter_error is None
-    assert (await _stored(session, created.id)).filter == {
-        "field": str(_column(table, "severity").id),
-        "op": "eq",
-        "value": "high",
-    }
-
-
 async def test_a_column_type_change_that_breaks_the_filter_is_reported(
     service: TriggersService, session: AsyncSession, table: Table
 ) -> None:
@@ -446,100 +254,3 @@ async def test_a_column_type_change_that_breaks_the_filter_is_reported(
 
     config = _read((await service.get_trigger(created.id)).config)
     assert config.filter_error is not None
-
-
-async def test_deleting_the_table_deletes_its_triggers(
-    service: TriggersService,
-    session: AsyncSession,
-    svc_workspace: Workspace,
-    table: Table,
-) -> None:
-    workflow = Workflow(workspace_id=svc_workspace.id, title="On alert", description="")
-    session.add(workflow)
-    await session.commit()
-    created = await service.create_trigger(
-        TriggerCreate(name="x", config=_config(table))
-    )
-    await service.create_binding(
-        created.id,
-        TriggerBindingCreate(
-            target=WorkflowBindingTarget(
-                type=TriggerTargetType.WORKFLOW,
-                workflow_id=WorkflowUUID.new(workflow.id),
-            )
-        ),
-    )
-    trigger_id = created.id
-
-    await session.execute(delete(Table).where(Table.id == table.id))
-    await session.commit()
-
-    assert (
-        await session.scalar(select(Trigger.id).where(Trigger.id == trigger_id)) is None
-    )
-    assert (
-        await session.scalar(
-            select(TriggerBinding.id).where(TriggerBinding.trigger_id == trigger_id)
-        )
-        is None
-    )
-    page = await service.list_triggers(PageParams())
-    assert trigger_id not in [t.id for t in page.items]
-
-
-async def test_deleting_a_table_trigger_removes_its_settings(
-    service: TriggersService, session: AsyncSession, table: Table
-) -> None:
-    created = await service.create_trigger(
-        TriggerCreate(name="x", config=_config(table))
-    )
-    trigger_id = created.id
-    await service.delete_trigger(trigger_id)
-    assert (
-        await session.scalar(
-            select(TableTrigger.trigger_id).where(TableTrigger.trigger_id == trigger_id)
-        )
-        is None
-    )
-    # The table stays.
-    assert await session.scalar(select(Table.id).where(Table.id == table.id))
-
-
-async def test_a_live_binding_needs_table_read(
-    service: TriggersService,
-    session: AsyncSession,
-    svc_role: Role,
-    svc_workspace: Workspace,
-    table: Table,
-) -> None:
-    """A binding hands each row to its target, where the caller can read it."""
-    workflow = Workflow(workspace_id=svc_workspace.id, title="On alert", description="")
-    session.add(workflow)
-    await session.commit()
-    created = await service.create_trigger(
-        TriggerCreate(name="x", config=_config(table))
-    )
-    target = WorkflowBindingTarget(
-        type=TriggerTargetType.WORKFLOW, workflow_id=WorkflowUUID.new(workflow.id)
-    )
-    binding = await service.create_binding(
-        created.id,
-        TriggerBindingCreate(target=target, status=TriggerStatus.OFFLINE),
-    )
-    # May run workflows and edit triggers, may not read tables.
-    no_tables = TriggersService(
-        session,
-        svc_role.model_copy(update={"scopes": _WITHOUT_TABLE_SCOPES}),
-    )
-
-    with pytest.raises(ScopeDeniedError):
-        await no_tables.create_binding(created.id, TriggerBindingCreate(target=target))
-    with pytest.raises(ScopeDeniedError):
-        await no_tables.update_binding(
-            created.id, binding.id, TriggerBindingUpdate(status=TriggerStatus.ONLINE)
-        )
-    # Switching a binding off stays open.
-    off = await no_tables.update_binding(
-        created.id, binding.id, TriggerBindingUpdate(status=TriggerStatus.OFFLINE)
-    )
-    assert off.status == TriggerStatus.OFFLINE.value

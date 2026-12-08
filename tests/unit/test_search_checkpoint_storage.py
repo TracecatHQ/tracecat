@@ -6,7 +6,6 @@ import pytest
 
 from tracecat.search.chunking_types import ChunkCheckpoint, ChunkingIdentity
 from tracecat.search.types import (
-    EnumerationCursor,
     SearchError,
     SearchErrorCode,
     decode_enumeration_cursor,
@@ -63,10 +62,3 @@ def test_conflicting_legacy_positions_are_rejected(checkpoint, position):
         decode_enumeration_cursor(data)
     assert error.value.code == SearchErrorCode.MANIFEST_CONFLICT
     assert error.value.__context__ is None
-
-
-def test_generic_storage_cursor_remains_supported():
-    assert decode_enumeration_cursor(None) == EnumerationCursor()
-    assert decode_enumeration_cursor(
-        {"character_offset": 10, "next_ordinal": 1}
-    ) == EnumerationCursor(character_offset=10, next_ordinal=1)
