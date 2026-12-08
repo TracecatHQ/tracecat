@@ -572,8 +572,8 @@ Notes:
 Tunnels are an enterprise feature: these tools need the tunnels entitlement. There is no delete tool.
 
 - `list_tunnels(workspace_id, limit=20, cursor=None)`: needs `tunnel:read`.
-- `get_tunnel_status(workspace_id, tunnel_id)` reports `site_online` for a tunnel whose site Tracecat manages. Needs `tunnel:read`.
-- `create_native_tunnel(workspace_id, name, allowed_targets, description=None)` creates a tunnel served by the tunnel server and returns its one-time enrollment: the code, its expiry and the agent install commands. Needs `tunnel:create` and the tunnel server enabled.
+- `get_tunnel_status(workspace_id, tunnel_id)` reports `site_online`: a boolean for native tunnels and managed Pangolin tunnels, null for other Pangolin tunnels. Needs `tunnel:read`.
+- `create_native_tunnel(workspace_id, name, allowed_targets, description=None)` creates a tunnel served by the tunnel server and returns its one-time enrollment: the code, its expiry and the Docker and Linux install commands. The Docker command is null without a configured agent image, and the Linux command is null until the tunnel server reports its install script. Needs `tunnel:create` and the tunnel server enabled.
 - `issue_tunnel_enroll_code(workspace_id, tunnel_id)` replaces a native tunnel's unused code and returns a new enrollment, to reinstall or move the site agent. Needs `tunnel:update`.
 
 ## Variable and secret metadata tools

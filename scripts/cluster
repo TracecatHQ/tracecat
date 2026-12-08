@@ -792,7 +792,7 @@ build_env() {
 
     # Native tunnels: site agents on this machine reach the tunnel server
     # through Docker's host gateway at this cluster's tunnel port.
-    if tunnels_selected; then
+    if tunnels_selected || [[ ",${COMPOSE_PROFILES:-}," == *",tunnels,"* ]]; then
         export TRACECAT__TUNNEL_GATEWAY_BACKEND=server
         export TRACECAT__TUNNEL_PUBLIC_HOST="${TRACECAT__TUNNEL_PUBLIC_HOST:-host.docker.internal}"
         export TRACECAT__TUNNEL_PUBLIC_PORT="${TUNNEL_PUBLIC_PORT}"

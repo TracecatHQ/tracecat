@@ -15655,7 +15655,8 @@ async def list_tunnels(
 
     A tunnel lets actions and agents reach hosts in a private network. Each
     has a ``provider`` (``native`` or ``pangolin``), its ``allowed_targets``,
-    and whether it is ``enabled``.
+    and whether it is ``enabled``. Requires the tunnels entitlement, like
+    every tunnel tool.
 
     Args:
         workspace_id: The workspace ID.
@@ -15693,7 +15694,8 @@ async def get_tunnel_status(
     """Get whether a tunnel's site is connected.
 
     ``site_online`` is true while the site agent or connector is connected,
-    and null for a tunnel whose site Tracecat does not manage.
+    and null for a Pangolin tunnel whose site Tracecat does not manage.
+    Requires the tunnels entitlement.
 
     Args:
         workspace_id: The workspace ID.
@@ -15718,10 +15720,12 @@ async def create_native_tunnel(
 ) -> NativeTunnelCreated:
     """Create a native tunnel, served by Tracecat's tunnel server.
 
-    Needs the tunnel server enabled on this deployment. Returns the tunnel and
-    a one-time enrollment: a code and the Docker and Linux commands that
-    install the site agent with it. The code is shown only here; call
-    issue_tunnel_enroll_code for a new one.
+    Needs the tunnels entitlement and the tunnel server enabled on this
+    deployment. Returns the tunnel and a one-time enrollment: a code and the
+    Docker and Linux commands that install the site agent with it. The Docker
+    command is null without a configured agent image, and the Linux command
+    is null until the tunnel server reports its install script. The code is
+    shown only here; call issue_tunnel_enroll_code for a new one.
 
     Args:
         workspace_id: The workspace ID.
@@ -15752,7 +15756,8 @@ async def issue_tunnel_enroll_code(
     Use it to install the agent again or move it to another host. Replaces
     any unused code. The running agent keeps working until a site enrolls
     with the new code, which revokes the earlier agent's certificate. The
-    code and install commands are shown only here.
+    code and install commands are shown only here. Requires the tunnels
+    entitlement.
 
     Args:
         workspace_id: The workspace ID.
