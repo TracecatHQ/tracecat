@@ -245,7 +245,7 @@ When the tunnel server is enabled, **Create tunnel** creates native tunnels.
     The Docker command appears when `TRACECAT__TUNNEL_AGENT_IMAGE` is set. The Linux command appears once the tunnel server has started and reported its install script. Until then, use the Docker command or issue a new code later.
   </Step>
   <Step title="Run the agent on a host in your network">
-    The host needs outbound TCP access to the tunnel server's public host and port, and must reach every target. With Docker:
+    The host needs outbound TCP access to the tunnel server's public host and port, and must reach every target. To use the Docker command, the host must be able to pull the agent image, for example with the same registry credentials as your Tracecat deployment; otherwise use the Linux command. With Docker:
 
     ```bash
     docker run -d --name tracecat-tunnel --restart unless-stopped \
