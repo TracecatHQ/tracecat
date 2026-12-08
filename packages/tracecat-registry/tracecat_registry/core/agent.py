@@ -105,7 +105,8 @@ async def agent(
         ReasoningEffort,
         Doc(
             "Reasoning effort for the run. A level the model does not support "
-            "runs as the nearest lower supported level."
+            "runs as the nearest lower supported level. On Claude models without "
+            "effort levels, the level sets the thinking budget."
         ),
     ] = "high",
     enable_thinking: Annotated[
@@ -265,7 +266,8 @@ async def action(
         ReasoningEffort,
         Doc(
             "Reasoning effort for the run. A level the model does not support "
-            "runs as the nearest lower supported level."
+            "runs as the nearest lower supported level. On Claude models without "
+            "effort levels, the level sets the thinking budget."
         ),
     ] = "high",
     enable_thinking: Annotated[
