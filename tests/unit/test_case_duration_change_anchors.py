@@ -358,6 +358,36 @@ async def test_change_anchor_on_real_status_updates(
 
 
 @pytest.mark.anyio
+async def test_from_value_of_a_fields_first_change_is_its_old_value(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Creating a case writes no status line, so the first status change has
+    no line before it; its own old value says what the status was."""
+    cases_service = CasesService(session=session, role=svc_role)
+    case = await _case(session, svc_role)
+    case = await cases_service.update_case(
+        case, CaseUpdate(status=CaseStatus.IN_PROGRESS)
+    )
+    first_change = await session.scalar(
+        select(CaseEvent.id).where(
+            CaseEvent.case_id == case.id,
+            CaseEvent.type == CaseEventType.STATUS_CHANGED,
+        )
+    )
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=_status(from_values=["new"], to_values=["in_progress"]),
+    )
+
+    assert first_change is not None
+    assert result.end_event_id == first_change
+
+
+@pytest.mark.anyio
 async def test_change_anchor_round_trips_through_storage(
     session: AsyncSession, svc_role: Role
 ) -> None:

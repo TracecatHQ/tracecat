@@ -1292,8 +1292,8 @@ class CaseDurationService(BaseWorkspaceService):
         Lines are read from ``ix_case_event_change_case_field_created`` and
         ordered by ``created_at`` then ``id``. The previous value is the new
         value of the field's line just before, not the line's stored old
-        value, which a concurrent writer can leave stale. A field with no
-        earlier line had no value (null).
+        value, which a concurrent writer can leave stale. A field's first line
+        has no line before it, so its own old value is used.
 
         The match reports its event and the event's time, so a change anchor
         and an event anchor on the same event agree.
@@ -1309,7 +1309,7 @@ class CaseDurationService(BaseWorkspaceService):
             conditions.append(_sql_value_in(line.new_value, anchor.to_values))
         if anchor.from_values is not None:
             previous = aliased(CaseEventChange, name="previous_line")
-            previous_value = (
+            earlier_lines = (
                 select(previous.new_value)
                 .where(
                     previous.workspace_id == self.workspace_id,
@@ -1318,12 +1318,21 @@ class CaseDurationService(BaseWorkspaceService):
                     tuple_(previous.created_at, previous.id)
                     < tuple_(line.created_at, line.id),
                 )
-                .order_by(previous.created_at.desc(), previous.id.desc())
-                .limit(1)
                 .correlate(line)
+            )
+            previous_value = (
+                earlier_lines.order_by(previous.created_at.desc(), previous.id.desc())
+                .limit(1)
                 .scalar_subquery()
             )
-            conditions.append(_sql_value_in(previous_value, anchor.from_values))
+            # A field's first line has no line before it: case creation writes
+            # none for status, nor for unset fields. Its own old value is then
+            # the only record of what the field held.
+            from_value = sql_case(
+                (earlier_lines.exists(), previous_value),
+                else_=line.old_value,
+            )
+            conditions.append(_sql_value_in(from_value, anchor.from_values))
         if anchor.actor is not None:
             conditions.extend(self._actor_conditions(anchor, line))
         order_by = (

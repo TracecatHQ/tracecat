@@ -3498,7 +3498,8 @@ export type CaseDurationAnchorSelection = "first" | "last"
  *
  * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
  * matches the status changing from new to in progress. The previous value is
- * the field's value before the change, as recorded by the change before it.
+ * the field's value before the change: the new value of the field's change
+ * before it, or for the field's first change, that change's own old value.
  */
 export type CaseDurationChangeAnchor_Input = {
   /**
@@ -3532,7 +3533,8 @@ export type CaseDurationChangeAnchor_Input = {
  *
  * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
  * matches the status changing from new to in progress. The previous value is
- * the field's value before the change, as recorded by the change before it.
+ * the field's value before the change: the new value of the field's change
+ * before it, or for the field's first change, that change's own old value.
  */
 export type CaseDurationChangeAnchor_Output = {
   /**
