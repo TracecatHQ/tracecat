@@ -41,6 +41,17 @@ definition:
         Opaque continuation token from the `@odata.nextLink` of a previous response
         ($skiptoken).
       default: null
+    count:
+      type: bool | None
+      description: >-
+        Include count of items ($count). Set to true together with consistency_level for advanced
+        queries, such as filtering on owners/$count.
+      default: null
+    consistency_level:
+      type: str | None
+      description: >-
+        Value of the ConsistencyLevel request header. Set to eventual for advanced queries.
+      default: null
     base_url:
       type: str | None
       description: >-
@@ -62,9 +73,11 @@ definition:
         method: GET
         headers:
           Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
+          ConsistencyLevel: ${{ inputs.consistency_level }}
         params:
           $filter: ${{ inputs.filter }}
           $select: ${{ inputs.select }}
           $top: ${{ inputs.top }}
           $skiptoken: ${{ inputs.skiptoken }}
+          $count: ${{ inputs.count }}
   returns: ${{ steps.request.result }}

@@ -743,6 +743,22 @@ Default: `null`.
 
 </ParamField>
 
+<ParamField path="consistency_level" type="string | null">
+
+Value of the ConsistencyLevel request header. Set to eventual for advanced queries.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="count" type="boolean | null">
+
+Include count of items ($count). Set to true together with consistency_level for advanced queries, such as filtering on owners/$count.
+
+Default: `null`.
+
+</ParamField>
+
 <ParamField path="filter" type="string | null">
 
 Filter items by property values.
@@ -1168,6 +1184,22 @@ Default: `"v1.0"`.
 <ParamField path="base_url" type="string | null">
 
 Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="consistency_level" type="string | null">
+
+Value of the ConsistencyLevel request header. Set to eventual for advanced queries.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="count" type="boolean | null">
+
+Include count of items ($count). Set to true together with consistency_level for advanced queries, such as filtering on owners/$count.
 
 Default: `null`.
 
