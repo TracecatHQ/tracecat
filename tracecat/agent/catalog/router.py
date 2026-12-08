@@ -23,7 +23,6 @@ from tracecat.agent.catalog.schemas import (
     WorkspaceAgentModelListResponse,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.catalog.types import UNCHANGED
 from tracecat.api.common import route_name_unique_id
 from tracecat.auth.dependencies import (
     OrgActorRole,
@@ -32,6 +31,7 @@ from tracecat.auth.dependencies import (
 )
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope, require_scope
+from tracecat.common import UNSET
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
@@ -208,7 +208,7 @@ async def update_catalog_entry(
             # Omitted keeps the stored rates; an explicit null clears them.
             customer_rates=params.customer_rates
             if "customer_rates" in params.model_fields_set
-            else UNCHANGED,
+            else UNSET,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
