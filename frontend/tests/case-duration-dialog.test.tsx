@@ -2,8 +2,9 @@
  * @jest-environment jsdom
  */
 
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { createEmptyAnchorFormValues } from "@/components/cases/case-duration-anchors"
 import {
   CaseDurationDialog,
   type CaseDurationFormValues,
@@ -20,34 +21,107 @@ jest.mock("@/lib/hooks", () => ({
   useCaseTagCatalog: () => ({ caseTags: [] }),
 }))
 
+jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceMembers: () => ({ members: [] }),
+}))
+
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 
-const initialValues: CaseDurationFormValues = {
-  name: "Time to resolution",
-  description: "",
-  start: { selection: "first", eventType: "fields_changed", filterValues: [] },
-  end: { selection: "first", eventType: "case_closed", filterValues: [] },
-}
+beforeAll(() => {
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.setPointerCapture = () => {}
+  Element.prototype.releasePointerCapture = () => {}
+})
 
-it("distinguishes fields that share a display name", async () => {
-  const user = userEvent.setup()
+function renderDialog(
+  initialValues: CaseDurationFormValues,
+  onSubmit = jest.fn()
+) {
   render(
     <CaseDurationDialog
       open
       onOpenChange={jest.fn()}
-      onSubmit={jest.fn()}
+      onSubmit={onSubmit}
       title="Create duration"
       description="Track elapsed time"
       submitLabel="Create duration"
       initialValues={initialValues}
     />
   )
+  return onSubmit
+}
 
-  await user.click(screen.getByText("Select field"))
+const initialValues: CaseDurationFormValues = {
+  name: "Time to resolution",
+  description: "",
+  start: createEmptyAnchorFormValues({ kind: "change", field: "" }),
+  end: createEmptyAnchorFormValues({
+    kind: "change",
+    field: "status",
+    toValues: ["closed"],
+  }),
+}
 
-  expect(screen.getAllByText("Shared name")).toHaveLength(2)
-  expect(screen.getByText("first_reference")).toBeInTheDocument()
-  expect(screen.getByText("second_reference")).toBeInTheDocument()
+it("distinguishes fields that share a display name", async () => {
+  const user = userEvent.setup()
+  renderDialog(initialValues)
+
+  const from = screen.getByRole("region", { name: "From" })
+  const fieldPicker = within(from).getAllByRole("combobox")[0]
+  expect(fieldPicker).toHaveTextContent("Select field")
+  await user.click(fieldPicker)
+
+  const options = screen.getAllByRole("option", { name: /Shared name/ })
+  expect(options).toHaveLength(2)
+  expect(options[0]).toHaveTextContent("first_reference")
+  expect(options[1]).toHaveTextContent("second_reference")
+})
+
+it("switches an anchor between a field change and an event", async () => {
+  const user = userEvent.setup()
+  const onSubmit = renderDialog({
+    ...initialValues,
+    start: createEmptyAnchorFormValues({
+      kind: "change",
+      field: "summary",
+    }),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  expect(within(from).getByText("Field")).toBeInTheDocument()
+  expect(
+    within(from).getByText("Matches any change to this field.")
+  ).toBeInTheDocument()
+
+  await user.click(within(from).getByRole("button", { name: "Event" }))
+
+  expect(within(from).queryByText("Field")).not.toBeInTheDocument()
+  expect(within(from).getAllByRole("combobox")[0]).toHaveTextContent(
+    "Case created"
+  )
+
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(values.start).toMatchObject({
+    kind: "event",
+    eventType: "case_created",
+  })
+  expect(values.end).toMatchObject({
+    kind: "change",
+    field: "status",
+    toValues: ["closed"],
+  })
+})
+
+it("shows from and to pickers for fields with known values", () => {
+  renderDialog(initialValues)
+  const to = screen.getByRole("region", { name: "To" })
+
+  expect(within(to).getByText("From")).toBeInTheDocument()
+  // The To picker shows the selected status.
+  expect(within(to).getByText("Closed")).toBeInTheDocument()
 })

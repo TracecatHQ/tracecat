@@ -1,0 +1,328 @@
+import type { CaseDurationAnchor_Output } from "@/client"
+import {
+  anchorFormSchema,
+  anchorToFormValues,
+  buildChangeFieldGroups,
+  type CaseDurationLookups,
+  createEmptyAnchorFormValues,
+  decodeChangeValue,
+  encodeChangeValue,
+  formValuesToAnchor,
+  getChangeFieldLabel,
+  getChangeValuePicker,
+  summarizeChangeAnchor,
+} from "@/components/cases/case-duration-anchors"
+
+const TAG_ID = "11111111-1111-4111-8111-111111111111"
+const DROPDOWN_ID = "22222222-2222-4222-8222-222222222222"
+const MEMBER_ID = "33333333-3333-4333-8333-333333333333"
+
+const lookups: CaseDurationLookups = {
+  tags: [{ id: TAG_ID, name: "Phishing" }],
+  fields: [
+    { id: "sender_domain", display_name: "Sender domain", reserved: false },
+    { id: "created_at", display_name: "Created at", reserved: true },
+  ],
+  dropdowns: [
+    {
+      id: DROPDOWN_ID,
+      name: "Team",
+      options: [
+        { id: "option-red", label: "Red", ref: "red", position: 0 },
+        { id: "option-blue", label: "Blue", ref: "blue", position: 1 },
+      ],
+    },
+  ],
+  members: [
+    {
+      user_id: MEMBER_ID,
+      email: "analyst@example.com",
+      first_name: "Ada",
+      last_name: "Analyst",
+    },
+  ],
+}
+
+describe("formValuesToAnchor", () => {
+  it("builds a change anchor with values, nulls and an actor filter", () => {
+    const anchor = formValuesToAnchor(
+      createEmptyAnchorFormValues({
+        kind: "change",
+        field: "assignee",
+        fromValues: [null],
+        toValues: [MEMBER_ID],
+        actorTypes: ["user"],
+        actorVia: ["mcp"],
+        overridesOnly: true,
+        ignoreCreation: true,
+        selection: "last",
+      })
+    )
+    expect(anchor).toEqual({
+      kind: "change",
+      field: "assignee",
+      from_values: [null],
+      to_values: [MEMBER_ID],
+      actor: { types: ["user"], via: ["mcp"], overrides_only: true },
+      ignore_creation: true,
+      selection: "last",
+    })
+  })
+
+  it("omits empty value lists and an empty actor filter", () => {
+    const anchor = formValuesToAnchor(
+      createEmptyAnchorFormValues({ kind: "change", field: "summary" })
+    )
+    expect(anchor).toEqual({
+      kind: "change",
+      field: "summary",
+      from_values: null,
+      to_values: null,
+      actor: null,
+      ignore_creation: false,
+      selection: "first",
+    })
+  })
+
+  it("keeps boolean tag values", () => {
+    const anchor = formValuesToAnchor(
+      createEmptyAnchorFormValues({
+        kind: "change",
+        field: `tag:${TAG_ID}`,
+        toValues: [false],
+      })
+    )
+    expect(anchor).toMatchObject({ to_values: [false], from_values: null })
+  })
+
+  it("builds an event anchor without filters", () => {
+    expect(
+      formValuesToAnchor(
+        createEmptyAnchorFormValues({
+          kind: "event",
+          eventType: "comment_created",
+          // Change fields left over from switching kinds are dropped.
+          field: "status",
+          toValues: ["closed"],
+        })
+      )
+    ).toEqual({
+      kind: "event",
+      event_type: "comment_created",
+      selection: "first",
+    })
+  })
+})
+
+describe("anchorToFormValues", () => {
+  it("round-trips a change anchor", () => {
+    const anchor: CaseDurationAnchor_Output = {
+      kind: "change",
+      field: `dropdown:${DROPDOWN_ID}`,
+      from_values: null,
+      to_values: ["option-red", null],
+      actor: { types: ["agent", "unknown"], via: ["workflow"] },
+      ignore_creation: true,
+      selection: "last",
+    }
+    const values = anchorToFormValues(anchor)
+    expect(values).toMatchObject({
+      kind: "change",
+      field: `dropdown:${DROPDOWN_ID}`,
+      fromValues: [],
+      toValues: ["option-red", null],
+      // "unknown" is not a type the builder offers.
+      actorTypes: ["agent"],
+      actorVia: ["workflow"],
+      overridesOnly: false,
+      ignoreCreation: true,
+      selection: "last",
+    })
+    expect(formValuesToAnchor(values)).toEqual({
+      kind: "change",
+      field: `dropdown:${DROPDOWN_ID}`,
+      from_values: null,
+      to_values: ["option-red", null],
+      actor: { types: ["agent"], via: ["workflow"], overrides_only: false },
+      ignore_creation: true,
+      selection: "last",
+    })
+  })
+
+  it("round-trips an occurrence event anchor", () => {
+    const values = anchorToFormValues({
+      kind: "event",
+      event_type: "case_viewed",
+      filters: {},
+      selection: "first",
+    })
+    expect(values).toMatchObject({
+      kind: "event",
+      eventType: "case_viewed",
+      legacyFilters: undefined,
+    })
+    expect(formValuesToAnchor(values)).toEqual({
+      kind: "event",
+      event_type: "case_viewed",
+      selection: "first",
+    })
+  })
+
+  it("keeps a legacy event anchor's filters until its type changes", () => {
+    const values = anchorToFormValues({
+      kind: "event",
+      event_type: "tag_added",
+      filters: { tag_refs: ["phishing"] },
+      selection: "first",
+    })
+    expect(formValuesToAnchor(values)).toEqual({
+      kind: "event",
+      event_type: "tag_added",
+      filters: { tag_refs: ["phishing"] },
+      selection: "first",
+    })
+  })
+})
+
+describe("anchorFormSchema", () => {
+  it("requires a field for a change anchor", () => {
+    const result = anchorFormSchema.safeParse(
+      createEmptyAnchorFormValues({ kind: "change", field: "" })
+    )
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.path).toEqual(["field"])
+  })
+
+  it("accepts an event anchor with no field", () => {
+    expect(
+      anchorFormSchema.safeParse(createEmptyAnchorFormValues()).success
+    ).toBe(true)
+  })
+})
+
+describe("getChangeValuePicker", () => {
+  it("offers members and no one for the assignee", () => {
+    expect(getChangeValuePicker("assignee", lookups)).toEqual({
+      kind: "options",
+      options: [
+        { value: null, label: "No one" },
+        { value: MEMBER_ID, label: "Ada Analyst" },
+      ],
+    })
+  })
+
+  it("offers a dropdown's options and none", () => {
+    expect(getChangeValuePicker(`dropdown:${DROPDOWN_ID}`, lookups)).toEqual({
+      kind: "options",
+      options: [
+        { value: null, label: "None" },
+        { value: "option-red", label: "Red" },
+        { value: "option-blue", label: "Blue" },
+      ],
+    })
+  })
+
+  it("uses added or removed for tags, rows and sub-cases", () => {
+    expect(getChangeValuePicker(`tag:${TAG_ID}`).kind).toBe("membership")
+    expect(getChangeValuePicker("row:*").kind).toBe("membership")
+    expect(getChangeValuePicker("sub_case:*").kind).toBe("membership")
+  })
+
+  it("has no picker for free-text fields", () => {
+    for (const field of [
+      "summary",
+      "description",
+      "payload",
+      "field:sender_domain",
+      "task:*:title",
+      "attachment:*",
+    ]) {
+      expect(getChangeValuePicker(field).kind).toBe("none")
+    }
+  })
+})
+
+describe("field labels", () => {
+  it("resolves tags, custom fields, dropdowns and task attributes", () => {
+    expect(getChangeFieldLabel(`tag:${TAG_ID}`, lookups)).toBe("Tag: Phishing")
+    expect(getChangeFieldLabel("field:sender_domain", lookups)).toBe(
+      "Field: Sender domain"
+    )
+    expect(getChangeFieldLabel(`dropdown:${DROPDOWN_ID}`, lookups)).toBe(
+      "Dropdown: Team"
+    )
+    expect(getChangeFieldLabel("task:*:response_action_id")).toBe(
+      "Any task's response action"
+    )
+    expect(getChangeFieldLabel("parent")).toBe("Parent case")
+  })
+
+  it("falls back to the raw key for unknown items", () => {
+    expect(getChangeFieldLabel(`tag:${TAG_ID}`)).toBe(`Tag: ${TAG_ID}`)
+  })
+
+  it("groups the fields a change anchor can name", () => {
+    const groups = buildChangeFieldGroups(lookups)
+    expect(groups.map((group) => group.label)).toEqual([
+      "Case",
+      "Custom fields",
+      "Tags",
+      "Dropdowns",
+      "Tasks",
+      "Other",
+    ])
+    // Reserved fields are left out.
+    expect(groups[1]?.options).toEqual([
+      {
+        value: "field:sender_domain",
+        label: "Sender domain",
+        description: "sender_domain",
+      },
+    ])
+    expect(groups[2]?.options).toEqual([
+      { value: `tag:${TAG_ID}`, label: "Phishing" },
+    ])
+  })
+})
+
+describe("summarizeChangeAnchor", () => {
+  it("names values, actors and creation handling", () => {
+    expect(
+      summarizeChangeAnchor(
+        {
+          kind: "change",
+          field: "assignee",
+          from_values: [null],
+          to_values: [MEMBER_ID],
+          actor: { types: ["user"], via: ["direct"], overrides_only: true },
+          ignore_creation: true,
+        },
+        lookups
+      )
+    ).toEqual({
+      field: "Assignee",
+      from: "No one",
+      to: "Ada Analyst",
+      actor: "User, directly, overrides only",
+      ignoreCreation: true,
+    })
+  })
+
+  it("labels tag changes as added or removed", () => {
+    expect(
+      summarizeChangeAnchor(
+        { kind: "change", field: `tag:${TAG_ID}`, to_values: [true] },
+        lookups
+      )
+    ).toMatchObject({ field: "Tag: Phishing", from: null, to: "Added" })
+  })
+})
+
+describe("change value encoding", () => {
+  it("round-trips strings, booleans and null distinctly", () => {
+    const values = ["true", true, null, "null", 3]
+    const tokens = values.map(encodeChangeValue)
+    expect(new Set(tokens).size).toBe(values.length)
+    expect(tokens.map(decodeChangeValue)).toEqual(values)
+  })
+})

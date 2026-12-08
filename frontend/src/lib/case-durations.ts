@@ -4,7 +4,6 @@ import {
   type CaseDurationDefinitionRead,
   type CaseDurationDefinitionUpdate,
   type CaseDurationRead,
-  type ChangeValue,
   caseDurationsCreateCaseDurationDefinition,
   caseDurationsDeleteCaseDurationDefinition,
   caseDurationsGetCaseDurationDefinition,
@@ -79,36 +78,4 @@ export function isChangeAnchor(
   anchor: CaseDurationAnchorRead
 ): anchor is CaseDurationChangeAnchor_Output {
   return anchor.kind === "change"
-}
-
-/** Whether either of a definition's anchors is a change anchor. */
-export function hasChangeAnchor(definition: CaseDurationDefinitionRead) {
-  return (
-    isChangeAnchor(definition.start_anchor) ||
-    isChangeAnchor(definition.end_anchor)
-  )
-}
-
-function formatChangeValues(values: Array<ChangeValue> | null | undefined) {
-  if (!values) {
-    return "any"
-  }
-  return values
-    .map((value) => (value === null ? "none" : String(value)))
-    .join(", ")
-}
-
-/** A one-line summary of a change anchor, e.g. "status: new → in_progress". */
-export function describeChangeAnchor(
-  anchor: CaseDurationChangeAnchor_Output
-): string {
-  const change = `${formatChangeValues(anchor.from_values)} → ${formatChangeValues(anchor.to_values)}`
-  const actor = anchor.actor
-  const actorParts = [
-    ...(actor?.types ?? []),
-    ...(actor?.via ?? []).map((via) => `via ${via}`),
-    ...(actor?.overrides_only ? ["overrides only"] : []),
-  ]
-  const by = actorParts.length > 0 ? ` by ${actorParts.join(", ")}` : ""
-  return `${anchor.field}: ${change}${by}`
 }

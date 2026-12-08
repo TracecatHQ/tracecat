@@ -1,7 +1,7 @@
 "use client"
 
+import { formValuesToAnchor } from "@/components/cases/case-duration-anchors"
 import {
-  buildDurationFilters,
   CaseDurationDialog,
   type CaseDurationFormValues,
 } from "@/components/cases/case-duration-dialog"
@@ -28,30 +28,11 @@ export function AddCaseDurationDialog({
         throw new Error("Workspace ID is required")
       }
 
-      const startFilters = buildDurationFilters(
-        values.start.eventType,
-        values.start.filterValues,
-        values.start
-      )
-      const endFilters = buildDurationFilters(
-        values.end.eventType,
-        values.end.filterValues,
-        values.end
-      )
-
       const payload = {
         name: values.name.trim(),
         description: values.description?.trim() || null,
-        start_anchor: {
-          event_type: values.start.eventType,
-          selection: values.start.selection,
-          ...(startFilters ? { filters: startFilters } : {}),
-        },
-        end_anchor: {
-          event_type: values.end.eventType,
-          selection: values.end.selection,
-          ...(endFilters ? { filters: endFilters } : {}),
-        },
+        start_anchor: formValuesToAnchor(values.start),
+        end_anchor: formValuesToAnchor(values.end),
       }
 
       await createCaseDurationDefinition(workspaceId, payload)
@@ -94,7 +75,7 @@ export function AddCaseDurationDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Create duration"
-      description="Define a duration metric using matching case events."
+      description="Measure the time between two field changes or case events."
       submitLabel={isPending ? "Creating..." : "Create duration"}
       isSubmitting={isPending}
       onSubmit={onSubmit}

@@ -1,7 +1,7 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { Info } from "lucide-react"
+import { GitCompare, Info } from "lucide-react"
 import { useMemo, useState } from "react"
 import type {
   CaseDurationAnchorSelection,
@@ -9,7 +9,11 @@ import type {
   CaseDurationDefinitionUpdate,
   CaseDurationEventAnchor,
 } from "@/client"
-import { normalizeFilterValues } from "@/components/cases/case-duration-dialog"
+import {
+  type CaseDurationLookups,
+  normalizeFilterValues,
+  summarizeChangeAnchor,
+} from "@/components/cases/case-duration-anchors"
 import {
   CASE_EVENT_FILTER_OPTIONS,
   getCaseEventOption,
@@ -51,14 +55,17 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useManagedResources } from "@/hooks/use-managed-resources"
+import { useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
   type CaseDurationAnchorRead,
-  describeChangeAnchor,
-  hasChangeAnchor,
   isChangeAnchor,
 } from "@/lib/case-durations"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
-import { useCaseFields, useCaseTagCatalog } from "@/lib/hooks"
+import {
+  useCaseDropdownDefinitions,
+  useCaseFields,
+  useCaseTagCatalog,
+} from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface CaseDurationsTableProps {
@@ -122,6 +129,22 @@ export function CaseDurationsTable({
     enabled: Boolean(workspaceId),
   })
   const { caseFields } = useCaseFields(workspaceId ?? "", Boolean(workspaceId))
+  const { dropdownDefinitions } = useCaseDropdownDefinitions(
+    workspaceId ?? "",
+    Boolean(workspaceId)
+  )
+  const { members } = useWorkspaceMembers(workspaceId ?? "", {
+    enabled: Boolean(workspaceId),
+  })
+  const lookups = useMemo<CaseDurationLookups>(
+    () => ({
+      tags: caseTags,
+      fields: caseFields,
+      dropdowns: dropdownDefinitions,
+      members,
+    }),
+    [caseTags, caseFields, dropdownDefinitions, members]
+  )
 
   const tagLabelByRef = useMemo(() => {
     const map = new Map<string, string>()
@@ -165,15 +188,39 @@ export function CaseDurationsTable({
 
   const renderAnchor = (anchor: CaseDurationAnchorRead) => {
     if (isChangeAnchor(anchor)) {
+      const summary = summarizeChangeAnchor(anchor, lookups)
+      const details = [
+        summary.from ? `From ${summary.from}` : null,
+        summary.to ? `To ${summary.to}` : null,
+        summary.actor ? `By ${summary.actor}` : null,
+        summary.ignoreCreation ? "Ignores creation" : null,
+      ].filter((detail): detail is string => detail !== null)
       return (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
-          <span className="font-medium">{describeChangeAnchor(anchor)}</span>
-          <Badge
-            variant="outline"
-            className="border-dashed px-2 py-0.5 whitespace-nowrap"
-          >
-            {SELECTION_LABELS[anchor.selection ?? "first"]}
-          </Badge>
+        <div className="flex flex-col gap-2 text-xs text-foreground">
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <GitCompare
+              className="h-4 w-4 flex-none text-muted-foreground"
+              aria-hidden
+            />
+            <span className="font-medium">{summary.field} changed</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {details.map((detail) => (
+              <Badge
+                key={detail}
+                variant="secondary"
+                className="px-2 py-0.5 whitespace-nowrap"
+              >
+                {detail}
+              </Badge>
+            ))}
+            <Badge
+              variant="outline"
+              className="border-dashed px-2 py-0.5 whitespace-nowrap"
+            >
+              {SELECTION_LABELS[anchor.selection ?? "first"]}
+            </Badge>
+          </div>
         </div>
       )
     }
@@ -206,7 +253,11 @@ export function CaseDurationsTable({
       isCaseDropdownEventType(anchor.event_type) &&
       anchor.filters?.dropdown_definition_id
     ) {
-      valueLabels.unshift(anchor.filters.dropdown_definition_id)
+      const definitionId = anchor.filters.dropdown_definition_id
+      valueLabels.unshift(
+        dropdownDefinitions?.find((d) => d.id === definitionId)?.name ??
+          definitionId
+      )
     }
 
     return (
@@ -294,9 +345,7 @@ export function CaseDurationsTable({
             },
             {
               id: "start_anchor",
-              header: () => (
-                <span className="text-xs font-semibold">From event</span>
-              ),
+              header: () => <span className="text-xs font-semibold">From</span>,
               cell: ({ row }) => renderAnchor(row.original.start_anchor),
               enableSorting: false,
               enableHiding: false,
@@ -307,9 +356,7 @@ export function CaseDurationsTable({
             },
             {
               id: "end_anchor",
-              header: () => (
-                <span className="text-xs font-semibold">To event</span>
-              ),
+              header: () => <span className="text-xs font-semibold">To</span>,
               cell: ({ row }) => renderAnchor(row.original.end_anchor),
               enableSorting: false,
               enableHiding: false,
@@ -332,10 +379,7 @@ export function CaseDurationsTable({
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem
-                        disabled={
-                          isManaged("case_duration", row.original.id) ||
-                          hasChangeAnchor(row.original)
-                        }
+                        disabled={isManaged("case_duration", row.original.id)}
                         onClick={() => {
                           setEditingDuration(row.original)
                           setIsUpdateDialogOpen(true)
