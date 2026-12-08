@@ -90,7 +90,7 @@ export function CaseDurationDialog({
   }, [open, initialValues, form])
 
   const workspaceId = useWorkspaceId()
-  const { lookups } = useCaseDurationLookups(workspaceId, { enabled: open })
+  const lookups = useCaseDurationLookups(workspaceId, { enabled: open })
 
   const nameValue = form.watch("name")
   const isSubmitDisabled = isSubmitting || !nameValue?.trim()

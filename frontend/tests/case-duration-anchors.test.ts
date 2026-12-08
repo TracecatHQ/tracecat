@@ -26,7 +26,7 @@ const DROPDOWN_ID = "22222222-2222-4222-8222-222222222222"
 const MEMBER_ID = "33333333-3333-4333-8333-333333333333"
 
 const lookups: CaseDurationLookups = {
-  tags: [{ id: TAG_ID, name: "Phishing" }],
+  tags: [{ id: TAG_ID, ref: "phishing", name: "Phishing" }],
   fields: [
     { id: "sender_domain", display_name: "Sender domain", reserved: false },
     { id: "created_at", display_name: "Created at", reserved: true },

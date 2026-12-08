@@ -57,10 +57,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import {
-  type CaseDurationLookupsResult,
-  useCaseDurationLookups,
-} from "@/hooks/use-case-duration-lookups"
+import { useCaseDurationLookups } from "@/hooks/use-case-duration-lookups"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -196,7 +193,7 @@ function EventAnchorCell({
   lookups,
 }: {
   anchor: CaseDurationEventAnchor
-  lookups: CaseDurationLookupsResult
+  lookups: CaseDurationLookups
 }) {
   const { icon, label } = getCaseEventOption(anchor.event_type)
   const valueLabels: string[] = []
@@ -210,9 +207,14 @@ function EventAnchorCell({
         ].options.find((filterOption) => filterOption.value === value)
         valueLabels.push(option?.label ?? value)
       } else if (isCaseTagEventType(anchor.event_type)) {
-        valueLabels.push(lookups.tagLabelByRef.get(value) ?? value)
+        valueLabels.push(
+          lookups.tags?.find((tag) => tag.ref === value)?.name ?? value
+        )
       } else if (isCaseFieldEventType(anchor.event_type)) {
-        valueLabels.push(lookups.fieldDisplayNameById.get(value) ?? value)
+        valueLabels.push(
+          lookups.fields?.find((field) => field.id === value)?.display_name ??
+            value
+        )
       } else {
         valueLabels.push(value)
       }
@@ -224,7 +226,7 @@ function EventAnchorCell({
   ) {
     const definitionId = anchor.filters.dropdown_definition_id
     valueLabels.unshift(
-      lookups.lookups.dropdowns?.find((d) => d.id === definitionId)?.name ??
+      lookups.dropdowns?.find((d) => d.id === definitionId)?.name ??
         definitionId
     )
   }
@@ -245,10 +247,10 @@ function AnchorCell({
   lookups,
 }: {
   anchor: CaseDurationAnchor_Output
-  lookups: CaseDurationLookupsResult
+  lookups: CaseDurationLookups
 }) {
   if (isChangeAnchor(anchor)) {
-    return <ChangeAnchorCell anchor={anchor} lookups={lookups.lookups} />
+    return <ChangeAnchorCell anchor={anchor} lookups={lookups} />
   }
   return <EventAnchorCell anchor={anchor} lookups={lookups} />
 }

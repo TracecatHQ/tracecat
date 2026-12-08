@@ -269,7 +269,8 @@ export function isMembershipItem(item: ChangeWildcardItem): boolean {
 
 /** Workspace data used to name tags, custom fields, dropdowns and members. */
 export interface CaseDurationLookups {
-  tags?: Array<Pick<CaseTagRead, "id" | "name">>
+  /** Change anchors name tags by ID; legacy tag event filters by ref. */
+  tags?: Array<Pick<CaseTagRead, "id" | "ref" | "name">>
   fields?: Array<Pick<CaseFieldRead, "id" | "display_name" | "reserved">>
   dropdowns?: Array<Pick<CaseDropdownDefinitionRead, "id" | "name" | "options">>
   members?: Array<
