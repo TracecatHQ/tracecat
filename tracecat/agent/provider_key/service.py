@@ -1,0 +1,444 @@
+"""Service for named LLM provider keys and their preset and workspace bindings."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Mapping
+from typing import cast
+from uuid import UUID
+
+import sqlalchemy as sa
+from cryptography.fernet import InvalidToken
+from pydantic import SecretStr, ValidationError
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+
+from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
+from tracecat.agent.exceptions import (
+    ProviderKeyAlreadyBoundError,
+    ProviderKeyNameTakenError,
+)
+from tracecat.agent.provider.service import check_provider_key
+from tracecat.agent.provider_key.schemas import (
+    AgentProviderKeyBindingCreate,
+    AgentProviderKeyBindingRead,
+    AgentProviderKeyCreate,
+    AgentProviderKeyRead,
+    AgentProviderKeyUpdate,
+    AgentProviderKeyWorkspaceFallbackRead,
+    AgentProviderKeyWorkspaceFallbackUpdate,
+)
+from tracecat.audit.logger import audit_log
+from tracecat.auth.secrets import get_db_encryption_key
+from tracecat.authz.controls import require_scope
+from tracecat.db.errors import is_foreign_key_violation, is_unique_violation
+from tracecat.db.models import (
+    AgentPreset,
+    AgentProviderKey,
+    AgentProviderKeyBinding,
+    AgentProviderKeyWorkspaceFallback,
+    Workspace,
+)
+from tracecat.db.rls import is_rls_mode_enforce, set_rls_context_from_role
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.logger import logger
+from tracecat.pagination import Page, PageParams, paginate
+from tracecat.secrets.encryption import decrypt_keyvalues, encrypt_keyvalues
+from tracecat.secrets.schemas import SecretKeyValue
+from tracecat.service import BaseOrgService
+
+_KEY_NAME_CONSTRAINT = "uq_agent_provider_key_organization_id_provider_name"
+_BINDING_PRESET_CONSTRAINT = "uq_agent_provider_key_binding_preset_id_provider"
+_BINDING_WORKSPACE_CONSTRAINT = "uq_agent_provider_key_binding_workspace_id_provider"
+_BINDING_REFERENCE_CONSTRAINTS = (
+    "fk_agent_provider_key_binding_key",
+    "fk_agent_provider_key_binding_preset",
+    "fk_agent_provider_key_binding_workspace_id_workspace",
+)
+_FALLBACK_WORKSPACE_CONSTRAINT = (
+    "fk_agent_provider_key_workspace_fallback_workspace_id_workspace"
+)
+# Raised when stored values cannot be decrypted, as in SecretsService.
+_UNDECRYPTABLE_ERRORS = (InvalidToken, ValidationError, ValueError)
+
+
+def _validate_credentials(provider: str, credentials: Mapping[str, str]) -> None:
+    """Check credential keys against the provider's credential fields."""
+    if (config := PROVIDER_CREDENTIAL_CONFIGS.get(provider)) is None:
+        raise TracecatValidationError(f"Unknown provider {provider!r}")
+    if unknown := sorted(credentials.keys() - {f.key for f in config.fields}):
+        raise TracecatValidationError(
+            f"Unknown credential fields for {provider}: {', '.join(unknown)}"
+        )
+    required = {f.key for f in config.fields if f.required}
+    if missing := sorted(required - {k for k, v in credentials.items() if v}):
+        raise TracecatValidationError(
+            f"Missing required credential fields for {provider}: {', '.join(missing)}"
+        )
+
+
+def _credential_values(credentials: Mapping[str, SecretStr]) -> dict[str, str]:
+    return {key: value.get_secret_value() for key, value in credentials.items()}
+
+
+def _encrypt_credentials(credentials: Mapping[str, str]) -> bytes:
+    return encrypt_keyvalues(
+        [SecretKeyValue(key=k, value=SecretStr(v)) for k, v in credentials.items()],
+        key=get_db_encryption_key(),
+    )
+
+
+def _decrypt_credentials(key: AgentProviderKey) -> dict[str, str]:
+    keyvalues = decrypt_keyvalues(key.encrypted_keys, key=get_db_encryption_key())
+    return {kv.key: kv.value.get_secret_value() for kv in keyvalues}
+
+
+def _key_read(key: AgentProviderKey) -> AgentProviderKeyRead:
+    try:
+        credential_keys = sorted(_decrypt_credentials(key))
+        is_corrupted = False
+    except _UNDECRYPTABLE_ERRORS as e:
+        credential_keys = []
+        is_corrupted = True
+        logger.warning(
+            "Failed to decrypt provider key values; returning key without fields",
+            key_id=str(key.id),
+            error_type=type(e).__name__,
+        )
+    return AgentProviderKeyRead(
+        id=key.id,
+        provider=key.provider,
+        name=key.name,
+        auth_method=key.auth_method,
+        credential_keys=credential_keys,
+        is_corrupted=is_corrupted,
+        created_at=key.created_at,
+        updated_at=key.updated_at,
+    )
+
+
+def _merge_credentials(
+    key: AgentProviderKey, given: Mapping[str, str]
+) -> dict[str, str]:
+    """Return ``given`` with each blank value replaced by the key's stored value.
+
+    Raises:
+        TracecatValidationError: A value is blank and the stored values cannot be decrypted.
+    """
+    stored: dict[str, str] = {}
+    try:
+        stored = _decrypt_credentials(key)
+    except _UNDECRYPTABLE_ERRORS as e:
+        # Undecryptable values can be replaced only when every value is given.
+        if any(not value for value in given.values()):
+            message = "Stored provider key values cannot be decrypted. Re-enter every value to replace them."
+            raise TracecatValidationError(message) from e
+        logger.warning(
+            "Failed to decrypt provider key values; replacing them in full",
+            key_id=str(key.id),
+            error_type=type(e).__name__,
+        )
+    return {
+        name: stored[name] if not value and name in stored else value
+        for name, value in given.items()
+    }
+
+
+class AgentProviderKeyService(BaseOrgService):
+    """Manage an organization's named provider keys and where they are bound."""
+
+    service_name = "agent_provider_key"
+
+    async def _get_key(
+        self, key_id: UUID, *, for_update: bool = False
+    ) -> AgentProviderKey:
+        statement = sa.select(AgentProviderKey).where(
+            AgentProviderKey.organization_id == self.organization_id,
+            AgentProviderKey.id == key_id,
+        )
+        if for_update:
+            # FOR NO KEY UPDATE: binding inserts take KEY SHARE on this row and must not wait.
+            statement = statement.with_for_update(key_share=True).execution_options(
+                populate_existing=True
+            )
+        key = await self.session.scalar(statement)
+        if key is None:
+            raise TracecatNotFoundError(f"Provider key {key_id} not found")
+        return key
+
+    async def _flush_key(self, key: AgentProviderKey) -> None:
+        """Flush a created or updated key, mapping a duplicate name to a conflict."""
+        provider, name = key.provider, key.name
+        try:
+            await self.session.flush()
+        except IntegrityError as e:
+            await self.session.rollback()
+            if is_unique_violation(e, _KEY_NAME_CONSTRAINT):
+                raise ProviderKeyNameTakenError(
+                    f"A {provider} key named {name!r} already exists"
+                ) from e
+            raise
+
+    @require_scope("agent:read")
+    async def list_keys(
+        self, page: PageParams, *, provider: str | None = None
+    ) -> Page[AgentProviderKeyRead]:
+        """List provider keys newest first, without their values."""
+        statement = sa.select(AgentProviderKey).where(
+            AgentProviderKey.organization_id == self.organization_id
+        )
+        if provider is not None:
+            statement = statement.where(AgentProviderKey.provider == provider)
+        return await paginate(
+            self.session,
+            statement,
+            page=page,
+            order_by=(AgentProviderKey.created_at.desc(), AgentProviderKey.id.desc()),
+            row_factory=lambda row: _key_read(cast(AgentProviderKey, row[0])),
+        )
+
+    @require_scope("agent:update")
+    @audit_log(resource_type="agent_provider_key", action="create")
+    async def create_key(self, params: AgentProviderKeyCreate) -> AgentProviderKeyRead:
+        """Create a named key after checking its values with the provider."""
+        credentials = _credential_values(params.credentials)
+        _validate_credentials(params.provider, credentials)
+        await check_provider_key(params.provider, credentials)
+        key = AgentProviderKey(
+            organization_id=self.organization_id,
+            provider=params.provider,
+            name=params.name,
+            encrypted_keys=_encrypt_credentials(credentials),
+        )
+        self.session.add(key)
+        await self._flush_key(key)
+        await self.session.commit()
+        await self.session.refresh(key)
+        return _key_read(key)
+
+    @require_scope("agent:update")
+    @audit_log(
+        resource_type="agent_provider_key", action="update", resource_id_attr="key_id"
+    )
+    async def update_key(
+        self, key_id: UUID, params: AgentProviderKeyUpdate
+    ) -> AgentProviderKeyRead:
+        """Rename a key or replace its values in place, keeping its bindings.
+
+        Blank credential values keep the stored value.
+        """
+        key = await self._get_key(key_id, for_update=True)
+        if params.name is not None:
+            key.name = params.name
+        if params.credentials is not None:
+            credentials = _merge_credentials(
+                key, _credential_values(params.credentials)
+            )
+            _validate_credentials(key.provider, credentials)
+            await check_provider_key(key.provider, credentials)
+            key.encrypted_keys = _encrypt_credentials(credentials)
+        await self._flush_key(key)
+        await self.session.commit()
+        await self.session.refresh(key)
+        return _key_read(key)
+
+    @require_scope("agent:update")
+    @audit_log(
+        resource_type="agent_provider_key", action="delete", resource_id_attr="key_id"
+    )
+    async def delete_key(self, key_id: UUID) -> None:
+        """Delete a key and, by cascade, its bindings."""
+        await self.session.delete(await self._get_key(key_id))
+        await self.session.commit()
+
+    @require_scope("agent:read")
+    async def list_bindings(
+        self,
+        page: PageParams,
+        *,
+        key_id: UUID | None = None,
+        preset_id: UUID | None = None,
+        workspace_id: UUID | None = None,
+    ) -> Page[AgentProviderKeyBindingRead]:
+        """List bindings newest first, optionally for one key or target."""
+        statement = sa.select(AgentProviderKeyBinding).where(
+            AgentProviderKeyBinding.organization_id == self.organization_id
+        )
+        if key_id is not None:
+            statement = statement.where(AgentProviderKeyBinding.key_id == key_id)
+        if preset_id is not None:
+            statement = statement.where(AgentProviderKeyBinding.preset_id == preset_id)
+        if workspace_id is not None:
+            statement = statement.where(
+                AgentProviderKeyBinding.workspace_id == workspace_id
+            )
+        return await paginate(
+            self.session,
+            statement,
+            page=page,
+            order_by=(
+                AgentProviderKeyBinding.created_at.desc(),
+                AgentProviderKeyBinding.id.desc(),
+            ),
+            row_factory=lambda row: AgentProviderKeyBindingRead.model_validate(row[0]),
+        )
+
+    async def _require_workspace(self, workspace_id: UUID) -> None:
+        statement = sa.select(Workspace.id).where(
+            Workspace.id == workspace_id,
+            Workspace.organization_id == self.organization_id,
+        )
+        if await self.session.scalar(statement) is None:
+            raise TracecatNotFoundError(f"Workspace {workspace_id} not found")
+
+    async def _lock_live_preset(self, preset_id: UUID, workspace_id: UUID) -> None:
+        """Share-lock the preset, raising unless it is live in the workspace."""
+        statement = (
+            sa.select(AgentPreset.id)
+            .join(Workspace, Workspace.id == AgentPreset.workspace_id)
+            .where(
+                AgentPreset.id == preset_id,
+                AgentPreset.workspace_id == workspace_id,
+                AgentPreset.deleted_at.is_(None),
+                # The workspace context below checks only the workspace id.
+                Workspace.organization_id == self.organization_id,
+            )
+            .with_for_update(read=True, of=AgentPreset)
+        )
+        if not is_rls_mode_enforce():
+            found = await self.session.scalar(statement)
+        else:
+            # Presets are visible only inside their workspace under tenant RLS.
+            in_workspace = self.role.model_copy(update={"workspace_id": workspace_id})
+            try:
+                await set_rls_context_from_role(self.session, in_workspace)
+                found = await self.session.scalar(statement)
+            finally:
+                # The restore caches the role's context even if its SQL fails.
+                with contextlib.suppress(Exception):
+                    await set_rls_context_from_role(self.session, self.role)
+        if found is None:
+            raise TracecatNotFoundError(f"Agent preset {preset_id} not found")
+
+    @require_scope("agent:update")
+    @audit_log(resource_type="agent_provider_key_binding", action="create")
+    async def create_binding(
+        self, params: AgentProviderKeyBindingCreate
+    ) -> AgentProviderKeyBindingRead:
+        """Bind a key to a workspace, or to a live preset in that workspace.
+
+        One key per provider per target.
+        """
+        key = await self._get_key(params.key_id)
+        await self._require_workspace(params.workspace_id)
+        if params.preset_id is not None:
+            await self._lock_live_preset(params.preset_id, params.workspace_id)
+        binding = AgentProviderKeyBinding(
+            organization_id=self.organization_id,
+            key_id=key.id,
+            provider=key.provider,
+            preset_id=params.preset_id,
+            workspace_id=params.workspace_id,
+        )
+        self.session.add(binding)
+        target = "preset" if params.preset_id is not None else "workspace"
+        provider = key.provider
+        try:
+            await self.session.flush()
+        except IntegrityError as e:
+            await self.session.rollback()
+            if is_unique_violation(
+                e, _BINDING_PRESET_CONSTRAINT, _BINDING_WORKSPACE_CONSTRAINT
+            ):
+                raise ProviderKeyAlreadyBoundError(
+                    f"This {target} already has a {provider} key bound"
+                ) from e
+            if is_foreign_key_violation(e, *_BINDING_REFERENCE_CONSTRAINTS):
+                raise TracecatNotFoundError(
+                    f"The provider key or {target} was deleted"
+                ) from e
+            raise
+        await self.session.commit()
+        await self.session.refresh(binding)
+        return AgentProviderKeyBindingRead.model_validate(binding)
+
+    @require_scope("agent:update")
+    @audit_log(
+        resource_type="agent_provider_key_binding",
+        action="delete",
+        resource_id_attr="binding_id",
+    )
+    async def delete_binding(self, binding_id: UUID) -> None:
+        """Unbind a key from its workspace or preset."""
+        binding = await self.session.scalar(
+            sa.select(AgentProviderKeyBinding).where(
+                AgentProviderKeyBinding.organization_id == self.organization_id,
+                AgentProviderKeyBinding.id == binding_id,
+            )
+        )
+        if binding is None:
+            raise TracecatNotFoundError(f"Provider key binding {binding_id} not found")
+        await self.session.delete(binding)
+        await self.session.commit()
+
+    @require_scope("agent:read")
+    async def get_workspace_fallback(
+        self, workspace_id: UUID
+    ) -> AgentProviderKeyWorkspaceFallbackRead:
+        """Return whether the workspace may use the default provider credentials.
+
+        A workspace without a stored setting is allowed.
+        """
+        await self._require_workspace(workspace_id)
+        allowed = await self.session.scalar(
+            sa.select(
+                AgentProviderKeyWorkspaceFallback.allow_default_provider_credentials
+            ).where(
+                AgentProviderKeyWorkspaceFallback.organization_id
+                == self.organization_id,
+                AgentProviderKeyWorkspaceFallback.workspace_id == workspace_id,
+            )
+        )
+        return AgentProviderKeyWorkspaceFallbackRead(
+            workspace_id=workspace_id,
+            allow_default_provider_credentials=allowed is not False,
+        )
+
+    @require_scope("agent:update")
+    @audit_log(
+        resource_type="agent_provider_key_workspace_fallback",
+        action="update",
+        resource_id_attr="workspace_id",
+    )
+    async def set_workspace_fallback(
+        self, workspace_id: UUID, params: AgentProviderKeyWorkspaceFallbackUpdate
+    ) -> AgentProviderKeyWorkspaceFallbackRead:
+        """Set whether the workspace may use the default provider credentials."""
+        await self._require_workspace(workspace_id)
+        statement = insert(AgentProviderKeyWorkspaceFallback).values(
+            organization_id=self.organization_id,
+            workspace_id=workspace_id,
+            allow_default_provider_credentials=params.allow_default_provider_credentials,
+        )
+        try:
+            await self.session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[AgentProviderKeyWorkspaceFallback.workspace_id],
+                    set_={
+                        "allow_default_provider_credentials": params.allow_default_provider_credentials,
+                        "updated_at": sa.func.now(),
+                    },
+                )
+            )
+        except IntegrityError as e:
+            await self.session.rollback()
+            if is_foreign_key_violation(e, _FALLBACK_WORKSPACE_CONSTRAINT):
+                raise TracecatNotFoundError(
+                    f"Workspace {workspace_id} not found"
+                ) from e
+            raise
+        await self.session.commit()
+        return AgentProviderKeyWorkspaceFallbackRead(
+            workspace_id=workspace_id,
+            allow_default_provider_credentials=params.allow_default_provider_credentials,
+        )

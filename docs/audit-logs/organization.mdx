@@ -57,8 +57,14 @@ Events can continue to reach the old endpoint for up to 30 seconds after the cha
 | `agent_peer_group_member` | `create` | An agent session was added to a peer group. |
 | `agent_peer_group_member` | `delete` | An agent session was removed from a peer group. |
 | `agent_preset` | `create` | An agent preset was created. |
-| `agent_preset` | `delete` | An agent preset was deleted. |
+| `agent_preset` | `delete` | An agent preset was deleted. Its provider key bindings were also removed. |
 | `agent_preset` | `update` | An agent preset was updated or restored to an earlier version. |
+| `agent_provider_key` | `create` | A named LLM provider key was created. |
+| `agent_provider_key` | `delete` | A named LLM provider key and its bindings were deleted. |
+| `agent_provider_key` | `update` | A named LLM provider key was renamed or its values were replaced. |
+| `agent_provider_key_binding` | `create` | A provider key was bound to a workspace or agent preset. |
+| `agent_provider_key_binding` | `delete` | A provider key was unbound from a workspace or agent preset. |
+| `agent_provider_key_workspace_fallback` | `update` | A workspace was allowed or blocked from using the organization's default provider credentials. |
 | `agent_session` | `delete` | An agent session and its history were deleted. |
 | `agent_session` | `update` | An agent session's title, preset, or MCP integrations changed. |
 | `auth` | `sign_in` | A user signed in. |

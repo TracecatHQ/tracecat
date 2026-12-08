@@ -103,6 +103,29 @@ Each list replaces the workspace allowlist for case attachments, and an empty
 list restores the system defaults. Call it with no lists to read the current
 and effective values. Writes need the `workspace:update` scope.
 
+## LLM provider key tools
+
+- `list_agent_provider_keys(org_id=None, provider=None, limit=20, cursor=None)`
+- `rename_agent_provider_key(key_id, name, org_id=None)`
+- `list_agent_provider_key_bindings(org_id=None, key_id=None, preset_id=None, workspace_id=None, limit=20, cursor=None)`
+- `create_agent_provider_key_binding(key_id, workspace_id, preset_id=None, org_id=None)`
+- `delete_agent_provider_key_binding(binding_id, org_id=None)`
+- `update_agent_provider_key_workspace_fallback(workspace_id, allow_default_provider_credentials=None, org_id=None)`
+
+Named organization keys per provider. Each preset or workspace holds at most one
+key per provider. MCP never accepts or returns key values: create keys and set
+their values through the Tracecat API; responses list field names only. Reads
+need `agent:read`; writes need organization-level `agent:update`. Every binding
+records its workspace; to bind a preset, pass the preset's workspace as
+`workspace_id`. Deleting a preset removes its bindings. There is no delete-key
+tool.
+
+`update_agent_provider_key_workspace_fallback` reads or sets whether agents in a
+workspace may use the organization's default provider credentials when no
+preset or workspace key is bound. Allowed by default. Call it without a value
+to read the setting. The setting is stored now and takes effect once runtime
+key resolution lands.
+
 ## Platform tools
 
 - `get_platform_version(workspace_id)`

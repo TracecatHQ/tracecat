@@ -26,6 +26,42 @@
   A list replaces the workspace's current allowlist; it does not append. To add or remove one entry, call this tool without arguments first, edit the returned effective list, and pass the full list back. An empty list clears the workspace override so the system defaults apply again. Omitted arguments are left unchanged, and calling with no arguments only reads the current settings. An upload must match both an allowed extension and an allowed MIME type, so update both lists together when adding a file type. Changing settings requires the `workspace:update` scope.
 </ResponseField>
 
+<ResponseField name="list_agent_provider_keys" type="tool">
+  List the organization's named LLM provider keys, newest first.
+
+  Key values are never returned; `credential_keys` lists the stored field names. Requires the `agent:read` scope.
+</ResponseField>
+
+<ResponseField name="rename_agent_provider_key" type="tool">
+  Rename an LLM provider key. Its values and bindings are unchanged.
+
+  Key values cannot be set through MCP; manage them through the Tracecat API. Requires the organization-level `agent:update` scope.
+</ResponseField>
+
+<ResponseField name="list_agent_provider_key_bindings" type="tool">
+  List where provider keys are bound, newest first.
+
+  Each binding ties one key to a workspace, or to one agent preset in it; `workspace_id` is always set. Requires the `agent:read` scope.
+</ResponseField>
+
+<ResponseField name="create_agent_provider_key_binding" type="tool">
+  Bind a provider key to a workspace, or to one agent preset in it.
+
+  Pass `preset_id` to bind the preset, with `workspace_id` set to the preset's workspace; omit it to bind the whole workspace. A target holds at most one key per provider; a second bind for the same provider fails. Requires the organization-level `agent:update` scope.
+</ResponseField>
+
+<ResponseField name="delete_agent_provider_key_binding" type="tool">
+  Unbind a provider key from its workspace or agent preset.
+
+  The key itself is kept and can be bound again. Requires the organization-level `agent:update` scope.
+</ResponseField>
+
+<ResponseField name="update_agent_provider_key_workspace_fallback" type="tool">
+  Read or set whether a workspace may use the default provider credentials.
+
+  The default provider credentials are the organization's credentials set on the agent settings page, used when no preset or workspace key is bound. Allowed by default. The setting is stored now and takes effect once runtime provider key resolution lands. Calling without `allow_default_provider_credentials` only reads the setting, which requires the `agent:read` scope. Changing it requires the organization-level `agent:update` scope.
+</ResponseField>
+
 <ResponseField name="create_workflow" type="tool">
   Create a new workflow in a workspace.
 </ResponseField>

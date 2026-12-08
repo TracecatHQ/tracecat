@@ -70,6 +70,7 @@ from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
+from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
 from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.skill.types import StoredSkillResources
@@ -5930,6 +5931,102 @@ class AgentModelAccess(OrganizationModel):
     catalog: Mapped[AgentCatalog] = relationship(
         "AgentCatalog",
         back_populates="model_access",
+    )
+
+
+class AgentProviderKey(TimestampMixin, Base):
+    """A named organization credential set for one LLM provider."""
+
+    __tablename__ = "agent_provider_key"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "provider", "name"),
+        # Target of the binding's composite key, which pins its org and provider.
+        UniqueConstraint("organization_id", "id", "provider"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    auth_method: Mapped[ProviderKeyAuthMethod] = mapped_column(
+        String(32),
+        default=ProviderKeyAuthMethod.STATIC,
+        server_default=ProviderKeyAuthMethod.STATIC.value,
+        nullable=False,
+    )
+    encrypted_keys: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class AgentProviderKeyBinding(TimestampMixin, Base):
+    """Binds a provider key to a workspace, or to one agent preset in it."""
+
+    __tablename__ = "agent_provider_key_binding"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "key_id", "provider"],
+            [
+                "agent_provider_key.organization_id",
+                "agent_provider_key.id",
+                "agent_provider_key.provider",
+            ],
+            name="fk_agent_provider_key_binding_key",
+            ondelete="CASCADE",
+        ),
+        # A binding never targets another workspace's preset.
+        ForeignKeyConstraint(
+            ["preset_id", "workspace_id"],
+            ["agent_preset.id", "agent_preset.workspace_id"],
+            name="fk_agent_provider_key_binding_preset",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "uq_agent_provider_key_binding_preset_id_provider",
+            "preset_id",
+            "provider",
+            unique=True,
+            postgresql_where=text("preset_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_agent_provider_key_binding_workspace_id_provider",
+            "workspace_id",
+            "provider",
+            unique=True,
+            postgresql_where=text("preset_id IS NULL"),
+        ),
+        Index("ix_agent_provider_key_binding_key_id", "key_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[OrganizationID] = mapped_column(UUID, nullable=False)
+    key_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    # Copied from the key so the database can allow one key per provider per target.
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Set for a preset binding; the workspace is then the preset's.
+    preset_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+
+
+class AgentProviderKeyWorkspaceFallback(TimestampMixin, Base):
+    """Whether a workspace may use the organization's default provider credentials."""
+
+    __tablename__ = "agent_provider_key_workspace_fallback"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID,
+        ForeignKey("workspace.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    allow_default_provider_credentials: Mapped[bool] = mapped_column(
+        Boolean, nullable=False
     )
 
 

@@ -637,10 +637,18 @@ import type {
   ContentPackInstallContentPackResponse,
   ContentPackTestContentPackConnectionData,
   ContentPackTestContentPackConnectionResponse,
+  CreateAgentProviderKeyBindingData,
+  CreateAgentProviderKeyBindingResponse,
+  CreateAgentProviderKeyData,
+  CreateAgentProviderKeyResponse,
   CreateCatalogEntryData,
   CreateCatalogEntryResponse,
   CreateCustomProviderData,
   CreateCustomProviderResponse,
+  DeleteAgentProviderKeyBindingData,
+  DeleteAgentProviderKeyBindingResponse,
+  DeleteAgentProviderKeyData,
+  DeleteAgentProviderKeyResponse,
   DeleteCatalogEntryData,
   DeleteCatalogEntryResponse,
   DeleteCustomProviderData,
@@ -706,6 +714,8 @@ import type {
   FormsUploadFormFileResponse,
   FormsValidateFormData,
   FormsValidateFormResponse,
+  GetAgentProviderKeyWorkspaceFallbackData,
+  GetAgentProviderKeyWorkspaceFallbackResponse,
   GetCatalogEntryData,
   GetCatalogEntryResponse,
   GetCustomProviderData,
@@ -750,6 +760,10 @@ import type {
   InvitationsResendInvitationResponse,
   InvitationsRevokeInvitationData,
   InvitationsRevokeInvitationResponse,
+  ListAgentProviderKeyBindingsData,
+  ListAgentProviderKeyBindingsResponse,
+  ListAgentProviderKeysData,
+  ListAgentProviderKeysResponse,
   ListCatalogData,
   ListCatalogResponse,
   ListCustomProvidersData,
@@ -1091,6 +1105,8 @@ import type {
   ServiceAccountsUpdateOrganizationServiceAccountResponse,
   ServiceAccountsUpdateWorkspaceServiceAccountData,
   ServiceAccountsUpdateWorkspaceServiceAccountResponse,
+  SetAgentProviderKeyWorkspaceFallbackData,
+  SetAgentProviderKeyWorkspaceFallbackResponse,
   SettingsCheckIpAllowlistData,
   SettingsCheckIpAllowlistResponse,
   SettingsGetAgentOtelSettingsResponse,
@@ -1298,6 +1314,8 @@ import type {
   TunnelsListTunnelsResponse,
   TunnelsUpdateTunnelData,
   TunnelsUpdateTunnelResponse,
+  UpdateAgentProviderKeyData,
+  UpdateAgentProviderKeyResponse,
   UpdateCatalogEntryData,
   UpdateCatalogEntryResponse,
   UpdateCustomProviderData,
@@ -5850,6 +5868,229 @@ export const agentPresetsRemovePresetTag = (
       tag_id: data.tagId,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Provider Keys
+ * List the organization's provider keys. Values are never returned.
+ * @param data The data for the request.
+ * @param data.provider
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_AgentProviderKeyRead_ Successful Response
+ * @throws ApiError
+ */
+export const listAgentProviderKeys = (
+  data: ListAgentProviderKeysData = {}
+): CancelablePromise<ListAgentProviderKeysResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-provider-keys",
+    query: {
+      provider: data.provider,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Agent Provider Key
+ * Create a named provider key.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns AgentProviderKeyRead Successful Response
+ * @throws ApiError
+ */
+export const createAgentProviderKey = (
+  data: CreateAgentProviderKeyData
+): CancelablePromise<CreateAgentProviderKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/agent-provider-keys",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Agent Provider Key
+ * Rename a provider key or replace its values in place.
+ * @param data The data for the request.
+ * @param data.keyId
+ * @param data.requestBody
+ * @returns AgentProviderKeyRead Successful Response
+ * @throws ApiError
+ */
+export const updateAgentProviderKey = (
+  data: UpdateAgentProviderKeyData
+): CancelablePromise<UpdateAgentProviderKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/organization/agent-provider-keys/{key_id}",
+    path: {
+      key_id: data.keyId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Agent Provider Key
+ * Delete a provider key and its bindings.
+ * @param data The data for the request.
+ * @param data.keyId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const deleteAgentProviderKey = (
+  data: DeleteAgentProviderKeyData
+): CancelablePromise<DeleteAgentProviderKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/agent-provider-keys/{key_id}",
+    path: {
+      key_id: data.keyId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Provider Key Bindings
+ * List provider key bindings, optionally for one key, preset or workspace.
+ * @param data The data for the request.
+ * @param data.keyId
+ * @param data.presetId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_AgentProviderKeyBindingRead_ Successful Response
+ * @throws ApiError
+ */
+export const listAgentProviderKeyBindings = (
+  data: ListAgentProviderKeyBindingsData = {}
+): CancelablePromise<ListAgentProviderKeyBindingsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-provider-key-bindings",
+    query: {
+      key_id: data.keyId,
+      preset_id: data.presetId,
+      workspace_id: data.workspaceId,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Agent Provider Key Binding
+ * Bind a provider key to a workspace, or to one agent preset in it.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns AgentProviderKeyBindingRead Successful Response
+ * @throws ApiError
+ */
+export const createAgentProviderKeyBinding = (
+  data: CreateAgentProviderKeyBindingData
+): CancelablePromise<CreateAgentProviderKeyBindingResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/agent-provider-key-bindings",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Agent Provider Key Binding
+ * Unbind a provider key from its workspace or agent preset.
+ * @param data The data for the request.
+ * @param data.bindingId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const deleteAgentProviderKeyBinding = (
+  data: DeleteAgentProviderKeyBindingData
+): CancelablePromise<DeleteAgentProviderKeyBindingResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/agent-provider-key-bindings/{binding_id}",
+    path: {
+      binding_id: data.bindingId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Provider Key Workspace Fallback
+ * Read whether a workspace may use the organization's default provider credentials.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns AgentProviderKeyWorkspaceFallbackRead Successful Response
+ * @throws ApiError
+ */
+export const getAgentProviderKeyWorkspaceFallback = (
+  data: GetAgentProviderKeyWorkspaceFallbackData
+): CancelablePromise<GetAgentProviderKeyWorkspaceFallbackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-provider-key-workspace-fallbacks/{workspace_id}",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Set Agent Provider Key Workspace Fallback
+ * Set whether a workspace may use the organization's default provider credentials.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentProviderKeyWorkspaceFallbackRead Successful Response
+ * @throws ApiError
+ */
+export const setAgentProviderKeyWorkspaceFallback = (
+  data: SetAgentProviderKeyWorkspaceFallbackData
+): CancelablePromise<SetAgentProviderKeyWorkspaceFallbackResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/organization/agent-provider-key-workspace-fallbacks/{workspace_id}",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

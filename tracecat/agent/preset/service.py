@@ -107,6 +107,7 @@ from tracecat.db.models import (
     AgentPresetSkill,
     AgentPresetVersion,
     AgentPresetVersionSkill,
+    AgentProviderKeyBinding,
     MCPIntegration,
     ResponseAction,
     Skill,
@@ -1394,6 +1395,12 @@ class AgentPresetService(BaseWorkspaceService):
                 Workspace.default_agent_preset_id == preset.id,
             )
             .values(default_agent_preset_id=None)
+        )
+        # Soft delete skips the binding's ON DELETE CASCADE.
+        await self.session.execute(
+            sa.delete(AgentProviderKeyBinding).where(
+                AgentProviderKeyBinding.preset_id == preset.id
+            )
         )
         await self.session.commit()
 
