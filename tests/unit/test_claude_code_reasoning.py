@@ -38,6 +38,7 @@ from tracecat.agent.runtime.claude_code.reasoning import (
     is_claude_model,
 )
 from tracecat.agent.sandbox.llm_proxy import LLMRoute, build_llm_routing_plan
+from tracecat.agent.sandbox.llm_reasoning import with_reasoning_level
 
 _LITELLM_CONFIG = yaml.safe_load(
     (
@@ -651,6 +652,32 @@ def test_passthrough_sends_level_as_budget_to_budget_claude_models(
         "display": "omitted",
     }
     assert "output_config" not in body
+
+
+@pytest.mark.parametrize(
+    ("max_tokens", "thinking"),
+    [
+        (32_000, {"type": "enabled", "budget_tokens": 4096}),
+        (2_048, {"type": "enabled", "budget_tokens": 2047}),
+        (1_025, {"type": "enabled", "budget_tokens": 1024}),
+        # No budget of at least 1,024 fits below these output limits.
+        (1_024, {"type": "disabled"}),
+        (1, {"type": "disabled"}),
+    ],
+)
+def test_thinking_budget_stays_within_the_output_limit(
+    max_tokens: int, thinking: dict[str, object]
+) -> None:
+    body = with_reasoning_level(
+        {
+            "max_tokens": max_tokens,
+            "thinking": {"type": "enabled", "budget_tokens": 1024},
+        },
+        ReasoningLevel.HIGH,
+        to_gateway=False,
+    )
+
+    assert body["thinking"] == thinking
 
 
 @pytest.mark.anyio
