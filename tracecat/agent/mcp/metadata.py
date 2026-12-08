@@ -159,7 +159,7 @@ def sanitize_message_tool_inputs(message: dict[str, Any]) -> dict[str, Any]:
                 block_type = block.get("type")
                 if block_type not in SDK_CONTENT_BLOCK_TYPES:
                     if kept is None:
-                        kept = list(content[:idx])
+                        kept = content[:idx]
                     dropped.add(str(block_type))
                     continue
                 new_block: dict[str, Any] | None = None
@@ -178,7 +178,7 @@ def sanitize_message_tool_inputs(message: dict[str, Any]) -> dict[str, Any]:
                         new_block = {**block, "signature": ""}
                 if new_block is not None:
                     if kept is None:
-                        kept = list(content[:idx])
+                        kept = content[:idx]
                     kept.append(new_block)
                     continue
             if kept is not None:
