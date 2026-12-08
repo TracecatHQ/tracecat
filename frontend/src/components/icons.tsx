@@ -681,6 +681,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     // MCP catalog raster brand marks reused for tool namespaces
     "tools.cloudflare_sdk": createCatalogIconRenderer("cloudflare_mcp"),
     "tools.cloudflare_waf": createCatalogIconRenderer("cloudflare_mcp"),
+    "tools.coralogix": createCatalogIconRenderer("coralogix_mcp"),
     "tools.crowdstrike": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.falconpy": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.elastic_security": createCatalogIconRenderer("elastic_mcp"),
@@ -1090,6 +1091,7 @@ export const providerIcons: Record<
     </div>
   ),
   jamf: createCatalogIconRenderer("jamf_mcp"),
+  coralogix: createCatalogIconRenderer("coralogix_mcp"),
   google_chronicle: createCatalogIconRenderer("google_cloud_secops_mcp"),
   rapid7: createCatalogIconRenderer("rapid7_mcp"),
   zendesk: ({ className, ...rest }) => (
@@ -1292,6 +1294,7 @@ export const secretIcons: Record<
   incident_io: createCatalogIconRenderer("incident_io_mcp"),
   incident_io_alert_source: createCatalogIconRenderer("incident_io_mcp"),
   jamf: createCatalogIconRenderer("jamf_mcp"),
+  coralogix: createCatalogIconRenderer("coralogix_mcp"),
   opencti: createCatalogIconRenderer("opencti_mcp"),
   iru: createCatalogIconRenderer("iru_mcp"),
   datadog: ({ className, ...rest }) => (

@@ -253,6 +253,7 @@
               "tools/cloudflare_sdk",
               "tools/cloudflare_waf",
               "tools/confluence",
+              "tools/coralogix",
               "tools/cribl",
               "tools/crowdsec",
               "tools/crowdstrike",
