@@ -230,6 +230,7 @@ def _existing_turn(
         patch(IS_ORG_ENTITLED, AsyncMock(return_value=is_entitled)) as entitled,
         patch.object(service, "get_session", AsyncMock(return_value=agent_session)),
         patch.object(service, "has_pending_approvals", AsyncMock(return_value=False)),
+        patch.object(service, "_delivered_steer", AsyncMock(return_value=None)),
         patch.object(service, "require_entitlement", AsyncMock(return_value=None)),
         patch(f"{SERVICE}.get_agent_backend", return_value=provider),
         patch(f"{SERVICE}.find_agent_backend", return_value=provider),

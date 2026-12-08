@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
+from pydantic import ValidationError
 from redis.exceptions import RedisError
 from temporalio.service import RPCError
 from tenacity import RetryError
@@ -1037,6 +1038,9 @@ async def send_message(
             status_code=status.HTTP_409_CONFLICT,
             detail=e.detail or str(e),
         ) from e
+    except ValidationError:
+        # Internal Pydantic config validation errors are server faults, not 400s.
+        raise
     except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1472,6 +1476,9 @@ async def control_session(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
+    except ValidationError:
+        # Internal Pydantic config validation errors are server faults, not 400s.
+        raise
     except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

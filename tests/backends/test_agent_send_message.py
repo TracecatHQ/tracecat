@@ -48,12 +48,16 @@ from tracecat.agent.backends.types import (
     SessionTurnContext,
     WithdrawResult,
 )
+from tracecat.agent.control.enums import CommandState, CommandType
+from tracecat.agent.control.payloads import SteerPayload
 from tracecat.agent.control.schemas import (
     AgentCancelControl,
     AgentControlReceipt,
     AgentSteerControl,
     AgentWithdrawControl,
 )
+from tracecat.agent.control.store import PgSessionCommandStore
+from tracecat.agent.control.types import SessionCommand
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.results import (
     MessageResult,
@@ -1404,7 +1408,11 @@ async def test_steer_control_preserves_refusal_when_turn_stays_running(
         context = await make_context(db)
         session_id = context.session.id
         req = AgentSteerControl(type="steer", id=uuid4(), text="Follow up")
-        with temporal(fake), steering(steer):
+        with (
+            temporal(fake),
+            steering(steer),
+            patch("tracecat.agent.session.service._STEER_SETTLE_BACKOFF_SECONDS", 0),
+        ):
             async with control_service(db, context) as service:
                 first = await service.start_message(**message(session_id))
                 if refusal == "declined":
@@ -1417,6 +1425,130 @@ async def test_steer_control_preserves_refusal_when_turn_stays_running(
                         await service.control(session_id, req)
 
     assert fake.agent_runs() == [f"agent/{first.run_id}"]
+
+
+async def test_steer_control_waits_out_closing_turn_that_releases_after_rejection(
+    connection: AsyncConnection,
+) -> None:
+    """Reproduces Mist's closing window: validate_steer rejects while the turn
+    is still RUNNING in Temporal and still holds curr_run_id until finish() commits."""
+    fake = FakeTemporal()
+    async with (
+        AsyncSession(connection, expire_on_commit=False) as db,
+        AsyncSession(connection, expire_on_commit=False) as worker_db,
+    ):
+        context = await make_context(db)
+        session_id = context.session.id
+        req = AgentSteerControl(type="steer", id=uuid4(), text="Follow up")
+        expected_run_id = message_run_id(session_id, str(req.id), 0)
+        steer = AsyncMock(side_effect=AgentControlRejected("Turn is settling"))
+        with (
+            temporal(fake),
+            steering(steer),
+            patch("tracecat.agent.session.service._STEER_SETTLE_BACKOFF_SECONDS", 0),
+        ):
+            async with control_service(db, context) as service:
+                first = await service.start_message(**message(session_id))
+                orig_start = service.start_message
+                attempts = 0
+
+                async def finish_after_first_conflict(
+                    sid: UUID, **kwargs: Any
+                ) -> RunStarted:
+                    nonlocal attempts
+                    attempts += 1
+                    try:
+                        return await orig_start(sid, **kwargs)
+                    except SessionTurnActiveError:
+                        if attempts == 1:
+                            fake.complete(first.run_id)
+                            await release(worker_db, session_id)
+                        raise
+
+                with patch.object(
+                    service, "start_message", finish_after_first_conflict
+                ):
+                    receipt = await service.control(session_id, req)
+
+    assert attempts == 2
+    assert receipt == AgentControlReceipt(
+        id=req.id, type="steer", run_id=expected_run_id, status="started"
+    )
+    steer.assert_awaited_once()
+    assert fake.agent_runs() == [f"agent/{first.run_id}", f"agent/{expected_run_id}"]
+
+
+@pytest.mark.parametrize(
+    ("final_state", "expected_status"),
+    [
+        (CommandState.SETTLED, "accepted"),
+        (CommandState.WITHDRAWN, "accepted"),
+        (CommandState.REJECTED, "rejected"),
+    ],
+)
+@pytest.mark.parametrize("session_state", ["idle", "newer_running"])
+async def test_steer_control_retry_after_delivered_steer_never_starts_second_turn(
+    connection: AsyncConnection,
+    final_state: CommandState,
+    expected_status: Literal["accepted", "rejected"],
+    session_state: Literal["idle", "newer_running"],
+) -> None:
+    """A steer accepted by turn A whose response was lost must never start a
+    new turn when retried after A finishes (even if a newer turn now runs)."""
+    fake = FakeTemporal()
+    store = PgSessionCommandStore(
+        lambda: AsyncSession(connection, expire_on_commit=False)
+    )
+    async with AsyncSession(connection, expire_on_commit=False) as db:
+        context = await make_context(db)
+        session_id = context.session.id
+        req = AgentSteerControl(type="steer", id=uuid4(), text="Run once only")
+
+        async def record_and_accept(
+            run_id: UUID,
+            message_id: UUID,
+            text: str,
+            *,
+            author_id: UUID | None,
+            origin: UserMessageOrigin,
+        ) -> bool:
+            await store.admit(
+                SessionCommand(
+                    root_session_id=session_id,
+                    session_id=session_id,
+                    request_id=str(message_id),
+                    type=CommandType.STEER,
+                    turn_id=run_id,
+                    generation=run_id,
+                    payload=SteerPayload(text=text, author_id=author_id, origin=origin),
+                    state=CommandState.ACCEPTED,
+                )
+            )
+            return True
+
+        steer = AsyncMock(side_effect=record_and_accept)
+        with temporal(fake), steering(steer):
+            async with control_service(db, context) as service:
+                first = await service.start_message(**message(session_id))
+                accepted = await service.control(session_id, req)
+                assert accepted == AgentControlReceipt(
+                    id=req.id, type="steer", run_id=first.run_id, status="accepted"
+                )
+                await store.mark(session_id, str(req.id), final_state)
+                fake.complete(first.run_id)
+                await release(db, session_id)
+                if session_state == "newer_running":
+                    await service.start_message(**message(session_id, "other:2"))
+                retried = await service.control(session_id, req)
+
+    assert retried == AgentControlReceipt(
+        id=req.id, type="steer", run_id=first.run_id, status=expected_status
+    )
+    steer.assert_awaited_once()
+    expected_runs = [f"agent/{first.run_id}"]
+    if session_state == "newer_running":
+        expected_runs.append(f"agent/{message_run_id(session_id, 'other:2', 0)}")
+    assert fake.agent_runs() == expected_runs
 
 
 async def test_steer_control_steers_concurrent_turn_started_while_idle(

@@ -76,6 +76,7 @@ from tracecat.agent.channels.messages import ChannelMessage
 from tracecat.agent.channels.types import ChannelIdentity
 from tracecat.agent.channels.users.service import linked_members
 from tracecat.agent.common.types import MCPServerConfig
+from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.control.schemas import (
     AgentCancelControl,
     AgentControlReceipt,
@@ -207,6 +208,7 @@ from tracecat.concurrency import rejoin_future_on_cancel
 from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentSession,
+    AgentSessionCommand,
     AgentSessionHistory,
     AgentSessionThread,
     Approval,
@@ -249,6 +251,8 @@ _background_tasks: set[asyncio.Task[None]] = set()
 _MESSAGE_ADMISSION_TRIES = 5
 # Base wait before retrying a peer message whose recipient's turn is settling.
 _PEER_SETTLE_BACKOFF_SECONDS = 0.5
+# Base wait before retrying start_message after a closing turn rejects a steer.
+_STEER_SETTLE_BACKOFF_SECONDS = 0.25
 
 # How a peer message joins a busy session; see ``_peer_join``.
 type _PeerJoin = Literal["steer", "queue", "wait"]
@@ -3807,6 +3811,99 @@ class AgentSessionService(BaseWorkspaceService):
                     status="accepted",
                 )
 
+    async def _delivered_steer(
+        self, session_id: uuid.UUID, request_id: str
+    ) -> tuple[uuid.UUID, AgentControlStatus] | None:
+        """Return the first turn and status of a steer already recorded by a backend."""
+        row = (
+            await self.session.execute(
+                select(AgentSessionCommand.turn_id, AgentSessionCommand.state).where(
+                    AgentSessionCommand.root_session_id == session_id,
+                    AgentSessionCommand.workspace_id == self.workspace_id,
+                    AgentSessionCommand.request_id == request_id,
+                    AgentSessionCommand.type == CommandType.STEER,
+                )
+            )
+        ).one_or_none()
+        if row is None or row.turn_id is None:
+            return None
+        state = CommandState(row.state)
+        if state is CommandState.REJECTED:
+            return row.turn_id, "rejected"
+        # Queued, accepted, applied, settled, or withdrawn steers were already
+        # admitted to `row.turn_id` and must never start a second turn on retry.
+        return row.turn_id, "accepted"
+
+    async def _start_steer_fallback(
+        self,
+        agent_session: AgentSession,
+        *,
+        backend: AgentBackend[Any, Any],
+        request: AgentSteerControl,
+        author_id: uuid.UUID | None,
+        closing_run_id: uuid.UUID | None,
+    ) -> tuple[AgentControlReceipt | None, uuid.UUID | None]:
+        """Start a turn for a steer, waiting briefly if a closing turn is releasing.
+
+        Returns ``(receipt, None)`` once a turn starts or an earlier delivery is
+        observed, or ``(None, holder_run_id)`` if an active turn still holds the
+        session.
+        """
+        session_id = agent_session.id
+        request_id = str(request.id)
+        max_tries = _MESSAGE_ADMISSION_TRIES if closing_run_id is not None else 1
+        for settle_attempt in range(max_tries):
+            if settle_attempt > 0:
+                await asyncio.sleep(_STEER_SETTLE_BACKOFF_SECONDS * settle_attempt)
+                delivered = await self._delivered_steer(session_id, request_id)
+                if delivered is not None:
+                    await self.session.commit()
+                    delivered_run_id, delivered_status = delivered
+                    return (
+                        AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=delivered_run_id,
+                            status=delivered_status,
+                        ),
+                        None,
+                    )
+                await self._reload_current_run(agent_session)
+                message_run = await self._message_run(backend, session_id, request_id)
+                if isinstance(message_run, RunStarted):
+                    return (
+                        AgentControlReceipt(
+                            id=request.id,
+                            type=request.type,
+                            run_id=message_run.run_id,
+                            status="started",
+                        ),
+                        None,
+                    )
+            try:
+                started = await self.start_message(
+                    session_id,
+                    text=request.text,
+                    request_id=request_id,
+                    page_context=request.page_context,
+                    author_id=author_id,
+                    origin=UserMessageOrigin.TRACECAT,
+                )
+            except SessionTurnActiveError as e:
+                if closing_run_id is not None and e.run_id == closing_run_id:
+                    continue
+                return None, e.run_id
+            return (
+                AgentControlReceipt(
+                    id=request.id,
+                    type=request.type,
+                    run_id=started.run_id,
+                    status="started",
+                ),
+                None,
+            )
+        return None, closing_run_id
+
     async def steer(
         self, session_id: uuid.UUID, request: AgentSteerControl
     ) -> AgentControlReceipt:
@@ -3814,9 +3911,9 @@ class AgentSessionService(BaseWorkspaceService):
 
         When the session has no running turn, or the running turn is closing and
         refuses the steer, starts a new turn keyed by ``request.id`` through
-        ``start_message`` so retries return the same run and never start two
-        turns. ``request.page_context`` applies only when a new turn starts and
-        is ignored when steering a running turn.
+        ``start_message`` so retries return the first outcome and reach at most
+        one turn. ``request.page_context`` applies only when a new turn starts
+        and is ignored when steering a running turn.
         """
         refuse_channel_envelope(request.text)
         request_id = str(request.id)
@@ -3826,14 +3923,24 @@ class AgentSessionService(BaseWorkspaceService):
             session_id, "steer"
         )
         _require_parent_session(agent_session)
-        admission = await self._read_message_admission(agent_session)
-        # End the read transaction before any Temporal call.
-        await self.session.commit()
 
-        for attempt in range(_MESSAGE_ADMISSION_TRIES):
-            if attempt > 0:
-                admission = await self._read_message_admission(agent_session)
+        for _ in range(_MESSAGE_ADMISSION_TRIES):
+            # Checked before any refusal or fallback: a retry of a steer a turn
+            # already admitted returns that first outcome and never starts a
+            # second turn once that turn finishes.
+            delivered = await self._delivered_steer(session_id, request_id)
+            if delivered is not None:
                 await self.session.commit()
+                delivered_run_id, delivered_status = delivered
+                return AgentControlReceipt(
+                    id=request.id,
+                    type=request.type,
+                    run_id=delivered_run_id,
+                    status=delivered_status,
+                )
+            admission = await self._read_message_admission(agent_session)
+            # End the read transaction before any Temporal call.
+            await self.session.commit()
 
             # Looked up before any refusal or steer: a retry of a steer that
             # already started its own turn returns that run and never steers
@@ -3881,37 +3988,31 @@ class AgentSessionService(BaseWorkspaceService):
                     # turn that just released the session isn't read as stale.
                     await self._reload_current_run(agent_session)
 
-            try:
-                started = await self.start_message(
-                    session_id,
-                    text=request.text,
-                    request_id=request_id,
-                    page_context=request.page_context,
-                    author_id=author_id,
-                    origin=UserMessageOrigin.TRACECAT,
-                )
-            except SessionTurnActiveError as e:
-                if steered_run_id is not None and e.run_id == steered_run_id:
-                    if steer_declined:
-                        return AgentControlReceipt(
-                            id=request.id,
-                            type=request.type,
-                            run_id=steered_run_id,
-                            status="rejected",
-                        )
-                    raise AgentControlRejected(
-                        "Agent control operation failed"
-                    ) from None
-                # Another turn now holds the session (either started while idle
-                # or replaced the closing turn); retry to steer it or return our
-                # own run if a concurrent retry of this steer won.
-                continue
-            return AgentControlReceipt(
-                id=request.id,
-                type=request.type,
-                run_id=started.run_id,
-                status="started",
+            started, active_holder = await self._start_steer_fallback(
+                agent_session,
+                backend=backend,
+                request=request,
+                author_id=author_id,
+                closing_run_id=(
+                    steered_run_id
+                    if steered_run_id is not None and not steer_declined
+                    else None
+                ),
             )
+            if started is not None:
+                return started
+            if steered_run_id is not None and active_holder == steered_run_id:
+                if steer_declined:
+                    return AgentControlReceipt(
+                        id=request.id,
+                        type=request.type,
+                        run_id=steered_run_id,
+                        status="rejected",
+                    )
+                raise AgentControlRejected("Agent control operation failed") from None
+            # Another turn now holds the session (either started while idle
+            # or replaced the closing turn); retry to steer it or return our
+            # own run if a concurrent retry of this steer won.
 
         raise TracecatConflictError(
             f"Could not deliver steer {request.id} in session {session_id}: "

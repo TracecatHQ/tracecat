@@ -986,6 +986,7 @@ def _patched_control(
     with (
         patch.object(service, "get_session", return_value=ctx.session),
         patch.object(service, "has_pending_approvals", AsyncMock(return_value=False)),
+        patch.object(service, "_delivered_steer", AsyncMock(return_value=None)),
         patch.object(service, "require_entitlement", AsyncMock(return_value=None)),
         patch(
             "tracecat.agent.session.service.get_agent_backend", return_value=provider
@@ -1229,6 +1230,38 @@ async def test_steer_control_falls_back_to_start_when_closing_turn_rejects():
 
 
 @pytest.mark.anyio
+async def test_steer_control_waits_for_closing_turn_to_release_before_starting():
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    ctx.session.curr_run_id = ctx.run_id
+    service = AgentSessionService(ctx.db, ctx.role)
+    provider = _control_provider(lifecycle=TurnLifecycle.RUNNING)
+    provider.steer = AsyncMock(side_effect=AgentControlRejected("settling"))
+    request = AgentSteerControl(type="steer", id=uuid4(), text="Follow up")
+    started_run_id = uuid4()
+    start_message = AsyncMock(
+        side_effect=[
+            SessionTurnActiveError(ctx.run_id),
+            RunStarted(run_id=started_run_id),
+        ]
+    )
+    with (
+        _patched_control(service, ctx, provider),
+        patch("tracecat.agent.session.service._STEER_SETTLE_BACKOFF_SECONDS", 0),
+        patch.object(service, "start_message", start_message),
+    ):
+        receipt = await service.control(ctx.session.id, request)
+    provider.steer.assert_awaited_once()
+    assert start_message.await_count == 2
+    assert receipt == AgentControlReceipt(
+        id=request.id,
+        type="steer",
+        run_id=started_run_id,
+        status="started",
+    )
+
+
+@pytest.mark.anyio
 async def test_steer_control_reraises_rejection_when_same_turn_stays_active():
     ctx = context()
     assert isinstance(ctx.db, AsyncMock)
@@ -1240,12 +1273,13 @@ async def test_steer_control_reraises_rejection_when_same_turn_stays_active():
     start_message = AsyncMock(side_effect=SessionTurnActiveError(ctx.run_id))
     with (
         _patched_control(service, ctx, provider),
+        patch("tracecat.agent.session.service._STEER_SETTLE_BACKOFF_SECONDS", 0),
         patch.object(service, "start_message", start_message),
         pytest.raises(AgentControlRejected),
     ):
         await service.control(ctx.session.id, request)
     provider.steer.assert_awaited_once()
-    start_message.assert_awaited_once()
+    assert start_message.await_count == 5
 
 
 @pytest.mark.anyio

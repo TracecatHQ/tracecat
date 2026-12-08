@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette import status
 
 from tracecat.agent.adapter.vercel import UIMessage
@@ -2135,6 +2136,41 @@ async def test_control_session_maps_control_outcomes(
             )
 
     assert (exc_info.value.status_code, exc_info.value.detail) == (code, detail)
+
+
+@pytest.mark.anyio
+async def test_control_session_does_not_map_pydantic_validation_error_to_400() -> None:
+    agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
+    try:
+        AgentSteerControl.model_validate({"type": "steer"})
+    except ValidationError as validation_error:
+        internal_error = validation_error
+    else:
+        raise AssertionError("Expected ValidationError")
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        get_session=AsyncMock(return_value=agent_session),
+        control=AsyncMock(side_effect=internal_error),
+    )
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService",
+            return_value=fake_svc,
+        ),
+        patch(
+            "tracecat.agent.session.router.require_workspace_chat_entitlement_for_entity",
+            AsyncMock(return_value=None),
+        ),
+    ):
+        raw_control_session = cast(Any, control_session).__wrapped__
+        with pytest.raises(ValidationError):
+            await raw_control_session(
+                session_id=agent_session.id,
+                request=AgentSteerControl(type="steer", id=uuid.uuid4(), text="Stop"),
+                role=_control_role(agent_session.workspace_id),
+                session=AsyncMock(),
+            )
 
 
 @pytest.mark.anyio
