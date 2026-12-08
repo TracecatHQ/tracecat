@@ -1153,7 +1153,11 @@ class AgentPresetService(BaseWorkspaceService):
                     "when inherit_default_model is false",
                     detail={"code": "preset_model_required"},
                 )
-            if set_fields.keys() & {"catalog_id", "model_name", "model_provider"}:
+            # Presets saved before the minimum keep accepting edits that leave the model as is.
+            if any(
+                field in set_fields and set_fields[field] != getattr(preset, field)
+                for field in ("catalog_id", "model_name", "model_provider")
+            ):
                 await self._require_model_context_window(
                     catalog_id=set_fields.get("catalog_id", preset.catalog_id),
                     model_provider=final_model_provider,
