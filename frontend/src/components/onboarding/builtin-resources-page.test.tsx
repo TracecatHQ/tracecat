@@ -332,7 +332,9 @@ describe("BuiltinResourcesPage", () => {
 
     expect(screen.getByText("CrowdStrike device inventory")).toBeInTheDocument()
     expect(screen.getByText("SentinelOne device inventory")).toBeInTheDocument()
-    expect(screen.getByText("Schedule offline")).toBeInTheDocument()
+    expect(
+      screen.getByRole("img", { name: "Schedule offline" })
+    ).toBeInTheDocument()
 
     fireEvent.click(
       screen.getByRole("button", {

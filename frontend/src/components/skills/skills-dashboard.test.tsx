@@ -299,7 +299,7 @@ describe("SkillsDashboard entitlement split", () => {
 
     renderDashboard()
 
-    expect(screen.getByText("Inactive")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Inactive" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Connect Okta" }))
     expect(mockRouterReplace).toHaveBeenCalledWith(
       expect.stringContaining("setup=tools&connect=okta"),
@@ -314,7 +314,7 @@ describe("SkillsDashboard entitlement split", () => {
 
     renderDashboard()
 
-    expect(screen.getByText("Inactive")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Inactive" })).toBeInTheDocument()
     expect(screen.getByText("Connect Okta")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Connect Okta" })
@@ -324,6 +324,8 @@ describe("SkillsDashboard entitlement split", () => {
   it("shows no readiness on multi-tenant deployments", () => {
     mockAppInfo.current = { ee_multi_tenant: true }
     renderDashboard()
-    expect(screen.queryByText("Inactive")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("img", { name: "Inactive" })
+    ).not.toBeInTheDocument()
   })
 })

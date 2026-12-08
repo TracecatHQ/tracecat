@@ -1,6 +1,8 @@
 "use client"
 
 import {
+  CircleCheckIcon,
+  CircleDashedIcon,
   ClockIcon,
   MoreHorizontalIcon,
   MousePointerClickIcon,
@@ -33,6 +35,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
 /** Target descriptor passed to {@link DetachDialog} from a built-in resource row. */
@@ -95,35 +103,57 @@ export function VendorAvatar({
   )
 }
 
-function StatePill({ on, label }: { on: boolean; label: string }) {
+function StatusIcon({ on, label }: { on: boolean; label: string }) {
+  const Icon = on ? CircleCheckIcon : CircleDashedIcon
   return (
-    <span
-      className={cn(
-        "rounded border px-1.5 text-[11px] leading-[18px]",
-        on ? "border-foreground text-foreground" : "text-muted-foreground"
-      )}
-    >
-      {label}
-    </span>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            role="img"
+            aria-label={label}
+            className="flex size-5 shrink-0 items-center justify-center"
+          >
+            <Icon
+              className={cn(
+                "size-4",
+                on ? "text-green-600" : "text-muted-foreground"
+              )}
+            />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 
 function ReadinessStatus({ readiness }: { readiness: BuiltinReadiness }) {
   return (
     <>
-      <StatePill on={readiness.on} label={readiness.label} />
+      <StatusIcon on={readiness.on} label={readiness.label} />
       {readiness.schedule && (
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px]",
-            readiness.schedule !== "Schedule offline"
-              ? "border-foreground text-foreground"
-              : "text-muted-foreground"
-          )}
-        >
-          <ClockIcon className="size-2.5" />
-          {readiness.schedule}
-        </span>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                role="img"
+                aria-label={readiness.schedule}
+                className="flex size-5 shrink-0 items-center justify-center"
+              >
+                <ClockIcon
+                  className={cn(
+                    "size-4",
+                    readiness.schedule === "Schedule offline"
+                      ? "text-muted-foreground"
+                      : "text-foreground"
+                  )}
+                />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{readiness.schedule}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       )}
       {readiness.reason && (
         <span className="text-[11px] text-muted-foreground">
@@ -160,7 +190,7 @@ function ConnectAction({
 }
 
 /**
- * Readiness pill, schedule state, hint and connect action for one built-in
+ * Readiness icon, schedule state, hint and connect action for one built-in
  * resource, as used on the Agents, Skills and Workflows pages.
  */
 export function ReadinessParts({

@@ -159,7 +159,7 @@ describe("WorkflowsDashboard built-in readiness", () => {
     renderDashboard()
 
     expect(screen.getByText("Okta inventory")).toBeInTheDocument()
-    expect(screen.getByText("Not ready")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Not ready" })).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Connect Okta" })
     ).toBeInTheDocument()
