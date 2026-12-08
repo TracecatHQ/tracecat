@@ -29,7 +29,11 @@ from tracecat.tiers.access import (
     is_org_entitled,
     require_org_entitlement,
 )
-from tracecat.tiers.entitlements import Entitlement, EntitlementService
+from tracecat.tiers.entitlements import (
+    Entitlement,
+    EntitlementService,
+    check_entitlement,
+)
 from tracecat.tiers.schemas import OrganizationTierUpdate, TierUpdate
 from tracecat.tiers.service import TierService
 
@@ -643,12 +647,28 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
                 )
                 is False
             )
-            # ...while default is_org_entitled() and require_org_entitlement()
-            # read the live committed True immediately.
+            # ...while default is_org_entitled(), require_org_entitlement(), and
+            # check_entitlement() for internal service/executor roles read the
+            # live committed True immediately.
             assert (
                 await is_org_entitled(main_session, org_id, Entitlement.FORMS) is True
             )
             await require_org_entitlement(main_session, org_id, Entitlement.FORMS)
+            executor_role = Role(
+                type="service",
+                service_id="tracecat-executor",
+                organization_id=org_id,
+                workspace_id=uuid.uuid4(),
+            )
+            await check_entitlement(main_session, executor_role, Entitlement.FORMS)
+            user_role = Role(
+                type="user",
+                user_id=uuid.uuid4(),
+                service_id="tracecat-api",
+                organization_id=org_id,
+            )
+            with pytest.raises(EntitlementRequired):
+                await check_entitlement(main_session, user_role, Entitlement.FORMS)
     finally:
         event.remove(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
         invalidate_org_entitlement_cache()

@@ -61,20 +61,22 @@ async def check_entitlement(
     role: Role,
     entitlement: Entitlement,
     *,
-    use_cache: bool = True,
+    use_cache: bool | None = None,
 ) -> None:
     """Convenience function to check entitlement in a single call.
 
-    Defaults to ``use_cache=True`` for fail-closed HTTP router gates. Non-HTTP
-    background activities and durable sync workers should pass
-    ``use_cache=False`` so a stale cross-worker denial cannot fail accepted
-    background work.
+    When ``use_cache`` is omitted, interactive HTTP actor roles (``user``,
+    ``service_account``, ``scim``) use the bounded per-org entitlement cache
+    while internal ``service`` / executor roles read live database state so a
+    stale cross-worker denial cannot fail non-retryable workflow actions or
+    background activities. Callers can also pass ``use_cache=False`` explicitly
+    for service-layer write/sync paths.
 
     Args:
         session: Database session
         role: The current role (must have organization_id)
         entitlement: The entitlement to require
-        use_cache: Whether to use the bounded per-org entitlement cache
+        use_cache: Override cache usage; defaults to ``role.type != "service"``
 
     Raises:
         EntitlementRequired: If the organization is not entitled to the feature
@@ -82,6 +84,7 @@ async def check_entitlement(
     """
     if role.organization_id is None:
         raise ValueError("Role must have organization_id to check entitlements")
+    effective_use_cache = role.type != "service" if use_cache is None else use_cache
     await require_org_entitlement(
-        session, role.organization_id, entitlement, use_cache=use_cache
+        session, role.organization_id, entitlement, use_cache=effective_use_cache
     )
