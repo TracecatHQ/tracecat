@@ -197,7 +197,8 @@ export function CaseItem({
   const workspaceId = useWorkspaceId()
   const queryClient = useQueryClient()
   // Refetch the list and, if this case is open in a panel, the case itself
-  // with its events and durations.
+  // with its events and durations. Closing or resolving it can also close its
+  // sub-cases, so then every open case and all case events are refetched.
   const refreshCaseQueries = async (update: Pick<CaseUpdate, "status"> = {}) =>
     await invalidateAfterCaseUpdate(
       queryClient,
