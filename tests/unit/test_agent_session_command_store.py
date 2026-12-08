@@ -541,7 +541,7 @@ async def test_notify_is_delivered_only_after_admission_commits(
 
         admitting = asyncio.create_task(store.admit(_command(root, "req")))
         await commit_started.wait()
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.05)
         assert notifications == []
 
         release_commit.set()

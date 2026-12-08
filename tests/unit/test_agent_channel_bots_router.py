@@ -651,6 +651,13 @@ def test_a_bots_app_manifest_comes_from_the_admin_as_is(
     ("method", "path", "params", "json_body"),
     [
         ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": ""}, None),
+        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": "   "}, None),
+        (
+            "GET",
+            "/agent/channel-bots/{bot_id}/app-manifest",
+            {"app_name": "x" * 256},
+            None,
+        ),
         (
             "PUT",
             "/agent/channel-bots/{bot_id}/routes",
@@ -681,6 +688,12 @@ def test_a_bots_app_manifest_comes_from_the_admin_as_is(
         ("GET", "/agent/channel-bots/{bot_id}/routes", {"limit": "201"}, None),
         ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "0"}, None),
         ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "201"}, None),
+        (
+            "GET",
+            "/agent/channel-bots/{bot_id}/channels",
+            {"cursor": "x" * 8193},
+            None,
+        ),
     ],
 )
 def test_channel_bot_routes_reject_invalid_request_bounds(
