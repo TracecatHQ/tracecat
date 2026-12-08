@@ -247,8 +247,7 @@ async def convert_stored_definition(
 ) -> bool:
     """Store a definition's value-change event anchors as change anchors.
 
-    Used for definitions written without the service (Git sync imports) and
-    for the one-off move of stored definitions.
+    Used by the one-off move of stored definitions.
 
     Returns:
         Whether either anchor changed.

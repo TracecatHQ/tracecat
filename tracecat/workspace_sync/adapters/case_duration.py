@@ -87,12 +87,10 @@ def _duration_spec(
     )
 
 
-async def _anchors_to_store(
+async def _spec_anchors_to_store(
     session: AsyncSession, workspace_id: uuid.UUID, spec: CaseDurationResourceSpec
 ) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
-    """A spec's anchors as importing it stores them: value-change event
-    anchors converted to change anchors once the move is done, as the API
-    does.
+    """A spec's anchors, as ``anchors_to_store`` stores them.
 
     Raises:
         TracecatValidationError: If a change anchor is paired with a legacy
@@ -161,7 +159,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 normalized[source_id] = spec
                 continue
             try:
-                start, end = await _anchors_to_store(
+                start, end = await _spec_anchors_to_store(
                     workspace_service.session, workspace_service.workspace_id, spec
                 )
             except TracecatValidationError:
@@ -198,7 +196,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 spec=spec,
                 swap=swap,
             )
-            start, end = await _anchors_to_store(
+            start, end = await _spec_anchors_to_store(
                 workspace_service.session, workspace_service.workspace_id, spec
             )
             # Build the column values once; reused by both the create and update paths.

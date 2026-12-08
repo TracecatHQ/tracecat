@@ -1,9 +1,9 @@
 """Backfill change lines, then move duration definitions onto them, once.
 
-The background worker starts ``CaseDurationMoveWorkflow`` on startup until
-the move is recorded as done (see ``tracecat.cases.durations.move``). The
-backfill runs first: definitions only move once old cases have the change
-lines their new anchors read.
+The background worker starts ``CaseDurationMoveWorkflow``, and checks every
+hour that it is running, until the move is recorded as done (see
+``tracecat.cases.durations.move``). The backfill runs first: definitions only
+move once old cases have the change lines their new anchors read.
 """
 
 from __future__ import annotations
@@ -34,9 +34,10 @@ _RESCAN_MARGIN = 10_000
 event whose ID was taken before the first scan passed it but that committed
 after would otherwise be skipped; rescanning lines that exist is a no-op."""
 
-# Retry until it works: a failed run would otherwise wait for the next worker
-# start, which can be weeks away. During a rolling deploy, an old worker can
-# poll an activity it doesn't have yet.
+# Retry until it works, so a transient failure doesn't end the run. During a
+# rolling deploy, an old worker can poll an activity it doesn't have yet. The
+# worker's hourly check (move.py) restarts a run that ends anyway, such as one
+# past its execution timeout.
 _RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=10),
     maximum_interval=timedelta(minutes=10),

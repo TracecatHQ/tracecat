@@ -112,7 +112,8 @@ async def _keep_move_going(client: Client, task_queue: str) -> None:
         except Exception as exc:
             delay = _START_RETRY_SECONDS
             logger.warning(
-                "Failed to start the case duration move; retrying in 5 minutes",
+                "Failed to start the case duration move; retrying",
+                retry_in_seconds=_START_RETRY_SECONDS,
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
