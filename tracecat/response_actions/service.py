@@ -346,7 +346,7 @@ class ResponseActionsService(BaseWorkspaceService):
 
         items: list[ResponseActionRead] = []
         for response_action in response_actions:
-            common = {
+            common: dict[str, Any] = {
                 "id": response_action.id,
                 "ref": response_action.ref,
                 "kind": ResponseActionKind(response_action.kind),
