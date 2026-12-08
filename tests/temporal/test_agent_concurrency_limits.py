@@ -41,7 +41,7 @@ from tracecat_ee.agent.workflows.durable import (
 from tracecat_ee.agent.workflows.registry_tool import ExecuteRegistryToolWorkflow
 
 from tests.temporal.durable_agent_failure_harness import (
-    mock_load_session_and_agents_activity,
+    mock_prepare_agent_run_activity,
     mock_resolve_agent_config_activity,
 )
 from tests.temporal.test_durable_agent_workflow import (
@@ -336,7 +336,7 @@ def _agent_activities(
         run_agent_activity,
         ExecutorActivities.execute_action_activity,
         mock_resolve_agent_config_activity(),
-        mock_load_session_and_agents_activity(),
+        mock_prepare_agent_run_activity(),
     ]
 
 
