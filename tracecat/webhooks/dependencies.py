@@ -3,7 +3,6 @@ from __future__ import annotations
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from ipaddress import ip_address, ip_network
 from typing import TYPE_CHECKING, Annotated, cast
 
@@ -15,6 +14,7 @@ from sqlalchemy.exc import NoResultFound
 from starlette.requests import ClientDisconnect
 
 from tracecat.auth.api_keys import verify_api_key
+from tracecat.auth.last_used import touch_credential_last_used
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
@@ -22,7 +22,7 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
     get_async_session_context_manager,
 )
-from tracecat.db.models import Webhook, WorkflowDefinition, Workspace
+from tracecat.db.models import Webhook, WebhookApiKey, WorkflowDefinition, Workspace
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers.workflow import AnyWorkflowIDPath
@@ -114,8 +114,6 @@ async def validate_incoming_webhook(
         # always; off, it starts every target of the trigger.
         request.state.webhook_awaitable = webhook.awaitable
 
-        updated = False
-
         client_ip = resolve_client_ip(request)
         if webhook.allowlisted_cidrs:
             if client_ip is None:
@@ -169,17 +167,18 @@ async def validate_incoming_webhook(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Unauthorized webhook request",
                 )
-            api_key_record.last_used_at = datetime.now(UTC)
-            updated = True
+            await touch_credential_last_used(
+                session,
+                WebhookApiKey,
+                surrogate_id=api_key_record.surrogate_id,
+                last_used_at=api_key_record.last_used_at,
+                extra_where=(WebhookApiKey.revoked_at.is_(None),),
+            )
         elif api_key_header:
             logger.info(
                 "API key provided for webhook without active key configuration",
                 webhook_id=webhook.id,
             )
-
-        if updated:
-            session.add(webhook.api_key)
-            await session.commit()
 
         workspace_result = await session.execute(
             select(Workspace).where(Workspace.id == webhook.workspace_id)

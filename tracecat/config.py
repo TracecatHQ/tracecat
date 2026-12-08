@@ -592,6 +592,10 @@ SESSION_LAST_SEEN_UPDATE_INTERVAL_SECONDS = int(
     os.environ.get("SESSION_LAST_SEEN_UPDATE_INTERVAL_SECONDS") or 300
 )
 """Minimum interval between ``last_seen_at`` writes for an active session."""
+CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS = int(
+    os.environ.get("CREDENTIAL_LAST_USED_UPDATE_INTERVAL_SECONDS") or 60
+)
+"""Minimum interval between ``last_used_at`` writes for API keys, webhooks, MCP PATs, and SCIM."""
 TRACECAT__AUTH_ALLOWED_DOMAINS = set(
     ((domains := os.getenv("TRACECAT__AUTH_ALLOWED_DOMAINS")) and domains.split(","))
     or []

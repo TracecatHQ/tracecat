@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
@@ -52,6 +53,16 @@ from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind
 from tracecat.triggers.handlers import get_handler
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkflowRef:
+    """Minimal workflow projection used when enriching session search items."""
+
+    id: uuid.UUID
+    title: str | None
+    alias: str | None
+
 
 # The error signal is fully persisted (AgentSession.last_error), so Temporal is
 # only consulted to tell a genuinely-running run from one whose worker died.
@@ -1090,7 +1101,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
                     continue
                 source_workflow_ids[s.id] = wf_id
         workflow_ids.update(source_workflow_ids.values())
-        workflows_by_id: dict[uuid.UUID, Workflow] = {}
+        workflows_by_id: dict[uuid.UUID, _WorkflowRef] = {}
         run_statuses = await self._resolve_live_statuses(sessions)
         cancelled_session_ids = await self._fetch_cancelled_session_ids(
             approval_session_ids
@@ -1101,13 +1112,15 @@ class AgentSessionSearchService(BaseCursorPaginator):
         triggers_by_session = await self._triggers_by_session(sessions)
 
         if workflow_ids:
-            workflow_stmt = select(Workflow).where(
+            workflow_stmt = select(Workflow.id, Workflow.title, Workflow.alias).where(
                 Workflow.workspace_id == self.workspace_id,
                 Workflow.id.in_(list(workflow_ids)),
             )
             workflow_result = await self.session.execute(workflow_stmt)
-            workflows = workflow_result.scalars().all()
-            workflows_by_id = {w.id: w for w in workflows}
+            workflows_by_id = {
+                wf_id: _WorkflowRef(id=wf_id, title=wf_title, alias=wf_alias)
+                for wf_id, wf_title, wf_alias in workflow_result.tuples().all()
+            }
 
         # Fetch creators for user-initiated sessions
         creator_ids = {s.created_by for s in sessions if s.created_by}
