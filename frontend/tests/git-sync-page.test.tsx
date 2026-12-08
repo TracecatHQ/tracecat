@@ -373,7 +373,8 @@ describe("GitSyncView connected", () => {
       "bottom-0",
       "bg-background",
       "px-3",
-      "py-2"
+      "pt-2",
+      "pb-4"
     )
     expect(
       within(bar).getByRole("button", { name: "Push and open PR" })

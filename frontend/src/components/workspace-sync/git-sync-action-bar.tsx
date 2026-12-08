@@ -24,7 +24,7 @@ export function GitSyncActionBar({
     <div
       role="group"
       aria-label={label}
-      className="sticky bottom-0 z-10 mt-auto min-w-0 bg-background px-3 py-2"
+      className="sticky bottom-0 z-10 mt-auto min-w-0 bg-background px-3 pt-2 pb-4"
     >
       <div className="flex w-full min-w-0 flex-col rounded-lg border bg-background focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring">
         <div className="w-full min-w-0">{children}</div>
