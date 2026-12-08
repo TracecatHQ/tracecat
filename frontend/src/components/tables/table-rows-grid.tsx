@@ -12,6 +12,7 @@ import type {
   GridSizeChangedEvent,
   IRowNode,
   RowClassRules,
+  RowClickedEvent,
   RowSelectionOptions,
   SelectionChangedEvent,
   SelectionColumnDef,
@@ -164,7 +165,22 @@ export interface TableRowsGridProps {
    * handed, so the caller must fetch them accordingly. Pass a memoized value.
    */
   rowQuery?: TableRowQuery
+  /**
+   * Extra columns pinned to the left of the table's own, e.g. derived
+   * per-row metadata. They stay put while the table's columns scroll
+   * horizontally. Pass a memoized array.
+   */
+  pinnedColumnDefs?: readonly ColDef<TableRowRead>[]
+  /**
+   * Called when a row is clicked anywhere but its checkbox, a cell editor, or
+   * a button inside a cell, which keep their own clicks.
+   */
+  onRowClicked?: (row: TableRowRead) => void
 }
+
+/** Clicks on these keep their own meaning instead of opening the row. */
+const ROW_CLICK_IGNORE_SELECTOR =
+  "button, a, input, textarea, [role='checkbox'], .ag-selection-checkbox, .ag-cell-inline-editing, .ag-popup-editor, [data-row-click-ignore]"
 
 /**
  * Presentational grid over externally supplied rows: read-only cells by
@@ -195,6 +211,8 @@ export function TableRowsGrid({
   isRowEditable,
   sizeColumnsToContent = false,
   rowQuery,
+  pinnedColumnDefs,
+  onRowClicked,
 }: TableRowsGridProps) {
   const [gridApi, setGridApi] = useState<GridApi<TableRowRead> | null>(null)
   const widthStorageScope = widthScope ? `${widthScope}:${tableId}` : tableId
@@ -250,13 +268,21 @@ export function TableRowsGrid({
         headerComponentParams: { tableColumn: columns[index] },
       }))
     }
-    if (!sizeColumnsToContent) return defs
-    return defs.map((def) =>
-      toContentSizedColumnDef(
-        def,
-        def.field ? savedWidths[def.field] : undefined
+    if (sizeColumnsToContent) {
+      defs = defs.map((def) =>
+        toContentSizedColumnDef(
+          def,
+          def.field ? savedWidths[def.field] : undefined
+        )
       )
-    )
+    }
+    if (!pinnedColumnDefs?.length) return defs
+    return [
+      ...pinnedColumnDefs.map(
+        (def): ColDef<TableRowRead> => ({ ...def, pinned: "left" })
+      ),
+      ...defs,
+    ]
   }, [
     cellPanel,
     columns,
@@ -264,7 +290,24 @@ export function TableRowsGrid({
     canEditRow,
     sizeColumnsToContent,
     hasRowQuery,
+    pinnedColumnDefs,
   ])
+
+  const onRowClickedRef = useRef(onRowClicked)
+  onRowClickedRef.current = onRowClicked
+  const handleRowClicked = useCallback(
+    (event: RowClickedEvent<TableRowRead>) => {
+      const target = event.event?.target
+      if (
+        !event.data ||
+        (target instanceof Element && target.closest(ROW_CLICK_IGNORE_SELECTOR))
+      ) {
+        return
+      }
+      onRowClickedRef.current?.(event.data)
+    },
+    []
+  )
 
   // -- Content sizing ------------------------------------------------------
   // Two steps, both the grid's own: `autoSizeColumns` measures the columns the
@@ -540,6 +583,7 @@ export function TableRowsGrid({
           onFirstDataRendered={(event) => applySelection(event.api)}
           onRowDataUpdated={(event) => applySelection(event.api)}
           onSelectionChanged={handleSelectionChanged}
+          onRowClicked={onRowClicked ? handleRowClicked : undefined}
           rowSelection={selectable ? MULTI_ROW_SELECTION : undefined}
           selectionColumnDef={selectable ? SELECTION_COLUMN_DEF : undefined}
           suppressContextMenu

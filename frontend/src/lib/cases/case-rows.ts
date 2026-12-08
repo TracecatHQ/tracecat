@@ -10,6 +10,18 @@ import type { CaseTableRowRead, TableRowRead } from "@/client"
 export const UNAVAILABLE_ROW_FLAG = "__tc_unavailable"
 
 /**
+ * Sentinel field holding how many other cases link the same source row. Same
+ * reserved `__tc_` prefix as {@link UNAVAILABLE_ROW_FLAG}.
+ */
+export const RELATED_CASE_COUNT_FIELD = "__tc_related_case_count"
+
+/** Other cases linking a grid row's source row, or `null` when unknown. */
+export function getRelatedCaseCount(row: TableRowRead): number | null {
+  const count = row[RELATED_CASE_COUNT_FIELD]
+  return typeof count === "number" ? count : null
+}
+
+/**
  * Dims links whose source row is gone. They stay selectable so they can be
  * unlinked.
  */
@@ -35,5 +47,6 @@ export function toGridRow(link: CaseTableRowRead): TableRowRead {
     ...payload,
     id: link.row_id,
     [UNAVAILABLE_ROW_FLAG]: link.is_row_available === false || !link.row_data,
+    [RELATED_CASE_COUNT_FIELD]: link.related_case_count ?? null,
   }
 }

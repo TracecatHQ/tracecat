@@ -16,8 +16,6 @@ import {
   STATUSES,
 } from "@/components/cases/case-categories"
 import { CaseItem } from "@/components/cases/case-item"
-import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
-import { JsonViewWithControls } from "@/components/json-viewer"
 import { Spinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
 import {
@@ -41,20 +39,10 @@ import {
   useGetCase,
 } from "@/lib/hooks"
 
-/** The linked row whose cases the drawer lists. */
-export interface RelatedCasesTarget {
+/** Props for {@link CaseRelatedCasesList}. */
+export interface CaseRelatedCasesListProps {
   tableId: string
-  tableName: string | null
   rowId: string
-  /** The row's column values, keyed by column name. */
-  rowData: Record<string, unknown>
-}
-
-/** Props for {@link CaseRelatedCasesDrawer}. */
-export interface CaseRelatedCasesDrawerProps {
-  /** The row to list cases for; `null` keeps the drawer closed. */
-  target: RelatedCasesTarget | null
-  onClose: () => void
   /** The case being viewed, left out of the list. */
   caseId: string
   workspaceId: string
@@ -67,47 +55,16 @@ function openCaseInNewTab(workspaceId: string, caseId: string): void {
 }
 
 /**
- * Every other case that links a row, in the case page's wide left drawer,
- * under the row's contents. Rows look like the cases list; hovering one shows
- * all of its properties and custom fields, and clicking pins that card open.
+ * Every other case that links a row. Rows look like the cases list; hovering
+ * one shows all of its properties and custom fields, and clicking pins that
+ * card open.
  */
-export function CaseRelatedCasesDrawer({
-  target,
-  onClose,
+export function CaseRelatedCasesList({
+  tableId,
+  rowId,
   caseId,
   workspaceId,
-}: CaseRelatedCasesDrawerProps) {
-  return (
-    <CaseValueDrawer
-      open={target !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-      title="Related cases"
-      description="Cases related to selected linked row"
-      size="wide"
-    >
-      {target && (
-        <RelatedCasesList
-          key={`${target.tableId}:${target.rowId}`}
-          target={target}
-          caseId={caseId}
-          workspaceId={workspaceId}
-        />
-      )}
-    </CaseValueDrawer>
-  )
-}
-
-function RelatedCasesList({
-  target,
-  caseId,
-  workspaceId,
-}: {
-  target: RelatedCasesTarget
-  caseId: string
-  workspaceId: string
-}) {
+}: CaseRelatedCasesListProps) {
   const {
     linkedCases,
     linkedCasesIsLoading,
@@ -117,8 +74,8 @@ function RelatedCasesList({
     fetchNextPage,
   } = useLinkedCases({
     workspaceId,
-    tableId: target.tableId,
-    rowId: target.rowId,
+    tableId,
+    rowId,
     excludeCaseId: caseId,
   })
   const { hasEntitlement } = useEntitlements()
@@ -218,26 +175,7 @@ function RelatedCasesList({
     )
   }
 
-  return (
-    <div className="h-full overflow-y-auto">
-      <section className="border-b px-4 py-3">
-        <h3 className="mb-2 text-xs font-medium text-muted-foreground">
-          Linked row{target.tableName ? ` in ${target.tableName}` : ""}
-        </h3>
-        <div className="max-h-72 overflow-y-auto">
-          <JsonViewWithControls
-            src={target.rowData}
-            defaultExpanded
-            copyMode="jsonpath-and-payload"
-          />
-        </div>
-      </section>
-      <h3 className="px-4 pb-1 pt-3 text-xs font-medium text-muted-foreground">
-        Cases
-      </h3>
-      {body}
-    </div>
-  )
+  return body
 }
 
 function RelatedCaseRow({

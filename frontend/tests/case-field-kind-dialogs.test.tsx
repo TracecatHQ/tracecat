@@ -4,12 +4,10 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useState } from "react"
 import {
-  JsonFieldDrawer,
-  LongTextFieldDrawer,
+  JsonFieldDialog,
+  LongTextFieldDialog,
 } from "@/components/cases/case-field-kind-dialogs"
-import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 
 jest.mock("@/components/cases/case-description-editor", () => ({
   CaseDescriptionEditor: ({
@@ -86,9 +84,9 @@ function clickOutside() {
   fireEvent.click(document.body)
 }
 
-function renderLongTextDrawer(onOpenChange: jest.Mock, onSave = jest.fn()) {
+function renderLongTextDialog(onOpenChange: jest.Mock, onSave = jest.fn()) {
   return render(
-    <LongTextFieldDrawer
+    <LongTextFieldDialog
       open={true}
       onOpenChange={onOpenChange}
       fieldLabel="Analyst notes"
@@ -98,9 +96,9 @@ function renderLongTextDrawer(onOpenChange: jest.Mock, onSave = jest.fn()) {
   )
 }
 
-function renderJsonDrawer(onOpenChange: jest.Mock, onSave = jest.fn()) {
+function renderJsonDialog(onOpenChange: jest.Mock, onSave = jest.fn()) {
   return render(
-    <JsonFieldDrawer
+    <JsonFieldDialog
       open={true}
       onOpenChange={onOpenChange}
       fieldLabel="Raw payload"
@@ -110,51 +108,43 @@ function renderJsonDrawer(onOpenChange: jest.Mock, onSave = jest.fn()) {
   )
 }
 
-const drawerCases: Array<{
+const dialogCases: Array<{
   name: string
   editorLabel: string
-  renderDrawer: (onOpenChange: jest.Mock, onSave?: jest.Mock) => void
+  renderDialog: (onOpenChange: jest.Mock, onSave?: jest.Mock) => void
 }> = [
   {
-    name: "LongTextFieldDrawer",
+    name: "LongTextFieldDialog",
     editorLabel: "Rich text editor",
-    renderDrawer: renderLongTextDrawer,
+    renderDialog: renderLongTextDialog,
   },
   {
-    name: "JsonFieldDrawer",
+    name: "JsonFieldDialog",
     editorLabel: "JSON editor",
-    renderDrawer: renderJsonDrawer,
+    renderDialog: renderJsonDialog,
   },
 ]
 
-describe.each(drawerCases)("$name", ({ editorLabel, renderDrawer }) => {
+describe.each(dialogCases)("$name", ({ editorLabel, renderDialog }) => {
   it("has no cancel button", () => {
-    renderDrawer(jest.fn())
+    renderDialog(jest.fn())
 
     expect(
       screen.queryByRole("button", { name: /cancel/i })
     ).not.toBeInTheDocument()
   })
 
-  it("is non-modal: no overlay, and the page behind stays reachable", () => {
-    render(<button type="button">Chat input</button>)
-    renderDrawer(jest.fn())
+  it("opens as a centered panel dialog, not a drawer", () => {
+    renderDialog(jest.fn())
 
-    const drawer = screen.getByRole("dialog")
-    expect(drawer).not.toHaveAttribute("aria-modal", "true")
-    expect(drawer.className).toContain("left-0")
-    expect(drawer.className).not.toContain("shadow-lg")
-    expect(document.querySelector(".backdrop-blur-sm")).toBeNull()
-    // A modal dialog would hide its siblings from assistive tech and block
-    // their pointer events.
-    expect(screen.getByRole("button", { name: "Chat input" })).toBeVisible()
-    expect(document.body.style.pointerEvents).not.toBe("none")
-    expect(document.querySelector("[aria-hidden='true']")).toBeNull()
+    const dialog = screen.getByRole("dialog")
+    expect(dialog.className).toContain("left-1/2")
+    expect(dialog.className).not.toContain("left-0")
   })
 
   it("does not close on a click outside", async () => {
     const onOpenChange = jest.fn()
-    renderDrawer(onOpenChange)
+    renderDialog(onOpenChange)
     await flushOutsideListeners()
 
     clickOutside()
@@ -162,39 +152,10 @@ describe.each(drawerCases)("$name", ({ editorLabel, renderDrawer }) => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 
-  it("does not close when focus moves outside", async () => {
+  it("closes on Escape", async () => {
     const user = userEvent.setup()
     const onOpenChange = jest.fn()
-    render(<input aria-label="Chat input" />)
-    renderDrawer(onOpenChange)
-    await flushOutsideListeners()
-
-    await user.click(screen.getByRole("textbox", { name: "Chat input" }))
-    await user.keyboard("hello")
-
-    expect(screen.getByRole("textbox", { name: "Chat input" })).toHaveValue(
-      "hello"
-    )
-    expect(onOpenChange).not.toHaveBeenCalled()
-  })
-
-  it("leaves Escape alone while focus is outside the drawer", async () => {
-    const user = userEvent.setup()
-    const onOpenChange = jest.fn()
-    render(<input aria-label="Chat input" />)
-    renderDrawer(onOpenChange)
-    await flushOutsideListeners()
-
-    await user.click(screen.getByRole("textbox", { name: "Chat input" }))
-    await user.keyboard("{Escape}")
-
-    expect(onOpenChange).not.toHaveBeenCalled()
-  })
-
-  it("closes on Escape while focus is inside the drawer", async () => {
-    const user = userEvent.setup()
-    const onOpenChange = jest.fn()
-    renderDrawer(onOpenChange)
+    renderDialog(onOpenChange)
 
     await user.click(screen.getByRole("textbox", { name: editorLabel }))
     await user.keyboard("{Escape}")
@@ -204,7 +165,7 @@ describe.each(drawerCases)("$name", ({ editorLabel, renderDrawer }) => {
 
   it("closes through the close button", () => {
     const onOpenChange = jest.fn()
-    renderDrawer(onOpenChange)
+    renderDialog(onOpenChange)
 
     fireEvent.click(screen.getByRole("button", { name: /close/i }))
 
@@ -217,7 +178,7 @@ describe("saving", () => {
     const user = userEvent.setup()
     const onOpenChange = jest.fn()
     const onSave = jest.fn()
-    renderLongTextDrawer(onOpenChange, onSave)
+    renderLongTextDialog(onOpenChange, onSave)
 
     const editor = screen.getByRole("textbox", { name: "Rich text editor" })
     await user.clear(editor)
@@ -231,7 +192,7 @@ describe("saving", () => {
   it("parses the JSON draft on save and blocks invalid JSON", async () => {
     const onOpenChange = jest.fn()
     const onSave = jest.fn()
-    renderJsonDrawer(onOpenChange, onSave)
+    renderJsonDialog(onOpenChange, onSave)
 
     const editor = screen.getByRole("textbox", { name: "JSON editor" })
     fireEvent.change(editor, { target: { value: "{" } })
@@ -242,106 +203,5 @@ describe("saving", () => {
 
     expect(onSave).toHaveBeenCalledWith({ beta: 2 })
     expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-})
-
-describe("under a CaseValueDrawerProvider", () => {
-  function TwoFields() {
-    const [openField, setOpenField] = useState<"notes" | "payload" | null>(null)
-    return (
-      <CaseValueDrawerProvider>
-        <button type="button" onClick={() => setOpenField("notes")}>
-          Open notes
-        </button>
-        <button type="button" onClick={() => setOpenField("payload")}>
-          Open payload
-        </button>
-        <LongTextFieldDrawer
-          open={openField === "notes"}
-          onOpenChange={(open) => setOpenField(open ? "notes" : null)}
-          fieldLabel="Analyst notes"
-          initialValue=""
-          onSave={jest.fn()}
-        />
-        <JsonFieldDrawer
-          open={openField === "payload"}
-          onOpenChange={(open) => setOpenField(open ? "payload" : null)}
-          fieldLabel="Raw payload"
-          initialValue={null}
-          onSave={jest.fn()}
-        />
-      </CaseValueDrawerProvider>
-    )
-  }
-
-  it("shares one drawer and swaps its content", async () => {
-    const user = userEvent.setup()
-    render(<TwoFields />)
-
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole("button", { name: "Open notes" }))
-    expect(await screen.findByText("Analyst notes")).toBeInTheDocument()
-    expect(
-      await screen.findByRole("textbox", { name: "Rich text editor" })
-    ).toBeInTheDocument()
-
-    await user.click(screen.getByRole("button", { name: "Open payload" }))
-    expect(await screen.findByText("Raw payload")).toBeInTheDocument()
-    expect(
-      await screen.findByRole("textbox", { name: "JSON editor" })
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("textbox", { name: "Rich text editor" })
-    ).not.toBeInTheDocument()
-    expect(screen.getAllByRole("dialog")).toHaveLength(1)
-  })
-
-  it("tells the first owner to close when another takes the drawer", async () => {
-    const user = userEvent.setup()
-    const onNotesOpenChange = jest.fn()
-
-    function Fields() {
-      const [payloadOpen, setPayloadOpen] = useState(false)
-      return (
-        <CaseValueDrawerProvider>
-          <button type="button" onClick={() => setPayloadOpen(true)}>
-            Open payload
-          </button>
-          <LongTextFieldDrawer
-            open={true}
-            onOpenChange={onNotesOpenChange}
-            fieldLabel="Analyst notes"
-            initialValue=""
-            onSave={jest.fn()}
-          />
-          <JsonFieldDrawer
-            open={payloadOpen}
-            onOpenChange={setPayloadOpen}
-            fieldLabel="Raw payload"
-            initialValue={null}
-            onSave={jest.fn()}
-          />
-        </CaseValueDrawerProvider>
-      )
-    }
-    render(<Fields />)
-
-    await user.click(screen.getByRole("button", { name: "Open payload" }))
-
-    expect(onNotesOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it("closes the drawer from its close button", async () => {
-    const user = userEvent.setup()
-    render(<TwoFields />)
-
-    await user.click(screen.getByRole("button", { name: "Open notes" }))
-    await screen.findByRole("textbox", { name: "Rich text editor" })
-    await user.click(screen.getByRole("button", { name: /close/i }))
-
-    expect(
-      screen.queryByRole("textbox", { name: "Rich text editor" })
-    ).not.toBeInTheDocument()
   })
 })

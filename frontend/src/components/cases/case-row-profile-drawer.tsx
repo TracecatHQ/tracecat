@@ -1,0 +1,429 @@
+"use client"
+
+import { ChevronDown, ChevronUp, Layers, Table2 } from "lucide-react"
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react"
+import type {
+  CaseLinkedTableRead,
+  CaseTableRowRead,
+  TableColumnRead,
+} from "@/client"
+import { CaseRelatedCasesList } from "@/components/cases/case-related-cases-list"
+import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
+import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useCaseRowsPagination } from "@/hooks/pagination/use-case-rows-pagination"
+
+/** The linked row a profile shows; `rowId: null` picks the table's first. */
+export interface CaseRowProfileTarget {
+  tableId: string
+  rowId: string | null
+}
+
+/** Props for {@link CaseRowProfileDrawer}. */
+export interface CaseRowProfileDrawerProps {
+  /** The row shown; `null` keeps the drawer closed. */
+  target: CaseRowProfileTarget | null
+  onTargetChange: (target: CaseRowProfileTarget) => void
+  onClose: () => void
+  caseId: string
+  workspaceId: string
+  /** The case's linked tables, for the table switcher. */
+  linkedTables: readonly CaseLinkedTableRead[]
+}
+
+/** Rows loaded for up/down: the API's largest page, in link order. */
+const PROFILE_ROWS_LIMIT = 200
+
+/**
+ * Returns `true` when an arrow key on `target` belongs to something else:
+ * typing, a menu or listbox, the grid's own cell navigation, or a modal
+ * dialog layered over the page. The profile's own non-modal drawer does not
+ * count as one.
+ */
+function shouldIgnoreArrowKey(target: EventTarget | null): boolean {
+  if (target instanceof HTMLElement) {
+    const tagName = target.tagName
+    if (
+      target.isContentEditable ||
+      tagName === "INPUT" ||
+      tagName === "TEXTAREA" ||
+      tagName === "SELECT"
+    ) {
+      return true
+    }
+    if (
+      target.closest(
+        "[contenteditable='true'], [role='textbox'], [role='combobox'], [role='listbox'], [role='menu'], [role='grid'], [role='treegrid'], [data-radix-popper-content-wrapper]"
+      )
+    ) {
+      return true
+    }
+  }
+  return Boolean(
+    document.querySelector(
+      "[role='dialog'][data-state='open']:not([data-case-value-drawer]), [role='alertdialog'][data-state='open'], [role='menu'][data-state='open']"
+    )
+  )
+}
+
+/**
+ * The row's display name: its first non-empty text or number value, in
+ * column order.
+ */
+export function getRowDisplayName(
+  row: CaseTableRowRead,
+  columns: readonly TableColumnRead[]
+): string {
+  const data = row.row_data ?? {}
+  for (const column of columns) {
+    const value = data[column.name]
+    if (typeof value === "string" && value.trim() !== "") return value
+    if (typeof value === "number") return String(value)
+  }
+  return `Row ${row.row_id.slice(0, 8)}`
+}
+
+function formatTimestamp(timestamp: string): string {
+  const date = new Date(timestamp)
+  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString()
+}
+
+function ProfileValue({ value }: { value: unknown }) {
+  if (value === null || value === undefined || value === "") {
+    return <span className="text-muted-foreground">—</span>
+  }
+  if (typeof value === "object") {
+    return (
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
+        {JSON.stringify(value, null, 2)}
+      </pre>
+    )
+  }
+  return (
+    <span className="whitespace-pre-wrap break-words">{String(value)}</span>
+  )
+}
+
+function ProfileSection({
+  title,
+  children,
+}: {
+  title: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="space-y-2 px-5 py-4">
+      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+function ProfileField({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] gap-3 px-3 py-2 text-sm">
+      <span className="truncate text-xs leading-5 text-muted-foreground">
+        {label}
+      </span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  )
+}
+
+/**
+ * A profile of one linked row in the case page's left drawer: its name,
+ * related-case count, every column value, and the other cases that link it.
+ * Up/down (buttons or arrow keys) steps through the table's linked rows, the
+ * switcher top left changes table, and Escape closes it, like the cases
+ * list's quick view.
+ */
+export function CaseRowProfileDrawer(props: CaseRowProfileDrawerProps) {
+  // Mounted only while open, so a closed profile fetches nothing.
+  if (props.target === null) return null
+  return <CaseRowProfileDrawerContent {...props} target={props.target} />
+}
+
+function CaseRowProfileDrawerContent({
+  target,
+  onTargetChange,
+  onClose,
+  caseId,
+  workspaceId,
+  linkedTables,
+}: CaseRowProfileDrawerProps & { target: CaseRowProfileTarget }) {
+  const table = target
+    ? linkedTables.find(
+        (linkedTable) => linkedTable.table_id === target.tableId
+      )
+    : undefined
+  const tableName = table?.table_name ?? "Table"
+  const columns = table?.columns ?? []
+
+  const {
+    data: rows,
+    isLoading: rowsIsLoading,
+    hasNextPage,
+  } = useCaseRowsPagination({
+    caseId,
+    workspaceId,
+    tableId: target.tableId,
+    limit: PROFILE_ROWS_LIMIT,
+  })
+
+  const foundIndex =
+    target.rowId !== null
+      ? rows.findIndex((row) => row.row_id === target.rowId)
+      : -1
+  const row = foundIndex >= 0 ? rows[foundIndex] : undefined
+  const previousRow = foundIndex > 0 ? rows[foundIndex - 1] : undefined
+  const nextRow = foundIndex >= 0 ? rows[foundIndex + 1] : undefined
+  const name = row ? getRowDisplayName(row, columns) : tableName
+
+  // A table switch asks for its first row, which is only known once loaded.
+  useEffect(() => {
+    if (target.rowId === null && !rowsIsLoading && rows.length > 0) {
+      onTargetChange({ tableId: target.tableId, rowId: rows[0].row_id })
+    }
+  }, [target, rows, rowsIsLoading, onTargetChange])
+
+  const goTo = useCallback(
+    (next: CaseTableRowRead | undefined) => {
+      if (next) {
+        onTargetChange({ tableId: target.tableId, rowId: next.row_id })
+      }
+    },
+    [target, onTargetChange]
+  )
+
+  const handleArrowKey = useCallback(
+    (event: KeyboardEvent) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        shouldIgnoreArrowKey(event.target)
+      ) {
+        return
+      }
+      event.preventDefault()
+      goTo(event.key === "ArrowUp" ? previousRow : nextRow)
+    },
+    [goTo, previousRow, nextRow]
+  )
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleArrowKey)
+    return () => window.removeEventListener("keydown", handleArrowKey)
+  }, [handleArrowKey])
+
+  // A row clicked in the grid leaves focus there, where the arrow keys are the
+  // grid's; move it here so they step through the profile instead.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const focusKey = `${target.tableId}:${target.rowId}`
+  useEffect(() => {
+    const focused = document.activeElement
+    if (focused instanceof Element && focused.closest(".ag-root-wrapper")) {
+      rootRef.current?.focus({ preventScroll: true })
+    }
+  }, [focusKey])
+
+  const relatedCount = row?.related_case_count ?? null
+  const isRowAvailable = row
+    ? row.is_row_available !== false && row.row_data
+    : true
+  const otherTables = useMemo(
+    () => linkedTables.filter((linkedTable) => linkedTable.table_name != null),
+    [linkedTables]
+  )
+
+  let body: ReactNode
+  if (rowsIsLoading || (target.rowId === null && rows.length > 0)) {
+    body = (
+      <div className="space-y-3 p-5">
+        <Skeleton className="h-6 w-1/2 rounded" />
+        {[...Array(5)].map((_, index) => (
+          <Skeleton key={index} className="h-8 rounded-md" />
+        ))}
+      </div>
+    )
+  } else if (!row) {
+    body = (
+      <p className="p-5 text-sm text-muted-foreground">
+        This row is no longer linked to the case.
+      </p>
+    )
+  } else {
+    body = (
+      <>
+        <div className="flex items-center gap-3 border-b px-5 py-4">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-muted/40 text-muted-foreground">
+            <Table2 className="size-4" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <h2 className="truncate text-base font-semibold">{name}</h2>
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="truncate">{tableName}</span>
+              {relatedCount !== null && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="flex shrink-0 items-center gap-1 tabular-nums">
+                    <Layers className="size-3" />
+                    {relatedCount} related{" "}
+                    {relatedCount === 1 ? "case" : "cases"}
+                  </span>
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+        <ProfileSection title="Details">
+          {isRowAvailable ? (
+            <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-muted/30">
+              {columns.map((column) => (
+                <ProfileField key={column.id} label={column.name}>
+                  <ProfileValue value={row.row_data?.[column.name]} />
+                </ProfileField>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              The source row was deleted from the table.
+            </p>
+          )}
+        </ProfileSection>
+        <ProfileSection title="Metadata">
+          <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-muted/30">
+            <ProfileField label="Related cases">
+              <span className="tabular-nums">{relatedCount ?? "—"}</span>
+            </ProfileField>
+            <ProfileField label="Linked">
+              {formatTimestamp(row.created_at)}
+            </ProfileField>
+            <ProfileField label="Row ID">
+              <span className="break-all font-mono text-xs">{row.row_id}</span>
+            </ProfileField>
+          </div>
+        </ProfileSection>
+        <section className="border-t pb-2 pt-4">
+          <h3 className="px-5 pb-1 text-xs font-medium text-muted-foreground">
+            Related cases
+          </h3>
+          <CaseRelatedCasesList
+            key={`${target.tableId}:${row.row_id}`}
+            tableId={target.tableId}
+            rowId={row.row_id}
+            caseId={caseId}
+            workspaceId={workspaceId}
+          />
+        </section>
+      </>
+    )
+  }
+
+  return (
+    <CaseValueDrawer
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+      title={name}
+      description={`Linked row in ${tableName}`}
+      size="wide"
+      hideHeader
+    >
+      <div
+        ref={rootRef}
+        tabIndex={-1}
+        className="flex h-full flex-col focus:outline-none"
+      >
+        {/* The drawer's close button sits in this bar's top-right corner. */}
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3 pr-12">
+          <Select
+            value={target.tableId}
+            onValueChange={(tableId) =>
+              onTargetChange({ tableId, rowId: null })
+            }
+          >
+            <SelectTrigger
+              aria-label="Linked table"
+              className="h-7 w-auto max-w-64 gap-1.5 border-none bg-transparent px-2 text-xs font-medium shadow-none hover:bg-muted/60"
+            >
+              <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder="Table" />
+            </SelectTrigger>
+            <SelectContent>
+              {otherTables.map((linkedTable) => (
+                <SelectItem
+                  key={linkedTable.table_id}
+                  value={linkedTable.table_id}
+                  className="text-xs"
+                >
+                  {linkedTable.table_name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label="Previous row"
+              disabled={!previousRow}
+              onClick={() => goTo(previousRow)}
+            >
+              <ChevronUp className="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label="Next row"
+              disabled={!nextRow}
+              onClick={() => goTo(nextRow)}
+            >
+              <ChevronDown className="size-4" />
+            </Button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2">
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd>
+            <span>to navigate</span>
+          </span>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            {foundIndex >= 0 && (
+              <span className="tabular-nums">
+                {foundIndex + 1} of {rows.length}
+                {hasNextPage ? "+" : ""}
+              </span>
+            )}
+            <span className="flex items-center gap-1">
+              <Kbd>Esc</Kbd>
+              <span>to close</span>
+            </span>
+          </div>
+        </div>
+      </div>
+    </CaseValueDrawer>
+  )
+}

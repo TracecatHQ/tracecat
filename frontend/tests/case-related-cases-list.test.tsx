@@ -4,9 +4,8 @@
 
 import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ReactNode } from "react"
 import type { CaseReadMinimal } from "@/client"
-import { CaseRelatedCasesDrawer } from "@/components/cases/case-related-cases-drawer"
+import { CaseRelatedCasesList } from "@/components/cases/case-related-cases-list"
 import { useLinkedCases } from "@/hooks/use-linked-cases"
 
 jest.mock("@/hooks/use-linked-cases", () => ({
@@ -29,33 +28,6 @@ jest.mock("@/lib/hooks", () => ({
     caseDataIsLoading: false,
     caseDataError: null,
   }),
-}))
-
-jest.mock("@/components/json-viewer", () => ({
-  JsonViewWithControls: ({ src }: { src: unknown }) => (
-    <pre data-testid="row-json">{JSON.stringify(src)}</pre>
-  ),
-}))
-
-jest.mock("@/components/cases/case-value-drawer", () => ({
-  CaseValueDrawer: ({
-    open,
-    title,
-    description,
-    children,
-  }: {
-    open: boolean
-    title: string
-    description?: string
-    children: ReactNode
-  }) =>
-    open ? (
-      <div>
-        <h2>{title}</h2>
-        <p>{description}</p>
-        {children}
-      </div>
-    ) : null,
 }))
 
 jest.mock("@/components/cases/case-item", () => ({
@@ -88,23 +60,18 @@ const relatedCase = {
   updated_at: "2026-10-07T00:00:00Z",
 } as unknown as CaseReadMinimal
 
-function renderDrawer() {
+function renderList() {
   return render(
-    <CaseRelatedCasesDrawer
-      target={{
-        tableId: "table-1",
-        tableName: "investigation_assets",
-        rowId: "row-1",
-        rowData: { hostname: "gateway-01", owner: null },
-      }}
-      onClose={jest.fn()}
+    <CaseRelatedCasesList
+      tableId="table-1"
+      rowId="row-1"
       caseId="case-1"
       workspaceId="ws-1"
     />
   )
 }
 
-describe("CaseRelatedCasesDrawer", () => {
+describe("CaseRelatedCasesList", () => {
   beforeEach(() => {
     jest.mocked(useLinkedCases).mockReturnValue({
       linkedCases: [relatedCase],
@@ -121,21 +88,23 @@ describe("CaseRelatedCasesDrawer", () => {
     jest.restoreAllMocks()
   })
 
-  it("shows the row's contents above its related cases", () => {
-    renderDrawer()
+  it("lists the other cases that link the row", () => {
+    renderList()
 
     expect(
-      screen.getByText("Cases related to selected linked row")
-    ).toBeInTheDocument()
-    expect(screen.getByText("Linked row in investigation_assets")).toBeVisible()
-    expect(screen.getByTestId("row-json")).toHaveTextContent(
-      JSON.stringify({ hostname: "gateway-01", owner: null })
-    )
+      screen.getByRole("button", { name: relatedCase.summary })
+    ).toBeVisible()
+    expect(jest.mocked(useLinkedCases)).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      tableId: "table-1",
+      rowId: "row-1",
+      excludeCaseId: "case-1",
+    })
   })
 
   it("pins a case's card on click, with a link that opens it in a new tab", async () => {
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.click(screen.getByText("Unexpected administrator login"))
 
@@ -150,7 +119,7 @@ describe("CaseRelatedCasesDrawer", () => {
 
   it("opens the case in a new tab on Ctrl-click instead of pinning", async () => {
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.keyboard("{Control>}")
     await user.click(screen.getByText("Unexpected administrator login"))
@@ -184,7 +153,7 @@ describe("CaseRelatedCasesDrawer", () => {
       fetchNextPage: jest.fn(),
     } as unknown as ReturnType<typeof useLinkedCases>)
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.click(screen.getByText("Unexpected administrator login"))
     await user.keyboard("{Control>}")
@@ -207,7 +176,7 @@ describe("CaseRelatedCasesDrawer", () => {
 
   it("drops a hovered card when the window loses focus", async () => {
     const user = userEvent.setup()
-    renderDrawer()
+    renderList()
 
     await user.hover(screen.getByText("Unexpected administrator login"))
     expect(

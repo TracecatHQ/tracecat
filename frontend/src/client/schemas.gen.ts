@@ -15267,6 +15267,19 @@ export const $CaseTableRowRead = {
       title: "Is Row Available",
       default: true,
     },
+    related_case_count: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Related Case Count",
+      description:
+        "Other cases in the workspace linked to the same row. Set when listing one case's linked rows; None elsewhere.",
+    },
     created_at: {
       type: "string",
       format: "date-time",

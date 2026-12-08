@@ -28,6 +28,7 @@ interface CaseValueDrawerEntry {
   title: string
   description?: string
   size?: CaseValueDrawerSize
+  hideHeader?: boolean
   /** Tells the owner to close, when the drawer is dismissed or taken over. */
   onClose: () => void
 }
@@ -76,6 +77,7 @@ interface CaseValueDrawerShellProps {
   title: string
   description?: string
   size?: CaseValueDrawerSize
+  hideHeader?: boolean
   bodyRef?: (element: HTMLDivElement | null) => void
   children?: ReactNode
 }
@@ -96,6 +98,7 @@ function CaseValueDrawerShell({
   title,
   description,
   size = "default",
+  hideHeader = false,
   bodyRef,
   children,
 }: CaseValueDrawerShellProps) {
@@ -119,7 +122,12 @@ function CaseValueDrawerShell({
         onEscapeKeyDown={keepOpenOnEscape}
         {...{ [DRAWER_ATTRIBUTE]: "" }}
       >
-        <SheetHeader className="shrink-0 space-y-1 border-b px-4 py-3 pr-12 text-left">
+        <SheetHeader
+          className={cn(
+            "shrink-0 space-y-1 border-b px-4 py-3 pr-12 text-left",
+            hideHeader && "sr-only"
+          )}
+        >
           <SheetTitle className="truncate text-sm font-medium">
             {title}
           </SheetTitle>
@@ -180,6 +188,7 @@ export function CaseValueDrawerProvider({ children }: { children: ReactNode }) {
         title={shown?.title ?? ""}
         description={shown?.description}
         size={shown?.size}
+        hideHeader={shown?.hideHeader}
         bodyRef={setBodyElement}
       />
     </CaseValueDrawerContext.Provider>
@@ -197,6 +206,12 @@ export interface CaseValueDrawerProps {
   description?: string
   /** Drawer width; defaults to `default`. */
   size?: CaseValueDrawerSize
+  /**
+   * Keep the title and description for assistive tech only, for content
+   * that draws its own header. The close button stays in the top-right
+   * corner, so leave room for it.
+   */
+  hideHeader?: boolean
   /**
    * The viewer or editor. It fills the drawer below the header, so lay it out
    * as a full-height column with any footer pinned and the body scrolling.
@@ -219,6 +234,7 @@ export function CaseValueDrawer({
   title,
   description,
   size,
+  hideHeader,
   children,
 }: CaseValueDrawerProps) {
   const id = useId()
@@ -231,8 +247,8 @@ export function CaseValueDrawer({
 
   useEffect(() => {
     if (!claim || !open) return
-    claim({ id, title, description, size, onClose: handleClose })
-  }, [claim, open, id, title, description, size, handleClose])
+    claim({ id, title, description, size, hideHeader, onClose: handleClose })
+  }, [claim, open, id, title, description, size, hideHeader, handleClose])
 
   useEffect(() => {
     if (!release || !open) return
@@ -247,6 +263,7 @@ export function CaseValueDrawer({
         title={title}
         description={description}
         size={size}
+        hideHeader={hideHeader}
       >
         {children}
       </CaseValueDrawerShell>
