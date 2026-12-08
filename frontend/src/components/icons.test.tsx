@@ -390,6 +390,18 @@ describe("OAuth provider and credential icons", () => {
   )
 })
 
+describe("Google Vault icons", () => {
+  it("maps the google_vault provider to the Google Vault mark", () => {
+    const Icon = providerIcons.google_vault
+    expect(Icon).toBeDefined()
+    expect(svgTitle(<Icon />)).toBe("Google Vault")
+  })
+
+  it("maps the tools.google_vault namespace to the Google Vault mark", () => {
+    expect(svgTitle(getIcon("tools.google_vault"))).toBe("Google Vault")
+  })
+})
+
 describe("icon source identities", () => {
   it.each([
     "tools.slack_sdk",

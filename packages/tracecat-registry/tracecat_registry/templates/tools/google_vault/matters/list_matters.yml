@@ -1,0 +1,61 @@
+type: action
+definition:
+  title: List matters
+  description: >-
+    Lists matters the requestor has access to.
+  display_group: Google Vault
+  doc_url: https://developers.google.com/workspace/vault/reference/rest/v1/matters/list
+  namespace: tools.google_vault
+  name: list_matters
+  secrets:
+    - type: oauth
+      provider_id: google_vault
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: google_vault
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional_keys: ["GOOGLE_API_SUBJECT"]
+      optional: true
+  expects:
+    page_size:
+      type: int | None
+      description: >-
+        The number of matters to return in the response. Default and maximum are 100.
+      default: null
+    page_token:
+      type: str | None
+      description: >-
+        The pagination token as returned in the response.
+      default: null
+    state:
+      type: str | None
+      description: >-
+        If set, lists only matters with the specified state. The default lists matters of
+        all states. Allowed values: STATE_UNSPECIFIED, OPEN, CLOSED, DELETED.
+      default: null
+    view:
+      type: str | None
+      description: >-
+        Specifies how much information about the matter to return in response. Allowed
+        values: VIEW_UNSPECIFIED, BASIC, FULL.
+      default: null
+  steps:
+    - ref: list_matters
+      action: tools.google_api.call_api
+      args:
+        service_name: vault
+        version: v1
+        resource: matters
+        method_name: list
+        access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
+        scopes: ["https://www.googleapis.com/auth/ediscovery.readonly"]
+        params:
+          pageSize: ${{ inputs.page_size }}
+          pageToken: ${{ inputs.page_token }}
+          state: ${{ inputs.state }}
+          view: ${{ inputs.view }}
+  returns: ${{ steps.list_matters.result }}

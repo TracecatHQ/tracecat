@@ -15,6 +15,7 @@ from .gmail import GoogleGmailACProvider, GoogleGmailCCProvider
 from .service_account import GoogleServiceAccountOAuthProvider
 from .sheets import GoogleSheetsACProvider, GoogleSheetsCCProvider
 from .slides import GoogleSlidesACProvider, GoogleSlidesCCProvider
+from .vault import GoogleVaultACProvider, GoogleVaultCCProvider
 
 __all__ = [
     "GoogleAdminACProvider",
@@ -37,6 +38,8 @@ __all__ = [
     "GoogleSheetsCCProvider",
     "GoogleSlidesACProvider",
     "GoogleSlidesCCProvider",
+    "GoogleVaultACProvider",
+    "GoogleVaultCCProvider",
     "get_google_ac_metadata",
     "get_google_cc_metadata",
 ]
