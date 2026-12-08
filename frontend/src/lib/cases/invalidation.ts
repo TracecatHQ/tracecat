@@ -100,3 +100,16 @@ export async function invalidateAfterCaseUpdate(
     invalidateCaseActivityQueries(queryClient, caseId, workspaceId),
   ])
 }
+
+/**
+ * Refetch every open case and its events, without the case list: after a
+ * change made away from the case itself, such as a response action run,
+ * whose events the open case's activity and durations should pick up.
+ */
+export async function invalidateOpenCaseActivity(
+  queryClient: QueryClient
+): Promise<void> {
+  // Reading a case records a case_viewed event, so read events after it.
+  await queryClient.invalidateQueries({ queryKey: ["case"] })
+  await queryClient.invalidateQueries({ queryKey: ["case-events"] })
+}
