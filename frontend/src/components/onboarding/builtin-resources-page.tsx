@@ -1,9 +1,9 @@
 "use client"
 
 import {
-  DiamondIcon,
   ExternalLinkIcon,
   MousePointerClickIcon,
+  PyramidIcon,
   SearchIcon,
   TableIcon,
   UnlinkIcon,
@@ -393,7 +393,7 @@ function DetachedCopyIcon({
         <MousePointerClickIcon className="size-3.5 text-muted-foreground" />
       )
     case "skill":
-      return <DiamondIcon className="size-3.5 text-muted-foreground" />
+      return <PyramidIcon className="size-3.5 text-muted-foreground" />
     case "table":
       return <TableIcon className="size-3.5 text-muted-foreground" />
     case "workflow":

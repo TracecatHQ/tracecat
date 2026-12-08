@@ -2,9 +2,9 @@
 
 import {
   ClockIcon,
-  DiamondIcon,
   MoreHorizontalIcon,
   MousePointerClickIcon,
+  PyramidIcon,
   WorkflowIcon,
 } from "lucide-react"
 import Link from "next/link"
@@ -209,11 +209,11 @@ function VendorChip({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-[11px]",
+        "inline-flex items-center gap-1.5 text-xs",
         muted ? "text-muted-foreground" : "text-foreground"
       )}
     >
-      <VendorAvatar connection={connection} size="sm" muted={muted} />
+      <VendorAvatar connection={connection} size="md" muted={muted} />
       {connection.name}
     </span>
   )
@@ -345,7 +345,7 @@ export function SkillRow({
       : undefined
   return (
     <RowShell
-      icon={<DiamondIcon className="size-3" />}
+      icon={<PyramidIcon className="size-4" />}
       on={skill.active}
       name={skill.title ?? skill.slug}
       mono={!skill.title}
@@ -403,7 +403,7 @@ export function AgentRow({
   const readiness = agentReadiness(bundle, agent, !!onConnect)
   return (
     <RowShell
-      icon={<MousePointerClickIcon className="size-3" />}
+      icon={<MousePointerClickIcon className="size-4" />}
       on={agent.ready}
       name={agent.name}
       mono={false}
@@ -473,7 +473,7 @@ export function WorkflowRow({
 
   return (
     <RowShell
-      icon={<WorkflowIcon className="size-3" />}
+      icon={<WorkflowIcon className="size-4" />}
       on={isReady}
       name={workflow.title}
       mono={false}

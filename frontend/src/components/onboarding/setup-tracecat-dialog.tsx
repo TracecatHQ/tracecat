@@ -484,18 +484,6 @@ function lastTestLabel(
   return "Not run"
 }
 
-function formatTestTimestamp(testedAt: string | undefined): string | null {
-  if (!testedAt) return null
-  const parsed = new Date(testedAt)
-  if (Number.isNaN(parsed.getTime())) return null
-  return parsed.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  })
-}
-
 function OrgModelConfigSection({
   workspaceId,
   model,
@@ -897,10 +885,7 @@ function ConnectView({
   )
   const [secretValues, setSecretValues] = useState<Record<string, string>>({})
   const [settingValues, setSettingValues] = useState<Record<string, string>>({})
-  const [liveTest, setLiveTest] = useState<{
-    result: ConnectionTestRead
-    isDraft: boolean
-  } | null>(null)
+  const [liveTest, setLiveTest] = useState<ConnectionTestRead | null>(null)
   const [pendingSaveProbe, setPendingSaveProbe] =
     useState<ConnectionTestRead | null>(null)
   const [savedTest, setSavedTest] = useState<ConnectionTestRead | null>(null)
@@ -939,12 +924,7 @@ function ConnectView({
     auth.kind === "secret"
       ? secretComplete && settingsComplete
       : auth.satisfied && settingsComplete
-  const activeTest = liveTest?.result ?? connection.last_test ?? null
-  const activeTestTimestamp = formatTestTimestamp(activeTest?.tested_at)
-  const showStatusCard =
-    connection.status === "connected" ||
-    connection.status === "incomplete" ||
-    activeTest !== null
+  const activeTest = liveTest ?? connection.last_test ?? null
   const busySaving = savePending || saveInFlight
   const meta = [
     categoryName(bundle, connection.category),
@@ -963,7 +943,7 @@ function ConnectView({
           persist,
         },
       })
-      setLiveTest({ result: testResult, isDraft: !persist })
+      setLiveTest(testResult)
       if (persist) {
         await refetchBundle()
       }
@@ -1000,7 +980,7 @@ function ConnectView({
           })
           if (persisted) {
             recordedTest = persisted
-            setLiveTest({ result: persisted, isDraft: false })
+            setLiveTest(persisted)
           }
         } catch {
           // Advisory persistence must never block saving credentials.
@@ -1057,7 +1037,7 @@ function ConnectView({
         },
       })
       if (probe) {
-        setLiveTest({ result: probe, isDraft: true })
+        setLiveTest(probe)
       }
     } catch {
       // Connection tests are strictly advisory and never block saving.
@@ -1161,37 +1141,25 @@ function ConnectView({
               </h2>
               <p className="text-xs text-muted-foreground">{meta}</p>
             </div>
+            {connection.status === "connected" && canDisconnect && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+                disabled={disconnectPending}
+                onClick={() => setDisconnectOpen(true)}
+              >
+                Disconnect
+              </Button>
+            )}
           </div>
-          {showStatusCard && (
-            <div className="space-y-1 text-xs">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-muted-foreground">Configured:</span>
-                  <span className="font-medium">
-                    {configuredStatusLabel(connection.status)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-muted-foreground">Last test:</span>
-                  <span className="font-medium">
-                    {lastTestLabel(activeTest)}
-                  </span>
-                  {activeTestTimestamp && !liveTest?.isDraft && (
-                    <span className="text-[11px] text-muted-foreground">
-                      {activeTestTimestamp}
-                    </span>
-                  )}
-                  {liveTest?.isDraft && (
-                    <span className="text-[11px] text-muted-foreground">
-                      (unsaved draft)
-                    </span>
-                  )}
-                </div>
-              </div>
-              {activeTest && (
-                <p className="text-muted-foreground">{activeTest.message}</p>
-              )}
-            </div>
+          {activeTest && (
+            <p className="text-xs">
+              <span className="font-medium">{lastTestLabel(activeTest)}</span>{" "}
+              <span className="text-muted-foreground">
+                {activeTest.message}
+              </span>
+            </p>
           )}
           {connection.auth.length > 1 && (
             <Field label="Authentication">
@@ -1275,20 +1243,6 @@ function ConnectView({
       </DialogBody>
       {auth.kind === "secret" ? (
         <Footer>
-          {connection.status === "connected" && canDisconnect && (
-            <Button
-              size="sm"
-              variant="outline"
-              className={cn(BTN, "text-destructive hover:text-destructive")}
-              disabled={disconnectPending}
-              onClick={() => setDisconnectOpen(true)}
-            >
-              Disconnect
-            </Button>
-          )}
-          <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
-            Back
-          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -1315,20 +1269,6 @@ function ConnectView({
         </Footer>
       ) : (
         <Footer>
-          {connection.status === "connected" && canDisconnect && (
-            <Button
-              size="sm"
-              variant="outline"
-              className={cn(BTN, "text-destructive hover:text-destructive")}
-              disabled={disconnectPending}
-              onClick={() => setDisconnectOpen(true)}
-            >
-              Disconnect
-            </Button>
-          )}
-          <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
-            Back
-          </Button>
           {auth.satisfied && (
             <Button
               size="sm"
