@@ -35,6 +35,7 @@ import tracecat.agent.sandbox.nsjail as nsjail_module
 import tracecat.agent.sandbox.shim_entrypoint as shim_entrypoint
 import tracecat.sandbox.networking as sandbox_networking
 from tracecat import config as app_config
+from tracecat.agent.catalog.model_lookup import MIN_AGENT_CONTEXT_WINDOW_TOKENS
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.protocol import RuntimeInitPayload
 from tracecat.agent.common.stream_types import (
@@ -3339,7 +3340,7 @@ async def test_executor_copies_catalog_token_limits_into_runtime_payload(
 ) -> None:
     facts_by_model = {
         "customer-alias": CatalogModelFacts(
-            max_input_tokens=40_000, max_output_tokens=8_192
+            max_input_tokens=100_000, max_output_tokens=8_192
         ),
         "synthetic-child": CatalogModelFacts(max_input_tokens=400_000),
     }
@@ -3360,7 +3361,7 @@ async def test_executor_copies_catalog_token_limits_into_runtime_payload(
     )
 
     assert (payload.config.max_input_tokens, payload.config.max_output_tokens) == (
-        40_000,
+        100_000,
         8_192,
     )
     child = payload.subagents[0].config
@@ -3398,7 +3399,7 @@ async def test_executor_rejects_a_subagent_model_below_the_minimum_window(
     assert result.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert result.classification.message == (
         "Model synthetic-child has a context window of 32,768 tokens; agents need"
-        " at least 40,000. Choose a model with a larger window."
+        f" at least {MIN_AGENT_CONTEXT_WINDOW_TOKENS:,}. Choose a model with a larger window."
     )
 
 
