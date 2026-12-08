@@ -129,7 +129,11 @@ export function GitSyncCommitPicker({
       <PopoverContent
         align="start"
         side={side}
-        className="w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] p-0"
+        avoidCollisions={side === "top" ? false : undefined}
+        className={cn(
+          "w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] p-0",
+          "max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+        )}
       >
         <Command>
           <CommandInput placeholder="Search by message, author, or SHA" />

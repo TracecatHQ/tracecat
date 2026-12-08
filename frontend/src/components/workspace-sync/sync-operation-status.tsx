@@ -134,7 +134,8 @@ function ApplyingOperationIndicator({
         portal
         side="top"
         align="end"
-        className="w-72 p-3 text-xs shadow-none"
+        avoidCollisions={false}
+        className="w-72 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-3 text-xs shadow-none"
         {...contentProps}
         onOpenAutoFocus={(event) => {
           if (hoverOpenedRef.current) event.preventDefault()
@@ -184,7 +185,8 @@ function FailedOperationIndicator({
         portal
         side="top"
         align="end"
-        className="w-80 border-rose-300 bg-rose-50 p-3 text-xs text-rose-600 shadow-none dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300"
+        avoidCollisions={false}
+        className="w-80 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto border-rose-300 bg-rose-50 p-3 text-xs text-rose-600 shadow-none dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300"
         {...contentProps}
         onOpenAutoFocus={(event) => {
           if (hoverOpenedRef.current) event.preventDefault()

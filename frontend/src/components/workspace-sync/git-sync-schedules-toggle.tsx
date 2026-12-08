@@ -59,7 +59,12 @@ export function GitSyncSchedulesToggle({
           <ChevronDownIcon className="size-3" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="w-72">
+      <DropdownMenuContent
+        side="top"
+        align="start"
+        avoidCollisions={false}
+        className="w-72 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+      >
         <DropdownMenuLabel>Schedules</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={include ? "include" : "exclude"}

@@ -536,7 +536,12 @@ function PushSplitButton({
             <ChevronDownIcon className="size-3.5" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" side="top" className="w-72">
+        <DropdownMenuContent
+          align="end"
+          side="top"
+          avoidCollisions={false}
+          className="w-72 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+        >
           <DropdownMenuRadioGroup
             value={mode}
             onValueChange={(value) =>
