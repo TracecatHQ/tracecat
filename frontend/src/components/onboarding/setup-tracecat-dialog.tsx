@@ -2,8 +2,8 @@
 
 import {
   AlertTriangleIcon,
-  CheckIcon,
   ChevronLeftIcon,
+  CircleCheckIcon,
   FlagIcon,
   KeyRoundIcon,
   MessageSquareIcon,
@@ -311,15 +311,18 @@ function DialogHeaderBar({
                   )}
                   onClick={() => onStep(item.id)}
                 >
-                  <span
-                    className={cn(
-                      "flex size-4 items-center justify-center rounded-full border text-[10px]",
-                      current && "border-indigo-500 bg-indigo-500 text-white",
-                      done && "border-emerald-600 bg-emerald-600 text-white"
-                    )}
-                  >
-                    {done ? <CheckIcon className="size-2.5" /> : index + 1}
-                  </span>
+                  {done ? (
+                    <CircleCheckIcon className="size-4 text-green-600" />
+                  ) : (
+                    <span
+                      className={cn(
+                        "flex size-4 items-center justify-center rounded-full border text-[10px]",
+                        current && "border-foreground"
+                      )}
+                    >
+                      {index + 1}
+                    </span>
+                  )}
                   {item.label}
                 </button>
               </li>
@@ -331,19 +334,8 @@ function DialogHeaderBar({
   )
 }
 
-function Footer({
-  note,
-  children,
-}: {
-  note: React.ReactNode
-  children: React.ReactNode
-}) {
-  return (
-    <DialogFooter>
-      <p className="mr-auto text-[11px] text-muted-foreground">{note}</p>
-      {children}
-    </DialogFooter>
-  )
+function Footer({ children }: { children: React.ReactNode }) {
+  return <DialogFooter>{children}</DialogFooter>
 }
 
 /* ── Step 1: model provider ────────────────────────────────────────────── */
@@ -381,19 +373,11 @@ function ModelStep({
   const { model } = bundle
 
   const [showProviderForm, setShowProviderForm] = useState(!model.ready)
-  let modelStatusDescription = "Not ready."
-  if (model.ready) {
-    modelStatusDescription =
-      "Organization default · enabled for this workspace · credentials set"
-  } else if (model.reason) {
-    modelStatusDescription = MODEL_REASON[model.reason]
-  }
-  let modelFooterNote =
-    "Agents stay unavailable until a default model is ready."
-  if (model.ready) {
-    modelFooterNote = canConfigureOrgModel
-      ? "Default model ready. You can change it anytime in organization settings."
-      : "Default model ready."
+  let modelStatusDescription: string | null = null
+  if (!model.ready) {
+    modelStatusDescription = model.reason
+      ? MODEL_REASON[model.reason]
+      : "Not ready."
   }
 
   let modelConfigBody: React.ReactNode = null
@@ -414,15 +398,11 @@ function ModelStep({
     )
   } else if (!model.ready) {
     modelConfigBody = (
-      <div className="space-y-1.5 rounded-md border bg-muted/20 px-4 py-3 text-xs">
+      <div className="space-y-1 text-xs">
         <p className="font-medium text-foreground">
           Organization admin permission required
         </p>
         <p className="text-muted-foreground">{adminModelAsk(model)}</p>
-        <p className="text-muted-foreground">
-          You can still connect your security tools now — agents will activate
-          as soon as the default model is ready.
-        </p>
       </div>
     )
   }
@@ -430,40 +410,18 @@ function ModelStep({
   return (
     <>
       <DialogBody className="text-[13px]">
-        <div>
-          <h2 className="text-sm font-semibold">
-            Choose the model your agents use
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Built-in agents use your organization&apos;s default model.{" "}
-            {canConfigureOrgModel
-              ? "Connect a provider below or choose from your enabled models."
-              : "Your organization admin manages model providers and the default model."}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 rounded-md border px-4 py-3">
-          <span
-            className={cn(
-              "flex size-6 shrink-0 items-center justify-center rounded-full border",
-              model.ready && "border-emerald-600 bg-emerald-600 text-white"
-            )}
-          >
-            {model.ready ? (
-              <CheckIcon className="size-3.5" />
-            ) : (
-              <KeyRoundIcon className="size-3.5" />
-            )}
-          </span>
+        <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">
               {model.ready
                 ? `${model.model_provider} / ${model.model_name}`
                 : "No usable default model"}
             </p>
-            <p className="text-xs text-muted-foreground">
-              {modelStatusDescription}
-            </p>
+            {modelStatusDescription && (
+              <p className="text-xs text-muted-foreground">
+                {modelStatusDescription}
+              </p>
+            )}
           </div>
           {model.ready && canConfigureOrgModel && (
             <Button
@@ -491,7 +449,7 @@ function ModelStep({
 
         {modelConfigBody}
       </DialogBody>
-      <Footer note={modelFooterNote}>
+      <Footer>
         <Button size="sm" className={BTN} onClick={onContinue}>
           Continue
         </Button>
@@ -515,53 +473,15 @@ function configuredStatusLabel(status: ConnectionRead["status"]): string {
   return "Not configured"
 }
 
-function lastTestDisplay(lastTest: ConnectionTestRead | null | undefined): {
-  label: string
-  badgeClassName: string
-  dotClassName: string
-  bannerClassName: string
-} {
+function lastTestLabel(
+  lastTest: ConnectionTestRead | null | undefined
+): string {
   // No result, or a probe that could not run (outcome "not_configured"), both
   // mean no live test has run yet.
-  if (!lastTest || lastTest.outcome === "not_configured") {
-    return {
-      label: "Not run",
-      badgeClassName: "border-border text-muted-foreground",
-      dotClassName: "bg-muted-foreground/60",
-      bannerClassName: "border-border bg-muted/30 text-muted-foreground",
-    }
-  }
-  if (lastTest.outcome === "ok") {
-    return {
-      label: "Passed",
-      badgeClassName:
-        "border-emerald-700/60 bg-emerald-950/60 text-emerald-400",
-      dotClassName: "bg-emerald-400",
-      bannerClassName: "border-emerald-900 bg-emerald-950/60 text-emerald-300",
-    }
-  }
-  if (lastTest.outcome === "auth_failed") {
-    return {
-      label: "Auth failed",
-      badgeClassName: "border-rose-700/60 bg-rose-950/60 text-rose-300",
-      dotClassName: "bg-rose-400",
-      bannerClassName: "border-rose-900 bg-rose-950/50 text-rose-200",
-    }
-  }
-  if (lastTest.outcome === "error") {
-    return {
-      label: "Error",
-      badgeClassName: "border-amber-700/60 bg-amber-950/60 text-amber-300",
-      dotClassName: "bg-amber-400",
-      bannerClassName: "border-amber-800/70 bg-amber-950/40 text-amber-200",
-    }
-  }
-  return {
-    label: "Not run",
-    badgeClassName: "border-border text-muted-foreground",
-    dotClassName: "bg-muted-foreground/60",
-    bannerClassName: "border-border bg-muted/30 text-muted-foreground",
-  }
+  if (lastTest?.outcome === "ok") return "Passed"
+  if (lastTest?.outcome === "auth_failed") return "Auth failed"
+  if (lastTest?.outcome === "error") return "Error"
+  return "Not run"
 }
 
 function formatTestTimestamp(testedAt: string | undefined): string | null {
@@ -574,14 +494,6 @@ function formatTestTimestamp(testedAt: string | undefined): string | null {
     hour: "2-digit",
     minute: "2-digit",
   })
-}
-
-function authChoiceDescription(auth: ConnectionAuthRead): string {
-  if (auth.kind === "oauth") {
-    return "Sign in with your account. Actions run with your permissions."
-  }
-  const noun = auth.keys?.length === 1 ? "a key" : "keys"
-  return `Paste ${noun} from the vendor's console.`
 }
 
 function OrgModelConfigSection({
@@ -730,7 +642,7 @@ function OrgModelConfigSection({
                   />
                   <span>{cfg.label}</span>
                   {providersStatus?.[cfg.provider] && (
-                    <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1 text-[10px] text-emerald-400">
+                    <span className="text-[10px] text-muted-foreground">
                       Configured
                     </span>
                   )}
@@ -800,7 +712,7 @@ function OrgModelConfigSection({
                         ({entry.custom_provider_name ?? entry.model_provider})
                       </span>
                       {lifecycleLabel && (
-                        <span className="text-[10px] text-amber-500">
+                        <span className="text-[10px] text-muted-foreground">
                           {lifecycleLabel}
                         </span>
                       )}
@@ -814,7 +726,7 @@ function OrgModelConfigSection({
       )}
 
       {(!model.ready || showProviderForm) && (
-        <div className="space-y-3 rounded-md border p-4">
+        <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium">Model provider</p>
             <Link
@@ -860,17 +772,8 @@ function ToolsStep({
 
   return (
     <>
-      <div className="flex items-start gap-6 border-b px-4 py-3">
-        <div className="flex-1">
-          <h2 className="text-sm font-semibold">
-            Connect the tools your team runs
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Each connection makes that vendor&apos;s actions available and
-            activates the built-in skills and agents that use them.
-          </p>
-        </div>
-        <div className="flex shrink-0 gap-4 pt-0.5 text-xs text-muted-foreground">
+      <div className="flex justify-end border-b px-4 py-2">
+        <div className="flex shrink-0 gap-4 text-xs text-muted-foreground">
           <span>
             <b className="text-foreground">{counts.skillsActive}</b>{" "}
             {counts.skillsActive === 1 ? "skill" : "skills"} active
@@ -910,7 +813,7 @@ function ToolsStep({
           )
         })}
       </DialogBody>
-      <Footer note="Reopen any time from Getting started at the bottom of the sidebar.">
+      <Footer>
         <Button size="sm" className={BTN} onClick={onContinue}>
           Continue
         </Button>
@@ -926,14 +829,8 @@ function VendorRow({
   connection: ConnectionRead
   onConnect: () => void
 }) {
-  let state = "Not configured"
-  if (connection.status === "connected") {
-    state = "Configured · default environment"
-  } else if (connection.status === "incomplete") {
-    state = "Incomplete"
-  }
+  const state = configuredStatusLabel(connection.status)
   const lastTest = connection.last_test ?? null
-  const lastTestInfo = lastTestDisplay(lastTest)
   const showLastTest = connection.status === "connected" || lastTest !== null
   return (
     <div className="flex items-center gap-3 border-b px-4 py-2">
@@ -949,35 +846,21 @@ function VendorRow({
           className={cn(
             "text-xs",
             connection.status === "incomplete"
-              ? "text-amber-500"
+              ? "text-foreground"
               : "text-muted-foreground"
           )}
         >
           {state}
         </p>
       </div>
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        {connection.status === "connected" && (
-          <span className="flex items-center gap-1 rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
-            <span className="size-1.5 rounded-full bg-emerald-400" />
-            Configured
-          </span>
-        )}
-        {showLastTest && (
-          <span
-            title={lastTest?.message ?? "No advisory connection test run yet."}
-            className={cn(
-              "flex items-center gap-1 rounded border px-1.5 py-px text-[11px]",
-              lastTestInfo.badgeClassName
-            )}
-          >
-            <span
-              className={cn("size-1.5 rounded-full", lastTestInfo.dotClassName)}
-            />
-            Last test: {lastTestInfo.label}
-          </span>
-        )}
-      </div>
+      {showLastTest && (
+        <span
+          title={lastTest?.message ?? undefined}
+          className="text-[11px] text-muted-foreground"
+        >
+          Last test: {lastTestLabel(lastTest)}
+        </span>
+      )}
       <Button size="sm" variant="outline" className={BTN} onClick={onConnect}>
         {connection.status === "connected" ? "Configure" : "Connect"}
       </Button>
@@ -1057,7 +940,6 @@ function ConnectView({
       ? secretComplete && settingsComplete
       : auth.satisfied && settingsComplete
   const activeTest = liveTest?.result ?? connection.last_test ?? null
-  const activeTestInfo = lastTestDisplay(activeTest)
   const activeTestTimestamp = formatTestTimestamp(activeTest?.tested_at)
   const showStatusCard =
     connection.status === "connected" ||
@@ -1214,34 +1096,23 @@ function ConnectView({
     const skills = result.filter((i) => i.kind === "skill")
     const agents = result.filter((i) => i.kind === "agent")
     const workflows = result.filter((i) => i.kind === "workflow")
-    const savedTestInfo = savedTest ? lastTestDisplay(savedTest) : null
     return (
       <>
         <DialogBody className="gap-0 p-0 text-[13px]">
           <div className="flex flex-col gap-3 px-4 py-4">
             <BackLink onBack={onBack} />
-            <div className="flex items-center gap-2.5">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white">
-                <CheckIcon className="size-3.5" />
-              </span>
-              <p className="font-semibold">{connection.name} configured</p>
-            </div>
-            {savedTest && savedTestInfo && (
-              <div
-                className={cn(
-                  "rounded-md border px-2.5 py-2 text-xs",
-                  savedTestInfo.bannerClassName
-                )}
-              >
-                <span className="font-medium">
-                  Last test: {savedTestInfo.label}
+            <p className="font-semibold">{connection.name} configured</p>
+            {savedTest && (
+              <p className="text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  Last test: {lastTestLabel(savedTest)}
                 </span>
                 {" — "}
                 {savedTest.message}
-              </div>
+              </p>
             )}
             {skills.length > 0 && (
-              <p className="rounded-md border border-emerald-900 bg-emerald-950/60 px-2.5 py-2 text-xs text-emerald-300">
+              <p className="text-xs">
                 Activated:{" "}
                 <span className="font-mono">
                   {skills
@@ -1251,7 +1122,7 @@ function ConnectView({
               </p>
             )}
             {(agents.length > 0 || workflows.length > 0) && (
-              <p className="rounded-md border border-emerald-900 bg-emerald-950/60 px-2.5 py-2 text-xs text-emerald-300">
+              <p className="text-xs">
                 Now ready:{" "}
                 {[
                   ...agents.map((i) =>
@@ -1265,7 +1136,7 @@ function ConnectView({
             )}
           </div>
         </DialogBody>
-        <Footer note="Stored like any credential: you can edit it later in Credentials.">
+        <Footer>
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Back to tools
           </Button>
@@ -1292,36 +1163,18 @@ function ConnectView({
             </div>
           </div>
           {showStatusCard && (
-            <div className="space-y-2 rounded-md border bg-muted/20 px-3 py-2.5 text-xs">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div className="space-y-1 text-xs">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <div className="flex items-center gap-1.5">
                   <span className="text-muted-foreground">Configured:</span>
-                  <span
-                    className={cn(
-                      "font-medium",
-                      connection.status === "connected"
-                        ? "text-emerald-400"
-                        : "text-foreground"
-                    )}
-                  >
+                  <span className="font-medium">
                     {configuredStatusLabel(connection.status)}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-muted-foreground">Last test:</span>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px]",
-                      activeTestInfo.badgeClassName
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        activeTestInfo.dotClassName
-                      )}
-                    />
-                    {activeTestInfo.label}
+                  <span className="font-medium">
+                    {lastTestLabel(activeTest)}
                   </span>
                   {activeTestTimestamp && !liveTest?.isDraft && (
                     <span className="text-[11px] text-muted-foreground">
@@ -1336,14 +1189,7 @@ function ConnectView({
                 </div>
               </div>
               {activeTest && (
-                <p
-                  className={cn(
-                    "rounded border px-2 py-1.5 text-[11.5px]",
-                    activeTestInfo.bannerClassName
-                  )}
-                >
-                  {activeTest.message}
-                </p>
+                <p className="text-muted-foreground">{activeTest.message}</p>
               )}
             </div>
           )}
@@ -1364,27 +1210,15 @@ function ConnectView({
               </div>
             </Field>
           )}
-          {auth.kind === "secret" ? (
+          {auth.kind === "secret" && (
             <>
-              <Field
-                label="Name"
-                hint={`Fixed by the ${connection.name} template.`}
-              >
+              <Field label="Name">
                 <Input className={INPUT} value={auth.secret ?? ""} disabled />
               </Field>
-              <Field
-                label="Environment"
-                hint="Built-in skills and agents read the default environment."
-              >
+              <Field label="Environment">
                 <Input className={INPUT} value="default" disabled />
               </Field>
             </>
-          ) : (
-            <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">
-              Signing in leaves Tracecat for {auth.provider_id}. Its OAuth app
-              must be configured in Integrations first. After signing in, reopen
-              setup from the sidebar.
-            </p>
           )}
           {settings.map((setting) => (
             <Field
@@ -1392,7 +1226,6 @@ function ConnectView({
               label={setting.name}
               badge={setting.is_set ? undefined : "new"}
               optional={!setting.required}
-              hint={`Saved as the workspace variable ${connection.settings_variable}.${setting.key}, which ${connection.name} actions read.`}
             >
               <Input
                 className={INPUT}
@@ -1416,7 +1249,9 @@ function ConnectView({
               <div className="space-y-1.5">
                 {keys.map((key) => (
                   <div key={key} className="space-y-0.5">
-                    <p className="font-mono text-[11px] text-zinc-300">{key}</p>
+                    <p className="font-mono text-[11px] text-muted-foreground">
+                      {key}
+                    </p>
                     <SecretInput
                       value={secretValues[key] ?? ""}
                       placeholder={
@@ -1439,7 +1274,7 @@ function ConnectView({
         </div>
       </DialogBody>
       {auth.kind === "secret" ? (
-        <Footer note="Stored like any credential: you can edit it later in Credentials.">
+        <Footer>
           {connection.status === "connected" && canDisconnect && (
             <Button
               size="sm"
@@ -1479,7 +1314,7 @@ function ConnectView({
           </Button>
         </Footer>
       ) : (
-        <Footer note={`Saved as the integration ${auth.provider_id}.`}>
+        <Footer>
           {connection.status === "connected" && canDisconnect && (
             <Button
               size="sm"
@@ -1548,18 +1383,12 @@ function ConnectView({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
-              <AlertTriangleIcon className="size-4 text-amber-500" />
+              <AlertTriangleIcon className="size-4" />
               Save anyway?
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-xs text-muted-foreground">
                 <p className="text-foreground">{pendingSaveProbe?.message}</p>
-                <p>
-                  Connection tests are advisory. Saving anyway marks{" "}
-                  {connection.name} as <strong>Configured</strong> with{" "}
-                  <strong>Last test: Auth failed</strong>, and you can update or
-                  re-test credentials anytime.
-                </p>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1586,7 +1415,7 @@ function ConnectView({
                   {connection.name} will become inactive until you reconnect.
                 </p>
                 {impactedWorkflows.length > 0 && (
-                  <div className="rounded-md border border-amber-700/50 bg-amber-950/30 p-2.5 text-foreground">
+                  <div className="text-foreground">
                     <p className="font-medium">
                       Online built-in workflows that use {connection.name}:
                     </p>
@@ -1663,7 +1492,7 @@ function Field({
             </span>
           )}
           {badge && (
-            <span className="rounded border border-indigo-800 bg-indigo-950 px-1.5 text-[11px] font-normal leading-[18px] text-indigo-200">
+            <span className="rounded border px-1.5 text-[11px] font-normal leading-[18px] text-muted-foreground">
               {badge}
             </span>
           )}
@@ -1710,31 +1539,23 @@ function AuthChoice({
     <button
       type="button"
       onClick={onSelect}
-      className={cn(
-        "flex w-full items-start gap-2.5 rounded-md border px-2.5 py-2 text-left",
-        selected && "border-indigo-500"
-      )}
+      className="flex w-full items-center gap-2.5 py-1 text-left"
     >
       <span
         className={cn(
-          "mt-0.5 flex size-3.5 items-center justify-center rounded-full border",
-          selected && "border-indigo-500"
+          "flex size-3.5 items-center justify-center rounded-full border",
+          selected && "border-foreground"
         )}
       >
-        {selected && <span className="size-1.5 rounded-full bg-indigo-400" />}
+        {selected && <span className="size-1.5 rounded-full bg-foreground" />}
       </span>
-      <span>
-        <span className="block text-[13px] font-medium">
-          {auth.kind === "oauth" ? "OAuth" : auth.name}
-          {auth.satisfied && (
-            <span className="ml-2 text-xs font-normal text-emerald-400">
-              connected
-            </span>
-          )}
-        </span>
-        <span className="block text-xs text-muted-foreground">
-          {authChoiceDescription(auth)}
-        </span>
+      <span className="text-[13px] font-medium">
+        {auth.kind === "oauth" ? "OAuth" : auth.name}
+        {auth.satisfied && (
+          <span className="ml-2 text-xs font-normal text-muted-foreground">
+            connected
+          </span>
+        )}
       </span>
     </button>
   )
@@ -1782,8 +1603,8 @@ function DoneStep({
           <h2 className="text-sm font-semibold">{summaryParts.join(" · ")}</h2>
           <p className="text-xs text-muted-foreground">
             {connected.length > 0
-              ? `Connected: ${connected.map((c) => c.name).join(", ")}. Agents can use these skills now.`
-              : "Nothing connected yet. Connect a tool to activate its skills and agents."}
+              ? `Connected: ${connected.map((c) => c.name).join(", ")}`
+              : "Nothing connected yet."}
           </p>
           {!bundle.install.installed && (
             <p className="mt-1 text-xs text-muted-foreground">
@@ -1811,7 +1632,7 @@ function DoneStep({
           </div>
         )}
       </DialogBody>
-      <Footer note="Every built-in skill, agent and workflow lives on the Resources page.">
+      <Footer>
         <Button size="sm" className={BTN} asChild>
           <Link href={`/workspaces/${workspaceId}/resources`}>
             Open Resources

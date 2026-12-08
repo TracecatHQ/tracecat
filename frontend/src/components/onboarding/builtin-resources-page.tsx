@@ -1,7 +1,6 @@
 "use client"
 
 import {
-  ChevronDownIcon,
   DiamondIcon,
   ExternalLinkIcon,
   MousePointerClickIcon,
@@ -24,6 +23,7 @@ import { AlertNotification } from "@/components/notifications"
 import {
   AgentRow,
   type DetachTarget,
+  ResourceTableHeader,
   SkillRow,
   WorkflowRow,
 } from "@/components/onboarding/builtin-resource-rows"
@@ -120,7 +120,6 @@ function ResourcesView({
   const [kind, setKind] = useState<Kind | null>(null)
   const [status, setStatus] = useState<StatusFilter>("all")
   const [vendor, setVendor] = useState("all")
-  const [collapsed, setCollapsed] = useState<Set<Kind>>(new Set())
   const [detachedOpen, setDetachedOpen] = useState(false)
   const [detachTarget, setDetachTarget] = useState<DetachTarget | null>(null)
   const counts = contentPackCounts(bundle)
@@ -166,15 +165,6 @@ function ResourcesView({
     bundle.workflows.length > 0 && (kind === null || kind === "workflows")
   const total =
     bundle.skills.length + bundle.agents.length + bundle.workflows.length
-
-  function toggleSection(section: Kind) {
-    setCollapsed((current) => {
-      const next = new Set(current)
-      if (next.has(section)) next.delete(section)
-      else next.add(section)
-      return next
-    })
-  }
 
   const onConnect = canConnectTools
     ? (connectionId: string) => setup.open("tools", connectionId)
@@ -281,7 +271,7 @@ function ResourcesView({
         !hasManagedTarget &&
         !bundle.install.installed &&
         canInstallResources && (
-          <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
+          <div className="flex items-center gap-3 border-b px-4 py-2.5">
             <p className="flex-1 text-xs">
               Built-in resources aren&apos;t installed in this workspace yet.
               {installErrorDetail && (
@@ -299,72 +289,43 @@ function ResourcesView({
             </Button>
           </div>
         )}
-      <div className="flex-1 overflow-y-auto">
-        {showAgents && (
-          <Section
-            title="Agents"
-            detail={`${counts.agentsReady}/${bundle.agents.length} ready`}
-            collapsed={collapsed.has("agents")}
-            onToggle={() => toggleSection("agents")}
-          >
-            {agents.map((agent) => (
-              <AgentRow
-                key={agent.slug}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                agent={agent}
-                onConnect={onConnect}
-                onDetach={onDetach}
-              />
-            ))}
-          </Section>
-        )}
-        {showWorkflows && (
-          <Section
-            title="Workflows"
-            detail={`${counts.workflowsReady}/${bundle.workflows.length} ready`}
-            collapsed={collapsed.has("workflows")}
-            onToggle={() => toggleSection("workflows")}
-          >
-            {workflows.map((workflow) => (
-              <WorkflowRow
-                key={workflow.alias}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                workflow={workflow}
-                onConnect={onConnect}
-                onDetach={onDetach}
-                onToggleSchedule={onToggleSchedule}
-                schedulePending={schedulePending}
-              />
-            ))}
-          </Section>
-        )}
-        {showSkills && (
-          <Section
-            title="Skills"
-            detail={`${counts.skillsActive}/${bundle.skills.length} active`}
-            collapsed={collapsed.has("skills")}
-            onToggle={() => toggleSection("skills")}
-          >
-            {skills.map((skill) => (
-              <SkillRow
-                key={skill.slug}
-                workspaceId={workspaceId}
-                bundle={bundle}
-                skill={skill}
-                onConnect={onConnect}
-                onDetach={onDetach}
-              />
-            ))}
-          </Section>
-        )}
-        <p className="px-4 py-3 text-xs text-muted-foreground">
-          Built-in resources come from the Tracecat content pack (v
-          {bundle.install.installed_version ?? bundle.version}). Managed
-          resources stay locked and receive upgrades automatically — detach a
-          copy anytime to customize.
-        </p>
+      <div role="table" className="flex-1 overflow-y-auto">
+        <ResourceTableHeader />
+        {showAgents &&
+          agents.map((agent) => (
+            <AgentRow
+              key={agent.slug}
+              workspaceId={workspaceId}
+              bundle={bundle}
+              agent={agent}
+              onConnect={onConnect}
+              onDetach={onDetach}
+            />
+          ))}
+        {showWorkflows &&
+          workflows.map((workflow) => (
+            <WorkflowRow
+              key={workflow.alias}
+              workspaceId={workspaceId}
+              bundle={bundle}
+              workflow={workflow}
+              onConnect={onConnect}
+              onDetach={onDetach}
+              onToggleSchedule={onToggleSchedule}
+              schedulePending={schedulePending}
+            />
+          ))}
+        {showSkills &&
+          skills.map((skill) => (
+            <SkillRow
+              key={skill.slug}
+              workspaceId={workspaceId}
+              bundle={bundle}
+              skill={skill}
+              onConnect={onConnect}
+              onDetach={onDetach}
+            />
+          ))}
       </div>
       <DetachedCopiesDialog
         open={detachedOpen}
@@ -531,39 +492,5 @@ function KindTab({
     >
       {label} <span className="text-muted-foreground">{detail}</span>
     </button>
-  )
-}
-
-function Section({
-  title,
-  detail,
-  collapsed,
-  onToggle,
-  children,
-}: {
-  title: string
-  detail: string
-  collapsed: boolean
-  onToggle: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <div>
-      <button
-        type="button"
-        className="flex w-full items-center gap-2 border-b px-4 py-1.5 text-left text-xs"
-        onClick={onToggle}
-      >
-        <ChevronDownIcon
-          className={cn(
-            "size-3 text-muted-foreground transition-transform",
-            collapsed && "-rotate-90"
-          )}
-        />
-        <span className="font-medium">{title}</span>
-        <span className="text-muted-foreground">{detail}</span>
-      </button>
-      {!collapsed && <div className="divide-y border-b">{children}</div>}
-    </div>
   )
 }

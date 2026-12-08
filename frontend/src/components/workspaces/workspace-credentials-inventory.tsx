@@ -723,7 +723,7 @@ function CredentialGroupContent({
           <span className="text-xs text-muted-foreground">{label}</span>
         </ItemTitle>
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-          <span className={cn(statusLabel && "text-amber-500")}>{status}</span>
+          <span className={cn(statusLabel && "text-foreground")}>{status}</span>
           {environments.length > 0 ? (
             <span>{environments.length} environment(s)</span>
           ) : null}

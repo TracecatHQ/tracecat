@@ -100,9 +100,7 @@ function StatePill({ on, label }: { on: boolean; label: string }) {
     <span
       className={cn(
         "rounded border px-1.5 text-[11px] leading-[18px]",
-        on
-          ? "border-emerald-700/60 bg-emerald-950/60 text-emerald-400"
-          : "text-muted-foreground"
+        on ? "border-foreground text-foreground" : "text-muted-foreground"
       )}
     >
       {label}
@@ -110,18 +108,7 @@ function StatePill({ on, label }: { on: boolean; label: string }) {
   )
 }
 
-/**
- * Readiness pill, schedule state, hint and connect action for one built-in
- * resource. Shared by the Resources page rows and the per-type pages.
- */
-export function ReadinessParts({
-  readiness,
-  onConnect,
-}: {
-  readiness: BuiltinReadiness
-  onConnect?: (connectionId: string) => void
-}) {
-  const { connect } = readiness
+function ReadinessStatus({ readiness }: { readiness: BuiltinReadiness }) {
   return (
     <>
       <StatePill on={readiness.on} label={readiness.label} />
@@ -130,7 +117,7 @@ export function ReadinessParts({
           className={cn(
             "inline-flex items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px]",
             readiness.schedule !== "Schedule offline"
-              ? "border-emerald-700/60 bg-emerald-950/60 text-emerald-400"
+              ? "border-foreground text-foreground"
               : "text-muted-foreground"
           )}
         >
@@ -143,21 +130,72 @@ export function ReadinessParts({
           {readiness.reason}
         </span>
       )}
-      {connect && onConnect && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-7 px-2.5 text-xs"
-          aria-label={`Connect ${connect.connectionName}`}
-          onClick={(event) => {
-            event.stopPropagation()
-            onConnect(connect.connectionId)
-          }}
-        >
-          {connect.label}
-        </Button>
-      )}
     </>
+  )
+}
+
+function ConnectAction({
+  readiness,
+  onConnect,
+}: {
+  readiness: BuiltinReadiness
+  onConnect?: (connectionId: string) => void
+}) {
+  const { connect } = readiness
+  if (!connect || !onConnect) return null
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="h-7 px-2.5 text-xs"
+      aria-label={`Connect ${connect.connectionName}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onConnect(connect.connectionId)
+      }}
+    >
+      {connect.label}
+    </Button>
+  )
+}
+
+/**
+ * Readiness pill, schedule state, hint and connect action for one built-in
+ * resource, as used on the Agents, Skills and Workflows pages.
+ */
+export function ReadinessParts({
+  readiness,
+  onConnect,
+}: {
+  readiness: BuiltinReadiness
+  onConnect?: (connectionId: string) => void
+}) {
+  return (
+    <>
+      <ReadinessStatus readiness={readiness} />
+      <ConnectAction readiness={readiness} onConnect={onConnect} />
+    </>
+  )
+}
+
+const RESOURCE_GRID_COLUMNS =
+  "minmax(260px, 1fr) 72px 200px minmax(140px, 200px) 132px 24px"
+
+/** Column headers for the built-in resources table. */
+export function ResourceTableHeader() {
+  return (
+    <div
+      role="row"
+      className="sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-background pl-4 pr-3 text-xs font-medium text-muted-foreground"
+      style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
+    >
+      <div role="columnheader">Name</div>
+      <div role="columnheader">Type</div>
+      <div role="columnheader">Integrations</div>
+      <div role="columnheader">Status</div>
+      <div role="columnheader" />
+      <div role="columnheader" />
+    </div>
   )
 }
 
@@ -187,7 +225,10 @@ function RowShell({
   name,
   mono,
   description,
-  right,
+  type,
+  vendors,
+  status,
+  action,
   menu,
 }: {
   icon: React.ReactNode
@@ -195,34 +236,54 @@ function RowShell({
   name: React.ReactNode
   mono: boolean
   description: string
-  right: React.ReactNode
+  type: string
+  vendors: React.ReactNode
+  status: React.ReactNode
+  action: React.ReactNode
   menu: React.ReactNode
 }) {
   return (
-    <div className="flex min-h-10 items-center gap-2.5 py-1.5 pl-4 pr-3">
-      <span
-        className={cn(
-          "flex size-[22px] shrink-0 items-center justify-center rounded-[5px] border bg-muted/30",
-          !on && "opacity-50"
-        )}
-      >
-        {icon}
-      </span>
-      <div className="min-w-0 flex-1">
+    <div
+      role="row"
+      className="grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
+      style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
+    >
+      <div role="cell" className="flex min-w-0 items-center gap-2.5">
         <span
           className={cn(
-            "font-medium",
-            mono ? "font-mono text-xs" : "text-[12.5px]"
+            "flex size-[22px] shrink-0 items-center justify-center text-muted-foreground",
+            !on && "opacity-50"
           )}
         >
-          {name}
+          {icon}
         </span>
-        <p className="truncate text-[11px] text-muted-foreground">
-          {description}
-        </p>
+        <div className="min-w-0">
+          <span
+            className={cn(
+              "font-medium",
+              mono ? "font-mono text-xs" : "text-[12.5px]"
+            )}
+          >
+            {name}
+          </span>
+          <p className="truncate text-[11px] text-muted-foreground">
+            {description}
+          </p>
+        </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">{right}</div>
-      {menu}
+      <div role="cell" className="text-xs text-muted-foreground">
+        {type}
+      </div>
+      <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {vendors}
+      </div>
+      <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {status}
+      </div>
+      <div role="cell" className="flex justify-end">
+        {action}
+      </div>
+      <div role="cell">{menu}</div>
     </div>
   )
 }
@@ -271,6 +332,7 @@ export function SkillRow({
   onDetach?: (target: DetachTarget) => void
 }) {
   const connection = connectionById(bundle, skill.connection)
+  const readiness = skillReadiness(bundle, skill, !!onConnect)
   const skillId = bundle.install.skill_ids?.[skill.slug]
   const handleDetach =
     skillId && onDetach
@@ -288,17 +350,14 @@ export function SkillRow({
       name={skill.title ?? skill.slug}
       mono={!skill.title}
       description={skill.description}
-      right={
-        <>
-          {connection && (
-            <VendorChip connection={connection} muted={!skill.active} />
-          )}
-          <ReadinessParts
-            readiness={skillReadiness(bundle, skill, !!onConnect)}
-            onConnect={onConnect}
-          />
-        </>
+      type="Skill"
+      vendors={
+        connection && (
+          <VendorChip connection={connection} muted={!skill.active} />
+        )
       }
+      status={<ReadinessStatus readiness={readiness} />}
+      action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
       menu={
         <RowMenu
           href={
@@ -341,6 +400,7 @@ export function AgentRow({
     .map((slug) => bundle.skills.find((s) => s.slug === slug)?.connection)
     .map((id) => (id ? connectionById(bundle, id) : undefined))
     .filter((c): c is ConnectionRead => c !== undefined)
+  const readiness = agentReadiness(bundle, agent, !!onConnect)
   return (
     <RowShell
       icon={<MousePointerClickIcon className="size-3" />}
@@ -348,21 +408,12 @@ export function AgentRow({
       name={agent.name}
       mono={false}
       description={agent.description}
-      right={
-        <>
-          {activeConnections.map((connection) => (
-            <VendorChip
-              key={connection.id}
-              connection={connection}
-              muted={false}
-            />
-          ))}
-          <ReadinessParts
-            readiness={agentReadiness(bundle, agent, !!onConnect)}
-            onConnect={onConnect}
-          />
-        </>
-      }
+      type="Agent"
+      vendors={activeConnections.map((connection) => (
+        <VendorChip key={connection.id} connection={connection} muted={false} />
+      ))}
+      status={<ReadinessStatus readiness={readiness} />}
+      action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
       menu={
         <RowMenu
           href={
@@ -413,6 +464,7 @@ export function WorkflowRow({
   const isReady = workflow.ready === true
   const isOnline = workflow.online === true
   const primarySchedule = workflowPrimarySchedule(workflow)
+  const readiness = workflowReadiness(bundle, workflow, !!onConnect)
   const writesTables = workflow.writes_tables ?? []
   const descriptionParts = [
     workflow.description,
@@ -426,19 +478,18 @@ export function WorkflowRow({
       name={workflow.title}
       mono={false}
       description={descriptionParts.join(" · ")}
-      right={
+      type="Workflow"
+      vendors={requiredConnections.map((connection) => (
+        <VendorChip
+          key={connection.id}
+          connection={connection}
+          muted={!isReady}
+        />
+      ))}
+      status={<ReadinessStatus readiness={readiness} />}
+      action={
         <>
-          {requiredConnections.map((connection) => (
-            <VendorChip
-              key={connection.id}
-              connection={connection}
-              muted={!isReady}
-            />
-          ))}
-          <ReadinessParts
-            readiness={workflowReadiness(bundle, workflow, !!onConnect)}
-            onConnect={onConnect}
-          />
+          <ConnectAction readiness={readiness} onConnect={onConnect} />
           {isReady && primarySchedule && onToggleSchedule && (
             <Button
               size="sm"
