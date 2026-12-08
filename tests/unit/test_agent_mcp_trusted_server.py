@@ -33,6 +33,10 @@ from tracecat.agent.tokens import (
     mint_mcp_token,
     verify_mcp_token,
 )
+from tracecat.agent.tool_search import (
+    ALWAYS_LOAD_MAX_TOOLS,
+    ANTHROPIC_ALWAYS_LOAD_META_KEY,
+)
 from tracecat.auth.secrets import get_service_key
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
@@ -2203,3 +2207,71 @@ async def test_listing_missing_a_resource_tool_is_not_cached(
 
     assert build.tools == []
     assert not build.cacheable
+
+
+@pytest.mark.anyio
+async def test_build_token_scoped_tools_marks_only_always_load_actions_and_caps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    action_names = [f"core.action_{i}" for i in range(ALWAYS_LOAD_MAX_TOOLS + 15)]
+
+    async def fake_definitions(names: list[str]) -> dict[str, MCPToolDefinition]:
+        return {
+            name: MCPToolDefinition(
+                name=name,
+                description=f"Action {name}",
+                parameters_json_schema={"type": "object", "properties": {}},
+            )
+            for name in names
+        }
+
+    monkeypatch.setattr(trusted_server, "fetch_tool_definitions", fake_definitions)
+
+    # First verify selective tagging on a subset of tools.
+    selective_claims = MCPTokenClaims(
+        workspace_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        organization_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+        session_id=uuid.UUID("00000000-0000-0000-0000-000000000003"),
+        allowed_actions=action_names[:5],
+        always_load_actions=[action_names[0], action_names[2]],
+    )
+    selective_build = await trusted_server._build_token_scoped_tools(selective_claims)
+    by_name = {
+        tool.name: (tool.to_mcp_tool().meta or {}).get(ANTHROPIC_ALWAYS_LOAD_META_KEY)
+        for tool in selective_build.tools
+    }
+    assert by_name["core__action_0"] is True
+    assert by_name["core__action_2"] is True
+    assert by_name["core__action_1"] is None
+    assert by_name["core__action_3"] is None
+    assert by_name["core__action_4"] is None
+
+    # Next verify defense-in-depth cap at ALWAYS_LOAD_MAX_TOOLS even if a token
+    # carries more names.
+    capped_claims = MCPTokenClaims(
+        workspace_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        organization_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+        session_id=uuid.UUID("00000000-0000-0000-0000-000000000003"),
+        allowed_actions=action_names,
+        always_load_actions=action_names,
+    )
+    capped_build = await trusted_server._build_token_scoped_tools(capped_claims)
+    flagged = [
+        tool.name
+        for tool in capped_build.tools
+        if (tool.to_mcp_tool().meta or {}).get(ANTHROPIC_ALWAYS_LOAD_META_KEY) is True
+    ]
+    assert len(flagged) == ALWAYS_LOAD_MAX_TOOLS
+
+
+def test_mint_and_verify_mcp_token_round_trips_always_load_actions() -> None:
+    token = mint_mcp_token(
+        workspace_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        organization_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+        session_id=uuid.UUID("00000000-0000-0000-0000-000000000003"),
+        allowed_actions=["core.cases.list_cases", "core.cases.get_case"],
+        always_load_actions=["core.cases.list_cases", "core.cases.list_cases"],
+        registry_lock=RegistryLock(origins={}, actions={}),
+    )
+    claims = verify_mcp_token(token)
+    assert claims.always_load_actions == ["core.cases.list_cases"]

@@ -107,6 +107,12 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     is_synthetic_session_line,
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
+from tracecat.agent.tool_search import (
+    ALWAYS_LOAD_MAX_TOOLS,
+    count_stdio_mcp_tools,
+    is_claude_model_family,
+    should_enable_tool_search,
+)
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
 from tracecat.logger import logger
 from tracecat.process_env import is_loader_env_var
@@ -295,6 +301,71 @@ CHILD_AGENT_DISALLOWED_TOOLS = [
 ]
 
 TOOL_SEARCH_TOOL_NAME = "ToolSearch"
+
+
+def _scope_mcp_tool_count(
+    allowed_actions: dict[str, MCPToolDefinition] | None,
+    mcp_servers: list[MCPServerConfig] | None,
+) -> int | None:
+    """Return total MCP tools exposed to an agent scope, or ``None`` if unknown."""
+    stdio_count = count_stdio_mcp_tools(mcp_servers)
+    if stdio_count is None:
+        return None
+    return len(allowed_actions or ()) + stdio_count
+
+
+def _root_wants_tool_search(payload: RuntimeInitPayload) -> bool:
+    """Return whether the root agent scope itself wants tool search enabled."""
+    return should_enable_tool_search(
+        model_provider=payload.config.model_provider,
+        model_name=payload.config.model_name,
+        mcp_tool_count=_scope_mcp_tool_count(
+            payload.allowed_actions,
+            payload.config.mcp_servers,
+        ),
+    )
+
+
+def _any_subagent_wants_tool_search(payload: RuntimeInitPayload) -> bool:
+    """Return whether any explicit subagent scope wants tool search enabled."""
+    return any(
+        should_enable_tool_search(
+            model_provider=subagent.config.model_provider,
+            model_name=subagent.config.model_name,
+            mcp_tool_count=_scope_mcp_tool_count(
+                subagent.allowed_actions,
+                subagent.config.mcp_servers,
+            ),
+        )
+        for subagent in payload.subagents
+    )
+
+
+def _root_needs_server_always_load(payload: RuntimeInitPayload) -> bool:
+    """Return True when root's ``tracecat-registry`` bridge should set ``alwaysLoad``.
+
+    Applies only to non-Claude, non-Bedrock roots when process-wide
+    ``ENABLE_TOOL_SEARCH=true`` stays on:
+    - Small root (<=100 registry tools, no stdio) delegating to a subagent that
+      needs tool search (e.g. >100-tool or Claude subagent).
+    - Root with an attached stdio MCP server (which keeps tool search on as a
+      drift fail-safe) whose own registry tool count fits within
+      ``ALWAYS_LOAD_MAX_TOOLS`` (80), so registry/HTTP-MCP tools still load
+      eagerly on turn 1 while leaving >=33 slots for ``ToolSearch``.
+    """
+    if payload.config.model_provider == "bedrock" or is_claude_model_family(
+        payload.config.model_provider, payload.config.model_name
+    ):
+        return False
+    if not _root_wants_tool_search(payload) and _any_subagent_wants_tool_search(
+        payload
+    ):
+        return True
+    return (
+        count_stdio_mcp_tools(payload.config.mcp_servers) is None
+        and len(payload.allowed_actions or ()) <= ALWAYS_LOAD_MAX_TOOLS
+    )
+
 
 # Tools that require internet access (these bypass sandbox network isolation
 # because they're executed server-side by Anthropic, not in the sandbox)
@@ -822,9 +893,15 @@ class ClaudeAgentRuntime:
             )
 
         if self.registry_tools:
-            mcp_servers[REGISTRY_MCP_SERVER_NAME] = self._trusted_mcp_server_config(
+            registry_server_config = self._trusted_mcp_server_config(
                 payload.mcp_auth_token
             )
+            if _root_needs_server_always_load(payload):
+                registry_server_config = cast(
+                    McpHttpServerConfig,
+                    {**registry_server_config, "alwaysLoad": True},
+                )
+            mcp_servers[REGISTRY_MCP_SERVER_NAME] = registry_server_config
 
         return _PreparedResumeAndMCP(
             resume_session_id=resume_session_id,
@@ -1510,7 +1587,14 @@ class ClaudeAgentRuntime:
             )
 
             disallowed_tools = list(CHILD_AGENT_DISALLOWED_TOOLS)
-            if subagent.config.model_provider == "bedrock":
+            if not should_enable_tool_search(
+                model_provider=subagent.config.model_provider,
+                model_name=subagent.config.model_name,
+                mcp_tool_count=_scope_mcp_tool_count(
+                    subagent.allowed_actions,
+                    subagent.config.mcp_servers,
+                ),
+            ):
                 disallowed_tools.append(TOOL_SEARCH_TOOL_NAME)
             if not self._runtime_internet_access_enabled:
                 disallowed_tools.extend(INTERNET_TOOLS)
@@ -1666,13 +1750,20 @@ class ClaudeAgentRuntime:
         # non-Anthropic providers, so turn it off there.
         if payload.config.model_provider != "anthropic":
             env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
-        # Bedrock does not consistently support tool search across APIs, models,
-        # and opaque inference profiles. Explicitly disable it for Bedrock roots
-        # so the CLI sends full tool definitions without tool_reference blocks.
-        # Bedrock subagents are handled through their per-agent disallowed tools.
-        env["ENABLE_TOOL_SEARCH"] = (
-            "false" if payload.config.model_provider == "bedrock" else "true"
-        )
+        # Defer MCP tools via ToolSearch for Claude models (excluding Bedrock
+        # per #3257) and for non-Claude models when the scope's MCP tool count
+        # exceeds the eager-loading budget (or is unknown due to unprobed stdio
+        # servers). Keep process-wide tool search enabled when any subagent
+        # needs it (for non-Bedrock roots) so large subagents never breach the
+        # 128-tool cap; the small root marks its own MCP servers alwaysLoad=True
+        # so its tools still load eagerly on turn 1.
+        if payload.config.model_provider == "bedrock":
+            enable_tool_search = False
+        else:
+            enable_tool_search = _root_wants_tool_search(
+                payload
+            ) or _any_subagent_wants_tool_search(payload)
+        env["ENABLE_TOOL_SEARCH"] = "true" if enable_tool_search else "false"
         # The CLI backgrounds subagents and Bash by default, ending the turn
         # before results arrive. The sandbox never re-invokes the agent, so
         # force synchronous execution.
