@@ -216,7 +216,7 @@ it("shows a retryable push failure inside Push actions without an alert bar", as
   view.unmount()
 })
 
-it("opens the failure card on mouse hover without moving focus off the chip", async () => {
+it("closes a hover-open card without stealing focus from another input", async () => {
   const failed: SyncOperationRead = {
     ...operation,
     status: "failed",
@@ -232,7 +232,9 @@ it("opens the failure card on mouse hover without moving focus off the chip", as
   const chip = await within(actions).findByRole("button", {
     name: "Push failed",
   })
-  chip.focus()
+  const input = document.createElement("input")
+  document.body.appendChild(input)
+  input.focus()
   jest.useFakeTimers()
   try {
     const user = userEvent.setup({
@@ -243,7 +245,54 @@ it("opens the failure card on mouse hover without moving focus off the chip", as
       jest.advanceTimersByTime(100)
     })
     expect(screen.getByText("Last push did not finish")).toBeInTheDocument()
-    expect(chip).toHaveFocus()
+    expect(input).toHaveFocus()
+    await user.unhover(chip)
+    act(() => {
+      jest.advanceTimersByTime(150)
+    })
+    expect(
+      screen.queryByText("Last push did not finish")
+    ).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+  } finally {
+    view.unmount()
+    input.remove()
+    jest.useRealTimers()
+  }
+})
+
+it("keeps a hover-open card open when its trigger is clicked", async () => {
+  const failed: SyncOperationRead = {
+    ...operation,
+    status: "failed",
+    stage: "applying",
+    can_retry: true,
+    error: "The push could not be completed.",
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  const view = mountIndicator()
+  const actions = screen.getByRole("group", { name: "Push actions" })
+  const chip = await within(actions).findByRole("button", {
+    name: "Push failed",
+  })
+  jest.useFakeTimers()
+  try {
+    const user = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    })
+    await user.hover(chip)
+    act(() => {
+      jest.advanceTimersByTime(100)
+    })
+    expect(screen.getByText("Last push did not finish")).toBeInTheDocument()
+    await user.click(chip)
+    await user.unhover(chip)
+    act(() => {
+      jest.advanceTimersByTime(150)
+    })
+    expect(screen.getByText("Last push did not finish")).toBeInTheDocument()
   } finally {
     view.unmount()
     jest.useRealTimers()

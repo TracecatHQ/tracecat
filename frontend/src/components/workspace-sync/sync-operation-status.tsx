@@ -2,6 +2,7 @@
 
 import { AlertTriangleIcon, Loader2Icon } from "lucide-react"
 import {
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
@@ -106,7 +107,8 @@ function ApplyingOperationIndicator({
 }: {
   operation: SyncOperationRead
 }) {
-  const { open, onOpenChange, hoverOpened, hoverProps } = useHoverPopover()
+  const { open, onOpenChange, hoverOpenedRef, hoverProps, triggerProps } =
+    useHoverPopover()
   const label = operation.direction === "push" ? "Pushing…" : "Pulling…"
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -115,6 +117,7 @@ function ApplyingOperationIndicator({
           type="button"
           variant="ghost"
           className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+          {...triggerProps}
           {...hoverProps}
         >
           <Loader2Icon className="size-3.5 animate-spin" />
@@ -128,7 +131,10 @@ function ApplyingOperationIndicator({
         className="w-72 p-3 text-xs shadow-none"
         {...hoverProps}
         onOpenAutoFocus={(event) => {
-          if (hoverOpened) event.preventDefault()
+          if (hoverOpenedRef.current) event.preventDefault()
+        }}
+        onCloseAutoFocus={(event) => {
+          if (hoverOpenedRef.current) event.preventDefault()
         }}
       >
         {getApplyingMessage(operation)}
@@ -144,7 +150,8 @@ function FailedOperationIndicator({
   workspaceId: string
   operation: SyncOperationRead
 }) {
-  const { open, onOpenChange, hoverOpened, hoverProps } = useHoverPopover()
+  const { open, onOpenChange, hoverOpenedRef, hoverProps, triggerProps } =
+    useHoverPopover()
   const retry = useSyncOperationRetry(workspaceId, operation)
   const direction = operation.direction === "push" ? "push" : "pull"
   return (
@@ -154,6 +161,7 @@ function FailedOperationIndicator({
           type="button"
           variant="ghost"
           className="h-7 gap-1.5 px-2 text-xs text-rose-500 hover:text-rose-600"
+          {...triggerProps}
           {...hoverProps}
         >
           <AlertTriangleIcon className="size-3.5 fill-red-500 stroke-white" />
@@ -167,7 +175,10 @@ function FailedOperationIndicator({
         className="w-80 border-rose-300 bg-rose-50 p-3 text-xs text-rose-600 shadow-none dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300"
         {...hoverProps}
         onOpenAutoFocus={(event) => {
-          if (hoverOpened) event.preventDefault()
+          if (hoverOpenedRef.current) event.preventDefault()
+        }}
+        onCloseAutoFocus={(event) => {
+          if (hoverOpenedRef.current) event.preventDefault()
         }}
       >
         <div className="flex flex-col gap-3">
@@ -200,18 +211,10 @@ function FailedOperationIndicator({
   )
 }
 
-function useHoverPopover(): {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  hoverOpened: boolean
-  hoverProps: {
-    onPointerEnter: (event: ReactPointerEvent) => void
-    onPointerLeave: (event: ReactPointerEvent) => void
-  }
-} {
+function useHoverPopover() {
   const [open, setOpen] = useState(false)
-  const [hoverOpened, setHoverOpened] = useState(false)
   const openRef = useRef(false)
+  const hoverOpenedRef = useRef(false)
   const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined
@@ -243,8 +246,18 @@ function useHoverPopover(): {
     clearOpenTimer()
     clearCloseTimer()
     openRef.current = nextOpen
-    setHoverOpened(false)
+    if (nextOpen) hoverOpenedRef.current = false
     setOpen(nextOpen)
+  }
+
+  const triggerProps = {
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
+      if (!openRef.current || !hoverOpenedRef.current) return
+      event.preventDefault()
+      clearOpenTimer()
+      clearCloseTimer()
+      hoverOpenedRef.current = false
+    },
   }
 
   const hoverProps = {
@@ -256,8 +269,8 @@ function useHoverPopover(): {
       openTimer.current = setTimeout(() => {
         openTimer.current = undefined
         if (openRef.current) return
+        hoverOpenedRef.current = true
         openRef.current = true
-        setHoverOpened(true)
         setOpen(true)
       }, 100)
     },
@@ -265,16 +278,17 @@ function useHoverPopover(): {
       if (event.pointerType !== "mouse") return
       clearOpenTimer()
       clearCloseTimer()
+      if (!openRef.current || !hoverOpenedRef.current) return
       closeTimer.current = setTimeout(() => {
         closeTimer.current = undefined
+        if (!openRef.current || !hoverOpenedRef.current) return
         openRef.current = false
-        setHoverOpened(false)
         setOpen(false)
       }, 150)
     },
   }
 
-  return { open, onOpenChange, hoverOpened, hoverProps }
+  return { open, onOpenChange, hoverOpenedRef, hoverProps, triggerProps }
 }
 
 function RetryNotice({
