@@ -750,7 +750,7 @@ function SkillCatalogRow({
 }) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const rowClassName = cn(
-    "grid items-center gap-x-3 border-b border-border/50 px-4 hover:bg-muted/50",
+    "group/row grid items-center gap-x-3 border-b border-border/50 px-4 hover:bg-muted/50",
     contextMenuOpen && "bg-muted/70"
   )
 

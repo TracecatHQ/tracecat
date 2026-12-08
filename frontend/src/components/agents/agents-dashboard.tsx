@@ -1806,7 +1806,7 @@ function AgentCatalogRow({
       <ContextMenuTrigger asChild>
         <div
           className={cn(
-            "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+            "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
             isContextMenuOpen && "bg-muted/70"
           )}
         >

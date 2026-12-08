@@ -294,7 +294,8 @@ describe("BuiltinResourcesPage", () => {
     ).toBeInTheDocument()
   })
 
-  it("renders built-in workflows section with ready/not-ready states and schedule toggle", () => {
+  it("renders built-in workflows section with ready/not-ready states and schedule toggle", async () => {
+    const user = userEvent.setup()
     const bundle: ContentPackRead = {
       ...baseBundle(),
       workflows: [
@@ -347,18 +348,22 @@ describe("BuiltinResourcesPage", () => {
       screen.getByRole("img", { name: "Schedule offline" })
     ).toBeInTheDocument()
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Enable schedule for CrowdStrike device inventory",
-      })
+    const enableButton = screen.getByRole("button", {
+      name: "Enable schedule for CrowdStrike device inventory",
+    })
+    await user.hover(enableButton)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Enable schedule"
     )
+    await user.click(enableButton)
     expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
       scheduleId: "sch-1",
       status: "online",
     })
   })
 
-  it("pauses the online schedule when an older one is offline", () => {
+  it("pauses the online schedule when an older one is offline", async () => {
+    const user = userEvent.setup()
     const bundle: ContentPackRead = {
       ...baseBundle(),
       workflows: [
@@ -392,11 +397,14 @@ describe("BuiltinResourcesPage", () => {
 
     render(<BuiltinResourcesPage workspaceId="ws-1" />)
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Pause schedule for CrowdStrike device inventory",
-      })
+    const pauseButton = screen.getByRole("button", {
+      name: "Pause schedule for CrowdStrike device inventory",
+    })
+    await user.hover(pauseButton)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Pause schedule"
     )
+    await user.click(pauseButton)
     expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
       scheduleId: "sch-live",
       status: "offline",

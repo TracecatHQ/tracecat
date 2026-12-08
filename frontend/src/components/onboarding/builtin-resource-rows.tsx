@@ -4,8 +4,11 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   ClockIcon,
+  type LucideIcon,
   MoreHorizontalIcon,
   MousePointerClickIcon,
+  PauseIcon,
+  PlayIcon,
   PlugIcon,
   PyramidIcon,
   WorkflowIcon,
@@ -165,6 +168,40 @@ function ReadinessStatus({ readiness }: { readiness: BuiltinReadiness }) {
   )
 }
 
+function RowIconAction({
+  icon: Icon,
+  label,
+  ariaLabel,
+  onClick,
+  disabled,
+}: {
+  icon: LucideIcon
+  label: string
+  ariaLabel: string
+  onClick: React.MouseEventHandler<HTMLButtonElement>
+  disabled?: boolean
+}) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6 p-0 text-muted-foreground transition-opacity hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100 opacity-0"
+            aria-label={ariaLabel}
+            disabled={disabled}
+            onClick={onClick}
+          >
+            <Icon className="size-4" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 function ConnectAction({
   readiness,
   onConnect,
@@ -175,25 +212,15 @@ function ConnectAction({
   const { connect } = readiness
   if (!connect || !onConnect) return null
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-6 p-0 text-muted-foreground hover:text-foreground"
-            aria-label={`Connect ${connect.connectionName}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              onConnect(connect.connectionId)
-            }}
-          >
-            <PlugIcon className="size-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{connect.label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <RowIconAction
+      icon={PlugIcon}
+      label={connect.label}
+      ariaLabel={`Connect ${connect.connectionName}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onConnect(connect.connectionId)
+      }}
+    />
   )
 }
 
@@ -283,7 +310,7 @@ function RowShell({
   return (
     <div
       role="row"
-      className="grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
+      className="group/row grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
       style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
     >
       <div role="cell" className="flex min-w-0 items-center gap-2.5">
@@ -529,25 +556,23 @@ export function WorkflowRow({
         <>
           <ConnectAction readiness={readiness} onConnect={onConnect} />
           {isReady && primarySchedule && onToggleSchedule && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              disabled={schedulePending}
-              aria-label={
+            <RowIconAction
+              icon={isOnline ? PauseIcon : PlayIcon}
+              label={isOnline ? "Pause schedule" : "Enable schedule"}
+              ariaLabel={
                 isOnline
                   ? `Pause schedule for ${workflow.title}`
                   : `Enable schedule for ${workflow.title}`
               }
-              onClick={() =>
+              disabled={schedulePending}
+              onClick={(event) => {
+                event.stopPropagation()
                 onToggleSchedule(
                   primarySchedule.id,
                   isOnline ? "offline" : "online"
                 )
-              }
-            >
-              {isOnline ? "Pause schedule" : "Enable schedule"}
-            </Button>
+              }}
+            />
           )}
         </>
       }
