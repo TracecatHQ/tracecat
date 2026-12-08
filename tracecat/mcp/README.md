@@ -486,6 +486,16 @@ Case field and table `type` values are:
 - `SELECT`
 - `MULTI_SELECT`
 
+## Case duration tools
+
+A case duration is the time from a start anchor to an end anchor on each case, computed when read (`search_cases` with `include_durations`). All need the case add-ons entitlement.
+
+- `list_case_duration_definitions(workspace_id, limit=20, cursor=None)` and `get_case_duration_definition(workspace_id, definition_id)` need `case:read`.
+- `create_case_duration_definition(workspace_id, name, start_anchor, end_anchor, description=None)` needs `case:create`.
+- `update_case_duration_definition(workspace_id, definition_id, name=None, description=None, start_anchor=None, end_anchor=None)` needs `case:update`. The next read uses the new definition over each case's whole history.
+- An anchor is an event anchor (`{"kind": "event", "event_type": "case_created"}`, for occurrences such as case created, case viewed and comments) or a change anchor on one field (`{"kind": "change", "field": "status", "from_values": ["new"], "to_values": ["in_progress"], "actor": {"types": ["user"], "via": ["direct"]}}`). A change anchor's previous value is the field's value before that change. Changes recorded before change sets existed have no actor and never match an actor filter.
+- There is no delete tool; delete definitions in the UI or REST API.
+
 ## Case dropdown tools
 
 - `list_case_dropdowns(workspace_id, limit=20, cursor=None)` returns dropdown definitions with embedded `options`

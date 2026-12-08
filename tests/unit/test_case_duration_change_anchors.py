@@ -1,0 +1,452 @@
+"""Case durations anchored on field changes (change lines), not event types."""
+
+import uuid
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.auth.types import Role
+from tracecat.cases.durations.schemas import (
+    CaseDurationActorFilter,
+    CaseDurationAnchorSelection,
+    CaseDurationChangeAnchor,
+    CaseDurationChangeVia,
+    CaseDurationComputation,
+    CaseDurationDefinitionCreate,
+    CaseDurationDefinitionRead,
+    CaseDurationDefinitionUpdate,
+    CaseDurationEventAnchor,
+    change_anchor_from_storage,
+    change_anchor_to_storage,
+)
+from tracecat.cases.durations.service import (
+    CaseDurationDefinitionService,
+    CaseDurationService,
+    _plan_probes,
+)
+from tracecat.cases.enums import CaseEventType, CaseStatus
+from tracecat.cases.schemas import CaseCreate, CaseUpdate
+from tracecat.cases.service import CasesService
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.db.models import Case, CaseEvent, CaseEventChange, ChangeSet
+from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
+from tracecat.exceptions import TracecatValidationError
+
+pytestmark = pytest.mark.usefixtures("db")
+
+
+@pytest.fixture(autouse=True)
+def stub_case_duration_entitlements() -> Iterator[None]:
+    with (
+        patch.object(
+            CaseDurationDefinitionService,
+            "has_entitlement",
+            new=AsyncMock(return_value=True),
+        ),
+        patch.object(
+            CaseDurationService,
+            "has_entitlement",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        yield
+
+
+async def _case(session: AsyncSession, role: Role) -> Case:
+    return await CasesService(session=session, role=role).create_case(
+        CaseCreate.model_validate(
+            {
+                "summary": "Suspicious login",
+                "description": "Check the login.",
+                "status": "new",
+                "priority": "medium",
+                "severity": "medium",
+            }
+        )
+    )
+
+
+async def _line(
+    session: AsyncSession,
+    case: Case,
+    field_key: str,
+    new: Any,
+    *,
+    minutes: int,
+    old: Any = None,
+    change_set_id: uuid.UUID | None = None,
+    is_override: bool = False,
+) -> uuid.UUID:
+    """Write a case event and its one change line, ``minutes`` after the case
+    was created."""
+    at = case.created_at + timedelta(minutes=minutes)
+    event = CaseEvent(
+        id=uuid.uuid4(),
+        workspace_id=case.workspace_id,
+        case_id=case.id,
+        type=CaseEventType.CASE_UPDATED,
+        data={},
+        change_set_id=change_set_id,
+        created_at=at,
+    )
+    line = CaseEventChange(
+        workspace_id=case.workspace_id,
+        case_id=case.id,
+        event_id=event.id,
+        change_set_id=change_set_id,
+        field_key=field_key,
+        old_value=old,
+        new_value=new,
+        is_override=is_override,
+        created_at=at,
+    )
+    session.add_all([event, line])
+    await session.flush()
+    return event.id
+
+
+async def _change_set(
+    session: AsyncSession,
+    case: Case,
+    actor_type: ChangeActorType,
+    via: ChangeVia | None = None,
+) -> uuid.UUID:
+    change_set = ChangeSet(
+        id=uuid.uuid4(),
+        workspace_id=case.workspace_id,
+        actor_type=actor_type,
+        via=via,
+    )
+    session.add(change_set)
+    await session.flush()
+    return change_set.id
+
+
+async def _compute(
+    session: AsyncSession,
+    role: Role,
+    case: Case,
+    start: CaseDurationChangeAnchor | CaseDurationEventAnchor,
+    end: CaseDurationChangeAnchor | CaseDurationEventAnchor,
+) -> CaseDurationComputation:
+    definitions = CaseDurationDefinitionService(session=session, role=role)
+    definition = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name=f"Duration {uuid.uuid4()}", start_anchor=start, end_anchor=end
+        )
+    )
+    service = CaseDurationService(session=session, role=role)
+    results = await service.compute_durations([case], definition_ids=[definition.id])
+    return results[case.id][0]
+
+
+def _status(**kwargs: Any) -> CaseDurationChangeAnchor:
+    return CaseDurationChangeAnchor(field="status", **kwargs)
+
+
+@pytest.mark.anyio
+async def test_status_from_and_to_pick_the_right_changes(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    await _line(session, case, "status", "in_progress", old="new", minutes=1)
+    on_hold = await _line(
+        session, case, "status", "on_hold", old="in_progress", minutes=2
+    )
+    resumed = await _line(
+        session, case, "status", "in_progress", old="on_hold", minutes=5
+    )
+    await _line(session, case, "status", "on_hold", old="in_progress", minutes=7)
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=_status(to_values=["on_hold"]),
+        end=_status(from_values=["on_hold"]),
+    )
+
+    assert result.start_event_id == on_hold
+    assert result.end_event_id == resumed
+    assert result.duration == timedelta(minutes=3)
+
+
+@pytest.mark.anyio
+async def test_from_value_comes_from_the_previous_line_not_the_stored_old_value(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A concurrent writer can store a stale old value; the previous line's
+    new value is what the field actually held."""
+    case = await _case(session, svc_role)
+    start = await _line(session, case, "priority", "high", minutes=1)
+    # Stored old value is stale: the field was "high", not "low".
+    end = await _line(session, case, "priority", "critical", old="low", minutes=2)
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationChangeAnchor(field="priority", to_values=["high"]),
+        end=CaseDurationChangeAnchor(field="priority", from_values=["high"]),
+    )
+
+    assert (result.start_event_id, result.end_event_id) == (start, end)
+
+
+@pytest.mark.anyio
+async def test_null_from_value_matches_a_field_set_for_the_first_time(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    first = await _line(session, case, "assignee", "user-a", minutes=1)
+    await _line(session, case, "assignee", None, old="user-a", minutes=2)
+    again = await _line(session, case, "assignee", "user-b", minutes=3)
+
+    assignments = CaseDurationChangeAnchor(field="assignee", from_values=[None])
+    first_result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=assignments,
+    )
+    last_result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=assignments.model_copy(
+            update={"selection": CaseDurationAnchorSelection.LAST}
+        ),
+    )
+
+    assert first_result.end_event_id == first
+    # Unassigned at minute 2, so minute 3 is also from no value.
+    assert last_result.end_event_id == again
+
+
+@pytest.mark.anyio
+async def test_task_wildcard_matches_any_task(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    await _line(session, case, f"task:{uuid.uuid4()}", {"title": "Triage"}, minutes=1)
+    first_done = await _line(
+        session, case, f"task:{uuid.uuid4()}:status", "completed", minutes=2
+    )
+    await _line(session, case, f"task:{uuid.uuid4()}:status", "completed", minutes=3)
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=CaseDurationChangeAnchor(field="task:*:status", to_values=["completed"]),
+    )
+
+    assert result.end_event_id == first_done
+
+
+@pytest.mark.anyio
+async def test_actor_filter_matches_change_sets(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    agent = await _change_set(session, case, ChangeActorType.AGENT)
+    workflow_user = await _change_set(
+        session, case, ChangeActorType.USER, ChangeVia.WORKFLOW
+    )
+    person = await _change_set(session, case, ChangeActorType.USER)
+    await _line(
+        session, case, "field:risk_score", "high", minutes=1, change_set_id=agent
+    )
+    await _line(
+        session, case, "field:risk_score", "low", minutes=2, change_set_id=workflow_user
+    )
+    human = await _line(
+        session,
+        case,
+        "field:risk_score",
+        "medium",
+        minutes=3,
+        change_set_id=person,
+        is_override=True,
+    )
+    # A line with no change set never matches an actor filter.
+    await _line(session, case, "field:risk_score", "critical", minutes=4)
+
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    direct_human = await _compute(
+        session,
+        svc_role,
+        case,
+        start=created,
+        end=CaseDurationChangeAnchor(
+            field="field:risk_score",
+            actor=CaseDurationActorFilter(
+                types=[ChangeActorType.USER], via=[CaseDurationChangeVia.DIRECT]
+            ),
+        ),
+    )
+    override = await _compute(
+        session,
+        svc_role,
+        case,
+        start=created,
+        end=CaseDurationChangeAnchor(
+            field="field:risk_score", actor=CaseDurationActorFilter(overrides_only=True)
+        ),
+    )
+
+    assert direct_human.end_event_id == human
+    assert override.end_event_id == human
+
+
+@pytest.mark.anyio
+async def test_end_change_is_bounded_by_the_start(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    await _line(session, case, "status", "closed", minutes=1)
+    start = await _line(session, case, "priority", "high", minutes=2)
+    end = await _line(session, case, "status", "closed", old="new", minutes=3)
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationChangeAnchor(field="priority", to_values=["high"]),
+        end=_status(to_values=["closed"]),
+    )
+
+    assert (result.start_event_id, result.end_event_id) == (start, end)
+
+
+@pytest.mark.anyio
+async def test_change_anchor_on_real_status_updates(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Status updates through the case service write the lines anchors read."""
+    cases_service = CasesService(session=session, role=svc_role)
+    case = await _case(session, svc_role)
+    case = await cases_service.update_case(
+        case, CaseUpdate(status=CaseStatus.IN_PROGRESS)
+    )
+    case = await cases_service.update_case(case, CaseUpdate(status=CaseStatus.CLOSED))
+    closed_event = await session.scalar(
+        select(CaseEvent.id).where(
+            CaseEvent.case_id == case.id, CaseEvent.type == CaseEventType.CASE_CLOSED
+        )
+    )
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=_status(from_values=["in_progress"], to_values=["closed"]),
+    )
+
+    assert result.end_event_id == closed_event
+    assert result.duration is not None
+
+
+@pytest.mark.anyio
+async def test_change_anchor_round_trips_through_storage(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    start = CaseDurationChangeAnchor(
+        field=f"tag:{uuid.uuid4()}",
+        to_values=[True],
+        actor=CaseDurationActorFilter(types=[ChangeActorType.AGENT]),
+    )
+    end = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(name="Tagged", start_anchor=start, end_anchor=end)
+    )
+    stored = await session.scalar(
+        select(CaseDurationDefinitionDB).where(
+            CaseDurationDefinitionDB.id == created.id
+        )
+    )
+
+    assert stored is not None
+    assert stored.start_event_type is None
+    assert stored.start_anchor == change_anchor_to_storage(start)
+    assert stored.end_anchor is None
+    assert (await definitions.get_definition(created.id)).start_anchor == start
+    assert change_anchor_from_storage(change_anchor_to_storage(start)) == start
+
+
+@pytest.mark.anyio
+async def test_change_anchor_cannot_pair_with_a_legacy_anchor(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    entity = CaseDurationDefinitionDB(
+        workspace_id=svc_role.workspace_id,
+        name="Legacy",
+        start_event_type=CaseEventType.FIELDS_CHANGED,
+        start_timestamp_path="created_at",
+        start_field_filters={"data.items.name": ["foo"]},
+        start_selection=CaseDurationAnchorSelection.FIRST,
+        end_event_type=CaseEventType.CASE_CLOSED,
+        end_timestamp_path="created_at",
+        end_field_filters={},
+        end_selection=CaseDurationAnchorSelection.FIRST,
+    )
+    session.add(entity)
+    await session.flush()
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+
+    with pytest.raises(TracecatValidationError, match="legacy event anchor"):
+        await definitions.update_definition(
+            entity.id,
+            CaseDurationDefinitionUpdate(end_anchor=_status(to_values=["closed"])),
+        )
+
+
+def test_planner_shares_identical_change_probes() -> None:
+    plan = _plan_probes(
+        [
+            CaseDurationDefinitionRead(
+                id=uuid.uuid4(),
+                name=name,
+                start_anchor=_status(to_values=["closed"]),
+                end_anchor=_status(to_values=["new"]),
+            )
+            for name in ("a", "b")
+        ]
+    )
+
+    assert len(plan.start_anchors) == 1
+    assert len(plan.end_probes) == 1
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["status", "field:risk_score", "task:*:status", "attachment:*", "row:*"],
+)
+def test_change_anchor_accepts_known_fields(field: str) -> None:
+    assert CaseDurationChangeAnchor(field=field).field == field
+
+
+@pytest.mark.parametrize(
+    "field", ["statuses", "tag:not-a-uuid", "task:*:color", "task:abc:status", ""]
+)
+def test_change_anchor_rejects_unknown_fields(field: str) -> None:
+    with pytest.raises(ValidationError):
+        CaseDurationChangeAnchor(field=field)
+
+
+def test_change_anchor_rejects_empty_value_lists() -> None:
+    with pytest.raises(ValidationError, match="cannot be empty"):
+        CaseDurationChangeAnchor(field="status", to_values=[])

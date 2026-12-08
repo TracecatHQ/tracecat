@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from tracecat.cases.durations.schemas import (
+        CaseDurationAnchor,
         CaseDurationDefinitionRead,
-        CaseDurationEventAnchor,
     )
 
 type AnchorKey = tuple[Any, ...]
@@ -25,7 +25,7 @@ class AnchorProbe:
     allowed event time, or None where that case has no bound.
     """
 
-    anchor: CaseDurationEventAnchor
+    anchor: CaseDurationAnchor
     bounds: list[datetime | None]
 
 
@@ -41,7 +41,7 @@ class EventMatch:
 class EndProbe:
     """An end anchor and the start probe whose matches bound it."""
 
-    anchor: CaseDurationEventAnchor
+    anchor: CaseDurationAnchor
     start_slot: int
 
 
@@ -58,6 +58,6 @@ class PlannedDefinition:
 class ProbePlan:
     """The distinct probes a set of definitions needs, and who uses which."""
 
-    start_anchors: list[CaseDurationEventAnchor]
+    start_anchors: list[CaseDurationAnchor]
     end_probes: list[EndProbe]
     rows: list[PlannedDefinition]

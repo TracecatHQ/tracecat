@@ -20,6 +20,7 @@ import {
   isCaseFieldEventType,
   isCaseTagEventType,
 } from "@/components/cases/case-duration-options"
+import { isChangeAnchor } from "@/lib/case-durations"
 
 interface UpdateCaseDurationDialogProps {
   open: boolean
@@ -33,7 +34,7 @@ interface UpdateCaseDurationDialogProps {
 }
 
 function extractAnchorFormValues(
-  anchor: CaseDurationDefinitionRead["start_anchor"]
+  anchor: CaseDurationEventAnchor
 ): CaseDurationFormValues["start"] {
   const eventType = anchor.event_type
 
@@ -59,9 +60,7 @@ function extractAnchorFormValues(
   }
 }
 
-function getAnchorFilterValues(
-  anchor: CaseDurationDefinitionRead["start_anchor"]
-): unknown {
+function getAnchorFilterValues(anchor: CaseDurationEventAnchor): unknown {
   if (isCaseEventFilterType(anchor.event_type)) {
     return anchor.filters?.new_values
   }
@@ -77,7 +76,13 @@ function getAnchorFilterValues(
 const getInitialValues = (
   duration: CaseDurationDefinitionRead | null
 ): CaseDurationFormValues | undefined => {
-  if (!duration) {
+  // This form edits event anchors only; definitions with a change anchor
+  // are edited through the API, MCP or Git sync.
+  if (
+    !duration ||
+    isChangeAnchor(duration.start_anchor) ||
+    isChangeAnchor(duration.end_anchor)
+  ) {
     return undefined
   }
 

@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    PrivateAttr,
+    Tag,
+    field_validator,
+    model_validator,
+)
 
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.tags.schemas import CaseTagRead
+from tracecat.change_sets.enums import ChangeActorType
 
 
 class CaseDurationAnchorSelection(StrEnum):
@@ -60,6 +71,10 @@ class CaseDurationEventFilters(BaseModel):
 class CaseDurationEventAnchor(BaseModel):
     """Selection criteria describing an event boundary for a duration."""
 
+    kind: Literal["event"] = Field(
+        default="event",
+        description="An event anchor matches case events by type.",
+    )
     event_type: CaseEventType = Field(
         ..., description="Case event type that should be matched for this anchor."
     )
@@ -154,6 +169,215 @@ def _allowed_filter_fields_for_event_type(event_type: CaseEventType) -> set[str]
     return set()
 
 
+FIXED_CHANGE_FIELDS = frozenset(
+    {
+        "status",
+        "priority",
+        "severity",
+        "verdict",
+        "assignee",
+        "summary",
+        "description",
+        "payload",
+        "parent",
+    }
+)
+"""Case fields with one change line key each, named after the field."""
+
+TASK_CHANGE_ATTRIBUTES = frozenset(
+    {
+        "status",
+        "priority",
+        "assignee",
+        "workflow",
+        "title",
+        "description",
+        "response_action_id",
+        "default_trigger_values",
+    }
+)
+"""Task attributes a ``task:*:<attribute>`` field can name."""
+
+WILDCARD_CHANGE_FIELDS = frozenset({"attachment:*", "row:*", "sub_case:*"})
+"""Fields that match any attachment, linked table row or sub-case."""
+
+_UUID_PATTERN = (
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_KEYED_CHANGE_FIELD = re.compile(
+    rf"^(?:field:[A-Za-z0-9_]+|tag:{_UUID_PATTERN}|dropdown:{_UUID_PATTERN})$"
+)
+
+type ChangeValue = str | int | float | bool | None
+"""One value a field can change from or to. None means the field is unset."""
+
+
+class CaseDurationChangeVia(StrEnum):
+    """How a change was made, for an anchor's actor filter."""
+
+    DIRECT = "direct"
+    """By the actor itself, not through a workflow or an MCP client."""
+    WORKFLOW = "workflow"
+    MCP = "mcp"
+
+
+class CaseDurationActorFilter(BaseModel):
+    """Which changes count, by who made them and how.
+
+    Changes recorded before change sets existed have no actor, so any actor
+    or via filter skips them.
+    """
+
+    types: list[ChangeActorType] = Field(
+        default_factory=list,
+        description="Match only changes by these actor types. Empty matches any.",
+    )
+    via: list[CaseDurationChangeVia] = Field(
+        default_factory=list,
+        description=(
+            "Match only changes made this way: directly, via a workflow, or "
+            "via an MCP client. Empty matches any."
+        ),
+    )
+    overrides_only: bool = Field(
+        default=False,
+        description=(
+            "Match only a person's changes that replaced an agent's or a "
+            "workflow's value (human overrides)."
+        ),
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+    def is_empty(self) -> bool:
+        return not self.types and not self.via and not self.overrides_only
+
+
+class CaseDurationChangeAnchor(BaseModel):
+    """A duration boundary on a change to one case field.
+
+    For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
+    matches the status changing from new to in progress. The previous value is
+    the field's value before the change, as recorded by the change before it.
+    """
+
+    kind: Literal["change"] = Field(
+        default="change",
+        description="A change anchor matches changes to one case field.",
+    )
+    field: str = Field(
+        ...,
+        description=(
+            "The field whose change to match: status, priority, severity, "
+            "verdict, assignee, summary, description, payload or parent; "
+            "field:<ref> for a custom field; tag:<tag_id> (true when added, "
+            "false when removed); dropdown:<definition_id> (the option ID); "
+            "task:*:<attribute> for an attribute of any task; or attachment:*, "
+            "row:* or sub_case:* for any attachment, linked row or sub-case."
+        ),
+    )
+    from_values: list[ChangeValue] | None = Field(
+        default=None,
+        description=(
+            "Match only changes from one of these values. Null in the list "
+            "matches a field that had no value. Omit to match any value."
+        ),
+    )
+    to_values: list[ChangeValue] | None = Field(
+        default=None,
+        description=(
+            "Match only changes to one of these values. Null in the list "
+            "matches the field being cleared. Omit to match any value."
+        ),
+    )
+    actor: CaseDurationActorFilter | None = Field(
+        default=None,
+        description="Match only changes by these actors. Omit to match any.",
+    )
+    selection: CaseDurationAnchorSelection = Field(
+        default=CaseDurationAnchorSelection.FIRST,
+        description="Whether to use the first or last matching change.",
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("field")
+    @classmethod
+    def validate_field(cls, value: str) -> str:
+        if (
+            value in FIXED_CHANGE_FIELDS
+            or value in WILDCARD_CHANGE_FIELDS
+            or _KEYED_CHANGE_FIELD.match(value)
+        ):
+            return value
+        if value.startswith("task:*:"):
+            if value.removeprefix("task:*:") in TASK_CHANGE_ATTRIBUTES:
+                return value
+            attributes = ", ".join(sorted(TASK_CHANGE_ATTRIBUTES))
+            raise ValueError(f"Task attribute must be one of: {attributes}")
+        raise ValueError(f"Unsupported change anchor field: {value}")
+
+    @field_validator("from_values", "to_values")
+    @classmethod
+    def validate_values(
+        cls, value: list[ChangeValue] | None
+    ) -> list[ChangeValue] | None:
+        if value is not None and not value:
+            raise ValueError("Omit the list to match any value; it cannot be empty")
+        return value
+
+
+def _anchor_kind(value: Any) -> str:
+    if isinstance(value, CaseDurationChangeAnchor):
+        return "change"
+    if isinstance(value, CaseDurationEventAnchor):
+        return "event"
+    if isinstance(value, dict) and value.get("kind") == "change":
+        return "change"
+    return "event"
+
+
+type CaseDurationAnchor = Annotated[
+    Annotated[CaseDurationEventAnchor, Tag("event")]
+    | Annotated[CaseDurationChangeAnchor, Tag("change")],
+    Discriminator(_anchor_kind),
+]
+"""A duration boundary: an event anchor, or a change anchor (``kind: change``).
+
+Anchors without a ``kind`` are event anchors, as before change anchors existed.
+"""
+
+
+CHANGE_ANCHOR_STORAGE_VERSION = 2
+"""Version of the stored change anchor document. Event anchors, version 1,
+are stored in their own columns."""
+
+
+def change_anchor_to_storage(anchor: CaseDurationChangeAnchor) -> dict[str, Any]:
+    """The JSON document a change anchor is stored as.
+
+    A plain dict because it is written to a JSONB column; the anchor model
+    validates it on the way back in.
+    """
+    return {
+        "version": CHANGE_ANCHOR_STORAGE_VERSION,
+        **anchor.model_dump(mode="json"),
+    }
+
+
+def change_anchor_from_storage(document: dict[str, Any]) -> CaseDurationChangeAnchor:
+    """Read a stored change anchor document.
+
+    Raises:
+        ValueError: If the document has another version or is invalid.
+    """
+    version = document.get("version")
+    if version != CHANGE_ANCHOR_STORAGE_VERSION:
+        raise ValueError(f"Unsupported change anchor version: {version}")
+    fields = {key: value for key, value in document.items() if key != "version"}
+    return CaseDurationChangeAnchor.model_validate(fields)
+
+
 class CaseDurationDefinitionBase(BaseModel):
     """Shared fields for duration definitions."""
 
@@ -165,11 +389,11 @@ class CaseDurationDefinitionBase(BaseModel):
         max_length=1024,
         description="Optional description providing more context.",
     )
-    start_anchor: CaseDurationEventAnchor = Field(
-        ..., description="Event configuration that marks the start of the duration."
+    start_anchor: CaseDurationAnchor = Field(
+        ..., description="The event or field change that starts the duration."
     )
-    end_anchor: CaseDurationEventAnchor = Field(
-        ..., description="Event configuration that marks the end of the duration."
+    end_anchor: CaseDurationAnchor = Field(
+        ..., description="The event or field change that ends the duration."
     )
 
 
@@ -182,8 +406,8 @@ class CaseDurationDefinitionUpdate(BaseModel):
 
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=1024)
-    start_anchor: CaseDurationEventAnchor | None = None
-    end_anchor: CaseDurationEventAnchor | None = None
+    start_anchor: CaseDurationAnchor | None = None
+    end_anchor: CaseDurationAnchor | None = None
 
 
 class CaseDurationDefinitionRead(CaseDurationDefinitionBase):

@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any, Literal
+
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from tracecat.cases.durations.schemas import (
+    CaseDurationChangeAnchor,
+    change_anchor_from_storage,
+    change_anchor_to_storage,
+)
 from tracecat.db.models import CaseDurationDefinition
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.adapters.base import (
@@ -19,9 +26,61 @@ from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.schemas import (
     CASE_DURATION_ROOT,
     CaseDurationAnchorSpec,
+    CaseDurationAnchorSpecVariant,
     CaseDurationResourceSpec,
     WorkspaceSpec,
 )
+
+
+def _anchor_spec(
+    duration: CaseDurationDefinition, side: Literal["start", "end"]
+) -> CaseDurationAnchorSpecVariant:
+    """One side's anchor as a spec: a change anchor, or the event columns."""
+    if side == "start":
+        if duration.start_anchor is not None:
+            return change_anchor_from_storage(duration.start_anchor)
+        event_type = duration.start_event_type
+        selection = duration.start_selection
+        timestamp_path = duration.start_timestamp_path
+        field_filters = duration.start_field_filters
+    else:
+        if duration.end_anchor is not None:
+            return change_anchor_from_storage(duration.end_anchor)
+        event_type = duration.end_event_type
+        selection = duration.end_selection
+        timestamp_path = duration.end_timestamp_path
+        field_filters = duration.end_field_filters
+    if event_type is None:
+        raise ValueError(
+            f"Case duration {duration.id} has no {side} event type or change anchor"
+        )
+    return CaseDurationAnchorSpec(
+        event=event_type,
+        selection=selection,
+        timestamp_path=timestamp_path,
+        field_filters=field_filters,
+    )
+
+
+def _anchor_columns(
+    anchor: CaseDurationAnchorSpecVariant, side: Literal["start", "end"]
+) -> dict[str, Any]:
+    """Column values for one side's anchor spec (see ``CaseDurationDefinition``)."""
+    if isinstance(anchor, CaseDurationChangeAnchor):
+        return {
+            f"{side}_event_type": None,
+            f"{side}_selection": anchor.selection,
+            f"{side}_timestamp_path": "created_at",
+            f"{side}_field_filters": {},
+            f"{side}_anchor": change_anchor_to_storage(anchor),
+        }
+    return {
+        f"{side}_event_type": anchor.event,
+        f"{side}_selection": anchor.selection,
+        f"{side}_timestamp_path": anchor.timestamp_path,
+        f"{side}_field_filters": anchor.field_filters,
+        f"{side}_anchor": None,
+    }
 
 
 class CaseDurationAdapter(FlatManifestAdapter):
@@ -59,23 +118,20 @@ class CaseDurationAdapter(FlatManifestAdapter):
         resources: list[ProjectedResource] = []
         for duration in durations:
             source_id = assigner.assign(duration.id, duration.name)
-            # Each duration carries both its start and end anchors as nested specs.
+            # Each duration carries both its start and end anchors as nested
+            # specs. Only a duration with a change anchor needs version 2.
+            start = _anchor_spec(duration, "start")
+            end = _anchor_spec(duration, "end")
+            has_change_anchor = isinstance(
+                start, CaseDurationChangeAnchor
+            ) or isinstance(end, CaseDurationChangeAnchor)
             specs[source_id] = CaseDurationResourceSpec(
+                version=2 if has_change_anchor else 1,
                 id=source_id,
                 name=duration.name,
                 description=duration.description,
-                start=CaseDurationAnchorSpec(
-                    event=duration.start_event_type,
-                    selection=duration.start_selection,
-                    timestamp_path=duration.start_timestamp_path,
-                    field_filters=duration.start_field_filters,
-                ),
-                end=CaseDurationAnchorSpec(
-                    event=duration.end_event_type,
-                    selection=duration.end_selection,
-                    timestamp_path=duration.end_timestamp_path,
-                    field_filters=duration.end_field_filters,
-                ),
+                start=start,
+                end=end,
             )
             resources.append(self.projected_resource(source_id, duration.id))
         return ResourceProjection(specs=specs, resources=resources)
@@ -110,14 +166,8 @@ class CaseDurationAdapter(FlatManifestAdapter):
             attrs = {
                 "name": spec.name,
                 "description": spec.description,
-                "start_event_type": spec.start.event,
-                "start_selection": spec.start.selection,
-                "start_timestamp_path": spec.start.timestamp_path,
-                "start_field_filters": spec.start.field_filters,
-                "end_event_type": spec.end.event,
-                "end_selection": spec.end.selection,
-                "end_timestamp_path": spec.end.timestamp_path,
-                "end_field_filters": spec.end.field_filters,
+                **_anchor_columns(spec.start, "start"),
+                **_anchor_columns(spec.end, "end"),
             }
             if duration is None:
                 # No existing match: construct a new definition in this workspace.

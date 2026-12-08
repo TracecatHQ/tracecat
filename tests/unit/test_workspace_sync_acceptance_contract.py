@@ -117,6 +117,7 @@ from tracecat.workspace_sync.schemas import (
     WORKFLOW_ROOT,
     AgentPresetResourceSpec,
     AgentPresetSubagentRef,
+    CaseDurationResourceSpec,
     McpIntegrationHint,
     ResourceRef,
     SecretMetadataResourceSpec,
@@ -7640,6 +7641,83 @@ async def test_case_duration_sync_preserves_anchor_fields(
         "timestamp_path": "resolved_at",
         "field_filters": {"status": "triaged"},
     }
+
+
+@pytest.mark.anyio
+async def test_case_duration_sync_round_trips_change_anchors(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A version 2 spec carries change anchors through import and projection,
+    and a duration with no change anchor still projects as version 1."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    change_start = {
+        "kind": "change",
+        "field": "status",
+        "from_values": ["new"],
+        "to_values": ["in_progress"],
+        "actor": {"types": ["user"], "via": ["direct"], "overrides_only": False},
+        "selection": "first",
+    }
+    event_end = {
+        "event": "case_closed",
+        "selection": "last",
+        "timestamp_path": "created_at",
+        "field_filters": {},
+    }
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        f"{CASE_DURATION_ROOT}/qa_time_in_triage.yml": _yaml(
+            {
+                "version": 2,
+                "type": "case_duration",
+                "id": "qa_time_in_triage",
+                "name": "qa_time_in_triage",
+                "start": change_start,
+                "end": event_end,
+            }
+        ),
+    }
+
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="v" * 40)
+
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session,
+        role=svc_role,
+    ).import_non_workflow_resources(snapshot.spec)
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_in_triage",
+        )
+    )
+    assert duration is not None
+    assert duration.start_event_type is None
+    assert duration.start_anchor == {"version": 2, **change_start}
+    assert duration.end_event_type == "case_closed"
+    assert duration.end_anchor is None
+
+    projection = await service.project_workspace(create_missing_mappings=False)
+    duration_spec = yaml.safe_load(
+        projection.files[f"{CASE_DURATION_ROOT}/qa_time_in_triage.yml"]
+    )
+    assert duration_spec["version"] == 2
+    assert duration_spec["start"] == change_start
+    assert duration_spec["end"] == event_end
+
+
+def test_case_duration_spec_needs_version_2_for_change_anchors() -> None:
+    with pytest.raises(ValidationError, match="need version: 2"):
+        CaseDurationResourceSpec.model_validate(
+            {
+                "version": 1,
+                "id": "qa",
+                "name": "qa",
+                "start": {"kind": "change", "field": "status"},
+                "end": {"event": "case_closed"},
+            }
+        )
 
 
 @pytest.mark.anyio

@@ -3460,9 +3460,111 @@ export type CaseDropdownValueSet = {
 }
 
 /**
+ * Which changes count, by who made them and how.
+ *
+ * Changes recorded before change sets existed have no actor, so any actor
+ * or via filter skips them.
+ */
+export type CaseDurationActorFilter = {
+  /**
+   * Match only changes by these actor types. Empty matches any.
+   */
+  types?: Array<ChangeActorType>
+  /**
+   * Match only changes made this way: directly, via a workflow, or via an MCP client. Empty matches any.
+   */
+  via?: Array<CaseDurationChangeVia>
+  /**
+   * Match only a person's changes that replaced an agent's or a workflow's value (human overrides).
+   */
+  overrides_only?: boolean
+}
+
+export type CaseDurationAnchor_Input =
+  | CaseDurationEventAnchor
+  | CaseDurationChangeAnchor_Input
+
+export type CaseDurationAnchor_Output =
+  | CaseDurationEventAnchor
+  | CaseDurationChangeAnchor_Output
+
+/**
  * Strategies for choosing which matching event should anchor a duration.
  */
 export type CaseDurationAnchorSelection = "first" | "last"
+
+/**
+ * A duration boundary on a change to one case field.
+ *
+ * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
+ * matches the status changing from new to in progress. The previous value is
+ * the field's value before the change, as recorded by the change before it.
+ */
+export type CaseDurationChangeAnchor_Input = {
+  /**
+   * A change anchor matches changes to one case field.
+   */
+  kind?: "change"
+  /**
+   * The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.
+   */
+  field: string
+  /**
+   * Match only changes from one of these values. Null in the list matches a field that had no value. Omit to match any value.
+   */
+  from_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.
+   */
+  to_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes by these actors. Omit to match any.
+   */
+  actor?: CaseDurationActorFilter | null
+  /**
+   * Whether to use the first or last matching change.
+   */
+  selection?: CaseDurationAnchorSelection
+}
+
+/**
+ * A duration boundary on a change to one case field.
+ *
+ * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
+ * matches the status changing from new to in progress. The previous value is
+ * the field's value before the change, as recorded by the change before it.
+ */
+export type CaseDurationChangeAnchor_Output = {
+  /**
+   * A change anchor matches changes to one case field.
+   */
+  kind?: "change"
+  /**
+   * The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.
+   */
+  field: string
+  /**
+   * Match only changes from one of these values. Null in the list matches a field that had no value. Omit to match any value.
+   */
+  from_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.
+   */
+  to_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes by these actors. Omit to match any.
+   */
+  actor?: CaseDurationActorFilter | null
+  /**
+   * Whether to use the first or last matching change.
+   */
+  selection?: CaseDurationAnchorSelection
+}
+
+/**
+ * How a change was made, for an anchor's actor filter.
+ */
+export type CaseDurationChangeVia = "direct" | "workflow" | "mcp"
 
 /**
  * Create payload for case duration records.
@@ -3507,13 +3609,13 @@ export type CaseDurationDefinitionCreate = {
    */
   description?: string | null
   /**
-   * Event configuration that marks the start of the duration.
+   * The event or field change that starts the duration.
    */
-  start_anchor: CaseDurationEventAnchor
+  start_anchor: CaseDurationAnchor_Input
   /**
-   * Event configuration that marks the end of the duration.
+   * The event or field change that ends the duration.
    */
-  end_anchor: CaseDurationEventAnchor
+  end_anchor: CaseDurationAnchor_Input
 }
 
 /**
@@ -3529,13 +3631,13 @@ export type CaseDurationDefinitionRead = {
    */
   description?: string | null
   /**
-   * Event configuration that marks the start of the duration.
+   * The event or field change that starts the duration.
    */
-  start_anchor: CaseDurationEventAnchor
+  start_anchor: CaseDurationAnchor_Output
   /**
-   * Event configuration that marks the end of the duration.
+   * The event or field change that ends the duration.
    */
-  end_anchor: CaseDurationEventAnchor
+  end_anchor: CaseDurationAnchor_Output
   id: string
 }
 
@@ -3545,14 +3647,18 @@ export type CaseDurationDefinitionRead = {
 export type CaseDurationDefinitionUpdate = {
   name?: string | null
   description?: string | null
-  start_anchor?: CaseDurationEventAnchor | null
-  end_anchor?: CaseDurationEventAnchor | null
+  start_anchor?: CaseDurationAnchor_Input | null
+  end_anchor?: CaseDurationAnchor_Input | null
 }
 
 /**
  * Selection criteria describing an event boundary for a duration.
  */
 export type CaseDurationEventAnchor = {
+  /**
+   * An event anchor matches case events by type.
+   */
+  kind?: "event"
   /**
    * Case event type that should be matched for this anchor.
    */
@@ -5301,6 +5407,8 @@ export type ChangeSetRead = {
    */
   tool_call_id?: string | null
 }
+
+export type ChangeValue = string | number | boolean | null
 
 /**
  * How the actor made a change, when not directly.

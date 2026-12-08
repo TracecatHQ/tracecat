@@ -7,6 +7,7 @@ import type {
   CaseDurationAnchorSelection,
   CaseDurationDefinitionRead,
   CaseDurationDefinitionUpdate,
+  CaseDurationEventAnchor,
 } from "@/client"
 import { normalizeFilterValues } from "@/components/cases/case-duration-dialog"
 import {
@@ -50,6 +51,12 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useManagedResources } from "@/hooks/use-managed-resources"
+import {
+  type CaseDurationAnchorRead,
+  describeChangeAnchor,
+  hasChangeAnchor,
+  isChangeAnchor,
+} from "@/lib/case-durations"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
 import { useCaseFields, useCaseTagCatalog } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -78,9 +85,7 @@ const defaultToolbarProps: DataTableToolbarProps<CaseDurationDefinitionRead> = {
   },
 }
 
-function getAnchorFilterValues(
-  anchor: CaseDurationDefinitionRead["start_anchor"]
-): unknown {
+function getAnchorFilterValues(anchor: CaseDurationEventAnchor): unknown {
   if (isCaseEventFilterType(anchor.event_type)) {
     return anchor.filters?.new_values
   }
@@ -158,7 +163,20 @@ export function CaseDurationsTable({
     return editingDuration.id === updatingDurationId
   }, [isUpdating, editingDuration, updatingDurationId])
 
-  const renderAnchor = (anchor: CaseDurationDefinitionRead["start_anchor"]) => {
+  const renderAnchor = (anchor: CaseDurationAnchorRead) => {
+    if (isChangeAnchor(anchor)) {
+      return (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
+          <span className="font-medium">{describeChangeAnchor(anchor)}</span>
+          <Badge
+            variant="outline"
+            className="border-dashed px-2 py-0.5 whitespace-nowrap"
+          >
+            {SELECTION_LABELS[anchor.selection ?? "first"]}
+          </Badge>
+        </div>
+      )
+    }
     const { icon: Icon, label } = getCaseEventOption(anchor.event_type)
 
     const selection = anchor.selection ?? "first"
@@ -314,7 +332,10 @@ export function CaseDurationsTable({
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem
-                        disabled={isManaged("case_duration", row.original.id)}
+                        disabled={
+                          isManaged("case_duration", row.original.id) ||
+                          hasChangeAnchor(row.original)
+                        }
                         onClick={() => {
                           setEditingDuration(row.original)
                           setIsUpdateDialogOpen(true)

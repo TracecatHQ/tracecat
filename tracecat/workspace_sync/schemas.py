@@ -10,8 +10,10 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     StringConstraints,
+    Tag,
     field_validator,
     model_validator,
 )
@@ -21,7 +23,10 @@ from tracecat.case_types.schemas import (
     CaseTypeTask,
     CaseTypeTaskGroup,
 )
-from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
+from tracecat.cases.durations.schemas import (
+    CaseDurationAnchorSelection,
+    CaseDurationChangeAnchor,
+)
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.schemas import (
     CASE_TYPE_ICON_COLOR_DOC,
@@ -628,12 +633,33 @@ class CaseDurationAnchorSpec(BaseModel):
     )
 
 
+def _duration_anchor_spec_kind(value: Any) -> str:
+    if isinstance(value, CaseDurationChangeAnchor):
+        return "change"
+    if isinstance(value, dict) and value.get("kind") == "change":
+        return "change"
+    return "event"
+
+
+type CaseDurationAnchorSpecVariant = Annotated[
+    Annotated[CaseDurationAnchorSpec, Tag("event")]
+    | Annotated[CaseDurationChangeAnchor, Tag("change")],
+    Discriminator(_duration_anchor_spec_kind),
+]
+"""An event boundary, or (version 2) a field change boundary with ``kind: change``."""
+
+
 class CaseDurationResourceSpec(BaseModel):
-    """Canonical Git-owned desired state for a case duration metric."""
+    """Canonical Git-owned desired state for a case duration metric.
+
+    Version 1 anchors are event boundaries. Version 2 also allows change
+    anchors (``kind: change``); a duration with no change anchor is still
+    written as version 1, so existing repositories don't change.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    version: Literal[1, 2] = Field(default=1, description="Spec schema version.")
     type: Literal["case_duration"] = Field(
         default="case_duration", description="Resource type discriminator."
     )
@@ -645,12 +671,21 @@ class CaseDurationResourceSpec(BaseModel):
     description: str | None = Field(
         default=None, description="Optional metric description."
     )
-    start: CaseDurationAnchorSpec = Field(
-        description="Event boundary that starts the duration."
+    start: CaseDurationAnchorSpecVariant = Field(
+        description="Event or field change boundary that starts the duration."
     )
-    end: CaseDurationAnchorSpec = Field(
-        description="Event boundary that ends the duration."
+    end: CaseDurationAnchorSpecVariant = Field(
+        description="Event or field change boundary that ends the duration."
     )
+
+    @model_validator(mode="after")
+    def validate_version(self) -> CaseDurationResourceSpec:
+        has_change_anchor = isinstance(
+            self.start, CaseDurationChangeAnchor
+        ) or isinstance(self.end, CaseDurationChangeAnchor)
+        if has_change_anchor and self.version < 2:
+            raise ValueError("Change anchors (kind: change) need version: 2")
+        return self
 
 
 def _validate_response_action_target(

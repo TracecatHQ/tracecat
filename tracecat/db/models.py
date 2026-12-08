@@ -3788,7 +3788,13 @@ class CaseDropdownValue(Base):
 
 
 class CaseDurationDefinition(WorkspaceModel):
-    """Workspace-defined case duration metric anchored on case events."""
+    """Workspace-defined case duration metric anchored on case events.
+
+    Each side (start and end) is either an event anchor, stored in the
+    ``<side>_event_type``, ``_timestamp_path``, ``_field_filters`` and
+    ``_selection`` columns, or a change anchor, stored as a versioned JSON
+    document in ``<side>_anchor`` with ``<side>_event_type`` null.
+    """
 
     __tablename__ = "case_duration_definition"
     __table_args__ = (
@@ -3808,7 +3814,7 @@ class CaseDurationDefinition(WorkspaceModel):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    start_event_type: Mapped[CaseEventType] = mapped_column(nullable=False)
+    start_event_type: Mapped[CaseEventType | None] = mapped_column(nullable=True)
     start_timestamp_path: Mapped[str] = mapped_column(
         String(255), default="created_at", nullable=False
     )
@@ -3818,7 +3824,7 @@ class CaseDurationDefinition(WorkspaceModel):
     start_selection: Mapped[CaseDurationAnchorSelection] = mapped_column(
         default=CaseDurationAnchorSelection.FIRST, nullable=False
     )
-    end_event_type: Mapped[CaseEventType] = mapped_column(nullable=False)
+    end_event_type: Mapped[CaseEventType | None] = mapped_column(nullable=True)
     end_timestamp_path: Mapped[str] = mapped_column(
         String(255), default="created_at", nullable=False
     )
@@ -3827,6 +3833,16 @@ class CaseDurationDefinition(WorkspaceModel):
     )
     end_selection: Mapped[CaseDurationAnchorSelection] = mapped_column(
         default=CaseDurationAnchorSelection.FIRST, nullable=False
+    )
+    start_anchor: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="The start's change anchor as a versioned document, if it is one.",
+    )
+    end_anchor: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="The end's change anchor as a versioned document, if it is one.",
     )
 
     workspace: Mapped[Workspace] = relationship(

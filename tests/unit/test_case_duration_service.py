@@ -516,6 +516,8 @@ async def test_duration_definition_update_accepts_nested_anchor_models(
 
     updated = await definition_service.update_definition(definition.id, update_payload)
 
+    assert isinstance(updated.start_anchor, CaseDurationEventAnchor)
+    assert isinstance(updated.end_anchor, CaseDurationEventAnchor)
     assert updated.start_anchor.event_type == CaseEventType.STATUS_CHANGED
     assert updated.start_anchor.selection == CaseDurationAnchorSelection.LAST
     assert updated.start_anchor.filters == CaseDurationEventFilters(
@@ -527,6 +529,7 @@ async def test_duration_definition_update_accepts_nested_anchor_models(
     )
 
     persisted = await definition_service.get_definition(definition.id)
+    assert isinstance(persisted.start_anchor, CaseDurationEventAnchor)
     assert persisted.start_anchor.event_type == CaseEventType.STATUS_CHANGED
     assert persisted.start_anchor.selection == CaseDurationAnchorSelection.LAST
     assert persisted.start_anchor.filters == CaseDurationEventFilters(

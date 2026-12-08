@@ -12214,12 +12214,228 @@ export const $CaseDropdownValueSet = {
     "Request body for setting or clearing a dropdown value on a case.",
 } as const
 
+export const $CaseDurationActorFilter = {
+  properties: {
+    types: {
+      items: {
+        $ref: "#/components/schemas/ChangeActorType",
+      },
+      type: "array",
+      title: "Types",
+      description:
+        "Match only changes by these actor types. Empty matches any.",
+    },
+    via: {
+      items: {
+        $ref: "#/components/schemas/CaseDurationChangeVia",
+      },
+      type: "array",
+      title: "Via",
+      description:
+        "Match only changes made this way: directly, via a workflow, or via an MCP client. Empty matches any.",
+    },
+    overrides_only: {
+      type: "boolean",
+      title: "Overrides Only",
+      description:
+        "Match only a person's changes that replaced an agent's or a workflow's value (human overrides).",
+      default: false,
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "CaseDurationActorFilter",
+  description: `Which changes count, by who made them and how.
+
+Changes recorded before change sets existed have no actor, so any actor
+or via filter skips them.`,
+} as const
+
+export const $CaseDurationAnchor_Input = {
+  oneOf: [
+    {
+      $ref: "#/components/schemas/CaseDurationEventAnchor",
+    },
+    {
+      $ref: "#/components/schemas/CaseDurationChangeAnchor-Input",
+    },
+  ],
+} as const
+
+export const $CaseDurationAnchor_Output = {
+  oneOf: [
+    {
+      $ref: "#/components/schemas/CaseDurationEventAnchor",
+    },
+    {
+      $ref: "#/components/schemas/CaseDurationChangeAnchor-Output",
+    },
+  ],
+} as const
+
 export const $CaseDurationAnchorSelection = {
   type: "string",
   enum: ["first", "last"],
   title: "CaseDurationAnchorSelection",
   description:
     "Strategies for choosing which matching event should anchor a duration.",
+} as const
+
+export const $CaseDurationChangeAnchor_Input = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "change",
+      title: "Kind",
+      description: "A change anchor matches changes to one case field.",
+      default: "change",
+    },
+    field: {
+      type: "string",
+      title: "Field",
+      description:
+        "The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.",
+    },
+    from_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "From Values",
+      description:
+        "Match only changes from one of these values. Null in the list matches a field that had no value. Omit to match any value.",
+    },
+    to_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "To Values",
+      description:
+        "Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseDurationActorFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Match only changes by these actors. Omit to match any.",
+    },
+    selection: {
+      $ref: "#/components/schemas/CaseDurationAnchorSelection",
+      description: "Whether to use the first or last matching change.",
+      default: "first",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["field"],
+  title: "CaseDurationChangeAnchor",
+  description: `A duration boundary on a change to one case field.
+
+For example, \`\`field="status", from_values=["new"], to_values=["in_progress"]\`\`
+matches the status changing from new to in progress. The previous value is
+the field's value before the change, as recorded by the change before it.`,
+} as const
+
+export const $CaseDurationChangeAnchor_Output = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "change",
+      title: "Kind",
+      description: "A change anchor matches changes to one case field.",
+      default: "change",
+    },
+    field: {
+      type: "string",
+      title: "Field",
+      description:
+        "The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.",
+    },
+    from_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "From Values",
+      description:
+        "Match only changes from one of these values. Null in the list matches a field that had no value. Omit to match any value.",
+    },
+    to_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "To Values",
+      description:
+        "Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseDurationActorFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Match only changes by these actors. Omit to match any.",
+    },
+    selection: {
+      $ref: "#/components/schemas/CaseDurationAnchorSelection",
+      description: "Whether to use the first or last matching change.",
+      default: "first",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["field"],
+  title: "CaseDurationChangeAnchor",
+  description: `A duration boundary on a change to one case field.
+
+For example, \`\`field="status", from_values=["new"], to_values=["in_progress"]\`\`
+matches the status changing from new to in progress. The previous value is
+the field's value before the change, as recorded by the change before it.`,
+} as const
+
+export const $CaseDurationChangeVia = {
+  type: "string",
+  enum: ["direct", "workflow", "mcp"],
+  title: "CaseDurationChangeVia",
+  description: "How a change was made, for an anchor's actor filter.",
 } as const
 
 export const $CaseDurationCreate = {
@@ -12325,12 +12541,12 @@ export const $CaseDurationDefinitionCreate = {
       description: "Optional description providing more context.",
     },
     start_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the start of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Input",
+      description: "The event or field change that starts the duration.",
     },
     end_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the end of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Input",
+      description: "The event or field change that ends the duration.",
     },
   },
   type: "object",
@@ -12361,12 +12577,12 @@ export const $CaseDurationDefinitionRead = {
       description: "Optional description providing more context.",
     },
     start_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the start of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Output",
+      description: "The event or field change that starts the duration.",
     },
     end_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the end of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Output",
+      description: "The event or field change that ends the duration.",
     },
     id: {
       type: "string",
@@ -12409,7 +12625,7 @@ export const $CaseDurationDefinitionUpdate = {
     start_anchor: {
       anyOf: [
         {
-          $ref: "#/components/schemas/CaseDurationEventAnchor",
+          $ref: "#/components/schemas/CaseDurationAnchor-Input",
         },
         {
           type: "null",
@@ -12419,7 +12635,7 @@ export const $CaseDurationDefinitionUpdate = {
     end_anchor: {
       anyOf: [
         {
-          $ref: "#/components/schemas/CaseDurationEventAnchor",
+          $ref: "#/components/schemas/CaseDurationAnchor-Input",
         },
         {
           type: "null",
@@ -12434,6 +12650,13 @@ export const $CaseDurationDefinitionUpdate = {
 
 export const $CaseDurationEventAnchor = {
   properties: {
+    kind: {
+      type: "string",
+      const: "event",
+      title: "Kind",
+      description: "An event anchor matches case events by type.",
+      default: "event",
+    },
     event_type: {
       $ref: "#/components/schemas/CaseEventType",
       description: "Case event type that should be matched for this anchor.",
@@ -18356,6 +18579,26 @@ export const $ChangeSetRead = {
   required: ["actor_type"],
   title: "ChangeSetRead",
   description: "Who made a change, and how.",
+} as const
+
+export const $ChangeValue = {
+  anyOf: [
+    {
+      type: "string",
+    },
+    {
+      type: "integer",
+    },
+    {
+      type: "number",
+    },
+    {
+      type: "boolean",
+    },
+    {
+      type: "null",
+    },
+  ],
 } as const
 
 export const $ChangeVia = {
