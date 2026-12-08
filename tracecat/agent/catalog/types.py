@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
+from tracecat.agent.catalog.enums import PricingSource
 
 
 class ModelKey(NamedTuple):
@@ -165,24 +165,12 @@ class AgentCatalogTokenRates(BaseModel):
     )
 
 
-class ModelProfile(AgentCatalogTokenRates):
-    """Facts a first-party platform row's metadata carries for metering and runtimes."""
-
-    # Metadata also carries long-context tier rates and run capability flags.
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
-    max_input_tokens: int = Field(gt=0)
-    max_output_tokens: int = Field(gt=0)
-    reasoning_levels: tuple[ReasoningLevel, ...] = Field(min_length=1)
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CatalogModelFacts:
     """What a model's catalog row says of it: its limits, and whether it reasons
     and reads images.
 
-    Unlike ``ModelProfile``, which first-party rows must satisfy, this reads any
-    row: each fact is None when the row does not state it.
+    It reads any row: each fact is None when the row does not state it.
     """
 
     max_input_tokens: int | None = None
