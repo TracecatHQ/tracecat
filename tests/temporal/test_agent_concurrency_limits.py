@@ -54,7 +54,7 @@ from tests.temporal.test_durable_agent_workflow import (
 )
 from tracecat import config
 from tracecat.admission import gate
-from tracecat.admission.leases import LeaseStore
+from tracecat.admission.leases import LeaseStore, shutdown_lease_store
 from tracecat.admission.limits import clear_limits_cache
 from tracecat.admission.types import ConcurrencyResource, parse_not_admitted
 from tracecat.agent.common.stream_types import ToolCallContent
@@ -105,9 +105,11 @@ async def limits_enabled(
     monkeypatch.setattr(config, "TRACECAT__AGENT_TOOL_CALL_CAPACITY_WAIT_SECONDS", 1.0)
     clear_limits_cache()
     gate.reset_breaker()
+    await shutdown_lease_store()
     redis_wrapper = await get_redis_client()
     await redis_wrapper.close()
     yield
+    await shutdown_lease_store()
     await redis_wrapper.close()
     clear_limits_cache()
     gate.reset_breaker()

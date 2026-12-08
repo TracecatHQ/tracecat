@@ -79,6 +79,14 @@ class Deferred:
 type Admission = Admitted | Busy | Unenforced | Deferred
 
 
+@dataclass(frozen=True, slots=True)
+class AttemptResult:
+    """Outcome of one admission acquire attempt on the I/O thread."""
+
+    admission: Admission
+    io_loop_lag_seconds: float | None = None
+
+
 class NotAdmitted(BaseModel):
     """Activity result for an attempt that was not admitted.
 
