@@ -27,6 +27,7 @@ from claude_agent_sdk.types import (
     StreamEvent,
     SyncHookJSONOutput,
     SystemMessage,
+    TextBlock,
     ToolUseBlock,
 )
 
@@ -3686,6 +3687,174 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
         ).classification
         assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
         assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+    @pytest.mark.anyio
+    async def test_prepare_resume_and_mcp_encodes_session_data_once(
+        self,
+        mock_socket_writer: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Resume preparation canonicalizes and writes session bytes in a single pass."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        sdk_session_data = (
+            '{"type":"assistant","message":{"content":[{"type":"tool_use",'
+            '"name":"mcp__tracecat_registry__execute_tool"}]}}'
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+        )
+        payload = replace(
+            sample_init_payload,
+            sdk_session_id=sdk_session_id,
+            sdk_session_data=sdk_session_data,
+        )
+
+        with patch.object(
+            runtime,
+            "_session_data_for_disk",
+            wraps=runtime._session_data_for_disk,
+        ) as mock_for_disk:
+            await runtime._prepare_resume_and_mcp(payload, write_session_file=True)
+
+        assert mock_for_disk.call_count == 1
+        expected_bytes = (
+            b'{"type":"assistant","message":{"content":[{"type":"tool_use",'
+            b'"name":"mcp__tracecat-registry__execute_tool"}]}}\n'
+        )
+        assert runtime._sdk_session_id == sdk_session_id
+        assert runtime._last_seen_byte_offset == len(expected_bytes)
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        assert session_file.read_bytes() == expected_bytes
+
+    @pytest.mark.anyio
+    async def test_run_skips_per_token_fs_flushes_and_flushes_at_boundaries_and_exit(
+        self,
+        mock_socket_writer: MagicMock,
+        mock_claude_sdk_client: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+        tmp_path: Path,
+    ) -> None:
+        """Streaming token deltas must not wake FS flushes; boundaries and exit flush all lines."""
+        sdk_session_id = "eed8297f-26fb-4e00-905f-a10f0cf20704"
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer,
+            transport_factory=lambda _options: MagicMock(),
+            session_home_dir=tmp_path / "claude-home",
+            cwd=tmp_path / "claude-project",
+            cwd_setup_path=tmp_path / "claude-project",
+        )
+        session_file = runtime._get_session_file_path(sdk_session_id)
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        user_bytes = self._line_bytes(
+            {
+                "type": "user",
+                "uuid": "user-1",
+                "message": {"role": "user", "content": "hello"},
+            }
+        )
+        assistant_bytes = self._line_bytes(
+            {
+                "type": "assistant",
+                "uuid": "assistant-1",
+                "parentUuid": "user-1",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "world"}],
+                },
+            }
+        )
+        exit_bytes = self._line_bytes(
+            {
+                "type": "assistant",
+                "uuid": "assistant-exit",
+                "parentUuid": "assistant-1",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "flushed at exit"}],
+                },
+            }
+        )
+
+        reads_during_deltas = 0
+        in_delta_phase = False
+        orig_read = runtime_module.read_complete_lines_beneath
+
+        def spy_read(*args: Any, **kwargs: Any) -> tuple[bytes, int] | None:
+            nonlocal reads_during_deltas
+            if in_delta_phase:
+                reads_during_deltas += 1
+            return orig_read(*args, **kwargs)
+
+        async def mock_receive() -> Any:
+            nonlocal in_delta_phase
+            session_file.write_bytes(user_bytes)
+            yield StreamEvent(
+                uuid="se-start",
+                session_id=sdk_session_id,
+                event={"type": "message_start", "message": {"id": "msg_1"}},
+            )
+            in_delta_phase = True
+            for i in range(20):
+                yield StreamEvent(
+                    uuid=f"se-delta-{i}",
+                    session_id=sdk_session_id,
+                    event={
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "text_delta", "text": f"t{i}"},
+                    },
+                )
+                await asyncio.sleep(0)
+            in_delta_phase = False
+            with session_file.open("ab") as fh:
+                fh.write(assistant_bytes)
+            yield StreamEvent(
+                uuid="se-stop",
+                session_id=sdk_session_id,
+                event={"type": "message_stop"},
+            )
+            yield AssistantMessage(
+                content=[TextBlock(text="world")],
+                model="claude-3-5-sonnet-20241022",
+            )
+            with session_file.open("ab") as fh:
+                fh.write(exit_bytes)
+            yield ResultMessage(
+                subtype="success",
+                duration_ms=5,
+                duration_api_ms=4,
+                is_error=False,
+                num_turns=1,
+                session_id=sdk_session_id,
+                usage={},
+                result="world",
+            )
+
+        mock_claude_sdk_client.receive_response = mock_receive
+
+        with (
+            patch(
+                "tracecat.agent.runtime.claude_code.runtime.ClaudeSDKClient",
+                return_value=mock_claude_sdk_client,
+            ),
+            patch(
+                "tracecat.agent.runtime.claude_code.runtime.read_complete_lines_beneath",
+                side_effect=spy_read,
+            ),
+        ):
+            await runtime.run(sample_init_payload)
+
+        assert reads_during_deltas == 0
+        persisted_uuids = [
+            orjson.loads(line.line)["uuid"]
+            for call in mock_socket_writer.send_session_lines.await_args_list
+            for line in call.args[1]
+        ]
+        assert persisted_uuids == ["user-1", "assistant-1", "assistant-exit"]
 
 
 @pytest.mark.anyio
