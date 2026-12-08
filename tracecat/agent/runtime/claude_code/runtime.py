@@ -1897,6 +1897,7 @@ class ClaudeAgentRuntime:
 
         session_flush_task: asyncio.Task[None] | None = None
         transport: Transport | None = None
+        exit_flush_attempted = False
 
         # Stable per-session working directory for the Claude Code CLI.
         # IMPORTANT: Must be deterministic per session_id. The CLI indexes
@@ -2063,7 +2064,7 @@ class ClaudeAgentRuntime:
                             if event_type != "ping":
                                 unified = self._stream_adapter.to_unified_event(message)
                                 await self._event_writer.send_stream_event(unified)
-                            if event_type == "message_stop":
+                            if event_type in ("message_start", "message_stop"):
                                 self._session_flush_event.set()
 
                         elif isinstance(message, ResultMessage):
@@ -2096,12 +2097,23 @@ class ClaudeAgentRuntime:
                         pass
 
             # CLI has exited — session file is fully flushed.
+            exit_flush_attempted = True
             await self._emit_new_session_lines(
                 is_approval_continuation=payload.is_approval_continuation
             )
             log_benchmark_phase("runtime_complete")
 
         except Exception as e:
+            if not exit_flush_attempted and self._sdk_session_id:
+                try:
+                    await self._emit_new_session_lines(
+                        is_approval_continuation=payload.is_approval_continuation
+                    )
+                except Exception as flush_err:
+                    logger.warning(
+                        "Failed to flush session lines after runtime error",
+                        error=str(flush_err),
+                    )
             # The SDK reports a dead sandbox process as a plain Exception, so
             # recover the exit code the transport recorded before attributing.
             error: Exception = _sandbox_process_exit_error(transport) or e
