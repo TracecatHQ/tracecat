@@ -429,12 +429,16 @@ const VIA_SUMMARY_LABELS: Record<CaseDurationChangeVia, string> = {
   mcp: "via MCP",
 }
 
-/** Readable parts of a change anchor, for the definitions table. */
+/** Readable parts of a change anchor, for the table and the builder. */
 export interface ChangeAnchorSummary {
   field: string
   /** What the anchor matches, such as "Status changed" or "Attachment added". */
   title: string
+  /** Set for attachment anchors converted from the old attachment events. */
+  attachmentChange: AttachmentChange | null
+  /** The from values, named and joined; null matches any value. */
   from: string | null
+  /** The to values, named and joined; null matches any value. */
   to: string | null
   actor: string | null
   ignoreCreation: boolean
@@ -472,6 +476,7 @@ export function summarizeChangeAnchor(
     return {
       field,
       title: ATTACHMENT_CHANGE_LABELS[attachmentChange],
+      attachmentChange,
       from: null,
       to: null,
       actor,
@@ -481,6 +486,7 @@ export function summarizeChangeAnchor(
   return {
     field,
     title: `${field} changed`,
+    attachmentChange: null,
     from: formatValues(anchor.from_values),
     to: formatValues(anchor.to_values),
     actor,

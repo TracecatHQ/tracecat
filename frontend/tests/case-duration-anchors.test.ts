@@ -517,6 +517,7 @@ describe("summarizeChangeAnchor", () => {
     ).toEqual({
       field: "Assignee",
       title: "Assignee changed",
+      attachmentChange: null,
       from: "No one",
       to: "Ada Analyst",
       actor: "User, directly, overrides only",
@@ -552,6 +553,7 @@ describe("summarizeChangeAnchor", () => {
       })
     ).toMatchObject({
       title: "Attachment added",
+      attachmentChange: "added",
       from: null,
       to: null,
     })
@@ -563,6 +565,7 @@ describe("summarizeChangeAnchor", () => {
       })
     ).toMatchObject({
       title: "Attachment removed",
+      attachmentChange: "removed",
       from: null,
       to: null,
     })

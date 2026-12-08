@@ -260,3 +260,19 @@ it("describes attachment anchors converted from events", () => {
     within(from).getByText("Matches attachments being added.")
   ).toBeInTheDocument()
 })
+
+it("describes stored values on fields without a picker", () => {
+  renderDialog({
+    ...initialValues,
+    start: anchorToFormValues({
+      kind: "change",
+      field: "summary",
+      to_values: ["Resolved"],
+    }),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  expect(
+    within(from).getByText("Matches changes from any value to Resolved.")
+  ).toBeInTheDocument()
+})

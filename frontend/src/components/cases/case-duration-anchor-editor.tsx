@@ -3,7 +3,6 @@
 import type { LucideIcon } from "lucide-react"
 import { useMemo } from "react"
 import { useFormContext, useWatch } from "react-hook-form"
-import type { ChangeValue } from "@/client"
 import {
   ACTOR_TYPE_OPTIONS,
   ACTOR_VIA_OPTIONS,
@@ -13,11 +12,11 @@ import {
   decodeChangeValue,
   encodeChangeValue,
   formatChangeValue,
-  getAttachmentChange,
   getChangeValuePicker,
   isOccurrenceEventType,
   MEMBERSHIP_OPTIONS,
   OCCURRENCE_EVENT_TYPES,
+  summarizeChangeAnchor,
   UNKNOWN_ACTOR_TYPE_OPTION,
 } from "@/components/cases/case-duration-anchors"
 import {
@@ -465,33 +464,25 @@ function NoPickerNote({
     name: `${side}.fromValues`,
   })
   const toValues = useWatch({ control: form.control, name: `${side}.toValues` })
-  const format = (values: ChangeValue[]) =>
-    values.length > 0
-      ? values
-          .map((value) => formatChangeValue(fieldKey, value, lookups))
-          .join(", ")
-      : "any value"
-
-  const attachmentChange = getAttachmentChange(fieldKey, fromValues, toValues)
-  if (attachmentChange) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        Matches attachments being {attachmentChange}.
-      </p>
-    )
-  }
-  if (fromValues.length === 0 && toValues.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        Matches any change to this field.
-      </p>
-    )
-  }
-  return (
-    <p className="text-xs text-muted-foreground">
-      Matches changes from {format(fromValues)} to {format(toValues)}.
-    </p>
+  const { attachmentChange, from, to } = summarizeChangeAnchor(
+    {
+      kind: "change",
+      field: fieldKey,
+      from_values: fromValues,
+      to_values: toValues,
+    },
+    lookups
   )
+
+  let text: string
+  if (attachmentChange) {
+    text = `Matches attachments being ${attachmentChange}.`
+  } else if (from === null && to === null) {
+    text = "Matches any change to this field."
+  } else {
+    text = `Matches changes from ${from ?? "any value"} to ${to ?? "any value"}.`
+  }
+  return <p className="text-xs text-muted-foreground">{text}</p>
 }
 
 function CheckboxField({
