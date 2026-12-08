@@ -3,13 +3,12 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
-from typing import Any, Literal, NamedTuple, NotRequired, Self, TypedDict
+from typing import Annotated, Any, Literal, NamedTuple, NotRequired, Self, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import read_reasoning_levels
 
 
@@ -147,21 +146,16 @@ MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-class PricingRowValues(TypedDict):
-    """Row shape passed to ``insert(AgentCatalogPricing).values(...)``."""
+TOKEN_RATE_FIELDS = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
+)
+"""Per-token rate names, in LiteLLM's spelling, shared by base and long-context tiers."""
 
-    organization_id: UUID | None
-    catalog_id: UUID
-    source: PricingSource
-    input_cost_per_token: Decimal
-    output_cost_per_token: Decimal
-    cache_read_input_token_cost: Decimal | None
-    cache_creation_input_token_cost: Decimal | None
-    long_context_threshold_tokens: int | None
-    long_context_input_cost_per_token: Decimal | None
-    long_context_output_cost_per_token: Decimal | None
-    long_context_cache_read_input_token_cost: Decimal | None
-    long_context_cache_creation_input_token_cost: Decimal | None
+TokenRate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+"""A USD per-token rate."""
 
 
 class AgentCatalogLongContextRates(BaseModel):
@@ -175,16 +169,10 @@ class AgentCatalogLongContextRates(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     threshold_tokens: int = Field(gt=0, le=2_147_483_647)
-    input_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
-    output_cost_per_token: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    cache_read_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    cache_creation_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
+    input_cost_per_token: TokenRate
+    output_cost_per_token: TokenRate | None = None
+    cache_read_input_token_cost: TokenRate | None = None
+    cache_creation_input_token_cost: TokenRate | None = None
 
 
 class AgentCatalogCustomerLongContextRates(BaseModel):
@@ -192,18 +180,10 @@ class AgentCatalogCustomerLongContextRates(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    input_cost_per_token: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    output_cost_per_token: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    cache_read_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    cache_creation_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
+    input_cost_per_token: TokenRate | None = None
+    output_cost_per_token: TokenRate | None = None
+    cache_read_input_token_cost: TokenRate | None = None
+    cache_creation_input_token_cost: TokenRate | None = None
 
 
 class AgentCatalogBaseTokenRates(BaseModel):
@@ -211,14 +191,10 @@ class AgentCatalogBaseTokenRates(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    input_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
-    output_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
-    cache_read_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    cache_creation_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
+    input_cost_per_token: TokenRate
+    output_cost_per_token: TokenRate
+    cache_read_input_token_cost: TokenRate | None = None
+    cache_creation_input_token_cost: TokenRate | None = None
 
 
 class AgentCatalogTokenRates(AgentCatalogBaseTokenRates):

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ValidationError
 from tracecat.agent.bedrock import resolve_foundation_model_id
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
-    AgentCatalogCustomerLongContextRates,
+    TOKEN_RATE_FIELDS,
     AgentCatalogCustomerRates,
     AgentCatalogTokenRates,
 )
@@ -31,12 +31,9 @@ from tracecat.logger import logger
 _LITELLM_COST_MAP_FILENAME = "model_prices_and_context_window_backup.json"
 # LiteLLM's long-context keys, e.g. ``input_cost_per_token_above_200k_tokens``.
 _LONG_CONTEXT_RATE_KEY = re.compile(
-    r"(?P<rate>input_cost_per_token|output_cost_per_token"
-    r"|cache_read_input_token_cost|cache_creation_input_token_cost)"
+    rf"(?P<rate>{'|'.join(TOKEN_RATE_FIELDS)})"
     r"_above_(?P<threshold>\d+)(?P<thousands>k?)_tokens"
 )
-# Per-token rate fields shared by base and long-context tier rates.
-_TOKEN_RATE_FIELDS = set(AgentCatalogCustomerLongContextRates.model_fields)
 
 
 def _string(value: object) -> str | None:
@@ -195,7 +192,7 @@ def price_usage(
         if source is None:
             continue
         for field, rate in source.model_dump(
-            include=_TOKEN_RATE_FIELDS, exclude_none=True
+            include=set(TOKEN_RATE_FIELDS), exclude_none=True
         ).items():
             rates.setdefault(field, rate)
     # Input and output rates are required, so some source sets both.

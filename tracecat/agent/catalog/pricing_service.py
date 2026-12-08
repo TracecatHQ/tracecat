@@ -14,12 +14,12 @@ from tracecat.agent.catalog.pricing import resolve_list_rates
 from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogRead
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
+    TOKEN_RATE_FIELDS,
     AgentCatalogCustomerLongContextRates,
     AgentCatalogCustomerRates,
     AgentCatalogLongContextRates,
     AgentCatalogTokenRates,
     CatalogCallPricing,
-    PricingRowValues,
 )
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentCatalog, AgentCatalogPricing
@@ -34,17 +34,13 @@ class MissingListLongContextTierError(TracecatValidationError):
     """Customer long-context rates on a model whose list rates have no long-context tier."""
 
 
+# Each tier rate's column, keyed by the rate name.
+_LONG_CONTEXT_COLUMNS = {field: f"long_context_{field}" for field in TOKEN_RATE_FIELDS}
 # Columns an upsert overwrites when a row already exists.
 _RATE_COLUMNS = (
-    "input_cost_per_token",
-    "output_cost_per_token",
-    "cache_read_input_token_cost",
-    "cache_creation_input_token_cost",
+    *TOKEN_RATE_FIELDS,
     "long_context_threshold_tokens",
-    "long_context_input_cost_per_token",
-    "long_context_output_cost_per_token",
-    "long_context_cache_read_input_token_cost",
-    "long_context_cache_creation_input_token_cost",
+    *_LONG_CONTEXT_COLUMNS.values(),
 )
 
 
@@ -58,47 +54,28 @@ def _row_values(
     organization_id: UUID | None,
     source: PricingSource,
     rates: AgentCatalogTokenRates | AgentCatalogCustomerRates,
-) -> PricingRowValues:
+) -> dict[str, object]:
+    """Row values for ``insert(AgentCatalogPricing)``."""
     tier = rates.long_context
     return {
         "organization_id": organization_id,
         "catalog_id": catalog_id,
         "source": source,
-        "input_cost_per_token": Decimal(str(rates.input_cost_per_token)),
-        "output_cost_per_token": Decimal(str(rates.output_cost_per_token)),
-        "cache_read_input_token_cost": _decimal(rates.cache_read_input_token_cost),
-        "cache_creation_input_token_cost": _decimal(
-            rates.cache_creation_input_token_cost
-        ),
+        **{field: _decimal(getattr(rates, field)) for field in TOKEN_RATE_FIELDS},
         # Customer rows store no threshold; pricing uses the list tier's.
         "long_context_threshold_tokens": tier.threshold_tokens
         if isinstance(tier, AgentCatalogLongContextRates)
         else None,
-        "long_context_input_cost_per_token": _decimal(tier.input_cost_per_token)
-        if tier
-        else None,
-        "long_context_output_cost_per_token": _decimal(tier.output_cost_per_token)
-        if tier
-        else None,
-        "long_context_cache_read_input_token_cost": _decimal(
-            tier.cache_read_input_token_cost
-        )
-        if tier
-        else None,
-        "long_context_cache_creation_input_token_cost": _decimal(
-            tier.cache_creation_input_token_cost
-        )
-        if tier
-        else None,
+        **{
+            column: _decimal(getattr(tier, field)) if tier else None
+            for field, column in _LONG_CONTEXT_COLUMNS.items()
+        },
     }
 
 
 def _tier_rates(row: AgentCatalogPricing) -> dict[str, Decimal | None]:
     return {
-        "input_cost_per_token": row.long_context_input_cost_per_token,
-        "output_cost_per_token": row.long_context_output_cost_per_token,
-        "cache_read_input_token_cost": row.long_context_cache_read_input_token_cost,
-        "cache_creation_input_token_cost": row.long_context_cache_creation_input_token_cost,
+        field: getattr(row, column) for field, column in _LONG_CONTEXT_COLUMNS.items()
     }
 
 
@@ -121,7 +98,7 @@ def _customer_rates(row: AgentCatalogPricing) -> AgentCatalogCustomerRates:
     return rates.model_copy(update={"long_context": long_context})
 
 
-def _upsert(rows: Sequence[PricingRowValues]) -> Insert:
+def _upsert(rows: Sequence[Mapping[str, object]]) -> Insert:
     stmt = insert(AgentCatalogPricing).values(list(rows))
     return stmt.on_conflict_do_update(
         index_elements=["catalog_id", "organization_id", "source"],
