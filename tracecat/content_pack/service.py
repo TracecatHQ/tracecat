@@ -125,7 +125,18 @@ class ContentPackService(BaseWorkspaceService):
     # === Status ===
 
     async def get_status(self) -> ContentPackRead:
-        """Compute every status in the content pack for this workspace."""
+        """Compute every status in the content pack for this workspace.
+
+        Raises:
+            ContentPackDisabledError: When the content pack is disabled.
+        """
+        if not content_pack_enabled():
+            raise ContentPackDisabledError(
+                "The built-in content pack is only available on single-tenant "
+                "(OSS) deployments with the builtin-content-pack feature flag "
+                "enabled.",
+                detail={"code": "content_pack_disabled"},
+            )
         facts = await ContentPackFactsService(
             self.session, role=self.role
         ).connection_facts()

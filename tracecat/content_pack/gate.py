@@ -20,6 +20,7 @@ from tracecat.content_pack.evaluate import (
     missing_slot_connections,
 )
 from tracecat.content_pack.facts import ContentPackFactsService
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.content_pack.types import (
     CONTENT_PACK_SOURCE_ID_PREFIX,
@@ -115,7 +116,8 @@ async def gate_resolved_skills(
         BuiltinAgentUnavailableError: When a managed builtin agent has an empty
             required slot.
     """
-    if role.workspace_id is None:
+    # Flag off: the pack files may not ship (package installs), so never read them.
+    if not content_pack_enabled() or role.workspace_id is None:
         return list(resolved_skills)
     manifest = load_manifest()
     builtin_skills = builtin_skill_slugs(manifest)

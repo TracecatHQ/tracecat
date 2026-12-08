@@ -12806,7 +12806,8 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
     `last_test` result), skill, agent, workflow (with schedule state and
     readiness), and table in the content pack, whether the default model is
     usable, and install status including deployed version and managed-rollout
-    ownership.
+    ownership. Refused unless the built-in content pack is enabled
+    (single-tenant with the `builtin-content-pack` feature flag).
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -12816,6 +12817,8 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
+    except ContentPackDisabledError as e:
+        raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to get content pack status", error=str(e))
         raise ToolError(f"Failed to get content pack status: {e}") from None

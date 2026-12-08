@@ -64,6 +64,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate
 from tracecat.cases.service import CasesService
+from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import (
     AgentCatalog,
     AgentChannelBot,
@@ -2009,6 +2010,46 @@ class TestAgentPresetService:
         resolved_skill = config.resolved_skills[0]
         assert resolved_skill.skill_version_id == skill_version_two.id
         assert resolved_skill.skill_name == "latest-skill-v2"
+
+    async def test_resolve_config_with_skills_never_reads_pack_when_flag_off(
+        self,
+        configure_minio_for_skills,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+        session: AsyncSession,
+        svc_role: Role,
+        agent_preset_service: AgentPresetService,
+    ) -> None:
+        """Package installs may not ship the pack; flag-off runs must not need it."""
+        monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+        monkeypatch.setattr(
+            config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing")
+        )
+        load_manifest.cache_clear()
+        skill_service = SkillService(session=session, role=svc_role)
+        created_skill = await skill_service.create_skill(
+            SkillCreate(name="flag-off-skill")
+        )
+        await skill_service.publish_skill(created_skill.id)
+        created_preset = await agent_preset_service.create_preset(
+            AgentPresetCreate(
+                name="Flag off preset",
+                instructions="Use the selected skill",
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                skills=[AgentPresetSkillBindingBase(skill_id=created_skill.id)],
+            )
+        )
+
+        try:
+            resolved = await agent_preset_service.resolve_agent_preset_config(
+                preset_id=created_preset.id
+            )
+        finally:
+            load_manifest.cache_clear()
+
+        assert resolved.resolved_skills is not None
+        assert [ref.skill_id for ref in resolved.resolved_skills] == [created_skill.id]
 
     @pytest.mark.parametrize("resolve_dependencies_from_heads", [True, False])
     async def test_resolve_config_omits_deleted_skill(

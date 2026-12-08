@@ -33,6 +33,7 @@ from tracecat.content_pack.manifest import (
 )
 from tracecat.content_pack.schemas import InstallStatusRead, ModelStatusRead
 from tracecat.content_pack.service import (
+    ContentPackDisabledError,
     ContentPackService,
 )
 from tracecat.content_pack.types import (
@@ -312,7 +313,15 @@ def workspace_role() -> Role:
 
 
 @pytest.fixture
-def facts_with(monkeypatch: pytest.MonkeyPatch):
+def content_pack_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+
+
+@pytest.fixture
+def facts_with(monkeypatch: pytest.MonkeyPatch, content_pack_on: None):
     calls: list[str] = []
 
     def _set(facts: ConnectionFacts) -> list[str]:
@@ -453,6 +462,38 @@ async def test_gate_refuses_unavailable_builtin_agent(
     assert detail is not None
     assert detail["code"] == "builtin_agent_unavailable"
     assert detail["missing_slots"] == {"edr": ["CrowdStrike Falcon", "SentinelOne"]}
+
+
+@pytest.mark.anyio
+async def test_gate_never_reads_the_pack_when_disabled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workspace_role: Role
+) -> None:
+    """Package installs may not ship the pack, so flag-off runs never load it."""
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing"))
+    load_manifest.cache_clear()
+    refs = [_ref("tc-edr-crowdstrike"), _ref("mine")]
+    try:
+        result = await gate_resolved_skills(
+            session=cast(Any, None),
+            role=workspace_role,
+            preset_id=uuid.uuid4(),
+            resolved_skills=refs,
+        )
+    finally:
+        load_manifest.cache_clear()
+    assert result == refs
+
+
+@pytest.mark.anyio
+async def test_status_refused_when_disabled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workspace_role: Role
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing"))
+    svc = ContentPackService(cast(Any, None), role=workspace_role)
+    with pytest.raises(ContentPackDisabledError):
+        await svc.get_status()
 
 
 # === Snapshot, writer scopes and pack versions ===

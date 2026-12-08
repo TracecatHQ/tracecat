@@ -48,7 +48,13 @@ async def get_content_pack(
     session: AsyncDBSession,
 ) -> ContentPackRead:
     """Return the content pack with every status computed for this workspace."""
-    return await ContentPackService(session, role=role).get_status()
+    try:
+        return await ContentPackService(session, role=role).get_status()
+    except ContentPackDisabledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_error_detail(exc),
+        ) from exc
 
 
 @router.post(
