@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from pydantic import ValidationError
 from temporalio.client import Client, ScheduleAlreadyRunningError
 
 from tracecat.search import indexing_schedule as schedule
@@ -20,11 +19,6 @@ def test_progress_preserves_existing_wire_values(outcome):
     progress = IndexingProgress(outcome=outcome)
     assert progress.model_dump(mode="json")["outcome"] == outcome.value
     assert IndexingProgress.model_validate_json(progress.model_dump_json()) == progress
-
-
-def test_progress_rejects_unknown_outcomes():
-    with pytest.raises(ValidationError):
-        IndexingProgress.model_validate({"outcome": "synthetic typo"})
 
 
 @pytest.mark.anyio

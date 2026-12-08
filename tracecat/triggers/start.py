@@ -19,10 +19,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from enum import StrEnum
 from html import escape
-from typing import Any
+from typing import Any, Literal
 
 import orjson
+from opentelemetry import metrics
 from pydantic import ValidationError
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,10 +63,39 @@ from tracecat.triggers.dispatch_types import (
     StartOutcome,
     WorkflowTarget,
 )
+from tracecat.triggers.enums import TriggerTargetType
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 TRIGGER_SERVICE_ID: InternalServiceID = "tracecat-triggers"
+
+type StartMetricOutcome = Literal[
+    "started", "already_started", "failed", "deferred", "queued", "dropped"
+]
+
+_METER = metrics.get_meter("tracecat.triggers")
+_STARTS = _METER.create_counter(
+    "triggers.dispatch.starts",
+    description=(
+        "Target starts by target type and outcome: started, already_started, "
+        "failed, deferred, queued or dropped (cannot start; not retried)."
+    ),
+)
+
+
+def record_trigger_start(
+    target_type: TriggerTargetType, outcome: StartMetricOutcome
+) -> None:
+    """Record one trigger target start outcome on ``triggers.dispatch.starts``."""
+    _STARTS.add(1, {"target_type": target_type.value, "outcome": outcome})
+
+
+class WorkflowPublishState(StrEnum):
+    """Validity of a workflow's published definition for trigger starts."""
+
+    VALID = "valid"
+    INVALID = "invalid"
+
 
 # Inputs that fail every attempt the same way, such as a malformed preset or
 # an execution timeout too large to convert. Retrying cannot help, so the
@@ -159,6 +190,20 @@ def trigger_service_role(workspace_id: uuid.UUID, organization_id: uuid.UUID) ->
     )
 
 
+def _validate_published_definition(
+    content: Any, registry_lock: Any
+) -> PublishedWorkflow | None:
+    """Validate one published workflow definition row as dispatch starts do."""
+    if not content:
+        return None
+    try:
+        dsl = DSLInput.model_validate(content)
+        lock = RegistryLock.model_validate(registry_lock) if registry_lock else None
+    except (ValidationError, TracecatDSLError):
+        return None
+    return PublishedWorkflow(dsl=dsl, registry_lock=lock)
+
+
 async def published_workflows(
     session: AsyncSession, workflow_ids: set[uuid.UUID]
 ) -> dict[uuid.UUID, PublishedWorkflow]:
@@ -189,17 +234,61 @@ async def published_workflows(
     for workflow_id, content, registry_lock in rows.tuples():
         if workflow_id is None or not content:
             continue
-        try:
-            dsl = DSLInput.model_validate(content)
-            lock = RegistryLock.model_validate(registry_lock) if registry_lock else None
-        except (ValidationError, TracecatDSLError):
+        validated = _validate_published_definition(content, registry_lock)
+        if validated is None:
             logger.warning(
                 "Published workflow definition is invalid; its trigger runs are dropped",
                 workflow_id=str(workflow_id),
             )
             continue
-        published[workflow_id] = PublishedWorkflow(dsl=dsl, registry_lock=lock)
+        published[workflow_id] = validated
     return published
+
+
+async def workflow_publish_states(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_ids: set[uuid.UUID],
+) -> dict[uuid.UUID, WorkflowPublishState]:
+    """Check whether each workflow has a valid published definition, in one query.
+
+    Workflows with no matching definition row (or empty content) are omitted
+    from the returned mapping. Uses ``_validate_published_definition`` so
+    read-time health matches ``published_workflows`` without logging warnings
+    on read.
+    """
+    if not workflow_ids:
+        return {}
+    rows = await session.execute(
+        select(
+            WorkflowDefinition.workflow_id,
+            WorkflowDefinition.content,
+            WorkflowDefinition.registry_lock,
+        )
+        .join(
+            Workflow,
+            and_(
+                Workflow.id == WorkflowDefinition.workflow_id,
+                Workflow.workspace_id == WorkflowDefinition.workspace_id,
+                Workflow.version == WorkflowDefinition.version,
+            ),
+        )
+        .where(
+            WorkflowDefinition.workspace_id == workspace_id,
+            WorkflowDefinition.workflow_id.in_(workflow_ids),
+        )
+    )
+    states: dict[uuid.UUID, WorkflowPublishState] = {}
+    for workflow_id, content, registry_lock in rows.tuples():
+        if workflow_id is None or not content:
+            continue
+        if states.get(workflow_id) is WorkflowPublishState.VALID:
+            continue
+        if _validate_published_definition(content, registry_lock) is not None:
+            states[workflow_id] = WorkflowPublishState.VALID
+        else:
+            states[workflow_id] = WorkflowPublishState.INVALID
+    return states
 
 
 async def live_presets(

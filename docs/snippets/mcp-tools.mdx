@@ -185,6 +185,12 @@
   Use this to see run history, check which runs succeeded or failed, and find execution IDs for deeper inspection with `get_workflow_execution`.
 </ResponseField>
 
+<ResponseField name="list_workflow_activity" type="tool">
+  List who did what to a workflow in the last 7 days, newest first.
+
+  Covers who created, updated, published or deleted the workflow (updates keep old and new settings, schedules and case trigger, and the refs of changed actions), who started each run (with its trigger type and status), and who viewed a run in the UI. Works for a deleted workflow too.
+</ResponseField>
+
 <ResponseField name="rerun_workflow_execution" type="tool">
   Rerun a past execution against the draft or a published version.
 
@@ -282,11 +288,13 @@
 <ResponseField name="list_triggers" type="tool">
   List triggers with their config and bindings, newest first by default.
 
-  A trigger is a rule over events; its bindings start a Workflow or an Agent for each matching event. Kind `object_storage` fires once per object created in its source whose key starts with `config.key_prefix`. Kind `schedule` is a workflow schedule (the same one a workflow's `schedules` holds): it runs its own workflow on `config.cron` or `config.every`, and, with the `trigger_targets` plan feature, its other online bindings too. Kind `webhook` is a workflow's webhook (the one `get_webhook` shows), listed once it has been turned on: it runs its one bound workflow for each request to `config.url`. Kind `case_trigger` is a workflow's case trigger (the one `get_case_trigger` shows), listed once it has been turned on or made a trigger with `create_trigger`, or a case trigger with no workflow of its own (`config.workflow_id` null): it starts its online bindings for each case event in `config.event_types`. Kind `table` fires once for each row of `config.table_id` that is inserted or updated (`config.operations`) and matches `config.filter`. Forms are not listed here, though an online form starts its workflow on each submission: `list_forms` lists them, and they are managed with the form tools only.
+  A trigger is a rule over events; its bindings start a Workflow or an Agent for each matching event. Kind `object_storage` fires once per object created in its source whose key starts with `config.key_prefix`. Kind `schedule` is a workflow schedule (the same one a workflow's `schedules` holds): it runs its own workflow on `config.cron` or `config.every`, and, with the `trigger_targets` plan feature, its other online bindings too. Kind `webhook` is a workflow's webhook (the one `get_webhook` shows), listed once it has been turned on: it runs its one bound workflow for each request to `config.url`. Kind `case_trigger` is a workflow's case trigger (the one `get_case_trigger` shows), listed once it has been turned on or made a trigger with `create_trigger`, or a case trigger with no workflow of its own (`config.workflow_id` null): it starts its online bindings for each case event in `config.event_types`. Kind `table` fires once for each row of `config.table_id` that is inserted or updated (`config.operations`) and matches `config.filter`. Forms are not listed here, though an online form starts its workflow on each submission: `list_forms` lists them, and they are managed with the form tools only. Each binding carries `health` (`ok` or `cannot_start`) and a plain-language `health_reason` when its target cannot start (for example, an unpublished or invalid workflow definition, or a deleted workflow or agent preset).
 </ResponseField>
 
 <ResponseField name="get_trigger" type="tool">
   Get a trigger with its config and bindings.
+
+  Each binding carries `health` (`ok` or `cannot_start`) and a plain-language `health_reason` when its target cannot start.
 </ResponseField>
 
 <ResponseField name="list_trigger_runs" type="tool">
@@ -332,7 +340,7 @@
 <ResponseField name="create_trigger_binding" type="tool">
   Bind a trigger to a Workflow or an Agent, so each event starts it.
 
-  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `schedule` trigger always starts its own workflow, and with the `trigger_targets` plan feature also every other online target, once per fire (an agent gets the scheduled time and the schedule's inputs as data); without the feature it takes no other target. A `webhook` trigger always keeps its own workflow; other targets need the `trigger_targets` plan feature and wait mode off (`awaitable` false, set with `update_trigger`). A webhook target gets the request as today's webhook run does; an agent gets the request body only, as data. A `case_trigger` trigger takes other targets with the `trigger_targets` plan feature, and each case event starts every online one once; its own workflow's binding cannot be changed or removed. Its binding also needs `case:read`, since each case event reaches the target. A `table` trigger's binding also needs `table:read`, since each row reaches the target.
+  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `schedule` trigger always starts its own workflow, and with the `trigger_targets` plan feature also every other online target, once per fire (an agent gets the scheduled time and the schedule's inputs as data); without the feature it takes no other target. A `webhook` trigger always keeps its own workflow; other targets need the `trigger_targets` plan feature and wait mode off (`awaitable` false, set with `update_trigger`). A webhook target gets the request as today's webhook run does; an agent gets the request body only, as data. A `case_trigger` trigger takes other targets with the `trigger_targets` plan feature, and each case event starts every online one once; its own workflow's binding cannot be changed or removed. Its binding also needs `case:read`, since each case event reaches the target. A `table` trigger's binding also needs `table:read`, since each row reaches the target. Binding an unpublished workflow still succeeds and returns `health: "cannot_start"` with a plain-language `health_reason` warning.
 </ResponseField>
 
 <ResponseField name="update_trigger_binding" type="tool">

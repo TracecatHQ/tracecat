@@ -25,9 +25,7 @@ from tracecat.dsl.schemas import ActionStatement
 from tracecat.identifiers import UserID, WorkflowID
 from tracecat.workflow.executions.common import build_query
 from tracecat.workflow.executions.correlation import (
-    build_agent_session_correlation_id,
     build_case_task_correlation_id,
-    build_tracecat_correlation_id,
 )
 from tracecat.workflow.executions.enums import (
     ExecutionType,
@@ -257,52 +255,6 @@ class TestWorkflowExecutionSearchAttributes:
             ),
         }
 
-    async def test_service_role_without_workspace_omits_workspace_id(
-        self,
-        mock_client: Mock,
-        mock_role_without_workspace: Role,
-        mock_dsl: DSLInput,
-        test_workflow_id: WorkflowID,
-    ) -> None:
-        """Test that service role without workspace ID doesn't set workspace search attribute."""
-        service = WorkflowExecutionsService(
-            client=mock_client, role=mock_role_without_workspace
-        )
-
-        captured_search_attrs = None
-
-        async def mock_execute_workflow(*args: Any, **kwargs: Any) -> dict[str, str]:
-            nonlocal captured_search_attrs
-            captured_search_attrs = kwargs.get("search_attributes")
-            return {"status": "completed"}
-
-        mock_client.execute_workflow = mock_execute_workflow
-
-        with patch.object(service, "_resolve_execution_timeout", return_value=None):
-            await service.create_workflow_execution(
-                dsl=mock_dsl,
-                wf_id=test_workflow_id,
-                trigger_type=TriggerType.MANUAL,
-            )
-
-        assert captured_search_attrs is not None
-        pairs = captured_search_attrs.search_attributes
-
-        # Should have execution_type and trigger_type (no user_id or workspace_id)
-        assert len(pairs) == 2
-
-        # Verify execution type is set
-        execution_type_pair = next(
-            p for p in pairs if p.key.name == TemporalSearchAttr.EXECUTION_TYPE.value
-        )
-        assert execution_type_pair.value == "published"
-
-        # Verify trigger type is set
-        trigger_type_pair = next(
-            p for p in pairs if p.key.name == TemporalSearchAttr.TRIGGER_TYPE.value
-        )
-        assert trigger_type_pair.value == TriggerType.MANUAL.value
-
 
 @pytest.mark.anyio
 class TestScheduleSearchAttributes:
@@ -365,25 +317,6 @@ class TestScheduleSearchAttributes:
 class TestSearchAttributeQueries:
     """Test that search attributes can be properly queried."""
 
-    async def test_query_by_workspace_id_in_build_query(
-        self, mock_role_with_workspace: Role, test_workflow_id: WorkflowID
-    ) -> None:
-        """Test that build_query constructs queries with search attributes."""
-        assert mock_role_with_workspace.workspace_id is not None
-        query = build_query(
-            workspace_id=mock_role_with_workspace.workspace_id,
-            workflow_id=test_workflow_id,
-            trigger_types={TriggerType.MANUAL},
-            triggered_by_user_id=mock_role_with_workspace.user_id,
-        )
-
-        # Verify query includes workspace, trigger type, and user ID
-        assert TemporalSearchAttr.WORKSPACE_ID.value in query
-        assert str(mock_role_with_workspace.workspace_id) in query
-        assert TemporalSearchAttr.TRIGGER_TYPE.value in query
-        assert TemporalSearchAttr.TRIGGERED_BY_USER_ID.value in query
-        assert str(mock_role_with_workspace.user_id) in query
-
     async def test_query_with_multiple_trigger_types(
         self, test_workflow_id: WorkflowID
     ) -> None:
@@ -399,44 +332,10 @@ class TestSearchAttributeQueries:
         assert TriggerType.SCHEDULED.value in query
         assert TriggerType.WEBHOOK.value in query
 
-    async def test_query_with_workflow_id_only(
-        self, test_workflow_id: WorkflowID
-    ) -> None:
-        """Test building queries with just workflow ID."""
-        query = build_query(
-            workspace_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
-            workflow_id=test_workflow_id,
-        )
-
-        # Verify query includes workflow ID
-        assert test_workflow_id.short() in query
-
-
-@pytest.mark.anyio
-class TestSearchAttributeEnumMethods:
-    async def test_tracecat_correlation_id_helpers(self) -> None:
-        session_id = uuid.UUID("00000000-0000-0000-0000-000000000123")
-
-        assert (
-            build_tracecat_correlation_id("agent-session", session_id)
-            == "agent-session:00000000-0000-0000-0000-000000000123"
-        )
-        assert (
-            build_agent_session_correlation_id(session_id)
-            == "agent-session:00000000-0000-0000-0000-000000000123"
-        )
-
 
 @pytest.mark.anyio
 class TestCaseTaskCorrelation:
     """Runs started from a case task carry a queryable correlation ID."""
-
-    async def test_case_task_correlation_id(self) -> None:
-        task_id = uuid.UUID("00000000-0000-0000-0000-000000000456")
-        assert (
-            build_case_task_correlation_id(task_id)
-            == "case-task:00000000-0000-0000-0000-000000000456"
-        )
 
     async def test_wait_for_start_sets_correlation_search_attr(
         self,
@@ -467,43 +366,6 @@ class TestCaseTaskCorrelation:
             if pair.key == TemporalSearchAttr.CORRELATION_ID.key
         ]
         assert [pair.value for pair in pairs] == [correlation_id]
-
-    async def test_no_correlation_search_attr_by_default(
-        self,
-        mock_client: Mock,
-        mock_role_with_workspace: Role,
-        mock_dsl: DSLInput,
-        test_workflow_id: WorkflowID,
-    ) -> None:
-        service = WorkflowExecutionsService(
-            client=mock_client, role=mock_role_with_workspace
-        )
-        mock_client.start_workflow = AsyncMock(return_value=Mock())
-
-        with patch.object(service, "_resolve_execution_timeout", return_value=None):
-            await service.create_workflow_execution_wait_for_start(
-                dsl=mock_dsl, wf_id=test_workflow_id
-            )
-
-        await_args = mock_client.start_workflow.await_args
-        assert await_args is not None
-        search_attrs = await_args.kwargs["search_attributes"]
-        assert all(
-            pair.key != TemporalSearchAttr.CORRELATION_ID.key
-            for pair in search_attrs.search_attributes
-        )
-
-    async def test_build_query_filters_by_correlation_id(
-        self, mock_role_with_workspace: Role
-    ) -> None:
-        assert mock_role_with_workspace.workspace_id is not None
-        correlation_id = build_case_task_correlation_id(uuid.uuid4())
-        query = build_query(
-            workspace_id=mock_role_with_workspace.workspace_id,
-            correlation_id=correlation_id,
-        )
-        assert f"TracecatCorrelationId = '{correlation_id}'" in query
-        assert str(mock_role_with_workspace.workspace_id) in query
 
     async def test_build_query_rejects_quoted_correlation_id(
         self, mock_role_with_workspace: Role

@@ -45,12 +45,14 @@ from tracecat.agent.backends.types import (
     SessionTurnActiveError,
     SessionTurnContext,
     SessionWorkflowContext,
+    SteerAlreadyDeliveredError,
     TurnAlreadyStarted,
     TurnResult,
     TurnStartState,
     WithdrawResult,
 )
 from tracecat.agent.cancellation import signal_turn_cancel
+from tracecat.agent.control.store import find_delivered_steer
 from tracecat.agent.mcp.stdio_probe_types import StdioMCPProbeResult
 from tracecat.agent.mcp.stdio_runner import (
     StdioMCPCallUnsupportedError,
@@ -337,6 +339,18 @@ class AgentBackend[InputT, OutputT](ABC):
                 raise TracecatConflictError("This chat already has an active turn")
             if session.curr_run_id is not None:
                 raise SessionTurnActiveError(session.curr_run_id)
+        if context.steer_request_id is not None and not reissue:
+            # Under the session row lock (and after any prior turn released it),
+            # a steer already admitted by an earlier turn is guaranteed visible.
+            delivered = await find_delivered_steer(
+                context.db,
+                session_id=session.id,
+                workspace_id=context.role.workspace_id,
+                request_id=context.steer_request_id,
+            )
+            if delivered is not None:
+                await context.db.rollback()
+                raise SteerAlreadyDeliveredError(delivered.turn_id, delivered.state)
         # Once admitted, finish the ownership decision before releasing the
         # request's DB session. Cancellation must not interrupt a commit that
         # PostgreSQL may already have accepted, or skip dispatch/cleanup after it.

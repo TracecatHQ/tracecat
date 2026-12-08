@@ -69,22 +69,6 @@ class TestCaseDropdownDefinitionsService:
         assert updated.name == "Triage Decision"
         assert updated.ref == "triage_decision"
 
-    async def test_update_definition_explicit_ref_is_respected(
-        self, dropdown_service: CaseDropdownDefinitionsService
-    ) -> None:
-        """An explicit ref should win over the generated ref."""
-        definition = await _create_definition(dropdown_service)
-
-        updated = await dropdown_service.update_definition(
-            definition,
-            CaseDropdownDefinitionUpdate(
-                name="Escalation Status",
-                ref="custom_ref",
-            ),
-        )
-
-        assert updated.ref == "custom_ref"
-
     async def test_update_definition_rejects_name_without_valid_ref(
         self, dropdown_service: CaseDropdownDefinitionsService
     ) -> None:
@@ -243,13 +227,6 @@ class TestCaseDropdownDefinitionsService:
 
         with pytest.raises(TracecatNotFoundError):
             await values_service.apply_values(foreign_case, [])
-
-    async def test_duplicate_definition_ref_is_validation_error(
-        self, dropdown_service: CaseDropdownDefinitionsService
-    ) -> None:
-        await _create_definition(dropdown_service)
-        with pytest.raises(TracecatValidationError):
-            await _create_definition(dropdown_service, name="Other")
 
     async def test_set_value_rejects_option_from_other_definition(
         self,

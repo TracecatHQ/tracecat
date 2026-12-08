@@ -82,7 +82,7 @@ function isEmpty(value: unknown): boolean {
 /** The inputs, result and error of a workflow or action run, loaded when shown. */
 export function CaseTaskRunResults({ run }: { run: WorkflowRunReadMinimal }) {
   const { execution, executionIsLoading, executionError } =
-    useCompactWorkflowExecution(run.id, run.run_id)
+    useCompactWorkflowExecution(run.id, { runId: run.run_id })
 
   if (executionIsLoading) {
     return (

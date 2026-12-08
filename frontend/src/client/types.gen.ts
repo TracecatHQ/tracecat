@@ -685,6 +685,7 @@ export type AgentControlRequest =
 export type AgentControlStatus =
   | "accepted"
   | "rejected"
+  | "started"
   | "withdrawn"
   | "too_late"
 
@@ -1999,7 +2000,7 @@ export type AgentSettingsUpdate = {
 }
 
 /**
- * A message for the running turn to take into account before it answers.
+ * A message for the running turn, or to start a new turn if none runs.
  */
 export type AgentSteerControl = {
   type: "steer"
@@ -2008,6 +2009,10 @@ export type AgentSteerControl = {
    */
   id: string
   text: string
+  /**
+   * The page the chat is docked on. Used only when no turn is running and this steer starts a new turn; ignored when steering a running turn.
+   */
+  page_context?: ChatPageContext | null
 }
 
 /**
@@ -4486,6 +4491,10 @@ export type CaseTableRowRead = {
     [key: string]: unknown
   } | null
   is_row_available?: boolean
+  /**
+   * Other cases in the workspace linked to the same row. Set when listing one case's linked rows; None elsewhere.
+   */
+  related_case_count?: number | null
   created_at: string
   updated_at: string
 }
@@ -13032,6 +13041,45 @@ export type RunContext = {
 }
 
 /**
+ * A run read from Temporal. Its actor is the user who started it, else Tracecat.
+ */
+export type RunStartedActivity = {
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+  type?: "run_started"
+  /**
+   * The workflow execution ID.
+   */
+  wf_exec_id: string
+  /**
+   * The current status of the run.
+   */
+  status?:
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED"
+    | "CANCELED"
+    | "TERMINATED"
+    | "CONTINUED_AS_NEW"
+    | "TIMED_OUT"
+    | null
+  /**
+   * How the run was started.
+   */
+  trigger_type: TriggerType
+  /**
+   * When the run finished, if it has.
+   */
+  close_time?: string | null
+}
+
+/**
  * LLM usage associated with an agent run.
  */
 export type RunUsage = {
@@ -13039,6 +13087,22 @@ export type RunUsage = {
   tool_calls?: number
   input_tokens?: number
   output_tokens?: number
+}
+
+export type RunViewedActivity = {
+  type?: "run_viewed"
+  /**
+   * The workflow execution that was viewed.
+   */
+  wf_exec_id: string
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
 }
 
 /**
@@ -16456,6 +16520,11 @@ export type TriggerBindingCreate = {
   status?: TriggerStatus
 }
 
+/**
+ * Whether a binding's target can start when an event arrives.
+ */
+export type TriggerBindingHealth = "ok" | "cannot_start"
+
 export type TriggerBindingRead = {
   id: string
   trigger_id: string
@@ -16470,6 +16539,14 @@ export type TriggerBindingRead = {
   target_name: string
   instruction: string | null
   status: TriggerStatus
+  /**
+   * Whether the target can start when an event arrives (`ok` or `cannot_start`).
+   */
+  health?: TriggerBindingHealth
+  /**
+   * Plain-language explanation when `health` is `cannot_start`; null when `ok`.
+   */
+  health_reason?: string | null
   created_at: string
   updated_at: string
 }
@@ -17635,6 +17712,48 @@ export type WebhookWaitFailureDetail = {
   message?: string
 }
 
+/**
+ * A page of workflow activity in the window, newest first, with its people.
+ */
+export type WorkflowActivityPage = {
+  items: Array<
+    | WorkflowCreatedActivity
+    | WorkflowUpdatedActivity
+    | WorkflowPublishedActivity
+    | WorkflowDeletedActivity
+    | RunViewedActivity
+    | RunStartedActivity
+  >
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people this page's actors name, by user ID.
+   */
+  users: Array<UserRead>
+  /**
+   * Start of the activity window.
+   */
+  since: string
+}
+
 export type WorkflowAlias = {
   component_id?: "workflow-alias"
 }
@@ -17671,6 +17790,40 @@ export type WorkflowCommitResponse = {
 
 export type status12 = "success" | "failure"
 
+export type WorkflowCreatedActivity = {
+  type?: "workflow_created"
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+}
+
+/**
+ * What changed in the draft definition, by action ref. Values are not kept.
+ */
+export type WorkflowDefinitionChange = {
+  /**
+   * Refs of the actions added.
+   */
+  actions_added?: Array<string>
+  /**
+   * Refs of the actions removed.
+   */
+  actions_removed?: Array<string>
+  /**
+   * Refs of the actions edited.
+   */
+  actions_edited?: Array<string>
+  /**
+   * Other definition settings that changed: entrypoint, expects, returns or config.
+   */
+  settings?: Array<string>
+}
+
 /**
  * API response model for persisted workflow definitions.
  */
@@ -17693,6 +17846,22 @@ export type WorkflowDefinitionRead = {
 export type WorkflowDefinitionReadMinimal = {
   id: string
   version: number
+  created_at: string
+}
+
+export type WorkflowDeletedActivity = {
+  type?: "workflow_deleted"
+  /**
+   * The workflow's title when deleted.
+   */
+  title: string
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
   created_at: string
 }
 
@@ -18344,6 +18513,22 @@ export type WorkflowMoveToFolder = {
   folder_path?: string | null
 }
 
+export type WorkflowPublishedActivity = {
+  type?: "workflow_published"
+  /**
+   * The published definition version.
+   */
+  version: number
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+}
+
 export type WorkflowRead = {
   id: string
   title: string
@@ -18619,6 +18804,49 @@ export type WorkflowSchedule = {
 }
 
 /**
+ * One schedule added, removed or changed.
+ */
+export type WorkflowScheduleChange = {
+  /**
+   * The schedule.
+   */
+  schedule_id: string
+  /**
+   * Its changed settings before, or every setting of a removed schedule. Null when it was added.
+   */
+  old?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Its changed settings after, or every setting of an added schedule. Null when it was removed.
+   */
+  new?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
+ * The settings that changed, each before and after.
+ *
+ * Settings are keyed by name; the values are whatever JSON the setting
+ * holds, which is why these are plain dictionaries.
+ */
+export type WorkflowSettingsChange = {
+  /**
+   * Each changed setting before.
+   */
+  old: {
+    [key: string]: unknown
+  }
+  /**
+   * Each changed setting after.
+   */
+  new: {
+    [key: string]: unknown
+  }
+}
+
+/**
  * Summary of a workflow for session item context.
  */
 export type WorkflowSummary = {
@@ -18702,6 +18930,34 @@ export type WorkflowUpdate = {
   config?: DSLConfig_Input | null
   alias?: string | null
   error_handler?: string | null
+}
+
+export type WorkflowUpdatedActivity = {
+  type?: "workflow_updated"
+  /**
+   * Changed settings: title, description, status, alias, error_handler, icon_url or version.
+   */
+  metadata?: WorkflowSettingsChange | null
+  /**
+   * Changes to the draft definition.
+   */
+  definition?: WorkflowDefinitionChange | null
+  /**
+   * Schedules added, removed or changed.
+   */
+  schedules?: Array<WorkflowScheduleChange>
+  /**
+   * Changed case trigger settings: status, event_types or tag_filters.
+   */
+  case_trigger?: WorkflowSettingsChange | null
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
 }
 
 /**
@@ -25060,6 +25316,10 @@ export type WorkflowExecutionsGetWorkflowExecutionCompactData = {
    * Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
    */
   runId?: string | null
+  /**
+   * Record that the current user viewed this run.
+   */
+  trackView?: boolean
   workspaceId: string
 }
 
@@ -25299,6 +25559,15 @@ export type WorkflowsMoveWorkflowToFolderData = {
 }
 
 export type WorkflowsMoveWorkflowToFolderResponse = void
+
+export type WorkflowsGetWorkflowActivityData = {
+  cursor?: string | null
+  limit?: number
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetWorkflowActivityResponse = WorkflowActivityPage
 
 export type WorkflowsListTagsData = {
   workflowId: string
@@ -36430,6 +36699,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/activity": {
+    get: {
+      req: WorkflowsGetWorkflowActivityData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowActivityPage
         /**
          * Validation Error
          */

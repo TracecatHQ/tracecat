@@ -40,6 +40,7 @@ from tracecat.workflow.case_triggers.schemas import (
     is_case_trigger_configured,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.schemas import WorkflowPublishedEvent
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.folders.service import WorkflowFolderService
 from tracecat.workflow.management.management import WorkflowsManagementService
@@ -543,48 +544,63 @@ class WorkflowImportService(BaseWorkspaceService):
         *,
         sync_schedules: bool,
     ) -> None:
-        """Update existing workflow with new definition and related entities."""
-        dsl = remote_workflow.definition
+        """Update existing workflow with new definition and related entities.
 
-        # 1. Add new WorkflowDefinition (versioned)
+        Records the update, including the schedule and case trigger writes, and
+        the publish.
+        """
+        dsl = remote_workflow.definition
         defn_service = WorkflowDefinitionsService(session=self.session, role=self.role)
         wf_id = WorkflowUUID.new(existing_workflow.id)
-        defn = await defn_service.create_workflow_definition(
-            wf_id, dsl, alias=remote_workflow.alias, commit=False
+        async with self.wf_mgmt.events.recording_update(wf_id):
+            # 1. Add new WorkflowDefinition (versioned)
+            defn = await defn_service.create_workflow_definition(
+                wf_id, dsl, alias=remote_workflow.alias, commit=False
+            )
+
+            # 2. Update workflow metadata
+            existing_workflow.version = defn.version
+            existing_workflow.alias = remote_workflow.alias
+            for field, value in self.wf_mgmt._workflow_fields_from_dsl(dsl).items():
+                setattr(existing_workflow, field, value)
+
+            # 3. Delete existing actions and recreate from DSL
+            # (Actions are tightly coupled to the DSL definition)
+            if existing_workflow.actions:
+                for action in existing_workflow.actions:
+                    await self.session.delete(action)
+                await self.session.flush()
+
+            # 4. Recreate actions from DSL
+            actions = await self.wf_mgmt.create_actions_from_dsl(
+                dsl, existing_workflow.id
+            )
+            existing_workflow.actions = actions
+
+            # 5. Update folder if specified
+            if remote_workflow.folder_path:
+                folder_id = await self._ensure_folder_exists(
+                    remote_workflow.folder_path
+                )
+                existing_workflow.folder_id = folder_id
+            elif remote_workflow.folder_path is None:
+                # If folder_path is explicitly None, remove from folder
+                existing_workflow.folder_id = None
+
+            # 6. Update related entities
+            if sync_schedules:
+                await self._update_schedules(
+                    existing_workflow, remote_workflow.schedules
+                )
+            await self._update_webhook(existing_workflow, remote_workflow.webhook)
+            await self._update_case_trigger(
+                existing_workflow, remote_workflow.case_trigger
+            )
+            await self._update_form(existing_workflow, remote_workflow.form)
+            await self._update_tags(existing_workflow, remote_workflow.tags)
+        await self.wf_mgmt.events.add_event(
+            wf_id, WorkflowPublishedEvent(version=defn.version)
         )
-
-        # 2. Update workflow metadata
-        existing_workflow.version = defn.version
-        existing_workflow.alias = remote_workflow.alias
-        for field, value in self.wf_mgmt._workflow_fields_from_dsl(dsl).items():
-            setattr(existing_workflow, field, value)
-
-        # 3. Delete existing actions and recreate from DSL
-        # (Actions are tightly coupled to the DSL definition)
-        if existing_workflow.actions:
-            for action in existing_workflow.actions:
-                await self.session.delete(action)
-            await self.session.flush()
-
-        # 4. Recreate actions from DSL
-        actions = await self.wf_mgmt.create_actions_from_dsl(dsl, existing_workflow.id)
-        existing_workflow.actions = actions
-
-        # 5. Update folder if specified
-        if remote_workflow.folder_path:
-            folder_id = await self._ensure_folder_exists(remote_workflow.folder_path)
-            existing_workflow.folder_id = folder_id
-        elif remote_workflow.folder_path is None:
-            # If folder_path is explicitly None, remove from folder
-            existing_workflow.folder_id = None
-
-        # 6. Update related entities
-        if sync_schedules:
-            await self._update_schedules(existing_workflow, remote_workflow.schedules)
-        await self._update_webhook(existing_workflow, remote_workflow.webhook)
-        await self._update_case_trigger(existing_workflow, remote_workflow.case_trigger)
-        await self._update_form(existing_workflow, remote_workflow.form)
-        await self._update_tags(existing_workflow, remote_workflow.tags)
 
     async def _create_new_workflow(
         self,
@@ -621,14 +637,18 @@ class WorkflowImportService(BaseWorkspaceService):
 
         # Update workflow version to match definition
         workflow.version = defn.version
+        await self.wf_mgmt.events.add_event(
+            wf_id, WorkflowPublishedEvent(version=defn.version)
+        )
 
-        # Handle additional remote-specific entities
-        if sync_schedules:
-            await self._create_schedules(workflow, remote_defn.schedules)
-        await self._update_webhook(workflow, remote_defn.webhook)
-        await self._update_case_trigger(workflow, remote_defn.case_trigger)
-        await self._update_form(workflow, remote_defn.form)
-        await self._create_tags(workflow, remote_defn.tags)
+        # Setting up a new workflow is part of creating it, not an update.
+        async with self.wf_mgmt.events.recording_update(wf_id, frozenset()):
+            if sync_schedules:
+                await self._create_schedules(workflow, remote_defn.schedules)
+            await self._update_webhook(workflow, remote_defn.webhook)
+            await self._update_case_trigger(workflow, remote_defn.case_trigger)
+            await self._update_form(workflow, remote_defn.form)
+            await self._create_tags(workflow, remote_defn.tags)
 
     async def _update_schedules(
         self, workflow: Workflow, remote_schedules: list[RemoteWorkflowSchedule] | None
