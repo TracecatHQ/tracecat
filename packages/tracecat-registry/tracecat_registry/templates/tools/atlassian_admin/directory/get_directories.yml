@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Get directories
+  description: "Returns a page of directories in an organization that match the supplied parameters. Requires the `read:directories:admin` scope."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-directory/#api-v2-orgs-orgid-directories-get
+  namespace: tools.atlassian_admin
+  name: get_directories
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    orgId:
+      type: str
+      description: "Your organization has a unique ID. Find this ID in your Atlassian Administration URL or when you create your API key."
+    accountId:
+      type: str | None
+      description: "Filters the results to only the directories where the specified user is a member."
+      default: null
+    directoryIds:
+      type: list[str] | None
+      description: "A list of directory IDs. The requestor must have permissions to administer resources linked to these directories. Maximum 10."
+      default: null
+    searchTerm:
+      type: str | None
+      description: "A search term to search the `name` field."
+      default: null
+    cursor:
+      type: str | None
+      description: "Sets the cursor position to retrieve the next set of results. If present, all other parameters are discarded when searching."
+      default: null
+    limit:
+      type: int | None
+      description: "The desired number of results for the search request. Default 20, maximum 100."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/admin/v2/orgs/${{ FN.url_encode(inputs.orgId) }}/directories
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+        params:
+          accountId: ${{ inputs.accountId }}
+          directoryIds: ${{ inputs.directoryIds }}
+          searchTerm: ${{ inputs.searchTerm }}
+          cursor: ${{ inputs.cursor }}
+          limit: ${{ inputs.limit }}
+  returns: ${{ steps.request.result }}

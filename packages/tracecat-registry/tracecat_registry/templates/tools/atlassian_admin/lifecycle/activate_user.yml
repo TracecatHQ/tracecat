@@ -1,0 +1,25 @@
+type: action
+definition:
+  title: Activate user
+  description: "Activates the specified managed user account. User accounts that have been deleted need the deletion to be canceled before reactivating."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/user-management/rest/api-group-lifecycle/#api-users-account-id-manage-lifecycle-enable-post
+  namespace: tools.atlassian_admin
+  name: activate_user
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    account_id:
+      type: str
+      description: "The unique identifier of the user to activate."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/users/${{ FN.url_encode(inputs.account_id) }}/manage/lifecycle/enable
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

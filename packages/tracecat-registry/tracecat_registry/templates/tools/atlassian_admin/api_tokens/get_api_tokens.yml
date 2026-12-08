@@ -1,0 +1,25 @@
+type: action
+definition:
+  title: Get API tokens
+  description: "Gets the API tokens owned by the specified managed user."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/user-management/rest/api-group-api-tokens/#api-users-account-id-manage-api-tokens-get
+  namespace: tools.atlassian_admin
+  name: get_api_tokens
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    account_id:
+      type: str
+      description: "The ID of the user."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/users/${{ FN.url_encode(inputs.account_id) }}/manage/api-tokens
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

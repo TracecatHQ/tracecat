@@ -1,0 +1,28 @@
+type: action
+definition:
+  title: Delete API token
+  description: "Deletes a specified API token by ID."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/user-management/rest/api-group-api-tokens/#api-users-account-id-manage-api-tokens-tokenid-delete
+  namespace: tools.atlassian_admin
+  name: delete_api_token
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    account_id:
+      type: str
+      description: "The ID of the user."
+    tokenId:
+      type: str
+      description: "The ID of the API token."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/users/${{ FN.url_encode(inputs.account_id) }}/manage/api-tokens/${{ FN.url_encode(inputs.tokenId) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}
