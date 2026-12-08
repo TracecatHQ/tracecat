@@ -393,6 +393,8 @@ class AgentPresetResourceSpec(BaseModel):
     )
     inherit_default_model: bool = Field(
         default=False,
+        # Pinned presets omit the key, so existing sync repos see no diff.
+        exclude_if=lambda value: not value,
         description="Whether this preset inherits the workspace/organization default model.",
     )
     catalog_id: uuid.UUID | None = Field(

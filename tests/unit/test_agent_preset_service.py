@@ -36,6 +36,7 @@ from tracecat.agent.preset.schemas import (
     AgentPresetSkillBindingRead,
     AgentPresetToolPolicyPreview,
     AgentPresetUpdate,
+    is_inherited_model,
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
@@ -5873,7 +5874,7 @@ async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
             inherit_default_model=True,
         )
     )
-    assert preset.inherit_default_model is True
+    assert is_inherited_model(preset.model_name, preset.model_provider) is True
     assert preset.model_name == INHERITED_MODEL_SENTINEL
     assert preset.model_provider == INHERITED_MODEL_SENTINEL
     assert preset.catalog_id is None
@@ -5988,7 +5989,7 @@ async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
             model_provider=model_b.model_provider,
         ),
     )
-    assert pinned.inherit_default_model is False
+    assert is_inherited_model(pinned.model_name, pinned.model_provider) is False
     assert pinned.model_name == "claude-sonnet-4-6"
     assert pinned.catalog_id == model_b.id
 
@@ -5996,7 +5997,9 @@ async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
     reinherited = await service.update_preset(
         pinned, AgentPresetUpdate(inherit_default_model=True)
     )
-    assert reinherited.inherit_default_model is True
+    assert (
+        is_inherited_model(reinherited.model_name, reinherited.model_provider) is True
+    )
     assert reinherited.model_name == INHERITED_MODEL_SENTINEL
     assert reinherited.model_provider == INHERITED_MODEL_SENTINEL
     assert reinherited.catalog_id is None

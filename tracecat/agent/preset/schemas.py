@@ -150,11 +150,23 @@ PresetModelWriteField = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
 ]
 
-# Non-null DB sentinel stored in `model_name` / `model_provider` when
-# `inherit_default_model` is true so previous-version pods can keep reading
-# rows during rolling deploys and rollbacks. API responses, Git sync exports,
-# and diffs normalize these back to None whenever `inherit_default_model` is true.
+# Stored in both `model_name` and `model_provider` when a preset inherits the
+# organization default model. The pair is the only stored fact: API responses,
+# Git sync exports and diffs derive `inherit_default_model` from it and report
+# the model fields as None.
 INHERITED_MODEL_SENTINEL = "__workspace_default__"
+
+
+def is_inherited_model(model_name: str | None, model_provider: str | None) -> bool:
+    """Return whether a stored model pair means "inherit the default model".
+
+    Both fields must hold the sentinel. A row with the sentinel in only one
+    field is not inheriting, and run resolution rejects it.
+    """
+    return (
+        model_name == INHERITED_MODEL_SENTINEL
+        and model_provider == INHERITED_MODEL_SENTINEL
+    )
 
 
 def exposed_preset_model_field(
@@ -188,7 +200,12 @@ class AgentPresetExecutionConfig(Schema):
 
     @model_validator(mode="after")
     def normalize_inherited_model_fields(self) -> AgentPresetExecutionConfig:
-        if self.inherit_default_model:
+        # Read models are built from stored rows, so derive the flag from the
+        # sentinel pair. Never raise here: a bad row must not break a list.
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
             self.model_name = None
             self.model_provider = None
         return self
@@ -399,7 +416,11 @@ class AgentPresetReadMinimal(Schema):
 
     @model_validator(mode="after")
     def normalize_inherited_model_fields(self) -> AgentPresetReadMinimal:
-        if self.inherit_default_model:
+        # Derived from the stored sentinel pair; never raises (see above).
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
             self.model_name = None
             self.model_provider = None
         return self

@@ -62,6 +62,7 @@ from tracecat.agent.preset.schemas import (
     build_agent_preset_tool_summary,
     build_subagent_eligibility,
     exposed_preset_model_field,
+    is_inherited_model,
 )
 from tracecat.agent.preset.tool_policy import (
     PresetToolPolicyService,
@@ -171,23 +172,25 @@ _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
     """Return the preset's stored value for each update field it has a column for.
 
-    A field without a column is left out, so it counts as changed. Model
-    columns are normalized via ``exposed_preset_model_field`` so inheriting
-    presets compare ``None`` rather than the DB compatibility sentinel.
+    A field without a column is left out, so it counts as changed.
+    ``inherit_default_model`` has no column: it is derived from the sentinel
+    model pair, and inheriting presets report their model fields as ``None``,
+    the way the read API does.
     """
     columns = sa.inspect(AgentPreset).column_attrs.keys()
+    inherits = is_inherited_model(preset.model_name, preset.model_provider)
     # getattr: the names come from the update schema and are checked against
     # the mapped columns first.
     values: dict[str, object] = {}
     for field in fields:
+        if field == "inherit_default_model":
+            values[field] = inherits
+            continue
         if field not in columns:
             continue
         value = getattr(preset, field)
         if field in ("model_name", "model_provider"):
-            value = exposed_preset_model_field(
-                value,
-                inherit_default_model=preset.inherit_default_model,
-            )
+            value = exposed_preset_model_field(value, inherit_default_model=inherits)
         values[field] = value
     return values
 
@@ -198,7 +201,6 @@ class AgentPresetService(BaseWorkspaceService):
     service_name = "agent_preset"
     EXECUTION_FIELDS = {
         "instructions",
-        "inherit_default_model",
         "model_name",
         "model_provider",
         "catalog_id",
@@ -598,15 +600,9 @@ class AgentPresetService(BaseWorkspaceService):
             current_version_id=preset.current_version_id,
             folder_id=preset.folder_id,
             instructions=preset.instructions,
-            inherit_default_model=preset.inherit_default_model,
-            model_name=exposed_preset_model_field(
-                preset.model_name,
-                inherit_default_model=preset.inherit_default_model,
-            ),
-            model_provider=exposed_preset_model_field(
-                preset.model_provider,
-                inherit_default_model=preset.inherit_default_model,
-            ),
+            # The read model derives inherit_default_model from the stored pair.
+            model_name=preset.model_name,
+            model_provider=preset.model_provider,
             catalog_id=preset.catalog_id,
             base_url=preset.base_url,
             output_type=cast(OutputType | None, preset.output_type),
@@ -647,15 +643,9 @@ class AgentPresetService(BaseWorkspaceService):
             workspace_id=version.workspace_id,
             version=version.version,
             instructions=version.instructions,
-            inherit_default_model=version.inherit_default_model,
-            model_name=exposed_preset_model_field(
-                version.model_name,
-                inherit_default_model=version.inherit_default_model,
-            ),
-            model_provider=exposed_preset_model_field(
-                version.model_provider,
-                inherit_default_model=version.inherit_default_model,
-            ),
+            # The read model derives inherit_default_model from the stored pair.
+            model_name=version.model_name,
+            model_provider=version.model_provider,
             catalog_id=version.catalog_id,
             base_url=version.base_url,
             output_type=cast(OutputType | None, version.output_type),
@@ -734,7 +724,6 @@ class AgentPresetService(BaseWorkspaceService):
             description=params.description,
             use_in_chat=params.use_in_chat,
             instructions=params.instructions,
-            inherit_default_model=params.inherit_default_model,
             model_name=(
                 INHERITED_MODEL_SENTINEL
                 if params.inherit_default_model
@@ -1059,8 +1048,13 @@ class AgentPresetService(BaseWorkspaceService):
                 binding_specs=publish_specs,
             )
             execution_changed = True
-        target_inherit = bool(
-            set_fields.get("inherit_default_model", preset.inherit_default_model)
+        # inherit_default_model has no column; the sentinel pair stores it.
+        currently_inherits = is_inherited_model(
+            preset.model_name, preset.model_provider
+        )
+        requested_inherit = set_fields.pop("inherit_default_model", None)
+        target_inherit = (
+            currently_inherits if requested_inherit is None else requested_inherit
         )
         model_fields_provided = any(
             set_fields.get(field) is not None
@@ -1073,7 +1067,6 @@ class AgentPresetService(BaseWorkspaceService):
                     "set inherit_default_model to false to pin an explicit model",
                     detail={"code": "inherit_default_model_conflict"},
                 )
-            set_fields["inherit_default_model"] = True
             set_fields["model_name"] = INHERITED_MODEL_SENTINEL
             set_fields["model_provider"] = INHERITED_MODEL_SENTINEL
             set_fields["catalog_id"] = None
@@ -1091,12 +1084,10 @@ class AgentPresetService(BaseWorkspaceService):
                 set_fields["model_name"] = catalog_entry.model_name
                 set_fields["model_provider"] = catalog_entry.model_provider
             existing_model_name = exposed_preset_model_field(
-                preset.model_name,
-                inherit_default_model=preset.inherit_default_model,
+                preset.model_name, inherit_default_model=currently_inherits
             )
             existing_model_provider = exposed_preset_model_field(
-                preset.model_provider,
-                inherit_default_model=preset.inherit_default_model,
+                preset.model_provider, inherit_default_model=currently_inherits
             )
             final_model_name = set_fields.get("model_name", existing_model_name)
             final_model_provider = set_fields.get(
@@ -2936,8 +2927,21 @@ class AgentPresetService(BaseWorkspaceService):
             raise TracecatValidationError("Can only compare versions for one preset")
 
         scalar_changes: list[ScalarFieldChange] = []
+        base_inherits = is_inherited_model(
+            base_version.model_name, base_version.model_provider
+        )
+        compare_inherits = is_inherited_model(
+            compare_version.model_name, compare_version.model_provider
+        )
+        if base_inherits != compare_inherits:
+            scalar_changes.append(
+                ScalarFieldChange(
+                    field="inherit_default_model",
+                    old_value=base_inherits,
+                    new_value=compare_inherits,
+                )
+            )
         for field in (
-            "inherit_default_model",
             "model_name",
             "model_provider",
             "catalog_id",
@@ -2952,12 +2956,10 @@ class AgentPresetService(BaseWorkspaceService):
             new_value = getattr(compare_version, field)
             if field in ("model_name", "model_provider"):
                 old_value = exposed_preset_model_field(
-                    old_value,
-                    inherit_default_model=base_version.inherit_default_model,
+                    old_value, inherit_default_model=base_inherits
                 )
                 new_value = exposed_preset_model_field(
-                    new_value,
-                    inherit_default_model=compare_version.inherit_default_model,
+                    new_value, inherit_default_model=compare_inherits
                 )
             if old_value != new_value:
                 scalar_changes.append(
@@ -3063,7 +3065,7 @@ class AgentPresetService(BaseWorkspaceService):
     ) -> tuple[str, str, uuid.UUID | None, str | None]:
         """Resolve the runtime model for a preset version.
 
-        When ``version.inherit_default_model`` is on, reads the organization's
+        When the version stores the inherited-model sentinel pair, reads the organization's
         default model and verifies it is enabled for this workspace.
 
         Raises:
@@ -3072,7 +3074,7 @@ class AgentPresetService(BaseWorkspaceService):
             TracecatValidationError: When an explicit-model version is missing
                 stored model fields.
         """
-        if version.inherit_default_model:
+        if is_inherited_model(version.model_name, version.model_provider):
             org_default = await resolve_org_default_model(
                 self.session, self.organization_id
             )
@@ -3422,7 +3424,6 @@ class AgentPresetService(BaseWorkspaceService):
             preset_id=preset.id,
             version=next_version,
             instructions=preset.instructions,
-            inherit_default_model=preset.inherit_default_model,
             model_name=preset.model_name,
             model_provider=preset.model_provider,
             catalog_id=preset.catalog_id,
@@ -3458,7 +3459,6 @@ class AgentPresetService(BaseWorkspaceService):
     ) -> None:
         """Copy versioned execution fields onto the mutable preset head."""
         preset.instructions = version.instructions
-        preset.inherit_default_model = version.inherit_default_model
         preset.model_name = version.model_name
         preset.model_provider = version.model_provider
         preset.catalog_id = version.catalog_id

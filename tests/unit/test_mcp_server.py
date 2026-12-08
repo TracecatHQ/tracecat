@@ -46,6 +46,7 @@ from tracecat.agent.common.stream_types import (
 )
 from tracecat.agent.peers.schemas import AgentPeerGroupMemberRead, AgentPeerGroupRead
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetApproverRead,
     AgentPresetApproverRef,
     AgentPresetChannelTool,
@@ -14096,7 +14097,6 @@ async def test_update_and_get_agent_preset_expose_inherit_default_model(
         slug="security-triage",
         description=None,
         instructions="Original prompt",
-        inherit_default_model=False,
         model_name="gpt-4o-mini",
         model_provider="openai",
         catalog_id=None,
@@ -14127,9 +14127,9 @@ async def test_update_and_get_agent_preset_expose_inherit_default_model(
             self, current_preset: Any, params: Any
         ) -> SimpleNamespace:
             captured["params"] = params
-            preset.inherit_default_model = True
-            preset.model_name = None
-            preset.model_provider = None
+            # The stored sentinel pair is the only inherit fact.
+            preset.model_name = INHERITED_MODEL_SENTINEL
+            preset.model_provider = INHERITED_MODEL_SENTINEL
             return preset
 
         async def list_channel_tools(self, preset_id: uuid.UUID) -> Any:

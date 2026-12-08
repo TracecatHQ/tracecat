@@ -26,6 +26,7 @@ from tracecat.agent.preset.schemas import (
     build_agent_preset_read_minimal,
     build_agent_preset_tool_summary,
     build_subagent_eligibility,
+    is_inherited_model,
 )
 from tracecat.agent.preset.types import EffectivePresetTools
 from tracecat.agent.subagents import (
@@ -36,6 +37,8 @@ from tracecat.agent.subagents import (
 )
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.db.models import AgentPreset, AgentPresetVersion
+from tracecat.workspace_sync.schemas import AgentPresetResourceSpec
+from tracecat.workspace_sync.serialization import serialize_yaml_model
 
 
 def make_agent_preset(
@@ -56,7 +59,6 @@ def make_agent_preset(
         slug=slug,
         description=None,
         use_in_chat=use_in_chat,
-        inherit_default_model=inherit_default_model,
         model_provider=(
             INHERITED_MODEL_SENTINEL if inherit_default_model else "openai"
         ),
@@ -491,6 +493,45 @@ def test_agent_preset_read_minimal_accepts_inherited_model() -> None:
     assert payload.inherit_default_model is True
     assert payload.model_name is None
     assert payload.model_provider is None
+
+
+def test_agent_preset_read_minimal_does_not_raise_on_half_sentinel_rows() -> None:
+    # An old pod can write the sentinel into one field only. Reads must not
+    # raise, and the row is not inheriting; run resolution rejects it.
+    preset = make_agent_preset(name="Half sentinel", slug="half-sentinel")
+    preset.model_name = INHERITED_MODEL_SENTINEL
+
+    payload = build_agent_preset_read_minimal(preset, supports_subagent_approvals=False)
+
+    assert payload.inherit_default_model is False
+    assert payload.model_name == INHERITED_MODEL_SENTINEL
+    assert payload.model_provider == "openai"
+
+
+def test_is_inherited_model_needs_both_sentinels() -> None:
+    assert is_inherited_model(INHERITED_MODEL_SENTINEL, INHERITED_MODEL_SENTINEL)
+    assert not is_inherited_model(INHERITED_MODEL_SENTINEL, "openai")
+    assert not is_inherited_model("gpt-4o-mini", INHERITED_MODEL_SENTINEL)
+    assert not is_inherited_model(None, None)
+
+
+def test_sync_spec_omits_inherit_default_model_for_pinned_presets() -> None:
+    pinned = AgentPresetResourceSpec(
+        id="p1",
+        slug="pinned",
+        name="Pinned",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+    )
+    inheriting = AgentPresetResourceSpec(
+        id="p2",
+        slug="inheriting",
+        name="Inheriting",
+        inherit_default_model=True,
+    )
+
+    assert "inherit_default_model" not in serialize_yaml_model(pinned)
+    assert "inherit_default_model: true" in serialize_yaml_model(inheriting)
 
 
 def test_agent_preset_write_schemas_reject_inherited_model_sentinel() -> None:

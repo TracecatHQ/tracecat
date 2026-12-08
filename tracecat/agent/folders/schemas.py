@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
-from tracecat.agent.preset.schemas import AgentPresetToolSummary
+from tracecat.agent.preset.schemas import AgentPresetToolSummary, is_inherited_model
 from tracecat.core.schemas import Schema
 from tracecat.tags.schemas import TagRead
 
@@ -62,7 +62,11 @@ class AgentPresetDirectoryItem(BaseModel):
 
     @model_validator(mode="after")
     def normalize_inherited_model_fields(self) -> Self:
-        if self.inherit_default_model:
+        # Derived from the stored sentinel pair; never raises.
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
             self.model_name = None
             self.model_provider = None
         return self
