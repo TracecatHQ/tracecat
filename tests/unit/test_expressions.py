@@ -1,12 +1,18 @@
+import re
+import threading
 from collections.abc import AsyncGenerator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
+from unittest.mock import patch
 
 import pytest
 
 from tracecat.exceptions import TracecatExpressionError
+from tracecat.expressions import eval as expr_eval
+from tracecat.expressions import patterns as expr_patterns
 from tracecat.expressions.common import (
     ExprContext,
     ExprType,
@@ -1813,3 +1819,112 @@ def test_collect_expressions_captures_vars_references():
     result = collect_expressions(obj)
     assert result.variables == set()  # No VARS expressions
     assert result.secrets == set()  # No SECRETS expressions
+
+
+def test_expr_parser_lru_cache_hits_eviction_bounds_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ExprParser caches valid bounded expressions, evicts LRU, and skips errors."""
+    expr_parser = ExprParser(cache_maxsize=2, cache_max_expr_length=32)
+    parse_calls = 0
+    real_parse = expr_parser.parser.parse
+
+    def counting_parse(text: str):
+        nonlocal parse_calls
+        parse_calls += 1
+        return real_parse(text)
+
+    monkeypatch.setattr(expr_parser.parser, "parse", counting_parse)
+
+    # Cache hit reuses the exact Tree object.
+    tree_a1 = expr_parser.parse("ACTIONS.a.result")
+    tree_a2 = expr_parser.parse("ACTIONS.a.result")
+    assert tree_a1 is not None
+    assert tree_a1 is tree_a2
+    assert parse_calls == 1
+
+    # Fill cache, touch 'a' so 'b' becomes LRU, then insert 'c' to evict 'b'.
+    expr_parser.parse("ACTIONS.b.result")
+    expr_parser.parse("ACTIONS.a.result")
+    expr_parser.parse("ACTIONS.c.result")
+    assert parse_calls == 3
+    assert list(expr_parser._cache.keys()) == ["ACTIONS.a.result", "ACTIONS.c.result"]
+
+    # Oversized valid expression parses cleanly without being retained.
+    long_expr = "ACTIONS." + ("x" * 40) + ".result"
+    long_1 = expr_parser.parse(long_expr)
+    long_2 = expr_parser.parse(long_expr)
+    assert long_1 is not None
+    assert long_1 is not long_2
+    assert long_expr not in expr_parser._cache
+    assert parse_calls == 5
+
+    # Invalid expressions are never cached.
+    with pytest.raises(TracecatExpressionError):
+        expr_parser.parse("1 + * 2")
+    with pytest.raises(TracecatExpressionError):
+        expr_parser.parse("1 + * 2")
+    assert "1 + * 2" not in expr_parser._cache
+    assert parse_calls == 7
+
+
+def test_expr_parser_cache_thread_safety() -> None:
+    """Concurrent threads safely share and evict entries from ExprParser's LRU cache."""
+    cache_maxsize = 4
+    worker_count = 8
+    expr_parser = ExprParser(cache_maxsize=cache_maxsize)
+    exprs = [f"ACTIONS.step_{i}.result.value" for i in range(16)]
+    barrier = threading.Barrier(worker_count)
+
+    def worker(worker_id: int) -> bool:
+        barrier.wait(timeout=5)
+        for step in range(32):
+            expr = exprs[(worker_id + step) % len(exprs)]
+            tree = expr_parser.parse(expr)
+            if tree is None:
+                return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        results = list(pool.map(worker, range(worker_count)))
+
+    assert all(results)
+    assert len(expr_parser._cache) <= cache_maxsize
+
+
+def test_eval_templated_object_plain_string_fast_path_and_custom_pattern() -> None:
+    """Plain strings without '${{' short-circuit; custom patterns still substitute."""
+    plain_payload = {
+        "url": "https://api.example.com/v1/items",
+        "headers": {"Accept": "application/json"},
+        "items": ["alpha", "beta"],
+    }
+    with patch.object(expr_eval, "is_template_only") as is_template_only_spy:
+        result = eval_templated_object(plain_payload, operand={"inputs": {}})
+
+    assert result == plain_payload
+    is_template_only_spy.assert_not_called()
+
+    # A distinct compiled pattern bypasses the TEMPLATE_STRING identity fast-path.
+    custom_pattern = re.compile(r"(?P<template><<\s*(?P<expr>.+?)\s*>>)")
+    with patch.object(
+        expr_eval, "is_template_only", wraps=expr_eval.is_template_only
+    ) as custom_spy:
+        assert (
+            eval_templated_object(
+                "plain text",
+                operand={"inputs": {}},
+                pattern=custom_pattern,
+            )
+            == "plain text"
+        )
+    custom_spy.assert_called_once_with("plain text")
+    # Default pattern still handles inline & standalone templates.
+    assert (
+        eval_templated_object(
+            "hi ${{ inputs.name }}",
+            operand={"inputs": {"name": "world"}},
+            pattern=expr_patterns.TEMPLATE_STRING,
+        )
+        == "hi world"
+    )

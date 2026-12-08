@@ -86,9 +86,12 @@ def _make_templated_string_operator(
     evaluator = partial(
         _eval_expression_op, operand=operand, policy=policy, provenance=provenance
     )
+    is_default_pattern = pattern is patterns.TEMPLATE_STRING
 
     def operator(line: str) -> Any:
         """Evaluate one standalone or inline templated string."""
+        if is_default_pattern and "${{" not in line:
+            return line
         if is_template_only(line) and len(pattern.findall(line)) == 1:
             return TemplateExpression(
                 line, operand=operand, policy=policy, provenance=provenance
