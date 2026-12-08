@@ -21,6 +21,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from tracecat.auth.types import Role
 from tracecat.cases.enums import ResponseActivityOutcome
 from tracecat.cases.event_schemas import ResponseActivityVariant, ResponseRunEvent
+from tracecat.cases.events import enqueue_case_event_duration_sync
 from tracecat.change_sets.service import ChangeSetService
 from tracecat.contexts import ctx_run
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
@@ -91,6 +92,7 @@ async def record_response_dispatch(
             user_id=user_id,
         )
     )
+    enqueue_case_event_duration_sync(session, workspace_id, case_id, event.type.value)
 
 
 async def prepare_case_response_run(
@@ -224,6 +226,9 @@ async def _reconcile(
                     change_set_id=event.change_set_id,
                     created_at=max(event.created_at, finished_at or now),
                 )
+            )
+            enqueue_case_event_duration_sync(
+                session, event.workspace_id, event.case_id, event.type.value
             )
             locked.next_check_at = None
         await session.commit()

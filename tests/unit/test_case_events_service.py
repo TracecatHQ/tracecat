@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import sqlalchemy as sa
@@ -73,6 +73,8 @@ async def test_response_activity_is_append_only_and_idempotent(
         source_execution_id="wf_response/exec_response",
         source_run_id="source-run",
     )
+    sync = Mock()
+    monkeypatch.setattr(response_activity, "enqueue_case_event_duration_sync", sync)
     for _ in range(2):
         await response_activity.record_response_dispatch(
             session, svc_role, test_case.id, event
@@ -117,6 +119,10 @@ async def test_response_activity_is_append_only_and_idempotent(
     for _ in range(2):
         await response_activity._reconcile(client, cursor)
 
+    assert sync.call_args_list == [
+        call(session, test_case.workspace_id, test_case.id, event.type.value),
+        call(session, test_case.workspace_id, test_case.id, event.type.value),
+    ]
     read = await CaseEventsService(session, role=svc_role).list_events_with_users(
         test_case.id
     )
