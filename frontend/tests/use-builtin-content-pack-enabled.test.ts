@@ -1,9 +1,13 @@
 import { renderHook } from "@testing-library/react"
-import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
+import {
+  useBuiltinContentPackEnabled,
+  useBuiltinContentPackStatus,
+} from "@/hooks/use-builtin-content-pack-enabled"
 
 let mockAppInfo: { ee_multi_tenant: boolean } | undefined
 let mockAppInfoIsLoading = false
 let mockFlags: string[] = []
+let mockFlagsLoading = false
 
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => ({
@@ -14,9 +18,11 @@ jest.mock("@/lib/hooks", () => ({
 
 jest.mock("@/hooks/use-feature-flags", () => ({
   useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => mockFlags.includes(flag),
-    isLoading: false,
-    hasFeatureData: true,
+    // Like the real hook: false until the flags have loaded.
+    isFeatureEnabled: (flag: string) =>
+      !mockFlagsLoading && mockFlags.includes(flag),
+    isLoading: mockFlagsLoading,
+    hasFeatureData: !mockFlagsLoading,
   }),
 }))
 
@@ -25,6 +31,7 @@ describe("useBuiltinContentPackEnabled", () => {
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
     mockFlags = ["builtin-content-pack"]
+    mockFlagsLoading = false
   })
 
   it("is on for single-tenant deployments with the flag", () => {
@@ -42,6 +49,12 @@ describe("useBuiltinContentPackEnabled", () => {
     mockAppInfo = { ee_multi_tenant: true }
     const { result } = renderHook(() => useBuiltinContentPackEnabled())
     expect(result.current).toBe(false)
+  })
+
+  it("reports loading until app info and flags arrive", () => {
+    mockFlagsLoading = true
+    const { result } = renderHook(() => useBuiltinContentPackStatus())
+    expect(result.current).toEqual({ enabled: false, isLoading: true })
   })
 
   it("is off while app info is loading", () => {
