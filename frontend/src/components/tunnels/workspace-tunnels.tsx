@@ -75,17 +75,7 @@ import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const CREATE_TUNNEL_FORM_ID = "create-tunnel-form"
-const NO_BACKEND_MESSAGE =
-  "This deployment has no tunnel gateway backend, so tunnels can't be created or used. Enable the tunnel server in Docker Compose or the Helm chart."
-const NO_PUBLIC_HOST_MESSAGE =
-  "The tunnel server is enabled, but TRACECAT__TUNNEL_PUBLIC_HOST is not set, so site agents have no address to dial. Set it on the api service."
-
 const TUNNEL_NAME_PATTERN = /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$/
-
-/** Why tunnels can't be created here, for the deployment's provider. */
-function unavailableMessage(provider: TunnelProvider | null | undefined) {
-  return provider === "native" ? NO_PUBLIC_HOST_MESSAGE : NO_BACKEND_MESSAGE
-}
 
 /**
  * Parses one target per line, written as `host:port[,port...]`.
@@ -238,10 +228,8 @@ export function WorkspaceTunnels() {
     issueEnrollCode,
     issueEnrollCodePending,
   } = useTunnels(workspaceId, { enabled: tunnelsEnabled })
-  const { available: tunnelsAvailable, provider } = useTunnelAvailability(
-    workspaceId,
-    { enabled: tunnelsEnabled }
-  )
+  const { available: tunnelsAvailable, reason: unavailableReason } =
+    useTunnelAvailability(workspaceId, { enabled: tunnelsEnabled })
   const [enrollment, setEnrollment] = useState<NativeTunnelEnrollment | null>(
     null
   )
@@ -323,7 +311,7 @@ export function WorkspaceTunnels() {
               <NetworkIcon className="size-5 text-muted-foreground/60" />
             </EmptyMedia>
             <EmptyTitle>Tunnels are not set up</EmptyTitle>
-            <EmptyDescription>{unavailableMessage(provider)}</EmptyDescription>
+            <EmptyDescription>{unavailableReason}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </div>
@@ -453,7 +441,7 @@ export function WorkspaceTunnels() {
         <div className="p-4">
           <AlertNotification
             level="warning"
-            message={`Tunnels are not set up. ${unavailableMessage(provider)}`}
+            message={`Tunnels are not set up. ${unavailableReason ?? ""}`}
           />
         </div>
         {body}

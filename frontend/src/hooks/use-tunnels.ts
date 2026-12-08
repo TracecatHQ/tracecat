@@ -30,8 +30,9 @@ function tunnelsQueryKey(workspaceId: string) {
 }
 
 /**
- * Whether this deployment can run tunnel gateways, and which provider new
- * tunnels use: `pangolin` on Kubernetes, `native` with the tunnel server.
+ * Whether this deployment can run tunnel gateways, which provider new tunnels
+ * use (`pangolin` on Kubernetes, `native` with the tunnel server), and if not
+ * available, the API's reason naming the setting to change.
  */
 export function useTunnelAvailability(
   workspaceId: string,
@@ -43,7 +44,11 @@ export function useTunnelAvailability(
     enabled: enabled && Boolean(workspaceId),
     staleTime: Number.POSITIVE_INFINITY,
   })
-  return { available: data?.available, provider: data?.provider }
+  return {
+    available: data?.available,
+    provider: data?.provider,
+    reason: data?.reason,
+  }
 }
 
 /** Lists a workspace's tunnels and exposes the tunnel mutations. */
