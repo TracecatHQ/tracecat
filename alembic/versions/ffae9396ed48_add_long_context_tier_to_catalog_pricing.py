@@ -1,7 +1,9 @@
 """Add a long-context rate tier to agent catalog pricing.
 
 Expand-only: nullable columns and checks that existing rows already satisfy, so
-the previous app version keeps reading and writing rates unchanged.
+the previous app version keeps reading and writing rates unchanged. Org list
+rows cache rates resolved without the tier, so they are dropped and re-resolve
+on their next priced call.
 
 Revision ID: ffae9396ed48
 Revises: 2264bbb355b2
@@ -61,6 +63,10 @@ def upgrade() -> None:
             "agent_catalog_pricing",
             f"{name} IS NULL OR ({name} >= 0 AND {name} <= 1)",
         )
+    op.execute(
+        "DELETE FROM agent_catalog_pricing"
+        " WHERE source = 'list' AND organization_id IS NOT NULL"
+    )
 
 
 def downgrade() -> None:
