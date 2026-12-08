@@ -406,7 +406,7 @@ export function getPickerOptions(
 }
 
 /** A readable label for one value a change anchor matches. */
-export function formatChangeValue(
+export function formatAnchorValue(
   field: string,
   value: ChangeValue,
   lookups: CaseDurationLookups = {}
@@ -452,7 +452,7 @@ export function summarizeChangeAnchor(
   const formatValues = (values: ChangeValue[] | null | undefined) =>
     values && values.length > 0
       ? values
-          .map((value) => formatChangeValue(anchor.field, value, lookups))
+          .map((value) => formatAnchorValue(anchor.field, value, lookups))
           .join(", ")
       : null
   const actorParts = [

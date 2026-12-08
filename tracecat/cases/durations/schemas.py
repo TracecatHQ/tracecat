@@ -100,7 +100,7 @@ class CaseDurationEventAnchor(BaseModel):
     _has_unsupported_filters: bool = PrivateAttr(default=False)
     _allow_empty_required_filters: bool = PrivateAttr(default=False)
     _timestamp_path: str = PrivateAttr(default="created_at")
-    _legacy_field_filters: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _stored_field_filters: dict[str, Any] = PrivateAttr(default_factory=dict)
 
     @property
     def is_legacy(self) -> bool:
@@ -325,11 +325,6 @@ def is_legacy_anchor(
     return isinstance(anchor, CaseDurationEventAnchor) and anchor.is_legacy
 
 
-def is_change_field(field: str) -> bool:
-    """Whether a change anchor can name ``field`` (see its ``field``)."""
-    return parse_change_field(field) is not None
-
-
 def field_has_creation_lines(field: str) -> bool:
     """Whether creating a case can write a change line for ``field``."""
     parsed = parse_change_field(field)
@@ -356,36 +351,6 @@ type CaseDurationAnchor = Annotated[
 
 Anchors without a ``kind`` are event anchors, as before change anchors existed.
 """
-
-
-CHANGE_ANCHOR_STORAGE_VERSION = 2
-"""Version of the stored change anchor document. Event anchors, version 1,
-are stored in their own columns."""
-
-
-def change_anchor_to_storage(anchor: CaseDurationChangeAnchor) -> dict[str, Any]:
-    """The JSON document a change anchor is stored as.
-
-    A plain dict because it is written to a JSONB column; the anchor model
-    validates it on the way back in.
-    """
-    return {
-        "version": CHANGE_ANCHOR_STORAGE_VERSION,
-        **anchor.model_dump(mode="json"),
-    }
-
-
-def change_anchor_from_storage(document: dict[str, Any]) -> CaseDurationChangeAnchor:
-    """Read a stored change anchor document.
-
-    Raises:
-        ValueError: If the document has another version or is invalid.
-    """
-    version = document.get("version")
-    if version != CHANGE_ANCHOR_STORAGE_VERSION:
-        raise ValueError(f"Unsupported change anchor version: {version}")
-    fields = {key: value for key, value in document.items() if key != "version"}
-    return CaseDurationChangeAnchor.model_validate(fields)
 
 
 class CaseDurationDefinitionBase(BaseModel):

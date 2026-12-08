@@ -1185,7 +1185,7 @@ async def test_duration_storage_allows_empty_legacy_filters(
     assert not anchor._has_unsupported_filters
     assert anchor._allow_empty_required_filters
     assert anchor.filters == CaseDurationEventFilters()
-    assert anchor._legacy_field_filters == {}
+    assert anchor._stored_field_filters == {}
     assert not is_legacy_anchor(anchor)
 
 

@@ -22,13 +22,15 @@ from tracecat.cases.durations.schemas import (
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
-    change_anchor_from_storage,
-    change_anchor_to_storage,
 )
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
     _plan_probes,
+)
+from tracecat.cases.durations.storage import (
+    change_anchor_from_storage,
+    change_anchor_to_storage,
 )
 from tracecat.cases.enums import CaseEventType, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate

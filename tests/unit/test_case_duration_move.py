@@ -10,8 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.cases.durations import move as move_module
+from tracecat.cases.durations.conversion import MOVE_DONE_SETTING_KEY
 from tracecat.cases.durations.move import (
-    MOVE_DONE_SETTING_KEY,
     move_definitions,
     move_is_done,
     start_move_unless_done,

@@ -15,20 +15,19 @@ from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
 from tracecat.cases.durations.conversion import (
-    MOVE_DONE_SETTING_KEY,
     convert_stored_definition,
     move_is_done,
+    record_move_done,
 )
 from tracecat.cases.durations.move_workflow import CaseDurationMoveWorkflow
 from tracecat.cases.durations.types import CaseDurationMoveReport
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-from tracecat.db.models import CaseDurationDefinition, PlatformSetting
+from tracecat.db.models import CaseDurationDefinition
 from tracecat.logger import logger
 
 MOVE_WORKFLOW_ID = "case-durations-change-anchor-move"
@@ -66,11 +65,7 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
                 workspace_id=str(definition.workspace_id),
                 error=str(exc),
             )
-    await session.execute(
-        insert(PlatformSetting)
-        .values(key=MOVE_DONE_SETTING_KEY, value=b"true", value_type="bool")
-        .on_conflict_do_nothing(index_elements=[PlatformSetting.key])
-    )
+    await record_move_done(session)
     await session.commit()
     report = CaseDurationMoveReport(
         definitions_seen=len(definitions),

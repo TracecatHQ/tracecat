@@ -198,28 +198,8 @@ class CaseEventChangeBackfill:
             .order_by(CaseEvent.surrogate_id)
             .limit(batch_size)
         )
-        return [
-            _StoredEvent(
-                surrogate_id=surrogate_id,
-                id=event_id,
-                workspace_id=workspace_id,
-                case_id=case_id,
-                type=event_type,
-                data=data,
-                change_set_id=change_set_id,
-                created_at=created_at,
-            )
-            for (
-                surrogate_id,
-                event_id,
-                workspace_id,
-                case_id,
-                event_type,
-                data,
-                change_set_id,
-                created_at,
-            ) in rows.tuples()
-        ]
+        # The selected columns are named like _StoredEvent's fields.
+        return [_StoredEvent(**row._asdict()) for row in rows]
 
     async def run(
         self,

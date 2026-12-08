@@ -11,7 +11,7 @@ import {
   type ChangeValueOption,
   decodeChangeValue,
   encodeChangeValue,
-  formatChangeValue,
+  formatAnchorValue,
   getChangeValuePicker,
   isOccurrenceEventType,
   MEMBERSHIP_OPTIONS,
@@ -424,7 +424,7 @@ function ChangeValuesField({
           if (!choices.some((choice) => choice.value === token)) {
             choices.push({
               value: token,
-              label: formatChangeValue(fieldKey, value, lookups),
+              label: formatAnchorValue(fieldKey, value, lookups),
             })
           }
         }

@@ -9,10 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.cases.durations.conversion import (
-    convert_written_anchors,
-    ensure_anchors_compatible,
-)
+from tracecat.cases.durations.conversion import anchors_to_store
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
     CaseDurationChangeAnchor,
@@ -20,6 +17,7 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.storage import (
     anchor_columns,
     event_anchor_from_columns,
+    event_anchor_stored_form,
     read_anchors,
 )
 from tracecat.db.models import CaseDurationDefinition
@@ -48,11 +46,12 @@ def _anchor_spec(anchor: CaseDurationAnchor) -> CaseDurationAnchorSpecVariant:
     timestamp path, so legacy ones export unchanged."""
     if isinstance(anchor, CaseDurationChangeAnchor):
         return anchor
+    timestamp_path, field_filters = event_anchor_stored_form(anchor)
     return CaseDurationAnchorSpec(
         event=anchor.event_type,
         selection=anchor.selection,
-        timestamp_path=anchor._timestamp_path,
-        field_filters=anchor._legacy_field_filters,
+        timestamp_path=timestamp_path,
+        field_filters=field_filters,
     )
 
 
@@ -99,11 +98,9 @@ async def _anchors_to_store(
         TracecatValidationError: If a change anchor is paired with a legacy
             event anchor.
     """
-    start, end = await convert_written_anchors(
+    return await anchors_to_store(
         session, workspace_id, _spec_anchor(spec.start), _spec_anchor(spec.end)
     )
-    ensure_anchors_compatible(start, end)
-    return start, end
 
 
 class CaseDurationAdapter(FlatManifestAdapter):

@@ -29,8 +29,7 @@ from sqlalchemy.sql import Select
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.cases.durations.conversion import (
-    convert_written_anchors,
-    ensure_anchors_compatible,
+    anchors_to_store,
 )
 from tracecat.cases.durations.probe_sql import (
     anchor_event_types,
@@ -252,10 +251,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         await self._ensure_unique_name(params.name)
         # Value-change event anchors are stored as change anchors, once the
         # move is done.
-        start_anchor, end_anchor = await convert_written_anchors(
+        start_anchor, end_anchor = await anchors_to_store(
             self.session, self.workspace_id, params.start_anchor, params.end_anchor
         )
-        ensure_anchors_compatible(start_anchor, end_anchor)
 
         entity = CaseDurationDefinitionDB(
             workspace_id=self.workspace_id,
@@ -317,13 +315,12 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 )
             stored_start, stored_end = read_anchors(entity)
             # Convert the new pair together: a legacy side keeps both as given.
-            start_anchor, end_anchor = await convert_written_anchors(
+            start_anchor, end_anchor = await anchors_to_store(
                 self.session,
                 self.workspace_id,
                 params.start_anchor or stored_start,
                 params.end_anchor or stored_end,
             )
-            ensure_anchors_compatible(start_anchor, end_anchor)
             write_anchor(entity, start_anchor, "start")
             write_anchor(entity, end_anchor, "end")
 
@@ -780,7 +777,7 @@ class CaseDurationService(BaseWorkspaceService):
         self, event: CaseEvent, anchor: CaseDurationEventAnchor
     ) -> bool:
         field_filters = (
-            anchor._legacy_field_filters
+            anchor._stored_field_filters
             if anchor._has_unsupported_filters
             else self._anchor_filters_to_field_filters(anchor)
         )

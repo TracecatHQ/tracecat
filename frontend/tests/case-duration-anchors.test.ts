@@ -16,7 +16,6 @@ import {
   fieldHasCreationValues,
   formatChangeField,
   getChangeFieldLabel,
-  isMembershipField,
   type KnownChangeField,
   parseChangeField,
 } from "@/components/cases/case-duration-fields"
@@ -375,17 +374,6 @@ describe("fieldHasCreationValues", () => {
     ]) {
       expect(fieldHasCreationValues(field)).toBe(false)
     }
-  })
-})
-
-describe("isMembershipField", () => {
-  it("is true for tags, rows and sub-cases only", () => {
-    expect(isMembershipField(`tag:${TAG_ID}`)).toBe(true)
-    expect(isMembershipField("row:*")).toBe(true)
-    expect(isMembershipField("sub_case:*")).toBe(true)
-    expect(isMembershipField("attachment:*")).toBe(false)
-    expect(isMembershipField("status")).toBe(false)
-    expect(isMembershipField("tag:")).toBe(false)
   })
 })
 

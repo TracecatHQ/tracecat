@@ -151,8 +151,8 @@ function stripPrefix(field: string, prefix: string): string | null {
 }
 
 /**
- * Parse a change anchor's field key. The grammar mirrors `is_change_field` in
- * `tracecat/cases/durations/schemas.py`:
+ * Parse a change anchor's field key. The grammar mirrors `parse_change_field`
+ * in `tracecat/cases/change_fields.py`:
  *
  * - `status`, `priority`, ...: a fixed case field
  * - `field:<ref>`: a custom field
@@ -233,23 +233,6 @@ export function fieldHasCreationValues(field: string): boolean {
     case "tag":
     case "dropdown":
     case "wildcard":
-    case "unknown":
-      return false
-  }
-}
-
-/** Whether a change field is a tag, linked row or sub-case (added/removed). */
-export function isMembershipField(field: string): boolean {
-  const parsed = parseChangeField(field)
-  switch (parsed.kind) {
-    case "tag":
-      return true
-    case "wildcard":
-      return isMembershipItem(parsed.item)
-    case "fixed":
-    case "custom":
-    case "dropdown":
-    case "task":
     case "unknown":
       return false
   }

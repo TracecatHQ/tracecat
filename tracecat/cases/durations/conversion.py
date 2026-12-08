@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.cases.change_fields import (
@@ -68,6 +69,15 @@ async def move_is_done(session: AsyncSession) -> bool:
             )
         )
     ) is not None
+
+
+async def record_move_done(session: AsyncSession) -> None:
+    """Record that the move is done; the caller commits."""
+    await session.execute(
+        insert(PlatformSetting)
+        .values(key=MOVE_DONE_SETTING_KEY, value=b"true", value_type="bool")
+        .on_conflict_do_nothing(index_elements=[PlatformSetting.key])
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,17 +186,23 @@ def to_change_anchor(
             return None
 
 
-async def convert_written_anchors(
+async def anchors_to_store(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     start: CaseDurationAnchor,
     end: CaseDurationAnchor,
 ) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
     """The anchors a write through the API, MCP or Git sync stores: converted
-    once the move is done, as given before it."""
-    if not await move_is_done(session):
-        return start, end
-    return await convert_definition_anchors(session, workspace_id, start, end)
+    once the move is done, as given before it.
+
+    Raises:
+        TracecatValidationError: If a change anchor would be paired with a
+            legacy event anchor.
+    """
+    if await move_is_done(session):
+        start, end = await convert_definition_anchors(session, workspace_id, start, end)
+    ensure_anchors_compatible(start, end)
+    return start, end
 
 
 async def convert_definition_anchors(

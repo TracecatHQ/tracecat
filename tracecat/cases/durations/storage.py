@@ -19,13 +19,41 @@ from tracecat.cases.durations.schemas import (
     CaseDurationChangeAnchor,
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
-    change_anchor_from_storage,
-    change_anchor_to_storage,
 )
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 
 type AnchorSide = Literal["start", "end"]
+
+
+CHANGE_ANCHOR_STORAGE_VERSION = 2
+"""Version of the stored change anchor document. Event anchors, version 1,
+are stored in their own columns."""
+
+
+def change_anchor_to_storage(anchor: CaseDurationChangeAnchor) -> dict[str, Any]:
+    """The JSON document a change anchor is stored as.
+
+    A plain dict because it is written to a JSONB column; the anchor model
+    validates it on the way back in.
+    """
+    return {
+        "version": CHANGE_ANCHOR_STORAGE_VERSION,
+        **anchor.model_dump(mode="json"),
+    }
+
+
+def change_anchor_from_storage(document: dict[str, Any]) -> CaseDurationChangeAnchor:
+    """Read a stored change anchor document.
+
+    Raises:
+        ValueError: If the document has another version or is invalid.
+    """
+    version = document.get("version")
+    if version != CHANGE_ANCHOR_STORAGE_VERSION:
+        raise ValueError(f"Unsupported change anchor version: {version}")
+    fields = {key: value for key, value in document.items() if key != "version"}
+    return CaseDurationChangeAnchor.model_validate(fields)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +140,7 @@ def event_anchor_from_columns(
     anchor._has_unsupported_filters = has_unsupported_filters
     anchor._allow_empty_required_filters = allow_empty_required_filters
     anchor._timestamp_path = timestamp_path
-    anchor._legacy_field_filters = raw_filters
+    anchor._stored_field_filters = raw_filters
     return anchor
 
 
@@ -132,6 +160,14 @@ def anchor_columns(anchor: CaseDurationAnchor, side: AnchorSide) -> dict[str, An
     }
 
 
+def event_anchor_stored_form(
+    anchor: CaseDurationEventAnchor,
+) -> tuple[str, dict[str, Any]]:
+    """An event anchor's timestamp path and filters as they are stored."""
+    storage = _storage_for(anchor)
+    return storage.timestamp_path, storage.field_filters
+
+
 def _storage_for(anchor: CaseDurationAnchor) -> _AnchorStorage:
     if isinstance(anchor, CaseDurationChangeAnchor):
         return _AnchorStorage(
@@ -148,8 +184,8 @@ def _storage_for(anchor: CaseDurationAnchor) -> _AnchorStorage:
         # back as they were, legacy ones included; a new one writes its typed
         # filters.
         field_filters=(
-            dict(anchor._legacy_field_filters)
-            if anchor._legacy_field_filters
+            dict(anchor._stored_field_filters)
+            if anchor._stored_field_filters
             else _filters_to_storage(anchor.filters)
         ),
         selection=anchor.selection,
@@ -184,19 +220,9 @@ def write_anchor(
     anchor: CaseDurationAnchor,
     side: AnchorSide,
 ) -> None:
-    storage = _storage_for(anchor)
-    if side == "start":
-        entity.start_event_type = storage.event_type
-        entity.start_timestamp_path = storage.timestamp_path
-        entity.start_field_filters = storage.field_filters
-        entity.start_selection = storage.selection
-        entity.start_anchor = storage.document
-    else:
-        entity.end_event_type = storage.event_type
-        entity.end_timestamp_path = storage.timestamp_path
-        entity.end_field_filters = storage.field_filters
-        entity.end_selection = storage.selection
-        entity.end_anchor = storage.document
+    """Store one side's anchor in its columns (see ``anchor_columns``)."""
+    for column, value in anchor_columns(anchor, side).items():
+        setattr(entity, column, value)
 
 
 def _json_compatible(value: Any) -> Any:

@@ -40,7 +40,7 @@ async def case_event_change_backfill_activity(
     resume_from = report_from_heartbeat(
         activity.info().heartbeat_details
     ) or CaseEventChangeBackfillReport(last_surrogate_id=start_after)
-    latest = resume_from or CaseEventChangeBackfillReport()
+    latest = resume_from
 
     def heartbeat(report: CaseEventChangeBackfillReport) -> None:
         nonlocal latest

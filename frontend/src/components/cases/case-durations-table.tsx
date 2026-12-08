@@ -85,40 +85,23 @@ const defaultToolbarProps: DataTableToolbarProps<CaseDurationDefinitionRead> = {
   },
 }
 
-function getAnchorFilterValues(anchor: CaseDurationEventAnchor): unknown {
+/** The values an event anchor's filters name, for its event type. */
+function anchorFilterValues(anchor: CaseDurationEventAnchor): string[] {
+  const filters = anchor.filters
+  if (!filters) {
+    return []
+  }
   if (isCaseEventFilterType(anchor.event_type)) {
-    return anchor.filters?.new_values
+    return filters.new_values ?? []
   }
   if (isCaseTagEventType(anchor.event_type)) {
-    return anchor.filters?.tag_refs
+    return filters.tag_refs ?? []
   }
   if (isCaseFieldEventType(anchor.event_type)) {
-    return anchor.filters?.field_ids
+    return filters.field_ids ?? []
   }
   if (isCaseDropdownEventType(anchor.event_type)) {
-    return anchor.filters?.dropdown_option_ids
-  }
-  return undefined
-}
-
-/**
- * Turn a legacy event filter value (a list, one string or `{ $in: [...] }`)
- * into a list of strings.
- */
-function normalizeFilterValues(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === "string")
-  }
-  if (typeof value === "string") {
-    return [value]
-  }
-  if (
-    value &&
-    typeof value === "object" &&
-    Array.isArray((value as { $in?: unknown[] }).$in)
-  ) {
-    const inArray = (value as { $in: unknown[] }).$in
-    return inArray.filter((item): item is string => typeof item === "string")
+    return filters.dropdown_option_ids ?? []
   }
   return []
 }
@@ -198,26 +181,23 @@ function EventAnchorCell({
   const { icon, label } = getCaseEventOption(anchor.event_type)
   const valueLabels: string[] = []
 
-  const rawFilterValue = getAnchorFilterValues(anchor)
-  if (rawFilterValue) {
-    for (const value of normalizeFilterValues(rawFilterValue)) {
-      if (isCaseEventFilterType(anchor.event_type)) {
-        const option = CASE_EVENT_FILTER_OPTIONS[
-          anchor.event_type
-        ].options.find((filterOption) => filterOption.value === value)
-        valueLabels.push(option?.label ?? value)
-      } else if (isCaseTagEventType(anchor.event_type)) {
-        valueLabels.push(
-          lookups.tags?.find((tag) => tag.ref === value)?.name ?? value
-        )
-      } else if (isCaseFieldEventType(anchor.event_type)) {
-        valueLabels.push(
-          lookups.fields?.find((field) => field.id === value)?.display_name ??
-            value
-        )
-      } else {
-        valueLabels.push(value)
-      }
+  for (const value of anchorFilterValues(anchor)) {
+    if (isCaseEventFilterType(anchor.event_type)) {
+      const option = CASE_EVENT_FILTER_OPTIONS[anchor.event_type].options.find(
+        (filterOption) => filterOption.value === value
+      )
+      valueLabels.push(option?.label ?? value)
+    } else if (isCaseTagEventType(anchor.event_type)) {
+      valueLabels.push(
+        lookups.tags?.find((tag) => tag.ref === value)?.name ?? value
+      )
+    } else if (isCaseFieldEventType(anchor.event_type)) {
+      valueLabels.push(
+        lookups.fields?.find((field) => field.id === value)?.display_name ??
+          value
+      )
+    } else {
+      valueLabels.push(value)
     }
   }
   if (
