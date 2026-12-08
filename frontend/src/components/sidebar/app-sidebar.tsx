@@ -667,11 +667,10 @@ function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
         <SidebarMenuButton
           type="button"
           onClick={() => open(bundle.model.ready ? "tools" : "model")}
-          className="border border-indigo-800 bg-indigo-950/50 hover:bg-indigo-950"
         >
-          <FlagIcon className="text-indigo-300" />
-          <span className="font-medium">Getting started</span>
-          <span className="ml-auto text-[10px] text-indigo-200">
+          <FlagIcon />
+          <span>Getting started</span>
+          <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
             {connected}/{bundle.connections.length}
           </span>
         </SidebarMenuButton>
