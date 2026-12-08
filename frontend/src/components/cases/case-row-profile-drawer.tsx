@@ -354,7 +354,7 @@ function CaseRowProfileDrawerContent({
   } else {
     body = (
       <>
-        <div className="flex items-center gap-3 border-b px-5 py-4">
+        <div className="flex items-center gap-3 px-5 pb-3 pt-4">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-muted/40 text-muted-foreground">
             <Table2 className="size-4" />
           </div>
