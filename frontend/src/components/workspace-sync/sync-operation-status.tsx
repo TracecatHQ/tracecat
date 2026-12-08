@@ -107,8 +107,14 @@ function ApplyingOperationIndicator({
 }: {
   operation: SyncOperationRead
 }) {
-  const { open, onOpenChange, hoverOpenedRef, hoverProps, triggerProps } =
-    useHoverPopover()
+  const {
+    open,
+    onOpenChange,
+    hoverOpenedRef,
+    hoverProps,
+    contentProps,
+    triggerProps,
+  } = useHoverPopover()
   const label = operation.direction === "push" ? "Pushing…" : "Pulling…"
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -129,7 +135,7 @@ function ApplyingOperationIndicator({
         side="top"
         align="end"
         className="w-72 p-3 text-xs shadow-none"
-        {...hoverProps}
+        {...contentProps}
         onOpenAutoFocus={(event) => {
           if (hoverOpenedRef.current) event.preventDefault()
         }}
@@ -150,8 +156,14 @@ function FailedOperationIndicator({
   workspaceId: string
   operation: SyncOperationRead
 }) {
-  const { open, onOpenChange, hoverOpenedRef, hoverProps, triggerProps } =
-    useHoverPopover()
+  const {
+    open,
+    onOpenChange,
+    hoverOpenedRef,
+    hoverProps,
+    contentProps,
+    triggerProps,
+  } = useHoverPopover()
   const retry = useSyncOperationRetry(workspaceId, operation)
   const direction = operation.direction === "push" ? "push" : "pull"
   return (
@@ -173,7 +185,7 @@ function FailedOperationIndicator({
         side="top"
         align="end"
         className="w-80 border-rose-300 bg-rose-50 p-3 text-xs text-rose-600 shadow-none dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300"
-        {...hoverProps}
+        {...contentProps}
         onOpenAutoFocus={(event) => {
           if (hoverOpenedRef.current) event.preventDefault()
         }}
@@ -288,7 +300,22 @@ function useHoverPopover() {
     },
   }
 
-  return { open, onOpenChange, hoverOpenedRef, hoverProps, triggerProps }
+  const contentProps = {
+    ...hoverProps,
+    onPointerDown: () => {
+      clearCloseTimer()
+      hoverOpenedRef.current = false
+    },
+  }
+
+  return {
+    open,
+    onOpenChange,
+    hoverOpenedRef,
+    hoverProps,
+    contentProps,
+    triggerProps,
+  }
 }
 
 function RetryNotice({

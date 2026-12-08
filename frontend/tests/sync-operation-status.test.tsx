@@ -299,6 +299,46 @@ it("keeps a hover-open card open when its trigger is clicked", async () => {
   }
 })
 
+it("returns focus to the trigger when Escape closes a pressed hover-open card", async () => {
+  const failed: SyncOperationRead = {
+    ...operation,
+    status: "failed",
+    stage: "applying",
+    can_retry: true,
+    error: "The push could not be completed.",
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  const view = mountIndicator()
+  const actions = screen.getByRole("group", { name: "Push actions" })
+  const chip = await within(actions).findByRole("button", {
+    name: "Push failed",
+  })
+  jest.useFakeTimers()
+  try {
+    const user = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    })
+    await user.hover(chip)
+    act(() => {
+      jest.advanceTimersByTime(100)
+    })
+    const retry = screen.getByRole("button", { name: "Retry" })
+    await user.hover(retry)
+    retry.focus()
+    fireEvent.pointerDown(retry, { pointerType: "mouse" })
+    await user.keyboard("{Escape}")
+    expect(
+      screen.queryByText("Last push did not finish")
+    ).not.toBeInTheDocument()
+    expect(chip).toHaveFocus()
+  } finally {
+    view.unmount()
+    jest.useRealTimers()
+  }
+})
+
 it("shows pull import and retry errors in the failure card", async () => {
   const user = userEvent.setup()
   const failed: SyncOperationRead = {
