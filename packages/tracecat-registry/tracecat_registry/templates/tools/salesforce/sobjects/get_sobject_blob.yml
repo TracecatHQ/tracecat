@@ -1,7 +1,7 @@
 type: action
 definition:
   title: Get sObject blob
-  description: "Gets the specified blob field from an individual record and returns it as binary data. For example, download an event log file's CSV with sObject `EventLogFile` and blobField `LogFile`."
+  description: "Gets the specified blob field from an individual record and returns it as binary data. The response `data` is base64-encoded so binary files such as PDFs are not corrupted. For example, download an event log file's CSV with sObject `EventLogFile` and blobField `LogFile`."
   display_group: Salesforce
   doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_blob_retrieve.htm
   namespace: tools.salesforce
@@ -38,4 +38,5 @@ definition:
         headers:
           Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN }}
           Accept: application/json
+        base64_encode_data: true
   returns: ${{ steps.request.result }}
