@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: Get entry point ruleset
+  description: >-
+    Fetches the latest version of the account or zone entry point ruleset for a given phase.
+    Use phase `http_request_firewall_custom` for WAF custom rules and `http_ratelimit` for
+    rate limiting rules.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rulesets/subresources/phases/methods/get/
+  namespace: tools.cloudflare_waf
+  name: get_entrypoint_ruleset
+  expects:
+    ruleset_phase:
+      type: str
+      description: >-
+        The phase of the ruleset, e.g. `http_request_firewall_custom`, `http_ratelimit`
+        or `http_request_firewall_managed`.
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+  steps:
+    - ref: get_entrypoint_ruleset
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rulesets.phases
+        method_name: get
+        params:
+          ruleset_phase: ${{ inputs.ruleset_phase }}
+          account_id: ${{ inputs.account_id }}
+          zone_id: ${{ inputs.zone_id }}
+  returns: ${{ steps.get_entrypoint_ruleset.result }}
