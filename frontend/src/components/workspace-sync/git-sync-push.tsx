@@ -539,7 +539,6 @@ function PushSplitButton({
         <DropdownMenuContent
           align="end"
           side="top"
-          avoidCollisions={false}
           className="w-72 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
         >
           <DropdownMenuRadioGroup

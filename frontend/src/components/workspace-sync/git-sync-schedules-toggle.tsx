@@ -62,7 +62,6 @@ export function GitSyncSchedulesToggle({
       <DropdownMenuContent
         side="top"
         align="start"
-        avoidCollisions={false}
         className="w-72 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
       >
         <DropdownMenuLabel>Schedules</DropdownMenuLabel>
