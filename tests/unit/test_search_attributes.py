@@ -28,10 +28,12 @@ from tracecat.workflow.executions.correlation import (
     build_case_task_correlation_id,
 )
 from tracecat.workflow.executions.enums import (
+    ExecutionType,
     TemporalSearchAttr,
     TriggerType,
 )
 from tracecat.workflow.executions.service import WorkflowExecutionsService
+from tracecat.workflow.schedules.bridge import build_schedule_search_attributes
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -50,6 +52,18 @@ def mock_role_with_workspace(svc_workspace: Workspace, mock_user_id: UserID) -> 
         workspace_id=svc_workspace.id,
         organization_id=svc_workspace.organization_id,
         user_id=mock_user_id,
+        service_id="tracecat-service",
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-service"],
+    )
+
+
+@pytest.fixture
+def mock_role_without_workspace() -> Role:
+    """Create a test role without workspace ID."""
+    return Role(
+        type="service",
+        workspace_id=None,
+        user_id=None,
         service_id="tracecat-service",
         scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-service"],
     )
@@ -187,6 +201,116 @@ class TestWorkflowExecutionSearchAttributes:
         ]
         assert workspace_pairs, "TracecatWorkspaceId search attribute missing"
         assert workspace_pairs[0].value == str(mock_role_with_workspace.workspace_id)
+
+    @pytest.mark.parametrize(
+        "trigger_type",
+        [TriggerType.MANUAL, TriggerType.SCHEDULED, TriggerType.WEBHOOK],
+    )
+    async def test_trigger_with_user_sets_all_attributes(
+        self,
+        mock_client: Mock,
+        mock_role_with_workspace: Role,
+        mock_dsl: DSLInput,
+        test_workflow_id: WorkflowID,
+        trigger_type: TriggerType,
+    ) -> None:
+        """Each trigger type sets trigger_type, user_id, and workspace_id."""
+        service = WorkflowExecutionsService(
+            client=mock_client, role=mock_role_with_workspace
+        )
+
+        # Mock execute_workflow to capture search attributes
+        captured_search_attrs = None
+
+        async def mock_execute_workflow(*args: Any, **kwargs: Any) -> dict[str, str]:
+            nonlocal captured_search_attrs
+            captured_search_attrs = kwargs.get("search_attributes")
+            return {"status": "completed"}
+
+        mock_client.execute_workflow = mock_execute_workflow
+
+        with patch.object(service, "_resolve_execution_timeout", return_value=None):
+            await service.create_workflow_execution(
+                dsl=mock_dsl,
+                wf_id=test_workflow_id,
+                trigger_type=trigger_type,
+            )
+
+        # Verify search attributes were set
+        assert captured_search_attrs is not None
+        assert isinstance(captured_search_attrs, TypedSearchAttributes)
+
+        # Extract the search attribute pairs
+        pairs = captured_search_attrs.search_attributes
+        assert len(pairs) == 4
+        values = {pair.key.name: pair.value for pair in pairs}
+        assert values == {
+            TemporalSearchAttr.EXECUTION_TYPE.value: "published",
+            TemporalSearchAttr.TRIGGER_TYPE.value: trigger_type.value,
+            TemporalSearchAttr.TRIGGERED_BY_USER_ID.value: str(
+                mock_role_with_workspace.user_id
+            ),
+            TemporalSearchAttr.WORKSPACE_ID.value: str(
+                mock_role_with_workspace.workspace_id
+            ),
+        }
+
+
+@pytest.mark.anyio
+class TestScheduleSearchAttributes:
+    """Test search attributes on scheduled workflows."""
+
+    async def test_build_schedule_search_attributes_with_workspace(
+        self, mock_role_with_workspace: Role
+    ) -> None:
+        """Test building schedule search attributes with workspace ID."""
+        search_attrs = build_schedule_search_attributes(mock_role_with_workspace)
+
+        assert isinstance(search_attrs, TypedSearchAttributes)
+        pairs = search_attrs.search_attributes
+
+        # Should have trigger_type, execution_type, and workspace_id
+        assert len(pairs) == 3
+
+        # Verify trigger type is SCHEDULED
+        trigger_pair = next(
+            p for p in pairs if p.key.name == TemporalSearchAttr.TRIGGER_TYPE.value
+        )
+        assert trigger_pair.value == TriggerType.SCHEDULED.value
+
+        # Verify execution type is PUBLISHED
+        execution_pair = next(
+            p for p in pairs if p.key.name == TemporalSearchAttr.EXECUTION_TYPE.value
+        )
+        assert execution_pair.value == ExecutionType.PUBLISHED.value
+
+        # Verify workspace ID
+        workspace_pair = next(
+            p for p in pairs if p.key.name == TemporalSearchAttr.WORKSPACE_ID.value
+        )
+        assert workspace_pair.value == str(mock_role_with_workspace.workspace_id)
+
+    async def test_build_schedule_search_attributes_without_workspace(
+        self, mock_role_without_workspace: Role
+    ) -> None:
+        """Test building schedule search attributes without workspace ID."""
+        search_attrs = build_schedule_search_attributes(mock_role_without_workspace)
+
+        assert isinstance(search_attrs, TypedSearchAttributes)
+        pairs = search_attrs.search_attributes
+
+        # Should only have trigger_type and execution_type (no workspace_id)
+        assert len(pairs) == 2
+
+        # Verify trigger and execution types are set
+        trigger_pair = next(
+            p for p in pairs if p.key.name == TemporalSearchAttr.TRIGGER_TYPE.value
+        )
+        assert trigger_pair.value == TriggerType.SCHEDULED.value
+        execution_pair = next(
+            p for p in pairs if p.key.name == TemporalSearchAttr.EXECUTION_TYPE.value
+        )
+        assert execution_pair.value == ExecutionType.PUBLISHED.value
 
 
 @pytest.mark.anyio

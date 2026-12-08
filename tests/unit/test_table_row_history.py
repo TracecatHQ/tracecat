@@ -8,6 +8,7 @@ of its own so its locks never meet other tests' writes.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -25,12 +26,16 @@ from tests.database import TEST_DB_CONFIG
 from tests.unit.change_actors import create_user, user_role
 from tracecat import config
 from tracecat.auth.types import Role
+from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.values import MAX_VALUE_BYTES
 from tracecat.db.models import Table, TableRowChange, User, Workspace
+from tracecat.tables import history_router
 from tracecat.tables.enums import RowChangeOperation, SqlType
 from tracecat.tables.row_change_partitions import maintain_partitions
 from tracecat.tables.schemas import (
     TableColumnCreate,
     TableCreate,
+    TableRowHistoryRead,
     TableRowInsert,
     TableUpdate,
 )
@@ -82,6 +87,25 @@ async def table(tables: TablesService) -> Table:
     )
 
 
+async def _history(
+    session: AsyncSession,
+    role: Role,
+    table_id: uuid.UUID,
+    row_id: uuid.UUID,
+    *,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> TableRowHistoryRead:
+    return await history_router.list_row_history(
+        role=role,
+        session=session,
+        table_id=table_id,
+        row_id=row_id,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
 def _user_values(values: dict[str, Any] | None) -> dict[str, Any] | None:
     """The values without the system columns."""
     if values is None:
@@ -101,6 +125,71 @@ async def _lines(session: AsyncSession, table_id: uuid.UUID) -> list[TableRowCha
             )
         ).all()
     )
+
+
+async def test_row_writes_record_their_changes_and_actor(
+    session: AsyncSession, role: Role, alice: User, tables: TablesService, table: Table
+) -> None:
+    # Insert, then updates: only changed columns, and nothing for a no-op.
+    row = await tables.insert_row(
+        table, TableRowInsert(data={"key": "a", "severity": "low", "score": 1})
+    )
+    row_id = row["id"]
+    await tables.update_row(table, row_id, {"severity": "low", "score": 2})
+    await tables.update_row(table, row_id, {"severity": "low", "score": 2})
+    # An upsert of an existing key is an update; of a new key, an insert.
+    await tables.insert_row(
+        table, TableRowInsert(data={"key": "a", "severity": "high"}, upsert=True)
+    )
+    new_row = await tables.insert_row(
+        table, TableRowInsert(data={"key": "b", "severity": "low"}, upsert=True)
+    )
+    await tables.delete_row(table, row_id)
+
+    page = await _history(session, role, table.id, row_id)
+    assert [
+        (line.operation, _user_values(line.old), _user_values(line.new))
+        for line in reversed(page.items)
+    ] == [
+        ("insert", None, {"key": "a", "severity": "low", "score": 1, "blob": None}),
+        ("update", {"score": 1}, {"score": 2}),
+        ("update", {"severity": "low"}, {"severity": "high"}),
+        ("delete", {"key": "a", "severity": "high", "score": 2, "blob": None}, None),
+    ]
+    # Whole rows carry the system columns too.
+    inserted = page.items[-1].new
+    assert inserted is not None and inserted["id"] == str(row_id)
+    assert {"created_at", "updated_at"} <= set(inserted)
+    new_page = await _history(session, role, table.id, new_row["id"])
+    assert [line.operation for line in new_page.items] == ["insert"]
+
+    # Each line names its actor, and the page names the people.
+    for line in page.items:
+        assert line.actor is not None
+        assert line.actor.actor_type == ChangeActorType.USER
+        assert line.actor.actor_id == alice.id
+        assert line.actor.via is None
+    assert [user.id for user in page.users] == [alice.id]
+
+    # Pages go newest first, by cursor.
+    first = await _history(session, role, table.id, row_id, limit=3)
+    assert first.has_more and first.next_cursor is not None
+    rest = await _history(session, role, table.id, row_id, cursor=first.next_cursor)
+    assert [line.id for line in [*first.items, *rest.items]] == [
+        line.id for line in page.items
+    ]
+
+    # Dropping a column deletes its current values, not the ones history holds.
+    score = next(column for column in table.columns if column.name == "score")
+    await tables.delete_column(score)
+    kept = await _history(session, role, table.id, row_id)
+    assert [line.id for line in kept.items] == [line.id for line in page.items]
+    assert kept.items[0].old is not None and kept.items[0].old["score"] == 2
+
+    # A deleted table's history is still readable by ID.
+    await tables.delete_table(table)
+    after = await _history(session, role, table.id, row_id)
+    assert [line.id for line in after.items] == [line.id for line in page.items]
 
 
 async def test_batch_writes_record_one_line_per_changed_row(
@@ -157,6 +246,49 @@ async def test_batch_writes_record_one_line_per_changed_row(
     ]
     # Each write is its own transaction, so its own change set.
     assert len({line.change_set_id for line in lines} - {None}) == 4
+
+
+async def test_wide_batch_upserts_stay_within_the_bind_parameter_limit(
+    session: AsyncSession, tables: TablesService
+) -> None:
+    # 1,000 rows of 40 values bind 40,000 parameters, over asyncpg's 32,767;
+    # history adds each row's key again to find its old row.
+    names = [f"c{i}" for i in range(39)]
+    table = await tables.create_table(
+        TableCreate(
+            name=f"wide_{uuid.uuid4().hex[:6]}",
+            columns=[
+                TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
+                *(TableColumnCreate(name=name, type=SqlType.TEXT) for name in names),
+            ],
+        )
+    )
+    rows = [{"key": str(i), **dict.fromkeys(names, "v")} for i in range(1000)]
+
+    assert await tables.batch_insert_rows(table, rows, upsert=True) == 1000
+
+    assert len(await _lines(session, table.id)) == 1000
+
+
+async def test_large_values_are_stored_as_a_stub(
+    session: AsyncSession, tables: TablesService, table: Table
+) -> None:
+    blob = {"text": "x" * MAX_VALUE_BYTES}
+    row = await tables.insert_row(
+        table, TableRowInsert(data={"key": "a", "severity": "low", "blob": blob})
+    )
+
+    [line] = await _lines(session, table.id)
+    assert line.new is not None
+    # The other columns stay readable.
+    assert line.new["key"] == "a" and line.new["id"] == str(row["id"])
+    # The hash is over Postgres's JSON text of the value.
+    encoded = ('{"text": "' + "x" * MAX_VALUE_BYTES + '"}').encode()
+    assert line.new["blob"] == {
+        "truncated": True,
+        "sha256": hashlib.sha256(encoded).hexdigest(),
+        "bytes": len(encoded),
+    }
 
 
 async def test_history_can_be_turned_off_per_table_and_globally(
