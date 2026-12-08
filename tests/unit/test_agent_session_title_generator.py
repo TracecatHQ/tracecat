@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from tracecat.agent.catalog.types import ModelReplacement
 from tracecat.agent.llm import (
     LLMCompletionError,
     ResolvedCompletionTarget,
@@ -14,9 +15,11 @@ from tracecat.agent.llm import (
     complete_with_target,
     resolve_default_model_target,
 )
+from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.schemas import DefaultModelSelection
 from tracecat.agent.session.title_generator import (
     TITLE_GEN_MAX_TOKENS,
+    TITLE_GEN_TIMEOUT_SECONDS,
     TITLE_MAX_CHARS,
     TITLE_MAX_WORDS,
     fallback_session_title,
@@ -332,7 +335,7 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
 
     call_litellm = AsyncMock(return_value=' "Triage login failures" ')
     with (
-        patch("tracecat.agent.llm.mint_llm_token", return_value="jwt-token"),
+        patch("tracecat.agent.llm.mint_llm_token", return_value="jwt-token") as mint,
         patch("tracecat.agent.llm._call_litellm", call_litellm),
     ):
         title = await generate_session_title_with_target(
@@ -342,7 +345,70 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
         )
 
     assert title == "Triage login failures"
+    mint.assert_called_once()
+    assert mint.call_args is not None
+    assert mint.call_args.kwargs["workspace_id"] == role.workspace_id
+    assert mint.call_args.kwargs["organization_id"] == role.organization_id
+    assert mint.call_args.kwargs["model"] == get_litellm_route_model(
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        passthrough=False,
+    )
+    assert mint.call_args.kwargs["provider"] == "openai"
+    assert mint.call_args.kwargs["catalog_id"] == catalog_id
     call_litellm.assert_awaited_once()
+    assert call_litellm.await_args is not None
+    assert call_litellm.await_args.kwargs["token"] == "jwt-token"
+    assert call_litellm.await_args.kwargs["max_tokens"] == TITLE_GEN_MAX_TOKENS
+    assert (
+        call_litellm.await_args.kwargs["timeout_seconds"] == TITLE_GEN_TIMEOUT_SECONDS
+    )
+
+
+@pytest.mark.anyio
+async def test_resolve_default_model_target_applies_model_replacement() -> None:
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+    retired_catalog_id = uuid.uuid4()
+    replacement_catalog_id = uuid.uuid4()
+    selection = DefaultModelSelection(
+        model_provider="openai",
+        model_name="gpt-4-retired",
+        catalog_id=retired_catalog_id,
+    )
+    replacement = ModelReplacement(
+        model_provider="anthropic",
+        model_name="claude-haiku-4-5",
+        catalog_id=replacement_catalog_id,
+    )
+
+    mgmt_svc = AsyncMock()
+    mgmt_svc.get_default_model_selection = AsyncMock(return_value=selection)
+    mgmt_svc.get_catalog_credentials = AsyncMock(return_value={"api_key": "sk-new"})
+    catalog_svc = AsyncMock()
+    catalog_svc.resolve_model_replacement = AsyncMock(return_value=replacement)
+
+    with (
+        patch("tracecat.agent.llm.AgentManagementService", return_value=mgmt_svc),
+        patch("tracecat.agent.llm.AgentCatalogService", return_value=catalog_svc),
+        patch(
+            "tracecat.agent.llm.resolve_gateway_provider_config",
+            return_value=None,
+        ),
+    ):
+        target = await resolve_default_model_target(session=AsyncMock(), role=role)
+
+    mgmt_svc.get_catalog_credentials.assert_awaited_once_with(replacement_catalog_id)
+    assert target == ResolvedCompletionTarget(
+        model_name="claude-haiku-4-5",
+        model_provider="anthropic",
+        catalog_id=replacement_catalog_id,
+        passthrough=False,
+    )
 
 
 @pytest.mark.anyio
@@ -371,10 +437,20 @@ async def test_resolved_target_hides_api_key_in_repr_and_routes_passthrough() ->
             system_prompt="Summarize",
             role=role,
             max_tokens=TITLE_GEN_MAX_TOKENS,
+            timeout_seconds=12.5,
         )
 
     assert result == "Passthrough title"
     call_passthrough.assert_awaited_once()
+    assert call_passthrough.await_args is not None
+    assert call_passthrough.await_args.kwargs["model_name"] == "custom-model"
+    assert (
+        call_passthrough.await_args.kwargs["base_url"]
+        == "https://gateway.example.com/v1"
+    )
+    assert call_passthrough.await_args.kwargs["api_key"] == "sk-super-secret"
+    assert call_passthrough.await_args.kwargs["max_tokens"] == TITLE_GEN_MAX_TOKENS
+    assert call_passthrough.await_args.kwargs["timeout_seconds"] == 12.5
 
 
 @pytest.mark.anyio
