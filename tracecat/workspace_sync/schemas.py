@@ -12,6 +12,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -452,6 +453,14 @@ class AgentPresetResourceSpec(BaseModel):
     def read_enable_thinking(cls, data: Any) -> Any:
         """Import specs written before ``reasoning_effort`` replaced the flag."""
         return read_enable_thinking_as_reasoning_effort(data)
+
+    @computed_field(
+        description="Deprecated: whether reasoning_effort is above off, for "
+        "instances that read only this flag."
+    )
+    @property
+    def enable_thinking(self) -> bool:
+        return self.reasoning_effort != ReasoningLevel.OFF
 
     @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:

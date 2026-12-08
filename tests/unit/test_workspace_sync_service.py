@@ -20,6 +20,7 @@ import respx
 from github.GithubException import GithubException, RateLimitExceededException
 
 from tests.support.fake_vcs import FakeVcsServer
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.enums import CaseEventType
@@ -3862,3 +3863,21 @@ async def test_pull_preview_shows_a_changed_script_file_as_modified(
         ("workflows/Triage/scripts/score.py", "modified")
     ]
     assert "x = 1" in diffs[0].diff
+
+
+@pytest.mark.parametrize(
+    ("level", "enable_thinking"),
+    [(ReasoningLevel.OFF, False), (ReasoningLevel.LOW, True)],
+)
+def test_agent_preset_spec_also_writes_the_legacy_thinking_flag(
+    level: ReasoningLevel, enable_thinking: bool
+) -> None:
+    # Instances that read only the flag keep an off preset off.
+    spec = AgentPresetResourceSpec(
+        id="preset-1", slug="triage", name="Triage", reasoning_effort=level
+    )
+
+    exported = spec.model_dump(mode="json")
+
+    assert exported["enable_thinking"] is enable_thinking
+    assert AgentPresetResourceSpec.model_validate(exported) == spec
