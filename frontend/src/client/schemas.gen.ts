@@ -5059,6 +5059,20 @@ export const $AgentPresetUpdate = {
       ],
       title: "Resource Bindings",
     },
+    enable_thinking: {
+      anyOf: [
+        {
+          type: "boolean",
+          const: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Enable Thinking",
+      description:
+        "Deprecated: use reasoning_effort. True turns a preset at off on.",
+    },
   },
   type: "object",
   title: "AgentPresetUpdate",

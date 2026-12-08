@@ -8,12 +8,12 @@ provider's own parameter. Providers it translates wrongly get theirs here.
 
 from __future__ import annotations
 
+import functools
+
 import litellm
-from litellm.llms.anthropic.experimental_pass_through.adapters.transformation import (
-    LiteLLMAnthropicMessagesAdapter,
-)
 
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import routes_to_claude
 
 # Ollama's gpt-oss takes only low, medium and high.
 _GPT_OSS_THINK_LEVELS = {
@@ -28,10 +28,7 @@ _BEDROCK_MODELS_READING_REASONING_EFFORT = ("gpt-oss", "openai.gpt-5", "nova-2")
 def send_reasoning_level_as_provider_parameter(data: dict, provider: str) -> None:
     """Rewrite a Messages request's thinking fields into its model's own parameter."""
     model = data.get("model")
-    if not isinstance(model, str) or (
-        LiteLLMAnthropicMessagesAdapter.is_anthropic_claude_model(model)
-        or LiteLLMAnthropicMessagesAdapter.is_bedrock_arn_model(model)
-    ):
+    if not isinstance(model, str) or routes_to_claude(model):
         _keep_claude_reasoning_fields(data)
         return
     match data.get("thinking"), data.get("output_config"):
@@ -98,11 +95,17 @@ def _allow_reasoning_effort(data: dict) -> None:
         data["allowed_openai_params"] = [*allowed_params, "reasoning_effort"]
 
 
+@functools.cache
+def _mistral_supports_reasoning(model_name: str) -> bool:
+    # LiteLLM's model map is fixed per version, and this lookup is uncached.
+    return litellm.supports_reasoning(model_name, "mistral")
+
+
 def _send_mistral_reasoning_effort(
     data: dict, model_name: str, level: ReasoningLevel
 ) -> None:
     """Send Mistral reasoning models the resolved effort; Magistral gets no effort at off."""
-    if not litellm.supports_reasoning(model_name, "mistral"):
+    if not _mistral_supports_reasoning(model_name):
         return
     if level == ReasoningLevel.OFF and "magistral" in model_name:
         # LiteLLM 1.101.3 prompts Magistral to reason on any effort, none included.

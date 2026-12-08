@@ -14,6 +14,20 @@ _REASONING_LEVELS_ADAPTER = TypeAdapter(tuple[ReasoningLevel, ...])
 _LEVEL_ORDER = {level: rank for rank, level in enumerate(ReasoningLevel)}
 
 
+def routes_to_claude(model: str) -> bool:
+    """Whether a route model is Claude, the family that reads Anthropic thinking fields.
+
+    Matches LiteLLM's Messages check, including Bedrock application inference
+    profile ARNs, which name neither Anthropic nor Claude.
+    """
+    model = model.lower()
+    return (
+        "anthropic" in model
+        or "claude" in model
+        or ("arn:" in model and ":bedrock:" in model)
+    )
+
+
 def read_reasoning_levels(
     metadata: Mapping[str, Any] | None,
 ) -> tuple[ReasoningLevel, ...] | None:

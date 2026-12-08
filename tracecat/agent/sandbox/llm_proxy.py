@@ -77,7 +77,10 @@ from tracecat.agent.llm_routing import (
 )
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
-from tracecat.agent.sandbox.llm_reasoning import with_reasoning_level
+from tracecat.agent.sandbox.llm_reasoning import (
+    keep_only_output_config_effort,
+    with_reasoning_level,
+)
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
     prepare_metered_request,
@@ -763,25 +766,20 @@ class LLMRoute:
         self, data: dict[str, Any], reasoning_level: ReasoningLevel | None
     ) -> dict[str, Any] | None:
         """Return rewritten request JSON, or None when the original can pass through."""
-        forward_data = dict(data)
-        if reasoning_level is not None:
-            forward_data = with_reasoning_level(
-                forward_data,
-                reasoning_level,
-                to_gateway=not self.is_direct,
+        # with_reasoning_level already returns a copy.
+        forward_data = (
+            dict(data)
+            if reasoning_level is None
+            else with_reasoning_level(
+                data, reasoning_level, to_gateway=not self.is_direct
             )
+        )
         if self.upstream_model_name is not None:
             forward_data["model"] = self.upstream_model_name
         if self._applies_provider_cleanup:
             for field_name in _ANTHROPIC_ONLY_FIELDS:
                 forward_data.pop(field_name, None)
-            match forward_data.get("output_config"):
-                case {"effort": effort}:
-                    forward_data["output_config"] = {"effort": effort}
-                case None:
-                    pass
-                case _:
-                    del forward_data["output_config"]
+            keep_only_output_config_effort(forward_data)
         return forward_data if forward_data != data else None
 
     def prepare_forward_request(

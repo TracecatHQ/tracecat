@@ -11,8 +11,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    ModelWrapValidatorHandler,
-    PrivateAttr,
     StringConstraints,
     computed_field,
     model_validator,
@@ -275,39 +273,24 @@ class AgentPresetUpdate(BaseModel):
     )
     """Replaces the preset's bound tables and cases; omit to keep them."""
 
-    _keeps_thinking_on: bool = PrivateAttr(default=False)
-    """Legacy ``enable_thinking: true`` keeps any level above ``off``."""
+    enable_thinking: Literal[True] | None = Field(
+        default=None,
+        description="Deprecated: use reasoning_effort. True turns a preset at off on.",
+    )
 
-    @model_validator(mode="wrap")
+    @model_validator(mode="before")
     @classmethod
-    def read_enable_thinking(
-        cls, data: Any, handler: ModelWrapValidatorHandler[AgentPresetUpdate]
-    ) -> AgentPresetUpdate:
+    def read_enable_thinking(cls, data: Any) -> Any:
         """Accept the deprecated ``enable_thinking`` flag from older callers."""
         normalized = read_enable_thinking_as_reasoning_effort(data)
         # Older builders echo ``true`` on every save; it must not reset the level.
-        keeps_thinking_on = (
+        if (
             isinstance(data, dict)
             and "reasoning_effort" not in data
             and normalized.get("reasoning_effort") == ENABLE_THINKING_ON_LEVEL
-        )
-        if keeps_thinking_on:
-            normalized.pop("reasoning_effort")
-        update = handler(normalized)
-        if keeps_thinking_on:
-            update._keeps_thinking_on = True
-        return update
-
-    @property
-    def keeps_thinking_on(self) -> bool:
-        """Whether the update carried a legacy ``enable_thinking: true``."""
-        return self._keeps_thinking_on
-
-    def thinking_level_for(self, current: ReasoningLevel) -> ReasoningLevel | None:
-        """Return the level a legacy ``enable_thinking: true`` sets on ``current``."""
-        if self._keeps_thinking_on and current == ReasoningLevel.OFF:
-            return ENABLE_THINKING_ON_LEVEL
-        return None
+        ):
+            return {**data, "enable_thinking": True}
+        return normalized
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:

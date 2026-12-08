@@ -1433,6 +1433,10 @@ export type AgentPresetUpdate = {
   enable_internet_access?: boolean | null
   skills?: Array<AgentPresetSkillBindingBase> | null
   resource_bindings?: Array<ResourceBinding> | null
+  /**
+   * Deprecated: use reasoning_effort. True turns a preset at off on.
+   */
+  enable_thinking?: true | null
 }
 
 /**

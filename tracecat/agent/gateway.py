@@ -60,6 +60,7 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.sandbox.llm_reasoning import keep_only_output_config_effort
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
@@ -161,11 +162,10 @@ def _strip_non_anthropic_beta_payload_fields(
     data.pop("anthropic_beta", None)
     data.pop("context_management", None)
     data.pop("output_format", None)
-    match data.get("output_config"):
-        case {"effort": effort} if call_type == "anthropic_messages":
-            data["output_config"] = {"effort": effort}
-        case _:
-            data.pop("output_config", None)
+    if call_type == "anthropic_messages":
+        keep_only_output_config_effort(data)
+    else:
+        data.pop("output_config", None)
 
 
 async def _request_model(request: Request) -> str | None:

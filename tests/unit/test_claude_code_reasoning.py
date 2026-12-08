@@ -19,6 +19,9 @@ import yaml
 from claude_agent_sdk import ClaudeAgentOptions
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 from litellm.caching.dual_cache import DualCache
+from litellm.llms.anthropic.experimental_pass_through.adapters.transformation import (
+    LiteLLMAnthropicMessagesAdapter,
+)
 from litellm.llms.vertex_ai.vertex_llm_base import VertexBase
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.router import Router
@@ -28,6 +31,7 @@ from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
     read_reasoning_levels,
     resolve_reasoning_effort,
+    routes_to_claude,
 )
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.gateway import TracecatCallbackHandler
@@ -850,4 +854,32 @@ def test_claude_models_cannot_send_minimal() -> None:
     )
     assert ReasoningLevel.MINIMAL in claude_code_reasoning_levels(
         model_provider="openai", model_name="gpt-5"
+    )
+
+
+_SYNTHETIC_PROFILE_ARN = (
+    "arn:aws:bedrock:us-east-1:000000000000:application-inference-profile/synthetic"
+)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        f"bedrock/{_SYNTHETIC_PROFILE_ARN}",
+        "bedrock/us.anthropic.claude-sonnet-4-5",
+        "anthropic/claude-opus-4-6",
+        "openai/gpt-5",
+        "bedrock/arn:aws:sagemaker:us-east-1:000000000000:endpoint/my-bedrock-model",
+    ],
+)
+def test_claude_route_check_matches_litellm(model: str) -> None:
+    adapter = LiteLLMAnthropicMessagesAdapter
+    assert routes_to_claude(model) == (
+        adapter.is_anthropic_claude_model(model) or adapter.is_bedrock_arn_model(model)
+    )
+
+
+def test_bedrock_profile_arn_models_cannot_send_minimal() -> None:
+    assert ReasoningLevel.MINIMAL not in claude_code_reasoning_levels(
+        model_provider="bedrock", model_name=_SYNTHETIC_PROFILE_ARN
     )

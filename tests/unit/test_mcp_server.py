@@ -55,6 +55,7 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
+from tracecat.agent.preset.service import resolve_legacy_enable_thinking
 from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.session.search_schemas import (
@@ -9122,7 +9123,8 @@ async def test_update_agent_preset_maps_legacy_enable_thinking(
     )
 
     params = captured["params"]
-    applied = params.thinking_level_for(current) or params.reasoning_effort or current
+    resolved = resolve_legacy_enable_thinking(params, current)
+    applied = resolved.reasoning_effort or current
     assert applied == expected
 
 

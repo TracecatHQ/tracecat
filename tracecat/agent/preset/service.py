@@ -19,6 +19,7 @@ from sqlalchemy.orm import load_only, selectinload
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
     query_selected_model_facts,
@@ -31,6 +32,7 @@ from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
 from tracecat.agent.common.types import (
+    ENABLE_THINKING_ON_LEVEL,
     MCPHttpServerConfig,
     MCPServerConfig,
     MCPServerToolSummary,
@@ -165,6 +167,21 @@ if TYPE_CHECKING:
 
 _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 """Preset fields derived from its skills that a managed preset must keep."""
+
+
+def resolve_legacy_enable_thinking(
+    params: AgentPresetUpdate, current: ReasoningLevel
+) -> AgentPresetUpdate:
+    """Apply a legacy ``enable_thinking: true``, which turns only an off preset on."""
+    if not params.enable_thinking:
+        return params
+    values = {
+        field: getattr(params, field)
+        for field in params.model_fields_set - {"enable_thinking"}
+    }
+    if current == ReasoningLevel.OFF:
+        values["reasoning_effort"] = ENABLE_THINKING_ON_LEVEL
+    return AgentPresetUpdate.model_construct(_fields_set=set(values), **values)
 
 
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
@@ -900,8 +917,7 @@ class AgentPresetService(BaseWorkspaceService):
             # writing it; a plain re-read is enough, and taking no row lock
             # here keeps the service's skill-then-preset lock order.
             await self.session.refresh(preset)
-        if (level := params.thinking_level_for(preset.reasoning_effort)) is not None:
-            params = params.model_copy(update={"reasoning_effort": level})
+        params = resolve_legacy_enable_thinking(params, preset.reasoning_effort)
         fields_set = set(params.model_fields_set)
         if managed:
             # The agent builder sends the whole form back on save, so only
