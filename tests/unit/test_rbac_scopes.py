@@ -467,9 +467,15 @@ class TestServicePrincipalScopes:
         """All service principals inherit org:secret:read from WORKSPACE_OPERATIONAL_SCOPES."""
         assert "org:secret:read" in WORKSPACE_OPERATIONAL_SCOPES
         for service_id, scopes in SERVICE_PRINCIPAL_SCOPES.items():
+            if service_id == "tracecat-tunnel-server":
+                continue
             assert "org:secret:read" in scopes, (
                 f"Service principal {service_id!r} is missing org:secret:read"
             )
+
+    def test_tunnel_server_has_no_scopes(self):
+        """The tunnel server calls only its own internal routes, gated by service ID."""
+        assert SERVICE_PRINCIPAL_SCOPES["tracecat-tunnel-server"] == frozenset()
 
     def test_llm_gateway_has_agent_read(self):
         """LLM gateway needs agent:read for the get_provider_credentials call chain."""
