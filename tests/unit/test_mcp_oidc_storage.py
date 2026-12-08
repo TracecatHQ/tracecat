@@ -76,9 +76,9 @@ def fake_redis() -> _InMemoryRedis:
 
 
 @pytest.fixture(autouse=True)
-def _inject_store(fake_redis: _InMemoryRedis, monkeypatch: pytest.MonkeyPatch):  # pyright: ignore[reportUnusedFunction]
+def _inject_store(fake_redis: _InMemoryRedis, monkeypatch: pytest.MonkeyPatch):
     """Replace the module-level store with our in-memory backend."""
-    test_store = storage._EncryptedRedis(fake_redis, fernet=None)  # type: ignore[arg-type]
+    test_store = storage._EncryptedRedis(fake_redis, fernet=None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     monkeypatch.setattr(storage, "_store", test_store)
 
 
@@ -104,7 +104,7 @@ def _make_auth_code_data(**overrides) -> AuthCodeData:
         "created_at": time.time(),
         "bound_ip": "abc123hash",
     }
-    return AuthCodeData(**(defaults | overrides))
+    return AuthCodeData(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 def _make_resume_transaction(**overrides) -> ResumeTransaction:
@@ -121,7 +121,7 @@ def _make_resume_transaction(**overrides) -> ResumeTransaction:
         "created_at": time.time(),
         "bound_ip": "def456hash",
     }
-    return ResumeTransaction(**(defaults | overrides))
+    return ResumeTransaction(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +197,7 @@ async def test_encrypted_redis_with_fernet() -> None:
     """Roundtrip with Fernet encryption; raw value must differ from plaintext."""
     redis = _InMemoryRedis()
     fernet = Fernet(Fernet.generate_key())
-    encrypted_store = storage._EncryptedRedis(redis, fernet=fernet)  # type: ignore[arg-type]
+    encrypted_store = storage._EncryptedRedis(redis, fernet=fernet)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     plaintext = b"secret-data"
     await encrypted_store.set("key", plaintext, ttl=60)
@@ -216,7 +216,7 @@ async def test_encrypted_redis_with_fernet() -> None:
 async def test_encrypted_redis_without_fernet() -> None:
     """Without Fernet, raw Redis value equals plaintext."""
     redis = _InMemoryRedis()
-    store = storage._EncryptedRedis(redis, fernet=None)  # type: ignore[arg-type]
+    store = storage._EncryptedRedis(redis, fernet=None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     plaintext = b"plain-data"
     await store.set("key", plaintext, ttl=60)

@@ -823,6 +823,27 @@ async def test_preparation_failure_does_not_reserve_or_dispatch():
 
 
 @pytest.mark.anyio
+async def test_a_refused_turn_input_keeps_its_validation_error():
+    """A backend refusing the input (such as peer text) reports it, not a crash."""
+    ctx = context()
+    assert isinstance(ctx.db, AsyncMock)
+    backend = DefaultBackend()
+    client, rpc = temporal_client()
+    refusal = TracecatValidationError("PEER_TEXT_REFUSED")
+    with (
+        patch("tracecat.agent.backends.base.get_temporal_client", return_value=client),
+        patch.object(backend, "build_workflow_args", side_effect=refusal),
+        pytest.raises(TracecatValidationError) as exc,
+    ):
+        await backend.start_turn(ctx)
+    assert exc.value is refusal
+    assert ctx.session.curr_run_id is None
+    ctx.db.commit.assert_not_awaited()
+    ctx.db.rollback.assert_awaited_once()
+    rpc.assert_not_awaited()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("after_commit", [False, True])
 async def test_dispatch_cancellation_rolls_back_only_before_commit(after_commit):
     ctx = context()
@@ -873,7 +894,7 @@ async def test_service_dispatches_resolved_config_and_propagates_uncertainty():
             is_first_prompt=False,
         )
     resolve.assert_called_once_with("external", harness_type="claude_code")
-    submitted = provider.start_turn.await_args.args[0]
+    submitted = provider.start_turn.await_args.args[0]  # ty: ignore[missing-union-attribute]
     assert submitted.prompt == "Hello"
     assert submitted.stream_id == ctx.stream_id
     # A copilot session's replies render case mentions, so it learns the format.
@@ -1259,7 +1280,7 @@ async def test_fork_delegates_to_required_backend_operation(preparation_fails):
             assert fork.spawned_by_session_id is None
             assert fork.forked_from_session_id == ctx.session.id
             ctx.db.commit.assert_awaited_once()
-            submitted = provider.prepare_fork.await_args.args[0]
+            submitted = provider.prepare_fork.await_args.args[0]  # ty: ignore[missing-union-attribute]
             assert submitted.db is ctx.db
             assert submitted.parent is ctx.session
             assert submitted.fork is fork
@@ -1519,7 +1540,7 @@ async def test_local_encoding_failure_rolls_back_preparation(error):
         **{
             **client.config(),
             "data_converter": replace(client.data_converter, payload_codec=codec),
-        }
+        }  # ty: ignore[invalid-argument-type]
     )
     with (
         patch("tracecat.agent.backends.base.get_temporal_client", return_value=client),
@@ -2052,6 +2073,7 @@ async def test_default_backend_caps_sessions_at_agent_default(
         21600,
     )
     workspace_id = uuid4()
+    sender = uuid4()
     args = await DefaultBackend().build_workflow_args(
         SessionWorkflowContext(
             session_id=uuid4(),
@@ -2076,7 +2098,10 @@ async def test_default_backend_caps_sessions_at_agent_default(
             prompt="hello",
             run_id=uuid4(),
             stream_id=uuid4(),
+            from_session_id=sender,
         )
     )
 
     assert args.agent_args.timeout_seconds == AGENT_TIMEOUT_SECONDS_DEFAULT
+    # A peer's prompt keeps its sender, so the executor writes it with no author.
+    assert args.agent_args.from_session_id == sender

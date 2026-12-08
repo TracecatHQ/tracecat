@@ -128,13 +128,13 @@ def _build_generic_handler(
         {
             "Echo": grpc.unary_unary_rpc_method_handler(
                 echo,
-                request_deserializer=echo_request_type.FromString,
-                response_serializer=echo_reply_type.SerializeToString,
+                request_deserializer=echo_request_type.FromString,  # ty: ignore[missing-attribute]
+                response_serializer=echo_reply_type.SerializeToString,  # ty: ignore[missing-attribute]
             ),
             "StreamEcho": grpc.unary_stream_rpc_method_handler(
                 stream_echo,
-                request_deserializer=echo_request_type.FromString,
-                response_serializer=echo_reply_type.SerializeToString,
+                request_deserializer=echo_request_type.FromString,  # ty: ignore[missing-attribute]
+                response_serializer=echo_reply_type.SerializeToString,  # ty: ignore[missing-attribute]
             ),
         },
     )
@@ -338,7 +338,7 @@ def test_proto_loader_sys_path_cleanup_is_robust(tmp_path: Path) -> None:
             inserted = True
         return original_import_module(name, package=package)
 
-    grpc_core.importlib.import_module = _import_module_with_sys_path_mutation
+    grpc_core.importlib.import_module = _import_module_with_sys_path_mutation  # ty: ignore[invalid-assignment]
     try:
         loader.load()
         assert inserted is True

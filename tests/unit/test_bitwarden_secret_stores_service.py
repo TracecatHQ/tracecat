@@ -401,7 +401,7 @@ async def test_config_check_runs_before_the_store_row_is_locked(
     async def recording_refresh(instance: object, *args: object, **kwargs: object):
         if kwargs.get("with_for_update"):
             order.append("lock")
-        return await refresh(instance, *args, **kwargs)  # pyright: ignore[reportArgumentType]
+        return await refresh(instance, *args, **kwargs)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(stores.session, "refresh", recording_refresh)
 
@@ -437,7 +437,7 @@ async def test_a_store_changed_before_the_lock_is_a_conflict(
                 .where(OrganizationSecretStore.id == store.id)
                 .values(config=saved_elsewhere)
             )
-        return await refresh(instance, *args, **kwargs)  # pyright: ignore[reportArgumentType]
+        return await refresh(instance, *args, **kwargs)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(stores.session, "refresh", concurrent_save)
 

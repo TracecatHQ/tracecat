@@ -700,8 +700,8 @@ async def test_dispatcher(
     repo._register_udfs_from_package(mock_package)
 
     # Sanity check: We've registered the UDFs correctly
-    assert repo.get("testing.add_100").fn(1) == 101  # type: ignore
-    assert repo.get("testing.add_nums").fn([1, 2, 3, 4, 5]) == 15  # type: ignore
+    assert repo.get("testing.add_100").fn(1) == 101
+    assert repo.get("testing.add_nums").fn([1, 2, 3, 4, 5]) == 15
 
     ra_service = RegistryActionsService(session, role=test_role)
     await ra_service.create_action(

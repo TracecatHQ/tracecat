@@ -353,7 +353,7 @@ class SkillAdapter(DirectoryManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.slug for source_id, spec in skills.items()},
-            model=Skill,
+            model=Skill,  # ty: ignore[invalid-argument-type]
             name_column=Skill.slug,
             noun="slug",
             kind_label="Skill",
@@ -579,7 +579,7 @@ class SkillAdapter(DirectoryManifestAdapter):
         *,
         source_id: str,
         spec: SkillResourceSpec,
-        swap: NameSwapPlan[Skill],
+        swap: NameSwapPlan[Skill],  # ty: ignore[invalid-type-arguments]
     ) -> Skill | None:
         """Resolve the existing skill to update for ``source_id``, if any.
 
@@ -627,7 +627,7 @@ class SkillAdapter(DirectoryManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=Skill,
+            model=Skill,  # ty: ignore[invalid-argument-type]
             row_predicates=(Skill.deleted_at.is_(None), Skill.archived_at.is_(None)),
         )
 

@@ -170,7 +170,7 @@ async def _compare_and_swap(
         .values({attr: new})
         .execution_options(synchronize_session=False)
     )
-    if result.rowcount == 1:  # pyright: ignore[reportAttributeAccessIssue]
+    if result.rowcount == 1:  # ty: ignore[missing-attribute]
         report.rewritten += 1
     else:
         report.conflicts += 1

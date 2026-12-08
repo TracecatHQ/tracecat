@@ -582,4 +582,4 @@ async def clear_cache() -> None:
     _org_version_ids.clear()
     _get_platform_manifest_entry.cache_clear()
     _get_org_manifest_entry.cache_clear()
-    await _has_custom_registry_entitlement.cache.clear()  # pyright: ignore[reportAttributeAccessIssue]
+    await _has_custom_registry_entitlement.cache.clear()

@@ -13,7 +13,7 @@ from tracecat.mcp.oidc import signing
 
 
 @pytest.fixture(autouse=True)
-def _clear_signing_caches(monkeypatch: pytest.MonkeyPatch):  # pyright: ignore[reportUnusedFunction]
+def _clear_signing_caches(monkeypatch: pytest.MonkeyPatch):
     """Clear lru_cache on signing functions and set a stable test secret."""
     monkeypatch.setattr(
         "tracecat.mcp.oidc.signing.get_user_auth_secret",

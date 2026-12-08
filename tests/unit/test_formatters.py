@@ -180,4 +180,4 @@ def test_tabulate_dispatch(
     format_name: str,
     formatter: Callable[[list[dict[str, Any]]], str],
 ):
-    assert tabulate(simple_data, format_name) == formatter(simple_data)  # type: ignore[arg-type]
+    assert tabulate(simple_data, format_name) == formatter(simple_data)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]

@@ -125,7 +125,13 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_type",
     "case_type_version",
     "case_task_run",
+    "agent_peer_group",
+    "agent_peer_group_member",
+    "agent_peer_message",
     "change_set",
+    "table_schema_event",
+    "case_event_change",
+    "table_row_change",
     "response_action_check",
     "response_action_revert",
 )

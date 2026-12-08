@@ -98,7 +98,7 @@ class CaseTagAdapter(BundledManifestAdapter):
         await self.plan_name_swap(
             workspace_service,
             targets={source_id: source_id for source_id in tags},
-            model=CaseTag,
+            model=CaseTag,  # ty: ignore[invalid-argument-type]
             name_column=CaseTag.ref,
             noun="ref",
             kind_label="Case tag",

@@ -73,7 +73,7 @@ class InstalledTurnWorkflow:
 class InstalledBackend(AgentBackend[dict[str, Any], dict[str, Any]]):
     """An installed backend whose every routing detail differs from the built-in."""
 
-    workflow = InstalledTurnWorkflow
+    workflow = InstalledTurnWorkflow  # ty: ignore[invalid-assignment]
     name = "Installed"
     default_harness = "claude_code"
     supported_harnesses = frozenset({"claude_code"})

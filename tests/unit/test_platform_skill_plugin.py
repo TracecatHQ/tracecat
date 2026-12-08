@@ -115,7 +115,7 @@ async def test_workspace_skill_with_same_name_is_staged_independently(
     workspace_skills = tmp_path / "workspace-skills"
     workspace_skills.mkdir()
     stage = SandboxedAgentExecutor._stage_resolved_skills.__get__(executor)
-    await stage(workspace_skills)
+    await stage(workspace_skills)  # ty: ignore[invalid-argument-type]
 
     assert resolved.origin is SkillOrigin.WORKSPACE
     assert platform.origin is SkillOrigin.PLATFORM

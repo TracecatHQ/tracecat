@@ -644,7 +644,7 @@ class AuditService(BaseService):
         actor_label: str | None = None
         try:
             result = await self.session.execute(
-                select(User).where(User.id == self.role.user_id)  # pyright: ignore[reportArgumentType]
+                select(User).where(User.id == self.role.user_id)  # ty: ignore[invalid-argument-type]
             )
             if (user := result.scalar_one_or_none()) is not None:
                 actor_label = user.email

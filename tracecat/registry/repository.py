@@ -219,7 +219,7 @@ class Repository:
         role: Role | None = None,
         package_name_override: str | None = None,
     ):
-        self._store: dict[str, BoundRegistryAction[ArgsClsT]] = {}
+        self._store: dict[str, BoundRegistryAction[ArgsClsT]] = {}  # ty: ignore[invalid-type-form]
         self._is_initialized: bool = False
         self._origin = origin
         self._package_name_override = package_name_override
@@ -228,7 +228,7 @@ class Repository:
     def __contains__(self, name: str) -> bool:
         return name in self._store
 
-    def __getitem__(self, name: str) -> BoundRegistryAction[ArgsClsT]:
+    def __getitem__(self, name: str) -> BoundRegistryAction[ArgsClsT]:  # ty: ignore[invalid-type-form]
         return self.get(name)
 
     def __iter__(self):
@@ -248,14 +248,14 @@ class Repository:
         return self._is_initialized
 
     @property
-    def store(self) -> dict[str, BoundRegistryAction[ArgsClsT]]:
+    def store(self) -> dict[str, BoundRegistryAction[ArgsClsT]]:  # ty: ignore[invalid-type-form]
         return self._store
 
     @property
     def keys(self) -> list[str]:
         return list(self._store.keys())
 
-    def get(self, name: str) -> BoundRegistryAction[ArgsClsT]:
+    def get(self, name: str) -> BoundRegistryAction[ArgsClsT]:  # ty: ignore[invalid-type-form]
         """Retrieve a registered udf."""
         return self._store[name]
 
@@ -355,7 +355,7 @@ class Repository:
             args_docs={
                 key: schema.description or "-" for key, schema in expectation.items()
             },
-            rtype=Any,  # pyright: ignore[reportArgumentType]
+            rtype=Any,
             rtype_adapter=TypeAdapter(Any),
             default_title=defn.title,
             display_group=defn.display_group,
@@ -968,7 +968,7 @@ def generate_model_from_function(
 
         final_components = manually_set_components or components
         if final_components:
-            jsonschema_extra = field_info_kwargs.setdefault("json_schema_extra", {})
+            jsonschema_extra = field_info_kwargs.setdefault("json_schema_extra", {})  # ty: ignore[no-matching-overload]
             jsonschema_extra["x-tracecat-component"] = to_jsonable_python(
                 final_components
             )
@@ -983,7 +983,7 @@ def generate_model_from_function(
         __module__=func.__module__,
         __validators__={},
         **fields,
-    )
+    )  # ty: ignore[no-matching-overload]
     # Rebuild the model with the function's global namespace to resolve forward references
     input_model.model_rebuild(_types_namespace=func_globals)
     # Get return type from resolved hints, fallback to signature annotation
@@ -1010,7 +1010,7 @@ def get_signature_docs(fn: F) -> dict[str, str]:
 def _udf_slug_camelcase(func: F, namespace: str) -> str:
     # Use slugify to preprocess the string
     slugified_string = re.sub(r"[^a-zA-Z0-9]+", " ", namespace)
-    slugified_name = re.sub(r"[^a-zA-Z0-9]+", " ", func.__name__)
+    slugified_name = re.sub(r"[^a-zA-Z0-9]+", " ", func.__name__)  # ty: ignore[missing-attribute]
     # Split the slugified string into words
     words = slugified_string.split() + slugified_name.split()
 
@@ -1038,9 +1038,9 @@ def _enforce_restrictions(fn: F) -> F:
     ValueError
         If the function accesses os.environ, os.getenv, or imports os.
     """
-    code = fn.__code__
+    code = fn.__code__  # ty: ignore[missing-attribute]
     names = code.co_names
-    path = f"{fn.__module__}.{fn.__qualname__}"
+    path = f"{fn.__module__}.{fn.__qualname__}"  # ty: ignore[missing-attribute]
     # consts = code.co_consts
     # Check for import statements of os
     if "os" in names:

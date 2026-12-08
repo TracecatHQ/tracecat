@@ -355,7 +355,7 @@ class MembershipService(BaseService):
         statement = (
             select(User, DBRole.name, paths.c.via_group)
             .select_from(paths)
-            .join(User, User.id == paths.c.user_id)  # pyright: ignore[reportArgumentType]
+            .join(User, User.id == paths.c.user_id)  # ty: ignore[invalid-argument-type]
             .join(DBRole, DBRole.id == paths.c.role_id)
             .where(paths.c.workspace_id == workspace_id)
             .distinct(paths.c.user_id)

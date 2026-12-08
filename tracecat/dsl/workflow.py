@@ -27,11 +27,11 @@ from temporalio.exceptions import (
 )
 
 with workflow.unsafe.imports_passed_through():
-    import dateparser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.ext.parser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.lexer  # noqa  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.parser  # noqa  # pyright: ignore[reportUnusedImport]
-    import tracecat_registry  # noqa  # pyright: ignore[reportUnusedImport]
+    import dateparser  # noqa: F401
+    import jsonpath_ng.ext.parser  # noqa: F401
+    import jsonpath_ng.lexer  # noqa
+    import jsonpath_ng.parser  # noqa
+    import tracecat_registry  # noqa
     from pydantic import ValidationError
     from tracecat_ee.agent.schemas import AgentActionArgs
     from tracecat_ee.agent.types import AgentWorkflowID
@@ -262,7 +262,6 @@ class DSLWorkflow:
     """
 
     # Instance variables initialized in run() before _run_workflow()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     dsl: DSLInput
     dispatch_type: str
     registry_lock: RegistryLock

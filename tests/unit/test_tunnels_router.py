@@ -360,7 +360,7 @@ async def test_managed_create_returns_site_credentials_once(
 async def test_managed_create_pangolin_failure_is_502(
     client: httpx.AsyncClient, fake_pangolin: type
 ) -> None:
-    fake_pangolin.fail = True  # pyright: ignore[reportAttributeAccessIssue]
+    fake_pangolin.fail = True  # ty: ignore[missing-attribute]
 
     response = await client.post("/tunnels/managed", json=MANAGED_BODY)
 

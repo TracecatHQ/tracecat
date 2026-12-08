@@ -903,6 +903,56 @@ export type AgentOutput = {
 }
 
 /**
+ * A new peer group and its loop budgets.
+ */
+export type AgentPeerGroupCreate = {
+  name: string
+  description?: string | null
+  /**
+   * Hop limit for one agent-to-agent reply chain in the budget window: a message whose hop count reaches it is refused. A message's hop count is one more than the highest hop its sender received, so max_turns alone bounds an agent that sends without receiving.
+   */
+  max_hops?: number
+  /**
+   * Most peer messages the group may deliver in the budget window.
+   */
+  max_turns?: number
+}
+
+/**
+ * A root agent session to add to a peer group.
+ */
+export type AgentPeerGroupMemberCreate = {
+  session_id: string
+}
+
+/**
+ * A session in a peer group.
+ */
+export type AgentPeerGroupMemberRead = {
+  group_id: string
+  session_id: string
+  /**
+   * The session's title; null unless you may act on the session.
+   */
+  title?: string | null
+  created_at: string
+}
+
+/**
+ * A peer group.
+ */
+export type AgentPeerGroupRead = {
+  id: string
+  name: string
+  description: string | null
+  max_hops: number
+  max_turns: number
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+/**
  * A user message the model has not read yet.
  */
 export type AgentPendingMessageRead = {
@@ -2283,6 +2333,8 @@ export type AttachmentDeletedEventRead = {
   type?: "attachment_deleted"
   attachment_id: string
   file_name: string
+  content_type?: string | null
+  size?: number | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -3224,6 +3276,33 @@ export type CaseCriteria_Output = {
 }
 
 /**
+ * Event for when a case is deleted. Kept with the case's other events.
+ */
+export type CaseDeletedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "case_deleted"
+  /**
+   * The case just before deletion.
+   */
+  snapshot: CaseSnapshot
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
  * Create a new dropdown definition with initial options.
  */
 export type CaseDropdownDefinitionCreate = {
@@ -3510,6 +3589,18 @@ export type CaseDurationRead = {
 }
 
 /**
+ * A per-case duration record's values.
+ */
+export type CaseDurationSnapshot = {
+  definition_id: string
+  start_event_id?: string | null
+  end_event_id?: string | null
+  started_at?: string | null
+  ended_at?: string | null
+  duration?: string | null
+}
+
+/**
  * Patch payload for case duration records.
  */
 export type CaseDurationUpdate = {
@@ -3559,6 +3650,10 @@ export type CaseEventRead =
   | ParentChangedEventRead
   | SubCasesAddedEventRead
   | SubCasesRemovedEventRead
+  | CaseDeletedEventRead
+  | DescriptionChangedEventRead
+  | TaskUpdatedEventRead
+  | DurationChangedEventRead
 
 /**
  * Start the trigger's targets for each case event of the chosen types.
@@ -3657,6 +3752,10 @@ export type CaseEventType =
   | "parent_changed"
   | "sub_cases_added"
   | "sub_cases_removed"
+  | "case_deleted"
+  | "description_changed"
+  | "task_updated"
+  | "duration_changed"
 
 export type CaseEventsWithUsers = {
   /**
@@ -4156,6 +4255,61 @@ export type CaseSeverity =
   | "other"
 
 /**
+ * A case's state at one moment, as a case created or deleted event records it.
+ *
+ * Tags and dropdowns are identified by ID, the same IDs the ``tag:<tag_id>``
+ * and ``dropdown:<definition_id>`` change lines use, so a snapshot still
+ * matches its lines after a tag or definition is renamed. Each also keeps
+ * its ref at the time, for display.
+ */
+export type CaseSnapshot = {
+  id: string
+  /**
+   * Null when the case is created: it is numbered later.
+   */
+  case_number?: number | null
+  summary: string
+  description: string
+  status: CaseStatus
+  priority: CasePriority
+  severity: CaseSeverity
+  verdict?: CaseVerdict | null
+  assignee_id?: string | null
+  parent_id?: string | null
+  case_type_version_id?: string | null
+  /**
+   * The payload, or a truncation stub if too large.
+   */
+  payload?: unknown
+  fields?: {
+    [key: string]: unknown
+  }
+  tags?: Array<CaseSnapshotTag>
+  /**
+   * Each dropdown's value, by definition ID.
+   */
+  dropdowns?: {
+    [key: string]: CaseSnapshotDropdown
+  }
+}
+
+/**
+ * A dropdown's value on a case, with the definition's ref at the time.
+ */
+export type CaseSnapshotDropdown = {
+  ref: string
+  option_id?: string | null
+}
+
+/**
+ * A tag on a case: its ID, which never changes, and its ref at the time.
+ */
+export type CaseSnapshotTag = {
+  id: string
+  ref: string
+}
+
+/**
  * Case status values aligned with OCSF Incident Finding status.
  */
 export type CaseStatus =
@@ -4303,6 +4457,22 @@ export type CaseTaskRead = {
    * Case type task group the task belongs to.
    */
   group?: CaseTaskGroupRead | null
+}
+
+/**
+ * A task's state when it was created or deleted.
+ */
+export type CaseTaskSnapshot = {
+  title: string
+  description?: string | null
+  priority: CasePriority
+  status: CaseTaskStatus
+  assignee_id?: string | null
+  workflow_id?: string | null
+  response_action_id?: string | null
+  default_trigger_values?: {
+    [key: string]: unknown
+  } | null
 }
 
 /**
@@ -5513,6 +5683,13 @@ export type CollectionObject = {
 export type element_kind = "value" | "stored_object"
 
 /**
+ * A column's definition, as column created and deleted events record it.
+ */
+export type ColumnSnapshot = {
+  column: TableColumnRead
+}
+
+/**
  * Event for when a top-level comment is created.
  */
 export type CommentCreatedEventRead = {
@@ -5770,6 +5947,10 @@ export type CreatedEventRead = {
    */
   wf_exec_id?: string | null
   type?: "case_created"
+  /**
+   * The case as created. Tags and dropdowns set in the same request follow as their own events. Null on events recorded before snapshots.
+   */
+  snapshot?: CaseSnapshot | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -6914,6 +7095,37 @@ export type DeferredToolUse = {
 }
 
 /**
+ * Event for when a case description is edited or restored.
+ */
+export type DescriptionChangedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "description_changed"
+  /**
+   * The case version this change wrote.
+   */
+  version_id?: string | null
+  /**
+   * The version restored, if this was a restore.
+   */
+  restored_from_version_id?: string | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
  * The copy a detach created.
  */
 export type DetachedCopy = {
@@ -6969,6 +7181,39 @@ export type DropdownValueChangedEventRead = {
   old_option_label?: string | null
   new_option_id?: string | null
   new_option_label?: string | null
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
+ * Event for when a case's duration record is added, edited or removed.
+ */
+export type DurationChangedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "duration_changed"
+  duration_id: string
+  definition_name?: string | null
+  /**
+   * Null when the duration was added.
+   */
+  old?: CaseDurationSnapshot | null
+  /**
+   * Null when the duration was removed.
+   */
+  new?: CaseDurationSnapshot | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -9018,6 +9263,30 @@ export type IssuedServiceAccountApiKey = {
 
 export type JoinStrategy = "any" | "all"
 
+/**
+ * One JSON Patch operation.
+ *
+ * Used for workflow edits (MCP and the internal API) and for the payload
+ * changes case events record.
+ */
+export type JsonPatchOperation = {
+  op: "add" | "remove" | "replace" | "move" | "copy" | "test"
+  path: string
+  from?: string | null
+  value?: JsonPatchValue | null
+}
+
+export type op = "add" | "remove" | "replace" | "move" | "copy" | "test"
+
+export type JsonPatchScalar = boolean | number | string | null
+
+export type JsonPatchValue =
+  | JsonPatchScalar
+  | Array<JsonPatchValue>
+  | {
+      [key: string]: JsonPatchValue
+    }
+
 export type JsonValue = unknown
 
 export type LayoutActionPosition = {
@@ -10585,6 +10854,30 @@ export type PackageResourceEntry = {
 
 export type PackageResourceStatus = "explicit" | "implied" | "excluded"
 
+export type Page_AgentPeerGroupMemberRead_ = {
+  items: Array<AgentPeerGroupMemberRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_AgentPeerGroupRead_ = {
+  items: Array<AgentPeerGroupRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
 export type Page_CaseTypeReadMinimal_ = {
   items: Array<CaseTypeReadMinimal>
   /**
@@ -10804,6 +11097,10 @@ export type PayloadChangedEventRead = {
    */
   wf_exec_id?: string | null
   type?: "payload_changed"
+  /**
+   * JSON Patch (RFC 6902) from the old payload to the new one, or a truncation stub if too large. Null on events recorded before patches.
+   */
+  patch?: Array<JsonPatchOperation> | TruncatedValue | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -12328,6 +12625,11 @@ export type RolloutRegistryPlan = {
 }
 
 /**
+ * What a table row history line records.
+ */
+export type RowChangeOperation = "insert" | "update" | "delete"
+
+/**
  * This object contains all the information needed to execute an action.
  */
 export type RunActionInput = {
@@ -12829,7 +13131,7 @@ export type ScimPatchOperation = {
   value?: unknown
 }
 
-export type op = "add" | "remove" | "replace"
+export type op2 = "add" | "remove" | "replace"
 
 /**
  * A counted list of people; ``items`` is a preview unless ``full`` was asked.
@@ -14555,6 +14857,10 @@ export type TableRead = {
   id: string
   name: string
   columns: Array<TableColumnRead>
+  /**
+   * The table's row history setting: whether its row writes are recorded. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
+   */
+  audit_enabled?: boolean
 }
 
 /**
@@ -14597,6 +14903,62 @@ export type TableRowBatchUpdate = {
  */
 export type TableRowBatchUpdateResponse = {
   rows_updated: number
+}
+
+/**
+ * One change to a table row: an insert, an update or a delete.
+ */
+export type TableRowChangeRead = {
+  id: string
+  operation: RowChangeOperation
+  /**
+   * Values before the change: the whole row for a delete, the changed columns for an update, null for an insert. A value over 64 KB reads as {"truncated": true, "sha256": ..., "bytes": ...}.
+   */
+  old?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Values after the change: the whole row for an insert, the changed columns for an update, null for a delete.
+   */
+  new?: {
+    [key: string]: unknown
+  } | null
+  created_at: string
+  /**
+   * Who made the change, and how. Null if it was not recorded.
+   */
+  actor?: ChangeSetRead | null
+}
+
+/**
+ * A page of a row's history, newest first, with the people it names.
+ */
+export type TableRowHistoryRead = {
+  items: Array<TableRowChangeRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
 }
 
 /**
@@ -14698,6 +15060,97 @@ export type TableRowUpdate = {
 }
 
 /**
+ * The settings a table or column update changed, before and after.
+ *
+ * Only settings whose value changed are kept. A rename is a ``name``
+ * change, a retype a ``type`` change, and a unique index change an
+ * ``is_index`` change.
+ */
+export type TableSchemaChange = {
+  /**
+   * The column changed; absent for a table update.
+   */
+  column_id?: string | null
+  /**
+   * The column's name after the change; absent for a table update.
+   */
+  column_name?: string | null
+  old: {
+    [key: string]: unknown
+  }
+  new: {
+    [key: string]: unknown
+  }
+}
+
+export type TableSchemaEventData =
+  | TableSnapshot
+  | ColumnSnapshot
+  | TableSchemaChange
+
+/**
+ * One change to a table's schema, with who made it.
+ */
+export type TableSchemaEventRead = {
+  id: string
+  type: TableSchemaEventType
+  /**
+   * What changed; the shape depends on `type`: a `TableSnapshot` for `table_created` and `table_deleted`, a `ColumnSnapshot` for `column_created` and `column_deleted`, and a `TableSchemaChange` for `table_updated` and `column_updated`. Row values are never recorded.
+   */
+  data: TableSchemaEventData
+  created_at: string
+  /**
+   * Who made the change and how. Null if it was not recorded.
+   */
+  actor?: ChangeSetRead | null
+}
+
+/**
+ * Kinds of change to a table's schema, recorded in ``table_schema_event``.
+ *
+ * Stored as text with a CHECK constraint, so a new kind needs no enum
+ * migration, only a new constraint.
+ */
+export type TableSchemaEventType =
+  | "table_created"
+  | "table_updated"
+  | "table_deleted"
+  | "column_created"
+  | "column_updated"
+  | "column_deleted"
+
+/**
+ * A page of a table's schema history, newest first, with the people it names.
+ */
+export type TableSchemaEventsRead = {
+  items: Array<TableSchemaEventRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
+}
+
+/**
  * Persisted selection with truthful readiness; never includes credentials.
  */
 export type TableSearchConfiguration = {
@@ -14788,6 +15241,14 @@ export type TableSearchSelectionErrorResponse = {
 }
 
 /**
+ * A table's definition, as table created and deleted events record it.
+ */
+export type TableSnapshot = {
+  name: string
+  columns: Array<TableColumnRead>
+}
+
+/**
  * Fire once for each inserted or updated row of a table that matches.
  *
  * Needs the ``table_triggers`` plan feature, and ``table:read``. The table
@@ -14846,6 +15307,10 @@ export type TableUpdate = {
    * The name of the table
    */
   name?: string | null
+  /**
+   * The table's row history setting: record every row insert, update and delete. Turning it off stops new history lines; existing ones are kept. History is also off for every table while the operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
+   */
+  audit_enabled?: boolean | null
 }
 
 /**
@@ -15074,6 +15539,38 @@ export type TaskStatusChangedEventRead = {
   title: string
   old: CaseTaskStatus
   new: CaseTaskStatus
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+}
+
+/**
+ * Event for when a task's title, description or action inputs change.
+ */
+export type TaskUpdatedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "task_updated"
+  task_id: string
+  /**
+   * The task's title after the change.
+   */
+  title: string
+  /**
+   * Changed task attributes: title, description, response_action_id or default_trigger_values.
+   */
+  changes: Array<FieldDiff>
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -15735,6 +16232,15 @@ export type TriggerUpdate = {
 }
 
 /**
+ * The stub ``cap_value`` stores in place of a value that is too large.
+ */
+export type TruncatedValue = {
+  truncated: true
+  sha256: string
+  bytes: number
+}
+
+/**
  * Whether this deployment can run tunnel gateways.
  */
 export type TunnelAvailabilityRead = {
@@ -15926,6 +16432,14 @@ export type UpdatedEventRead = {
   field: "summary"
   old: string | null
   new: string | null
+  /**
+   * The case version this change wrote.
+   */
+  version_id?: string | null
+  /**
+   * The version restored, if this was a restore.
+   */
+  restored_from_version_id?: string | null
   /**
    * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
    */
@@ -19247,6 +19761,63 @@ export type DisableModelData = {
 }
 
 export type DisableModelResponse = void
+
+export type AgentPeerGroupsListAgentPeerGroupsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type AgentPeerGroupsListAgentPeerGroupsResponse =
+  Page_AgentPeerGroupRead_
+
+export type AgentPeerGroupsCreateAgentPeerGroupData = {
+  requestBody: AgentPeerGroupCreate
+  workspaceId: string
+}
+
+export type AgentPeerGroupsCreateAgentPeerGroupResponse = AgentPeerGroupRead
+
+export type AgentPeerGroupsGetAgentPeerGroupData = {
+  groupId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsGetAgentPeerGroupResponse = AgentPeerGroupRead
+
+export type AgentPeerGroupsDeleteAgentPeerGroupData = {
+  groupId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsDeleteAgentPeerGroupResponse = void
+
+export type AgentPeerGroupsListAgentPeerGroupMembersData = {
+  cursor?: string | null
+  groupId: string
+  limit?: number
+  workspaceId: string
+}
+
+export type AgentPeerGroupsListAgentPeerGroupMembersResponse =
+  Page_AgentPeerGroupMemberRead_
+
+export type AgentPeerGroupsAddAgentPeerGroupMemberData = {
+  groupId: string
+  requestBody: AgentPeerGroupMemberCreate
+  workspaceId: string
+}
+
+export type AgentPeerGroupsAddAgentPeerGroupMemberResponse =
+  AgentPeerGroupMemberRead
+
+export type AgentPeerGroupsRemoveAgentPeerGroupMemberData = {
+  groupId: string
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentPeerGroupsRemoveAgentPeerGroupMemberResponse = void
 
 export type AgentPresetsListAgentPresetsData = {
   useInChat?: boolean | null
@@ -23187,6 +23758,37 @@ export type TablesGetTableSearchProgressData = {
 
 export type TablesGetTableSearchProgressResponse = TableSearchProgressPage
 
+export type TablesListTableSchemaEventsData = {
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListTableSchemaEventsResponse = TableSchemaEventsRead
+
+export type TablesListRowHistoryData = {
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListRowHistoryResponse = TableRowHistoryRead
+
 export type TagsListTagsData = {
   workspaceId: string
 }
@@ -26364,6 +26966,105 @@ export type $OpenApiTs = {
   "/organization/agent-model-access/{access_id}": {
     delete: {
       req: DisableModelData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups": {
+    get: {
+      req: AgentPeerGroupsListAgentPeerGroupsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentPeerGroupRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentPeerGroupsCreateAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentPeerGroupRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}": {
+    get: {
+      req: AgentPeerGroupsGetAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPeerGroupRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentPeerGroupsDeleteAgentPeerGroupData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members": {
+    get: {
+      req: AgentPeerGroupsListAgentPeerGroupMembersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentPeerGroupMemberRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentPeerGroupsAddAgentPeerGroupMemberData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentPeerGroupMemberRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-peer-groups/{group_id}/members/{session_id}": {
+    delete: {
+      req: AgentPeerGroupsRemoveAgentPeerGroupMemberData
       res: {
         /**
          * Successful Response
@@ -33374,6 +34075,36 @@ export type $OpenApiTs = {
          * Conflict
          */
         409: TableSearchErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/schema-events": {
+    get: {
+      req: TablesListTableSchemaEventsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableSchemaEventsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}/history": {
+    get: {
+      req: TablesListRowHistoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowHistoryRead
         /**
          * Validation Error
          */

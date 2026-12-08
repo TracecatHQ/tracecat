@@ -82,6 +82,6 @@ def test_action_check_and_revert_runs_are_named_after_their_action() -> None:
     forward = SimpleNamespace(id=exec_id, check=False, reverts_wf_exec_id=None)
 
     title = executions_router._call_action_title
-    assert title(check, metadata) == "core.transform.reshape"  # pyright: ignore[reportArgumentType]
-    assert title(revert, metadata) == "core.transform.drop_nulls"  # pyright: ignore[reportArgumentType]
-    assert title(forward, metadata) is None  # pyright: ignore[reportArgumentType]
+    assert title(check, metadata) == "core.transform.reshape"  # ty: ignore[invalid-argument-type]
+    assert title(revert, metadata) == "core.transform.drop_nulls"  # ty: ignore[invalid-argument-type]
+    assert title(forward, metadata) is None  # ty: ignore[invalid-argument-type]

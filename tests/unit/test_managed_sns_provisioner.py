@@ -1354,7 +1354,7 @@ async def test_throttling_mid_page_resumes_after_the_last_finished_source(
             raise _error("ListSubscriptionsByTopic", "Throttled", retryable=True)
         return await real_list(region=region, topic_arn=topic_arn)
 
-    fake.list_subscriptions_by_topic = _throttle_second  # pyright: ignore[reportAttributeAccessIssue]
+    fake.list_subscriptions_by_topic = _throttle_second
     assert await provisioner.reconcile_converge_batch() == first
     assert provisioner.throttled
 
@@ -1608,7 +1608,7 @@ async def test_logs_and_errors_never_contain_the_endpoint_token(
         },
         "Subscribe",
     )
-    wrapped = managed_sns_client._wrap_client_error("Subscribe", raw)  # pyright: ignore[reportPrivateUsage]
+    wrapped = managed_sns_client._wrap_client_error("Subscribe", raw)
     assert (wrapped.code, wrapped.retryable) == ("InvalidParameter", False)
     assert "super-secret-token" not in str(wrapped)
 
@@ -1674,7 +1674,7 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
         log.append("heartbeat")
 
     client = Aioboto3ManagedSnsClient(
-        session=_FakeSession("eu-west-1"),  # pyright: ignore[reportArgumentType]
+        session=_FakeSession("eu-west-1"),  # ty: ignore[invalid-argument-type]
         heartbeat=_beat,
     )
     arn = await client.create_topic(region="us-east-1", name="t", tags=())
@@ -1691,7 +1691,7 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
         "aws-us-gov",
         PLATFORM_ACCOUNT,
     )
-    no_region = Aioboto3ManagedSnsClient(session=_FakeSession(None), heartbeat=_beat)  # pyright: ignore[reportArgumentType]
+    no_region = Aioboto3ManagedSnsClient(session=_FakeSession(None), heartbeat=_beat)  # ty: ignore[invalid-argument-type]
     await no_region.get_caller_identity(fallback_region="us-gov-west-1")
     assert sts_regions == ["eu-west-1", "us-gov-west-1"]
 
@@ -1709,6 +1709,6 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
     assert log[0::2] == ["heartbeat"] * (len(log) // 2)
     assert "heartbeat" not in log[1::2]
 
-    heartbeat_timeout = managed_sns_reconciler._HEARTBEAT_TIMEOUT  # pyright: ignore[reportPrivateUsage]
+    heartbeat_timeout = managed_sns_reconciler._HEARTBEAT_TIMEOUT
     assert set(worst_case_seconds) == {managed_sns_client.MAX_CALL_SECONDS}
     assert managed_sns_client.MAX_CALL_SECONDS < heartbeat_timeout.total_seconds() / 2

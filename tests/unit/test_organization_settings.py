@@ -525,7 +525,7 @@ async def test_get_setting_shorthand(
     svc_admin_role: Role,
 ) -> None:
     """Test the get_setting shorthand function with roles and defaults."""
-    token = ctx_role.set(None)  # type: ignore
+    token = ctx_role.set(None)
     assert ctx_role.get() is None, "Role should be cleared"
     try:
         # Create a test setting first
@@ -560,7 +560,7 @@ async def test_get_setting_shorthand(
         )
         assert nonexistent_no_default is None
     finally:
-        ctx_role.reset(token)  # type: ignore
+        ctx_role.reset(token)
 
 
 @pytest.mark.anyio

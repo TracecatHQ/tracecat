@@ -762,7 +762,7 @@ def test_expression_parser(expr, expected):
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     assert parse_tree is not None
     actual = ev.transform(parse_tree)
     assert actual == expected
@@ -841,7 +841,7 @@ def test_jsonpath_wildcard():
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
     # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == ["Alice", "Bob", "Charlie"]
 
@@ -851,7 +851,7 @@ def test_jsonpath_wildcard():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == "Alice"
 
@@ -861,7 +861,7 @@ def test_jsonpath_wildcard():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     # Returns a single list of all the values
     assert actual == [[{"value": 1}]]
@@ -871,7 +871,7 @@ def test_jsonpath_wildcard():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == [1]
 
@@ -906,7 +906,7 @@ def test_jsonpath_filter_returns_list():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == ["secondary-role"]
 
@@ -967,14 +967,14 @@ def test_parser_error():
         parser.parse(expr)
 
     # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    strict_evaluator = ExprEvaluator(operand=context, strict=True)  # pyright: ignore[reportArgumentType]
+    strict_evaluator = ExprEvaluator(operand=context, strict=True)  # ty: ignore[invalid-argument-type]
     with pytest.raises(TracecatExpressionError):
         test = "ACTIONS.action_test.foo"
         parse_tree = parser.parse(test)
         assert parse_tree is not None
         strict_evaluator.evaluate(parse_tree)
 
-    evaluator = ExprEvaluator(operand=context, strict=False)  # pyright: ignore[reportArgumentType]
+    evaluator = ExprEvaluator(operand=context, strict=False)  # ty: ignore[invalid-argument-type]
     test = "ACTIONS.action_test.foo.bar.baz"
     parse_tree = parser.parse(test)
     assert parse_tree is not None

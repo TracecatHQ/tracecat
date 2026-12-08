@@ -626,15 +626,15 @@ def test_mappable_decorator() -> None:
     assert result == 5
 
     # Test mapped function call with scalars
-    result = mapped_add.map(2, 3)  # type: ignore[attr-defined]
+    result = mapped_add.map(2, 3)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     assert result == [5]
 
     # Test mapped function call with sequences
-    result = mapped_add.map([1, 2, 3], [4, 5, 6])  # type: ignore[attr-defined]
+    result = mapped_add.map([1, 2, 3], [4, 5, 6])  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     assert result == [5, 7, 9]
 
     # Test mapped function with mixed scalar and sequence
-    result = mapped_add.map([1, 2, 3], 1)  # type: ignore[attr-defined]
+    result = mapped_add.map([1, 2, 3], 1)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     assert result == [2, 3, 4]
 
 

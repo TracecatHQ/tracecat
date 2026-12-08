@@ -1272,13 +1272,14 @@ def test_comment_workflow_exec_id_must_belong_to_the_workflow() -> None:
         "triggered_by_type": "service",
     }
     CaseCommentWorkflowTrigger(
-        **fields, wf_exec_id=generate_exec_id(WorkflowUUID.new(workflow_id))
+        **fields,  # ty: ignore[invalid-argument-type]
+        wf_exec_id=generate_exec_id(WorkflowUUID.new(workflow_id)),
     )
     own = generate_exec_id(WorkflowUUID.new(workflow_id))
     other = generate_exec_id(WorkflowUUID.new(uuid.uuid4()))
     for bad in (other, f"{own}/../../other", f"{own}:x"):
         with pytest.raises(ValueError, match="does not belong"):
-            CaseCommentWorkflowTrigger(**fields, wf_exec_id=bad)
+            CaseCommentWorkflowTrigger(**fields, wf_exec_id=bad)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio

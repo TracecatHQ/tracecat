@@ -1701,6 +1701,26 @@ A write made by a run whose chain already holds this many triggers queues
 nothing. Values above the chain's maximum length (10) act as 10.
 """
 
+TRACECAT__TABLE_ROW_AUDIT_ENABLED = env_bool(
+    "TRACECAT__TABLE_ROW_AUDIT_ENABLED", default=True
+)
+"""Record every workspace table row change in ``table_row_change``. Defaults to true.
+
+An operator kill switch: when false, row writes record no history for any
+table, whatever the table's own ``audit_enabled`` setting. Set it on every
+service that writes table rows (API, executor, MCP server, workers).
+"""
+
+TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS = max(
+    1, int(os.environ.get("TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS") or 365)
+)
+"""Days of table row history to keep. Defaults to 365.
+
+History is stored in monthly partitions. The background worker's daily job
+drops a month once all of it is older than this, so up to a month more than
+this is kept.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )
