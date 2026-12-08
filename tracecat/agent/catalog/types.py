@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from enum import Enum, auto
 from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 from uuid import UUID
 
@@ -136,15 +135,6 @@ MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
         )
     )
 }
-
-
-class Unchanged(Enum):
-    """Sentinel for an update that leaves a row's customer rates as they are."""
-
-    TOKEN = auto()
-
-
-UNCHANGED = Unchanged.TOKEN
 
 
 class PricingRowValues(TypedDict):

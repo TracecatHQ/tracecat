@@ -1895,9 +1895,7 @@ function CloudCatalogModelDialog({
       // sends them only when edited, so it never reverts rates set elsewhere.
       const sendRates =
         canManageRates &&
-        (!entry ||
-          JSON.stringify(values.customer_rates) !==
-            JSON.stringify(form.formState.defaultValues?.customer_rates))
+        (!entry || Boolean(form.formState.dirtyFields.customer_rates))
       const rates = sendRates
         ? { customer_rates: customerRatesPayload(values.customer_rates) }
         : {}
