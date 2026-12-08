@@ -349,6 +349,59 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
         )
 
 
+async def load_session_metadata(
+    service: AgentSessionService,
+    session_id: uuid.UUID,
+) -> LoadSessionResult:
+    """Load lightweight agent session resume metadata on an open service session."""
+    agent_session = await service.get_session(session_id)
+
+    if agent_session is None:
+        return LoadSessionResult(found=False)
+
+    is_fork = False
+    sdk_session_id = agent_session.sdk_session_id
+    agents_binding = (
+        ResolvedAgentsConfig.model_validate(agent_session.agents_binding)
+        if agent_session.agents_binding is not None
+        else None
+    )
+    has_resume_state = (
+        agent_session.sdk_session_id is not None
+        or agent_session.forked_from_session_id is not None
+    )
+
+    # For forked sessions, only fork on the first turn (when child has
+    # no sdk_session_id yet). Subsequent turns resume the child's own
+    # SDK session normally.
+    if (
+        agent_session.forked_from_session_id is not None
+        and agent_session.sdk_session_id is None
+    ):
+        fork_source = await service.get_session(agent_session.forked_from_session_id)
+        if fork_source is None:
+            logger.warning(
+                "Forked session references non-existent source",
+                session_id=session_id,
+                forked_from_session_id=agent_session.forked_from_session_id,
+            )
+            return LoadSessionResult(
+                found=True,
+                agents_binding=agents_binding,
+                has_resume_state=has_resume_state,
+            )
+        sdk_session_id = agent_session.forked_from_sdk_session_id
+        is_fork = sdk_session_id is not None
+
+    return LoadSessionResult(
+        found=True,
+        sdk_session_id=sdk_session_id,
+        is_fork=is_fork,
+        agents_binding=agents_binding,
+        has_resume_state=has_resume_state,
+    )
+
+
 @activity.defn
 async def load_session_activity(input: LoadSessionInput) -> LoadSessionResult:
     """Load lightweight agent session resume metadata.
@@ -361,54 +414,7 @@ async def load_session_activity(input: LoadSessionInput) -> LoadSessionResult:
 
     try:
         async with AgentSessionService.with_session(role=input.role) as service:
-            agent_session = await service.get_session(input.session_id)
-
-            if agent_session is None:
-                return LoadSessionResult(found=False)
-
-            is_fork = False
-            sdk_session_id = agent_session.sdk_session_id
-            agents_binding = (
-                ResolvedAgentsConfig.model_validate(agent_session.agents_binding)
-                if agent_session.agents_binding is not None
-                else None
-            )
-            has_resume_state = (
-                agent_session.sdk_session_id is not None
-                or agent_session.forked_from_session_id is not None
-            )
-
-            # For forked sessions, only fork on the first turn (when child has
-            # no sdk_session_id yet). Subsequent turns resume the child's own
-            # SDK session normally.
-            if (
-                agent_session.forked_from_session_id is not None
-                and agent_session.sdk_session_id is None
-            ):
-                fork_source = await service.get_session(
-                    agent_session.forked_from_session_id
-                )
-                if fork_source is None:
-                    logger.warning(
-                        "Forked session references non-existent source",
-                        session_id=input.session_id,
-                        forked_from_session_id=agent_session.forked_from_session_id,
-                    )
-                    return LoadSessionResult(
-                        found=True,
-                        agents_binding=agents_binding,
-                        has_resume_state=has_resume_state,
-                    )
-                sdk_session_id = agent_session.forked_from_sdk_session_id
-                is_fork = sdk_session_id is not None
-
-            return LoadSessionResult(
-                found=True,
-                sdk_session_id=sdk_session_id,
-                is_fork=is_fork,
-                agents_binding=agents_binding,
-                has_resume_state=has_resume_state,
-            )
+            return await load_session_metadata(service, input.session_id)
 
     except Exception as e:
         logger.error("Failed to load agent session", error=str(e))
