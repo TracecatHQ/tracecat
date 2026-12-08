@@ -45,7 +45,6 @@ from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.settings.service import SettingsService
-from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.tiers.service import TierService
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
@@ -363,8 +362,6 @@ async def delete_organization_with_cleanup(
 
     await session.delete(organization)
     await session.flush()
-    invalidate_single_tenant_user_defaults_cache()
-    invalidate_org_entitlement_cache(organization.id)
 
 
 async def get_default_organization_id(session: AsyncSession) -> OrganizationID:

@@ -40,6 +40,7 @@ from tracecat.organization.domains import normalize_domain
 from tracecat.organization.management import (
     create_organization_with_defaults,
     delete_organization_with_cleanup,
+    invalidate_single_tenant_user_defaults_cache,
     validate_organization_delete_confirmation,
 )
 from tracecat.pagination import (
@@ -48,6 +49,7 @@ from tracecat.pagination import (
     CursorPaginationParams,
 )
 from tracecat.service import BasePlatformService
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat_ee.admin.organizations.schemas import (
     AdminOrgInvitationCreate,
     AdminOrgInvitationCreateResponse,
@@ -162,6 +164,8 @@ class AdminOrgService(BasePlatformService):
             operator_user_id=self.role.user_id,
         )
         await self.session.commit()
+        invalidate_single_tenant_user_defaults_cache()
+        invalidate_org_entitlement_cache(org_id)
 
     # Org Invitation Methods
 

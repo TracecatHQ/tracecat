@@ -78,6 +78,7 @@ from tracecat.organization.schemas import (
     OrgMemberWorkspaceRead,
 )
 from tracecat.service import BaseOrgService
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.tiers.enums import Entitlement
 
 
@@ -232,9 +233,10 @@ class OrgService(BaseOrgService):
                 OrganizationMembership.organization_id == self.organization_id,
             )
         )
+        target_user_id = user.id
         if commit:
             await self.session.commit()
-        invalidate_single_tenant_user_defaults_cache(user.id)
+        invalidate_single_tenant_user_defaults_cache(target_user_id)
 
     @require_scope("org:member:read")
     async def list_member_access(self) -> dict[UserID, OrgMemberAccess]:
@@ -909,12 +911,15 @@ class OrgService(BaseOrgService):
         validate_organization_delete_confirmation(
             organization, confirmation=confirmation
         )
+        org_id = organization.id
         await delete_organization_with_cleanup(
             self.session,
             organization=organization,
             operator_user_id=self.role.user_id,
         )
         await self.session.commit()
+        invalidate_single_tenant_user_defaults_cache()
+        invalidate_org_entitlement_cache(org_id)
 
     # === Manage settings ===
     async def get_settings(self) -> dict[str, str]:

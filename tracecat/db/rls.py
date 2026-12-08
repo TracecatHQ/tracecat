@@ -218,6 +218,14 @@ async def set_rls_context(
     Uses transaction-local settings (`set_config(..., true)`) to scope values to
     the current transaction, making it safe for use with connection pooling.
 
+    Invariant for deduplication: all top-level transaction mutations of
+    ``app.rls_*`` / ``app.current_*`` GUCs on request sessions must go through
+    ``set_rls_context``. Any raw ``SELECT set_config('app.rls_*', ..., true)``
+    escape hatch (such as ``managed_sns`` / ``managed_resources`` guards) must
+    remain scoped inside a savepoint (``session.begin_nested()``) so
+    ``after_soft_rollback`` / ``after_transaction_end`` clears the applied
+    context marker before the outer transaction continues.
+
     Args:
         session: The SQLAlchemy async session
         org_id: Organization ID to set. None removes tenant org scope.

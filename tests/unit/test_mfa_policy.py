@@ -273,36 +273,45 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
 
 
 @pytest.mark.anyio
-async def test_user_has_credentials_caches_and_invalidates_per_user() -> None:
-    """user_has_credentials caches per user_id via auth pool and invalidates cleanly."""
-    user_a_id = uuid.uuid4()
-    user_b_id = uuid.uuid4()
+async def test_read_token_checks_webauthn_enrollment_in_user_query_without_staleness() -> (
+    None
+):
+    """read_token loads User + WebAuthn enrollment in one query with zero staleness."""
+    from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyAccessTokenDatabase
+
+    from tracecat.auth.users import (
+        SessionMetadataDatabaseStrategy,
+        TracecatSQLAlchemyUserDatabase,
+        UserManager,
+    )
+    from tracecat.db.engine import get_async_engine
+
+    user_id = uuid.uuid4()
+    token_value = f"tok-{uuid.uuid4().hex}"
 
     async with get_async_session_bypass_rls_context_manager() as db:
-        db.add_all(
-            [
-                User(
-                    id=user_a_id,
-                    email=f"mfa-cred-a-{uuid.uuid4().hex[:8]}@example.com",
-                    hashed_password="x",
-                    is_active=True,
-                    is_superuser=False,
-                    is_verified=True,
-                ),
-                User(
-                    id=user_b_id,
-                    email=f"mfa-cred-b-{uuid.uuid4().hex[:8]}@example.com",
-                    hashed_password="x",
-                    is_active=True,
-                    is_superuser=False,
-                    is_verified=True,
-                ),
-            ]
+        db.add(
+            User(
+                id=user_id,
+                email=f"mfa-readtok-{uuid.uuid4().hex[:8]}@example.com",
+                hashed_password="x",
+                is_active=True,
+                is_superuser=False,
+                is_verified=True,
+            )
+        )
+        await db.flush()
+        db.add(
+            AccessToken(
+                token=token_value,
+                user_id=user_id,
+                mfa_verified_at=None,
+            )
         )
         await db.commit()
 
-    auth_engine = get_async_auth_engine()
-    queries: list[str] = []
+    main_engine = get_async_engine()
+    statements: list[str] = []
 
     def _on_execute(
         _conn: Any,
@@ -312,27 +321,36 @@ async def test_user_has_credentials_caches_and_invalidates_per_user() -> None:
         _ctx: Any,
         _execmany: bool,
     ) -> None:
-        if "webauthn_credential" in statement:
-            queries.append(statement)
+        if "set_config(" not in statement and "UPDATE access_token" not in statement:
+            statements.append(statement)
 
-    event.listen(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
     mfa_policy.clear_mfa_policy_cache()
+    event.listen(main_engine.sync_engine, "before_cursor_execute", _on_execute)
     try:
-        # Cold misses: 1 query per distinct user.
-        assert await mfa_policy.user_has_credentials(user_a_id) is False
-        assert await mfa_policy.user_has_credentials(user_b_id) is False
-        assert len(queries) == 2
+        # Warm org-policy cache once so we isolate the user + webauthn read_token SQL.
+        await mfa_policy._org_policy_requires_mfa(user_id)
 
-        # Warm hits: 0 additional queries.
-        assert await mfa_policy.user_has_credentials(user_a_id) is False
-        assert await mfa_policy.user_has_credentials(user_b_id) is False
-        assert len(queries) == 2
+        # 1. Non-MFA user: read_token runs only 2 SELECTs (access_token + combined user/webauthn).
+        statements.clear()
+        async with get_async_session_bypass_rls_context_manager() as db:
+            strategy = SessionMetadataDatabaseStrategy(
+                SQLAlchemyAccessTokenDatabase(db, AccessToken),
+                lifetime_seconds=3600,
+            )
+            manager = UserManager(TracecatSQLAlchemyUserDatabase(db, User))
+            authed = await strategy.read_token(token_value, manager)
+            assert authed is not None
+            assert authed.id == user_id
+        assert len(statements) == 2, statements
+        assert sum(1 for s in statements if "webauthn_credential" in s) == 1
+        assert sum(1 for s in statements if 'FROM "user"' in s) == 1
 
-        # Enroll a credential for user A only and invalidate user A.
+        # 2. Enrolling a key on another connection/worker is observed IMMEDIATELY
+        # without any process-local cache invalidation (zero cross-worker bypass window).
         async with get_async_session_bypass_rls_context_manager() as db:
             db.add(
                 WebAuthnCredential(
-                    user_id=user_a_id,
+                    user_id=user_id,
                     credential_id=uuid.uuid4().bytes,
                     public_key=b"pk",
                     sign_count=0,
@@ -342,32 +360,17 @@ async def test_user_has_credentials_caches_and_invalidates_per_user() -> None:
             )
             await db.commit()
 
-        mfa_policy.invalidate_user_credentials_cache(user_a_id)
-        queries.clear()
-
-        # User A re-queries and returns True; user B stays cached (0 queries) and False.
-        assert await mfa_policy.user_has_credentials(user_a_id) is True
-        assert len(queries) == 1
-        assert await mfa_policy.user_has_credentials(user_b_id) is False
-        assert len(queries) == 1
-
-        # Remove credential for user A and invalidate -> flips back to False.
         async with get_async_session_bypass_rls_context_manager() as db:
-            await db.execute(
-                delete(WebAuthnCredential).where(
-                    WebAuthnCredential.user_id == user_a_id
-                )
+            strategy = SessionMetadataDatabaseStrategy(
+                SQLAlchemyAccessTokenDatabase(db, AccessToken),
+                lifetime_seconds=3600,
             )
-            await db.commit()
-
-        mfa_policy.invalidate_user_credentials_cache(user_a_id)
-        assert await mfa_policy.user_has_credentials(user_a_id) is False
-        assert len(queries) == 2
+            manager = UserManager(TracecatSQLAlchemyUserDatabase(db, User))
+            # Unverified password session is immediately rejected (CHALLENGE_REQUIRED).
+            assert await strategy.read_token(token_value, manager) is None
     finally:
-        event.remove(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
+        event.remove(main_engine.sync_engine, "before_cursor_execute", _on_execute)
         mfa_policy.clear_mfa_policy_cache()
         async with get_async_session_bypass_rls_context_manager() as db:
-            await db.execute(
-                delete(User).where(cast(Any, User.id).in_([user_a_id, user_b_id]))
-            )
+            await db.execute(delete(User).where(cast(Any, User.id) == user_id))
             await db.commit()

@@ -9,7 +9,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped
 
 from tracecat.audit.logger import audit_log
-from tracecat.auth.mfa.policy import invalidate_user_credentials_cache
 from tracecat.auth.schemas import UserCreate, UserRole
 from tracecat.auth.users import get_user_db_context, get_user_manager_context
 from tracecat.cases.user_removal import record_user_unassigned
@@ -67,8 +66,9 @@ class AdminUserService(BasePlatformService):
                 is_superuser=user.is_superuser,
                 allow_new_members=True,
             )
+            created_user_id = user.id
             await self.session.commit()
-            invalidate_single_tenant_user_defaults_cache(user.id)
+            invalidate_single_tenant_user_defaults_cache(created_user_id)
         except IntegrityError as e:
             await self.session.rollback()
             if not is_unique_violation(e, "ix_user_email", "ix_user_email_lower"):
@@ -114,7 +114,7 @@ class AdminUserService(BasePlatformService):
             allow_new_members=True,
         )
         await self.session.commit()
-        invalidate_single_tenant_user_defaults_cache(user.id)
+        invalidate_single_tenant_user_defaults_cache(user_id)
         await self.session.refresh(user)
         return AdminUserRead.model_validate(user)
 
@@ -150,7 +150,7 @@ class AdminUserService(BasePlatformService):
 
         user.is_superuser = False
         await self.session.commit()
-        invalidate_single_tenant_user_defaults_cache(user.id)
+        invalidate_single_tenant_user_defaults_cache(user_id)
         await self.session.refresh(user)
         return AdminUserRead.model_validate(user)
 
@@ -217,5 +217,4 @@ class AdminUserService(BasePlatformService):
             raise ValueError(
                 "Cannot delete user because related records still reference them"
             ) from e
-        invalidate_user_credentials_cache(user_id)
         invalidate_single_tenant_user_defaults_cache(user_id)

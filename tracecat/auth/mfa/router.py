@@ -105,7 +105,7 @@ async def get_mfa_status(mfa_session: AnyMfaSession) -> MfaStatusRead:
     user = mfa_session.user
     return MfaStatusRead(
         state=mfa_session.state,
-        has_credentials=await user_has_credentials(user.id),
+        has_credentials=await user_has_credentials(mfa_session.db, user.id),
         required_by_policy=await mfa_required_by_policy(user),
         webauthn_available=webauthn_unavailable_reason() is None,
         webauthn_unavailable_reason=webauthn_unavailable_reason(),

@@ -110,7 +110,7 @@ async def enforce_step_up(
     max_age = max_age_seconds or config.TRACECAT__MFA_STEP_UP_MAX_AGE_SECONDS
     if is_recent(mfa_session.access_token.step_up_verified_at, max_age_seconds=max_age):
         return
-    if not await user_has_credentials(mfa_session.user.id):
+    if not await user_has_credentials(mfa_session.db, mfa_session.user.id):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -141,7 +141,7 @@ async def require_recent_mfa(mfa_session: VerifiedMfaSession) -> MfaSession:
     """
     if has_recent_mfa(mfa_session.access_token):
         return mfa_session
-    if not await user_has_credentials(mfa_session.user.id):
+    if not await user_has_credentials(mfa_session.db, mfa_session.user.id):
         return mfa_session
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

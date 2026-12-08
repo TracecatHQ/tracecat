@@ -35,7 +35,7 @@ from fastapi_users.exceptions import (
 from fastapi_users.openapi import OpenAPIResponseType
 from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyAccessTokenDatabase
 from pydantic import EmailStr
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -51,10 +51,7 @@ from tracecat.auth.ip_allowlist_enforcement import (
     current_client_ip,
     is_ip_allowed_for_org,
 )
-from tracecat.auth.mfa.policy import (
-    get_session_mfa_state,
-    invalidate_user_credentials_cache,
-)
+from tracecat.auth.mfa.policy import get_session_mfa_state
 from tracecat.auth.schemas import UserCreate, UserUpdate
 from tracecat.auth.secrets import get_user_auth_secret
 from tracecat.auth.types import PlatformRole, Role
@@ -76,6 +73,7 @@ from tracecat.db.models import (
     OrganizationMembership,
     ScimConnection,
     User,
+    WebAuthnCredential,
 )
 from tracecat.db.rls import set_rls_context
 from tracecat.exceptions import TracecatAuthorizationError, TracecatNotFoundError
@@ -938,7 +936,6 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         await delete_personal_case_views(session, user.id)
         await delete_personal_views(session, user.id)
         await record_user_unassigned(session, user.id, actor_id=actor_id)
-        invalidate_user_credentials_cache(user.id)
         invalidate_single_tenant_user_defaults_cache(user.id)
 
     async def saml_callback(
@@ -1017,6 +1014,17 @@ class TracecatSQLAlchemyUserDatabase(SQLAlchemyUserDatabase[User, uuid.UUID]):
     ``SELECT oauth_account.*`` query. OAuth login and account-linking paths
     explicitly load ``oauth_accounts`` here before accessing it.
     """
+
+    async def get_with_webauthn_status(self, id: uuid.UUID) -> tuple[User, bool] | None:
+        """Load a user and whether they have any enrolled WebAuthn key in one query."""
+        statement = select(
+            User,
+            exists().where(WebAuthnCredential.user_id == cast(Any, User.id)),
+        ).where(cast(Any, User.id) == id)
+        row = (await self.session.execute(statement)).one_or_none()
+        if row is None:
+            return None
+        return row[0], bool(row[1])
 
     async def get_by_oauth_account(self, oauth: str, account_id: str) -> User | None:
         if self.oauth_account_table is None:
@@ -1163,8 +1171,29 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
         if access_token is None:
             return None
 
+        has_credentials: bool | None = None
         try:
-            user = await user_manager.get(user_manager.parse_id(access_token.user_id))
+            parsed_user_id = user_manager.parse_id(access_token.user_id)
+            if (
+                access_token.mfa_verified_at is None
+                and isinstance(self.database, SQLAlchemyAccessTokenDatabase)
+                and isinstance(user_manager, UserManager)
+                and isinstance(user_manager.user_db, TracecatSQLAlchemyUserDatabase)
+                and type(user_manager).get is BaseUserManager.get
+                and "get" not in vars(user_manager)
+            ):
+                # Fetch the user row and live WebAuthn enrollment flag in one
+                # round-trip: avoids a separate query without process-local
+                # caching, so first-key enrollment takes effect immediately
+                # across all API workers.
+                user_with_mfa = await user_manager.user_db.get_with_webauthn_status(
+                    parsed_user_id
+                )
+                if user_with_mfa is None:
+                    return None
+                user, has_credentials = user_with_mfa
+            else:
+                user = await user_manager.get(parsed_user_id)
         except (UserNotExists, InvalidID):
             return None
 
@@ -1172,7 +1201,10 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
         # signed in. Only the /auth/mfa routes accept it.
         if isinstance(self.database, SQLAlchemyAccessTokenDatabase):
             mfa_state = await get_session_mfa_state(
-                self.database.session, user, access_token
+                self.database.session,
+                user,
+                access_token,
+                has_credentials=has_credentials,
             )
             if mfa_state.is_pending:
                 return None

@@ -27,10 +27,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.mfa.constants import MAX_CREDENTIALS_PER_USER, RECOVERY_CODE_COUNT
-from tracecat.auth.mfa.policy import (
-    has_recent_mfa,
-    invalidate_user_credentials_cache,
-)
+from tracecat.auth.mfa.policy import has_recent_mfa
 from tracecat.auth.mfa.webauthn import (
     build_server,
     consume_challenge_state,
@@ -207,7 +204,6 @@ class MfaService:
                 .values(mfa_verified_at=None, step_up_verified_at=None)
             )
         await self.session.commit()
-        invalidate_user_credentials_cache(user_id)
 
     async def count_credentials(self, user_id: uuid.UUID) -> int:
         result = await self.session.execute(
@@ -234,7 +230,6 @@ class MfaService:
             delete(AccessToken).where(cast(Any, AccessToken.user_id) == user_id)
         )
         await self.session.commit()
-        invalidate_user_credentials_cache(user_id)
         return int(getattr(result, "rowcount", 0) or 0)
 
     # --- Registration ---
@@ -327,7 +322,6 @@ class MfaService:
         # Registering a key proves possession of it for this session.
         self._mark_verified(access_token, now=now, step_up=True)
         await self.session.commit()
-        invalidate_user_credentials_cache(user.id)
         await self.session.refresh(credential)
         return credential, recovery_codes
 

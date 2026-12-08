@@ -505,3 +505,30 @@ async def test_set_rls_context_reapplies_after_savepoint_rollback(db: Any) -> No
             str(ws_b),
             str(user_id),
         )
+
+        # Direction 3: raw savepoint-scoped bypass (managed_sns / managed_resources
+        # pattern) clears the applied marker on savepoint exit so subsequent
+        # set_rls_context calls execute cleanly.
+        savepoint = await session.begin_nested()
+        try:
+            await session.execute(
+                text(f"SELECT set_config('app.rls_bypass', '{RLS_BYPASS_ON}', true)")
+            )
+            assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+        finally:
+            await savepoint.rollback()
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
+        await set_rls_context(
+            session, org_id=org_b, workspace_id=ws_b, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
