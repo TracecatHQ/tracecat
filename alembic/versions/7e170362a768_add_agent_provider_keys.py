@@ -47,6 +47,9 @@ def _timestamp_columns() -> list[sa.Column[Any]]:
 
 
 def upgrade() -> None:
+    # Foreign keys to existing tables briefly lock them; fail fast rather than
+    # queue writes behind a long-running transaction.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.create_table(
         "agent_provider_key",
         sa.Column("id", sa.UUID(), nullable=False),
@@ -121,6 +124,12 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_index(
+        "ix_agent_provider_key_binding_workspace_id",
+        "agent_provider_key_binding",
+        ["workspace_id"],
+        unique=False,
+    )
+    op.create_index(
         "uq_agent_provider_key_binding_preset_id_provider",
         "agent_provider_key_binding",
         ["preset_id", "provider"],
@@ -173,6 +182,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.execute(
         disable_org_optional_workspace_table_rls(
             "agent_provider_key_workspace_fallback"
@@ -181,5 +191,9 @@ def downgrade() -> None:
     op.execute(disable_org_optional_workspace_table_rls("agent_provider_key_binding"))
     op.execute(disable_org_table_rls("agent_provider_key"))
     op.drop_table("agent_provider_key_workspace_fallback")
+    op.drop_index(
+        "ix_agent_provider_key_binding_workspace_id",
+        table_name="agent_provider_key_binding",
+    )
     op.drop_table("agent_provider_key_binding")
     op.drop_table("agent_provider_key")
