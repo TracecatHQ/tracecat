@@ -7,13 +7,5 @@ class WorkflowEventType(StrEnum):
     WORKFLOW_CREATED = "workflow_created"
     WORKFLOW_UPDATED = "workflow_updated"
     WORKFLOW_PUBLISHED = "workflow_published"
+    WORKFLOW_DELETED = "workflow_deleted"
     RUN_VIEWED = "run_viewed"
-
-
-class WorkflowUpdateSection(StrEnum):
-    """Workflow sections recorded in ``workflow_updated`` activity events."""
-
-    METADATA = "metadata"
-    DEFINITION = "definition"
-    SCHEDULES = "schedules"
-    CASE_TRIGGER = "case_trigger"

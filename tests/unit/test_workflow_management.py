@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from tracecat.auth.types import Role
-from tracecat.db.models import Action, Workflow, WorkflowDefinition, WorkflowEvent
+from tracecat.db.models import Action, Workflow, WorkflowDefinition
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement
@@ -17,6 +17,7 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.workflow.actions.schemas import ActionControlFlow
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.management import management
 from tracecat.workflow.management.draft import (
     WorkflowEditError,
@@ -33,6 +34,9 @@ def no_managed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
         "tracecat.workflow.management.management.ensure_unmanaged",
         AsyncMock(return_value=None),
     )
+    # Workflow events read and write the database; test_workflow_events covers them.
+    monkeypatch.setattr(WorkflowEventsService, "capture", AsyncMock())
+    monkeypatch.setattr(WorkflowEventsService, "record_workflow_updated", AsyncMock())
 
 
 class _ScalarResult:
@@ -48,10 +52,6 @@ class _FakeSession:
         self._graph_version = graph_version
         self._actions = actions
         self.execute_count = 0
-        self.added: list[Any] = []
-
-    def add(self, instance: Any) -> None:
-        self.added.append(instance)
 
     async def execute(self, _statement: Any) -> _ScalarResult:
         self.execute_count += 1
@@ -219,8 +219,6 @@ async def test_restore_workflow_definition_serializes_expected_fields(
         },
     }
     json.dumps(restored.expects)
-    events = [item for item in fake_session.added if isinstance(item, WorkflowEvent)]
-    assert [event.data for event in events] == [{"changed_sections": ["definition"]}]
 
 
 class _FakeCatalogService:
@@ -852,19 +850,19 @@ async def test_validate_edit_document_alias_uniqueness(alias_taken: bool) -> Non
 async def test_persist_edit_document_maps_alias_integrity_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A concurrent alias claim at flush becomes a recoverable WorkflowEditError.
+    """A concurrent alias claim at commit becomes a recoverable WorkflowEditError.
 
     Pre-validation catches conflicts under normal conditions, but a concurrent
-    edit can claim the alias between the check and the write. A user edit first
-    flushes on the activity coalesce query, so the IntegrityError surfaces there
-    and must still map to WorkflowEditError instead of escaping as a 500.
+    edit can claim the alias between the check and the commit. The commit's
+    IntegrityError -> WorkflowEditError mapping keeps that race recoverable
+    instead of letting the unique violation escape as a 500.
     """
 
     from tests._db_error_utils import unique_violation
     from tracecat.db.common import DBConstraints
     from tracecat.workflow.management.draft import persist_workflow_edit_document
 
-    role = _role().model_copy(update={"user_id": uuid.uuid4()})
+    role = _role()
     source = _edit_document_workflow_source()
     original_document = build_workflow_edit_document(cast(Any, source))
     updated_document = original_document.model_copy(
@@ -877,11 +875,11 @@ async def test_persist_edit_document_maps_alias_integrity_error(
 
     integrity_error = unique_violation(DBConstraints.WORKFLOW_ALIAS_UNIQUE_IN_WORKSPACE)
 
+    commit_mock = AsyncMock(side_effect=integrity_error)
     session = SimpleNamespace(
         add=MagicMock(),
-        execute=AsyncMock(side_effect=integrity_error),
         flush=AsyncMock(),
-        commit=AsyncMock(),
+        commit=commit_mock,
         rollback=AsyncMock(),
         refresh=AsyncMock(),
     )
@@ -896,7 +894,6 @@ async def test_persist_edit_document_maps_alias_integrity_error(
             updated_document=updated_document,
         )
     assert "alias" in str(exc.value).lower()
-    session.commit.assert_not_awaited()
     session.rollback.assert_awaited_once()
 
 

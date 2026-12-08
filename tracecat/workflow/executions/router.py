@@ -965,10 +965,10 @@ async def _record_run_view(
     """Record a deduped run view and its audit event; failures never fail the read."""
     try:
         wf_id, _ = exec_id_to_parts(execution_id)
-        event = await WorkflowEventsService(session, role=role).record_run_viewed(
+        recorded = await WorkflowEventsService(session, role=role).record_run_viewed(
             wf_id, execution_id
         )
-        if event is None:
+        if not recorded:
             return
         await session.commit()
     except Exception:

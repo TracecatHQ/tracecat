@@ -188,7 +188,7 @@
 <ResponseField name="list_workflow_activity" type="tool">
   List who did what to a workflow in the last 7 days, newest first.
 
-  Covers who created, updated, or published the workflow, who started each run (with its trigger type and status), and who viewed a run in the UI.
+  Covers who created, updated, published or deleted the workflow (updates keep old and new settings, schedules and case trigger, and the refs of changed actions), who started each run (with its trigger type and status), and who viewed a run in the UI. Works for a deleted workflow too.
 </ResponseField>
 
 <ResponseField name="rerun_workflow_execution" type="tool">

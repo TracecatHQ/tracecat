@@ -9,11 +9,23 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  Trash2Icon,
 } from "lucide-react"
 import Link from "next/link"
 import { useMemo } from "react"
-import type { WorkflowActivityPage } from "@/client"
-import { EventActor } from "@/components/audit/change-actor"
+import type {
+  WorkflowActivityPage,
+  WorkflowScheduleChange,
+  WorkflowSettingsChange,
+  WorkflowUpdatedActivity,
+} from "@/client"
+import {
+  ActorVia,
+  EventActor,
+  getFeedActor,
+  getOnBehalfOf,
+  usersById,
+} from "@/components/audit/change-actor"
 import { EventIcon } from "@/components/cases/cases-feed-event"
 import { getExecutionStatusIcon } from "@/components/executions/nav"
 import { InlineDotSeparator } from "@/components/separator"
@@ -28,7 +40,7 @@ import {
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useWorkflowActivity } from "@/hooks/use-workflow-activity"
-import { SYSTEM_USER, User } from "@/lib/auth"
+import type { User } from "@/lib/auth"
 import {
   getWorkflowExecutionUrl,
   executionId as parseExecutionId,
@@ -53,8 +65,42 @@ const DATE_HEADER_FORMATTER = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
 })
 
+const MAX_VALUE_LENGTH = 80
+
 function formatFieldName(field: string): string {
   return field.replace(/_/g, " ")
+}
+
+/** A stored setting value as short text. */
+function formatValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") {
+    return "none"
+  }
+  let text: string
+  if (typeof value === "string") {
+    text = value
+  } else if (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === "string")
+  ) {
+    text = value.length > 0 ? value.join(", ") : "none"
+  } else {
+    text = JSON.stringify(value)
+  }
+  return text.length > MAX_VALUE_LENGTH
+    ? `${text.slice(0, MAX_VALUE_LENGTH)}…`
+    : text
+}
+
+/** A schedule's settings as "every PT1H" or "cron 0 9 * * *". */
+function describeSchedule(settings: { [key: string]: unknown }): string {
+  if (settings.cron) {
+    return `cron ${formatValue(settings.cron)}`
+  }
+  if (settings.every) {
+    return `every ${formatValue(settings.every)}`
+  }
+  return "schedule"
 }
 
 function RunLink({ wfExecId }: { wfExecId: string }) {
@@ -70,21 +116,70 @@ function RunLink({ wfExecId }: { wfExecId: string }) {
   )
 }
 
-function ActivityActor({
-  userId,
-  users,
+function SettingLines({
+  label,
+  change,
 }: {
-  userId: string | null | undefined
-  users: Record<string, User>
+  label?: string
+  change: WorkflowSettingsChange
 }) {
-  if (!userId) {
-    return <EventActor user={SYSTEM_USER} />
+  return (
+    <>
+      {Object.keys(change.new).map((key) => (
+        <li key={key}>
+          {label ? `${label} ` : ""}
+          {formatFieldName(key)}: {formatValue(change.old[key])} →{" "}
+          {formatValue(change.new[key])}
+        </li>
+      ))}
+    </>
+  )
+}
+
+function ScheduleLine({ change }: { change: WorkflowScheduleChange }) {
+  if (!change.old && change.new) {
+    return <li>Added schedule: {describeSchedule(change.new)}</li>
   }
-  const user = users[userId]
-  if (!user) {
-    return <span className="font-medium">Unknown user</span>
+  if (change.old && !change.new) {
+    return <li>Removed schedule: {describeSchedule(change.old)}</li>
   }
-  return <EventActor user={user} />
+  return (
+    <SettingLines
+      label="Schedule"
+      change={{ old: change.old ?? {}, new: change.new ?? {} }}
+    />
+  )
+}
+
+/** The changes an update made: old and new settings, and action refs. */
+function WorkflowUpdateDetails({ event }: { event: WorkflowUpdatedActivity }) {
+  const { metadata, definition, schedules, case_trigger } = event
+  return (
+    <ul className="ml-6 mt-1 space-y-0.5 text-xs text-muted-foreground">
+      {metadata && <SettingLines change={metadata} />}
+      {definition && definition.actions_added?.length ? (
+        <li>Added actions: {definition.actions_added.join(", ")}</li>
+      ) : null}
+      {definition && definition.actions_edited?.length ? (
+        <li>Edited actions: {definition.actions_edited.join(", ")}</li>
+      ) : null}
+      {definition && definition.actions_removed?.length ? (
+        <li>Removed actions: {definition.actions_removed.join(", ")}</li>
+      ) : null}
+      {definition && definition.settings?.length ? (
+        <li>
+          Changed definition:{" "}
+          {definition.settings.map(formatFieldName).join(", ")}
+        </li>
+      ) : null}
+      {schedules?.map((change) => (
+        <ScheduleLine key={change.schedule_id} change={change} />
+      ))}
+      {case_trigger && (
+        <SettingLines label="Case trigger" change={case_trigger} />
+      )}
+    </ul>
+  )
 }
 
 function WorkflowActivityItem({
@@ -94,7 +189,12 @@ function WorkflowActivityItem({
   event: WorkflowActivityEvent
   users: Record<string, User>
 }) {
-  const actor = <ActivityActor userId={event.user_id} users={users} />
+  const actor = event.actor ? (
+    <EventActor user={getFeedActor(event.actor, users)} />
+  ) : (
+    <span className="font-medium">Unknown</span>
+  )
+  const onBehalfOf = event.actor ? getOnBehalfOf(event.actor, users) : null
 
   let icon: LucideIcon
   let content: React.ReactNode
@@ -103,21 +203,24 @@ function WorkflowActivityItem({
       icon = PlusIcon
       content = <>{actor} created the workflow</>
       break
-    case "workflow_updated": {
-      const sections = event.changed_sections.map(formatFieldName)
+    case "workflow_updated":
       icon = PencilIcon
-      content = (
-        <>
-          {actor} updated {sections.join(", ")}
-        </>
-      )
+      content = <>{actor} updated the workflow</>
       break
-    }
     case "workflow_published":
       icon = GitCommitHorizontalIcon
       content = (
         <>
           {actor} published version {event.version}
+        </>
+      )
+      break
+    case "workflow_deleted":
+      icon = Trash2Icon
+      content = (
+        <>
+          {actor} deleted the workflow{" "}
+          <span className="font-medium">{event.title}</span>
         </>
       )
       break
@@ -134,7 +237,7 @@ function WorkflowActivityItem({
       icon = PlayIcon
       content = (
         <>
-          {event.user_id ? <>{actor} started a </> : "A "}
+          {event.actor?.actor_type === "user" ? <>{actor} started a </> : "A "}
           <RunLink wfExecId={event.wf_exec_id} />{" "}
           <span className="text-muted-foreground">
             via {formatFieldName(event.trigger_type)}
@@ -164,10 +267,19 @@ function WorkflowActivityItem({
           <span>{content}</span>
         </div>
         <InlineDotSeparator />
-        <span className="text-xs text-muted-foreground">
-          {TIME_FORMATTER.format(new Date(event.created_at))}
-        </span>
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          <span>{TIME_FORMATTER.format(new Date(event.created_at))}</span>
+          {onBehalfOf && (
+            <span>
+              for <EventActor user={onBehalfOf} />
+            </span>
+          )}
+          {event.actor && <ActorVia actor={event.actor} />}
+        </div>
       </div>
+      {event.type === "workflow_updated" && (
+        <WorkflowUpdateDetails event={event} />
+      )}
     </div>
   )
 }
@@ -211,13 +323,7 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
     isFetchNextPageError,
     fetchNextPage,
   } = useWorkflowActivity(workflowId)
-  const users = useMemo(() => {
-    const byId: Record<string, User> = {}
-    for (const userRead of activityUsers ?? []) {
-      byId[userRead.id] = new User(userRead)
-    }
-    return byId
-  }, [activityUsers])
+  const users = useMemo(() => usersById(activityUsers ?? []), [activityUsers])
 
   const groupedEvents = useMemo(
     () => groupEventsByDate(activityItems ?? []),
@@ -258,7 +364,7 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
           </EmptyMedia>
           <EmptyTitle>No activity in the last 7 days</EmptyTitle>
           <EmptyDescription>
-            Edits, publishes, runs and run views will appear here.
+            Edits, publishes, deletes, runs and run views will appear here.
           </EmptyDescription>
         </EmptyHeader>
       </Empty>

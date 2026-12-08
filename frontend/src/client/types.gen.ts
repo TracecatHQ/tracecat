@@ -13022,11 +13022,14 @@ export type RunContext = {
   trigger_chain?: TriggerChain
 }
 
+/**
+ * A run read from Temporal. Its actor is the user who started it, else Tracecat.
+ */
 export type RunStartedActivity = {
   /**
-   * The user who caused the activity. Null when system generated.
+   * Who did it, and how. Null for an event with no change set.
    */
-  user_id?: string | null
+  actor?: ChangeSetRead | null
   /**
    * When the activity happened.
    */
@@ -13075,9 +13078,9 @@ export type RunViewedActivity = {
    */
   wf_exec_id: string
   /**
-   * The user who caused the activity. Null when system generated.
+   * Who did it, and how. Null for an event with no change set.
    */
-  user_id?: string | null
+  actor?: ChangeSetRead | null
   /**
    * When the activity happened.
    */
@@ -17679,13 +17682,14 @@ export type WebhookWaitFailureDetail = {
 }
 
 /**
- * A page of workflow activity in the window, newest first, with its users.
+ * A page of workflow activity in the window, newest first, with its people.
  */
 export type WorkflowActivityPage = {
   items: Array<
     | WorkflowCreatedActivity
     | WorkflowUpdatedActivity
     | WorkflowPublishedActivity
+    | WorkflowDeletedActivity
     | RunViewedActivity
     | RunStartedActivity
   >
@@ -17710,7 +17714,7 @@ export type WorkflowActivityPage = {
    */
   total_estimate?: number | null
   /**
-   * Users referenced by this page's activity.
+   * The people this page's actors name, by user ID.
    */
   users: Array<UserRead>
   /**
@@ -17758,13 +17762,35 @@ export type status12 = "success" | "failure"
 export type WorkflowCreatedActivity = {
   type?: "workflow_created"
   /**
-   * The user who caused the activity. Null when system generated.
+   * Who did it, and how. Null for an event with no change set.
    */
-  user_id?: string | null
+  actor?: ChangeSetRead | null
   /**
    * When the activity happened.
    */
   created_at: string
+}
+
+/**
+ * What changed in the draft definition, by action ref. Values are not kept.
+ */
+export type WorkflowDefinitionChange = {
+  /**
+   * Refs of the actions added.
+   */
+  actions_added?: Array<string>
+  /**
+   * Refs of the actions removed.
+   */
+  actions_removed?: Array<string>
+  /**
+   * Refs of the actions edited.
+   */
+  actions_edited?: Array<string>
+  /**
+   * Other definition settings that changed: entrypoint, expects, expects_order, returns or config.
+   */
+  settings?: Array<string>
 }
 
 /**
@@ -17789,6 +17815,22 @@ export type WorkflowDefinitionRead = {
 export type WorkflowDefinitionReadMinimal = {
   id: string
   version: number
+  created_at: string
+}
+
+export type WorkflowDeletedActivity = {
+  type?: "workflow_deleted"
+  /**
+   * The workflow's title when deleted.
+   */
+  title: string
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
+  /**
+   * When the activity happened.
+   */
   created_at: string
 }
 
@@ -18443,13 +18485,13 @@ export type WorkflowMoveToFolder = {
 export type WorkflowPublishedActivity = {
   type?: "workflow_published"
   /**
-   * The published version.
+   * The published definition version.
    */
   version: number
   /**
-   * The user who caused the activity. Null when system generated.
+   * Who did it, and how. Null for an event with no change set.
    */
-  user_id?: string | null
+  actor?: ChangeSetRead | null
   /**
    * When the activity happened.
    */
@@ -18731,6 +18773,49 @@ export type WorkflowSchedule = {
 }
 
 /**
+ * One schedule added, removed or changed.
+ */
+export type WorkflowScheduleChange = {
+  /**
+   * The schedule.
+   */
+  schedule_id: string
+  /**
+   * Its changed settings before, or every setting of a removed schedule. Null when it was added.
+   */
+  old?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Its changed settings after, or every setting of an added schedule. Null when it was removed.
+   */
+  new?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
+ * The settings that changed, each before and after.
+ *
+ * Settings are keyed by name; the values are whatever JSON the setting
+ * holds, which is why these are plain dictionaries.
+ */
+export type WorkflowSettingsChange = {
+  /**
+   * Each changed setting before.
+   */
+  old: {
+    [key: string]: unknown
+  }
+  /**
+   * Each changed setting after.
+   */
+  new: {
+    [key: string]: unknown
+  }
+}
+
+/**
  * Summary of a workflow for session item context.
  */
 export type WorkflowSummary = {
@@ -18817,24 +18902,30 @@ export type WorkflowUpdate = {
 }
 
 /**
- * Workflow sections recorded in ``workflow_updated`` activity events.
+ * One update, or consecutive updates by one actor within a few minutes, merged.
  */
-export type WorkflowUpdateSection =
-  | "metadata"
-  | "definition"
-  | "schedules"
-  | "case_trigger"
-
 export type WorkflowUpdatedActivity = {
   type?: "workflow_updated"
   /**
-   * Workflow sections that changed.
+   * Changed settings: title, description, status, alias, error_handler, icon_url or version.
    */
-  changed_sections: Array<WorkflowUpdateSection>
+  metadata?: WorkflowSettingsChange | null
   /**
-   * The user who caused the activity. Null when system generated.
+   * Changes to the draft definition.
    */
-  user_id?: string | null
+  definition?: WorkflowDefinitionChange | null
+  /**
+   * Schedules added, removed or changed.
+   */
+  schedules?: Array<WorkflowScheduleChange>
+  /**
+   * Changed case trigger settings: status, event_types or tag_filters.
+   */
+  case_trigger?: WorkflowSettingsChange | null
+  /**
+   * Who did it, and how. Null for an event with no change set.
+   */
+  actor?: ChangeSetRead | null
   /**
    * When the activity happened.
    */

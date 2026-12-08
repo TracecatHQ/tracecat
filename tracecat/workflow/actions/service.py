@@ -14,7 +14,6 @@ from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.identifiers import ActionID, WorkflowID, WorkflowUUID
 from tracecat.identifiers.workflow import exec_id_to_parts
 from tracecat.managed_resources.guard import ensure_unmanaged
-from tracecat.managed_resources.values import changed_fields
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.actions.schemas import (
     ActionControlFlow,
@@ -23,11 +22,8 @@ from tracecat.workflow.actions.schemas import (
     ActionPositionUpdate,
     ActionUpdate,
 )
-from tracecat.workflow.events.enums import WorkflowUpdateSection
 from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workspace_sync.enums import SyncResourceType
-
-_ACTION_LAYOUT_FIELDS = frozenset({"position_x", "position_y"})
 
 
 class WorkflowActionService(BaseWorkspaceService):
@@ -123,6 +119,7 @@ class WorkflowActionService(BaseWorkspaceService):
             resource_type=SyncResourceType.WORKFLOW,
             local_id=workflow_id,
         )
+        before = await self.events.capture(workflow_id)
         control_flow = params.control_flow or ActionControlFlow()
         if PlatformAction.is_agent(params.type) and (
             "timeout" not in control_flow.retry_policy.model_fields_set
@@ -143,9 +140,7 @@ class WorkflowActionService(BaseWorkspaceService):
             upstream_edges=params.upstream_edges,
         )
         self.session.add(action)
-        await self.events.record_workflow_updated(
-            workflow_id, [WorkflowUpdateSection.DEFINITION]
-        )
+        await self.events.record_workflow_updated(workflow_id, before)
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -168,18 +163,12 @@ class WorkflowActionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "An action can only be locked to a run of its own workflow."
                 )
-        # getattr: ActionUpdate keys name Action columns dynamically.
-        current = {field: getattr(action, field) for field in set_fields}
-        changed_definition = bool(
-            changed_fields(set_fields, current) - _ACTION_LAYOUT_FIELDS
-        )
+        workflow_id = WorkflowUUID.new(action.workflow_id)
+        before = await self.events.capture(workflow_id)
         for field, value in set_fields.items():
             setattr(action, field, value)
         self.session.add(action)
-        if changed_definition:
-            await self.events.record_workflow_updated(
-                WorkflowUUID.new(action.workflow_id), [WorkflowUpdateSection.DEFINITION]
-            )
+        await self.events.record_workflow_updated(workflow_id, before)
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -202,6 +191,7 @@ class WorkflowActionService(BaseWorkspaceService):
         )
         deleted_action_id = str(action.id)
         workflow_id = action.workflow_id
+        before = await self.events.capture(WorkflowUUID.new(workflow_id))
 
         # Build JSONB subquery to filter out edges referencing deleted action
         # This is equivalent to:
@@ -244,9 +234,7 @@ class WorkflowActionService(BaseWorkspaceService):
             Action.id == action.id,
         )
         await self.session.execute(delete_stmt)
-        await self.events.record_workflow_updated(
-            WorkflowUUID.new(workflow_id), [WorkflowUpdateSection.DEFINITION]
-        )
+        await self.events.record_workflow_updated(WorkflowUUID.new(workflow_id), before)
         await self.session.commit()
 
     @require_scope("workflow:update")

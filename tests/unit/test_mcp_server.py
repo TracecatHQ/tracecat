@@ -182,6 +182,7 @@ from tracecat.validation.schemas import (
 )
 from tracecat.variables.schemas import VariableCreate
 from tracecat.views.schemas import ViewVisibility
+from tracecat.workflow.events.schemas import WorkflowUpdatedEvent
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
     TriggerType,
@@ -458,12 +459,17 @@ def _edit_role() -> Role:
     )
 
 
+_CAPTURED_STATE = object()
+"""What ``_events_stub().capture`` returns, for asserting it is passed on."""
+
+
 def _events_stub(
     record_workflow_updated: AsyncMock | None = None,
 ) -> SimpleNamespace:
     """Stand-in for ``WorkflowsManagementService.events`` on fake services."""
     return SimpleNamespace(
-        record_workflow_updated=record_workflow_updated or AsyncMock(return_value=None)
+        capture=AsyncMock(return_value=_CAPTURED_STATE),
+        record_workflow_updated=record_workflow_updated or AsyncMock(return_value=None),
     )
 
 
@@ -3049,7 +3055,7 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
     assert captured["workflow"] is workflow
     assert workflow.status == "online"
     assert workflow.alias == "new-alias"
-    record_updated.assert_awaited_once_with(workflow.id, {"definition", "metadata"})
+    record_updated.assert_awaited_once_with(workflow.id, _CAPTURED_STATE)
 
 
 @pytest.mark.anyio
@@ -3305,17 +3311,19 @@ async def test_apply_workflow_yaml_update_bumps_graph_version_on_definition(
     assert refreshed.graph_version == 2
 
 
-async def _workflow_event_sections(
+async def _workflow_updates(
     session: AsyncSession, workflow_id: uuid.UUID
-) -> list[list[str]]:
+) -> list[WorkflowUpdatedEvent]:
     result = await session.execute(
-        select(WorkflowEvent.data).where(WorkflowEvent.workflow_id == workflow_id)
+        select(WorkflowEvent.data)
+        .where(WorkflowEvent.workflow_id == workflow_id)
+        .order_by(WorkflowEvent.seq)
     )
-    return [data["changed_sections"] for data in result.scalars().all()]
+    return [WorkflowUpdatedEvent.model_validate(data) for data in result.scalars()]
 
 
 @pytest.mark.anyio
-async def test_apply_workflow_yaml_update_records_declared_sections_for_long_description(
+async def test_apply_workflow_yaml_update_records_changes_for_long_description(
     session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def _validate_dsl(*_args: Any, **_kwargs: Any) -> set[Any]:
@@ -3366,11 +3374,15 @@ async def test_apply_workflow_yaml_update_records_declared_sections_for_long_des
         await session.execute(select(Workflow).where(Workflow.id == workflow.id))
     ).scalar_one()
     assert refreshed.description == long_description
-    assert await _workflow_event_sections(session, workflow.id) == [["definition"]]
+    [update] = await _workflow_updates(session, workflow.id)
+    assert update.metadata is not None
+    assert update.metadata.new == {"description": long_description}
+    assert update.definition is not None
+    assert update.definition.actions_added == ["start"]
 
 
 @pytest.mark.anyio
-async def test_apply_workflow_yaml_update_records_declared_sections_for_short_stored_title(
+async def test_apply_workflow_yaml_update_records_changes_for_short_stored_title(
     session: AsyncSession, svc_role: Role
 ) -> None:
     workflow = Workflow(
@@ -3398,11 +3410,17 @@ async def test_apply_workflow_yaml_update_records_declared_sections_for_short_st
         update_mode="patch",
     )
 
-    assert await _workflow_event_sections(session, workflow.id) == [["metadata"]]
+    [update] = await _workflow_updates(session, workflow.id)
+    assert update.metadata is not None
+    assert update.metadata.old == {
+        "description": "Stored title is below the edit bound"
+    }
+    assert update.metadata.new == {"description": "Updated"}
+    assert update.definition is None
 
 
 @pytest.mark.anyio
-async def test_apply_workflow_yaml_update_records_declared_sections_for_non_mapping_inputs(
+async def test_apply_workflow_yaml_update_records_changes_for_non_mapping_inputs(
     session: AsyncSession, svc_role: Role
 ) -> None:
     workflow = Workflow(
@@ -3445,7 +3463,10 @@ async def test_apply_workflow_yaml_update_records_declared_sections_for_non_mapp
         await session.execute(select(Workflow).where(Workflow.id == workflow.id))
     ).scalar_one()
     assert refreshed.title == "Renamed scalar workflow"
-    assert await _workflow_event_sections(session, workflow.id) == [["metadata"]]
+    [update] = await _workflow_updates(session, workflow.id)
+    assert update.metadata is not None
+    assert update.metadata.new == {"title": "Renamed scalar workflow"}
+    assert update.definition is None
 
 
 @pytest.mark.anyio

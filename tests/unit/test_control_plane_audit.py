@@ -220,6 +220,7 @@ def _assert_wire_event(
 
 
 async def _workflow_update(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(WorkflowEventsService, "capture", AsyncMock(return_value=None))
     mp.setattr(
         WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
     )
@@ -262,6 +263,7 @@ def _edit_source() -> SimpleNamespace:
 
 
 async def _workflow_edit(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(WorkflowEventsService, "capture", AsyncMock(return_value=None))
     mp.setattr(
         WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
     )

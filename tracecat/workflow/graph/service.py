@@ -27,7 +27,6 @@ from tracecat.identifiers import WorkflowID
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.guard import ensure_unmanaged
 from tracecat.service import BaseWorkspaceService
-from tracecat.workflow.events.enums import WorkflowUpdateSection
 from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.management.layout import (
     GeneratedWorkflowLayout,
@@ -285,6 +284,12 @@ class WorkflowGraphService(BaseWorkspaceService):
                 },
             )
 
+        workflow_id = WorkflowUUID.new(workflow.id)
+        before = (
+            await self.events.capture(workflow_id)
+            if any(self._is_structural(op) for op in operations)
+            else None
+        )
         # Apply operations
         should_bump_version = False
         for op in operations:
@@ -296,9 +301,8 @@ class WorkflowGraphService(BaseWorkspaceService):
         # will be flushed on commit. Explicit add() causes cascade issues with deleted actions.
         if should_bump_version:
             workflow.graph_version += 1
-            await self.events.record_workflow_updated(
-                WorkflowUUID.new(workflow.id), [WorkflowUpdateSection.DEFINITION]
-            )
+        if before is not None:
+            await self.events.record_workflow_updated(workflow_id, before)
         await self.session.commit()
 
         # Refresh to get updated actions

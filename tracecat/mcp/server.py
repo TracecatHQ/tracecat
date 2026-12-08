@@ -452,7 +452,6 @@ from tracecat.workflow.case_triggers.schemas import (
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
 from tracecat.workflow.events.schemas import WorkflowActivityPage
-from tracecat.workflow.events.service import workflow_update_sections
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
@@ -2396,39 +2395,14 @@ def _workflow_yaml_update_audit_details(
     definition_yaml: str | None,
     update_mode: Literal["replace", "patch"],
 ) -> AuditEventDetails:
-    changed_fields = _workflow_yaml_update_declared_fields(update_params, yaml_payload)
-    return AuditEventDetails(data={"changed_fields": sorted(changed_fields)})
-
-
-def _workflow_yaml_update_declared_fields(
-    update_params: WorkflowUpdate, yaml_payload: WorkflowYamlPayload | None
-) -> set[str]:
-    """Return the metadata fields and YAML sections an update declares."""
-    fields = set(update_params.model_fields_set)
+    changed_fields = set(update_params.model_fields_set)
     if yaml_payload is not None:
-        sections = {
-            "definition": yaml_payload.definition,
-            "layout": yaml_payload.layout,
-            "schedules": yaml_payload.schedules,
-            "case_trigger": yaml_payload.case_trigger,
-        }
-        fields.update(name for name, value in sections.items() if value is not None)
-    return fields
-
-
-def _try_build_workflow_edit_document(
-    workflow: Workflow,
-) -> WorkflowEditDocument | None:
-    """Build the edit document, or ``None`` when stored state cannot be rendered.
-
-    Out-of-bounds metadata raises ``WorkflowEditError``; malformed stored action
-    inputs or control flow raise ``ValidationError`` or ``yaml.YAMLError``; YAML
-    binary inputs that are not UTF-8 raise ``UnicodeDecodeError`` on JSON dump.
-    """
-    try:
-        return build_workflow_edit_document(workflow)
-    except (WorkflowEditError, ValidationError, yaml.YAMLError, UnicodeDecodeError):
-        return None
+        changed_fields.update(
+            field
+            for field in ("definition", "layout", "schedules", "case_trigger")
+            if getattr(yaml_payload, field) is not None
+        )
+    return AuditEventDetails(data={"changed_fields": sorted(changed_fields)})
 
 
 def _layout_inputs_from_statements(
@@ -2559,7 +2533,7 @@ async def _apply_workflow_yaml_update(
             layout=yaml_payload.layout,
         )
 
-    before_document = _try_build_workflow_edit_document(workflow)
+    before = await service.events.capture(workflow_id)
 
     update_action_positions: dict[str, tuple[float, float]] | None = None
     if yaml_payload is not None and yaml_payload.layout is not None:
@@ -2613,25 +2587,8 @@ async def _apply_workflow_yaml_update(
         for key, value in update_data.items():
             setattr(workflow, key, value)
     service.session.add(workflow)
-    await service.session.flush()
-    if yaml_payload is not None:
-        if yaml_payload.schedules is not None:
-            await service.session.refresh(workflow, ["schedules"])
-        if yaml_payload.case_trigger is not None:
-            await service.session.refresh(workflow, ["case_trigger"])
-    after_document = _try_build_workflow_edit_document(workflow)
-    # Unrenderable stored state cannot be diffed; fall back to the declared sections.
-    if before_document is None or after_document is None:
-        changed_fields = _workflow_yaml_update_declared_fields(
-            update_params, yaml_payload
-        )
-    else:
-        changed_fields = workflow_edit_document_changed_sections(
-            before_document, after_document
-        )
-    await service.events.record_workflow_updated(
-        workflow_id, workflow_update_sections(changed_fields)
-    )
+    # Owns the event for the schedules and case trigger it rewrites too.
+    await service.events.record_workflow_updated(workflow_id, before)
     await service.session.commit()
     await service.session.refresh(workflow)
 
@@ -6405,8 +6362,10 @@ async def list_workflow_activity(
 ) -> WorkflowActivityPage:
     """List who did what to a workflow in the last 7 days, newest first.
 
-    Covers who created, updated, or published the workflow, who started each
-    run (with its trigger type and status), and who viewed a run in the UI.
+    Covers who created, updated, published or deleted the workflow (updates
+    keep old and new settings, schedules and case trigger, and the refs of
+    changed actions), who started each run (with its trigger type and status),
+    and who viewed a run in the UI. Works for a deleted workflow too.
 
     Args:
         workspace_id: The workspace ID.
@@ -6414,8 +6373,10 @@ async def list_workflow_activity(
         limit: Maximum number of activity items to return.
         cursor: `next_cursor` from a previous page.
 
-    Returns JSON with `items` (each has `type`, `user_id`, `created_at`, and
-    type-specific fields), `users` (resolving this page's `user_id`s), `since`,
+    Returns JSON with `items` (each has `type`, `actor` (who did it and how:
+    `actor_type` user, agent, service_account or system, `actor_id`,
+    `actor_name`, `on_behalf_of_user_id`, `via` workflow or mcp), `created_at`,
+    and type-specific fields), `users` (the people the actors name), `since`,
     and the cursor fields.
     """
 

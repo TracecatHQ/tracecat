@@ -64,7 +64,6 @@ from tracecat.workflow.case_triggers.schemas import (
     is_case_trigger_configured,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
-from tracecat.workflow.events.service import workflow_update_sections
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.management.schemas import WorkflowUpdate
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleRead
@@ -910,6 +909,7 @@ async def persist_workflow_edit_document(
         return
 
     workflow_id = WorkflowUUID.new(workflow.id)
+    before = await service.events.capture(workflow_id)
     layout_payload = updated_document.layout.model_dump(mode="json", exclude_none=False)
     _, _, action_positions = extract_layout_positions(layout_payload)
 
@@ -1015,9 +1015,8 @@ async def persist_workflow_edit_document(
             raise WorkflowEditError(f"Invalid case trigger: {exc}") from exc
 
     try:
-        await service.events.record_workflow_updated(
-            workflow_id, workflow_update_sections(changed_sections)
-        )
+        # Owns the event for the schedules and case trigger it rewrites too.
+        await service.events.record_workflow_updated(workflow_id, before)
         await service.session.commit()
     except IntegrityError as exc:
         # Pre-validation catches alias conflicts under normal conditions, but a

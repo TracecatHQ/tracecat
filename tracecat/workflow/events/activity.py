@@ -14,12 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecution
 
 from tracecat import config
-from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import require_scope
+from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.schemas import ChangeSetRead
+from tracecat.change_sets.service import ChangeSetService
+from tracecat.db.models import ChangeSet, WorkflowEvent
 from tracecat.dsl.common import get_trigger_type_from_search_attr
-from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowID
 from tracecat.pagination import (
     CursorPaginationParams,
@@ -28,20 +29,27 @@ from tracecat.pagination import (
     PaginationErrorCode,
 )
 from tracecat.service import BaseWorkspaceService
+from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workflow.events.schemas import (
     RunStartedActivity,
     StoredWorkflowActivity,
     WorkflowActivityPage,
     WorkflowActivityRead,
+    WorkflowDefinitionChange,
+    WorkflowScheduleChange,
+    WorkflowSettingsChange,
+    WorkflowUpdatedActivity,
+    WorkflowUpdatedEvent,
 )
-from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.service import WorkflowEventsService, settings_change
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.executions.schemas import WorkflowExecutionStatusFilterMode
 from tracecat.workflow.executions.service import WorkflowExecutionsService
-from tracecat.workflow.management.management import WorkflowsManagementService
 
 WORKFLOW_ACTIVITY_WINDOW = timedelta(days=7)
 CURSOR_CLOCK_SKEW = timedelta(hours=1)
+UPDATE_GROUP_WINDOW = timedelta(minutes=5)
+"""Consecutive updates by one actor this close to the group's newest show as one."""
 
 _StoredActivityAdapter: TypeAdapter[StoredWorkflowActivity] = TypeAdapter(
     StoredWorkflowActivity
@@ -57,22 +65,31 @@ class _ActivityPosition:
 
     created_at: AwareDatetime
     is_event: bool
-    event_id: int
+    seq: int
     run_id: str
 
 
 @dataclass(frozen=True, slots=True)
-class _ActivityEntry:
+class _EventEntry:
     position: _ActivityPosition
-    item: WorkflowActivityRead
-    event_id: uuid.UUID | None = None
+    event: WorkflowEvent
+    change_set: ChangeSet | None
+
+
+@dataclass(frozen=True, slots=True)
+class _RunEntry:
+    position: _ActivityPosition
+    item: RunStartedActivity
+
+
+type _Entry = _EventEntry | _RunEntry
 
 
 class _ActivityCursor(BaseModel):
     """The last returned item's position, tied to the workflow it was issued for.
 
-    Stored events are referenced by public ID, since surrogate IDs are a
-    database-wide sequence.
+    Stored events are referenced by public ID, since write sequence numbers
+    are shared by every workflow.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -133,31 +150,43 @@ def _ceil_to_second(value: datetime) -> datetime:
     return floored if floored == value else floored + timedelta(seconds=1)
 
 
-def _run_started_activity(execution: WorkflowExecution) -> RunStartedActivity:
-    search_attributes = execution.typed_search_attributes
-    raw_user_id = search_attributes.get(TemporalSearchAttr.TRIGGERED_BY_USER_ID.key)
-    user_id: uuid.UUID | None = None
+def _run_actor(execution: WorkflowExecution) -> ChangeSetRead:
+    """The user who started a run, or Tracecat for a run no user started.
+
+    Temporal records only the triggering user, so a run has no other actor.
+    """
+    raw_user_id = execution.typed_search_attributes.get(
+        TemporalSearchAttr.TRIGGERED_BY_USER_ID.key
+    )
     if raw_user_id:
         try:
-            user_id = uuid.UUID(raw_user_id)
+            return ChangeSetRead(
+                actor_type=ChangeActorType.USER, actor_id=uuid.UUID(raw_user_id)
+            )
         except ValueError:
             pass
+    return ChangeSetRead(actor_type=ChangeActorType.SYSTEM)
+
+
+def _run_started_activity(execution: WorkflowExecution) -> RunStartedActivity:
     return RunStartedActivity(
-        user_id=user_id,
+        actor=_run_actor(execution),
         created_at=execution.start_time,
         wf_exec_id=execution.id,
         status=execution.status.name if execution.status else None,
-        trigger_type=get_trigger_type_from_search_attr(search_attributes, execution.id),
+        trigger_type=get_trigger_type_from_search_attr(
+            execution.typed_search_attributes, execution.id
+        ),
         close_time=execution.close_time,
     )
 
 
-def _run_entry(execution: WorkflowExecution) -> _ActivityEntry:
-    return _ActivityEntry(
+def _run_entry(execution: WorkflowExecution) -> _RunEntry:
+    return _RunEntry(
         position=_ActivityPosition(
             created_at=execution.start_time,
             is_event=False,
-            event_id=0,
+            seq=0,
             run_id=execution.run_id,
         ),
         item=_run_started_activity(execution),
@@ -169,7 +198,7 @@ def _runs_before(
     *,
     since: datetime,
     before: _ActivityPosition | None,
-) -> list[_ActivityEntry]:
+) -> list[_RunEntry]:
     """Runs in the window strictly older than ``before``.
 
     Visibility bounds are whole seconds, so they can admit runs on either side.
@@ -183,6 +212,145 @@ def _runs_before(
     ]
 
 
+def _merge_settings(
+    older: WorkflowSettingsChange | None, newer: WorkflowSettingsChange | None
+) -> WorkflowSettingsChange | None:
+    """Each setting's earliest old value and latest new value; None if they match."""
+    if older is None:
+        return newer
+    if newer is None:
+        return older
+    return settings_change({**newer.old, **older.old}, {**older.new, **newer.new})
+
+
+def _merge_definition(
+    older: WorkflowDefinitionChange | None, newer: WorkflowDefinitionChange | None
+) -> WorkflowDefinitionChange | None:
+    if older is None:
+        return newer
+    if newer is None:
+        return older
+    added = {*older.actions_added, *newer.actions_added}
+    removed = {*older.actions_removed, *newer.actions_removed}
+    edited = {*older.actions_edited, *newer.actions_edited} - added - removed
+    return WorkflowDefinitionChange(
+        actions_added=sorted(added),
+        actions_removed=sorted(removed),
+        actions_edited=sorted(edited),
+        settings=list(dict.fromkeys([*older.settings, *newer.settings])),
+    )
+
+
+def _merge_schedules(
+    older: Sequence[WorkflowScheduleChange], newer: Sequence[WorkflowScheduleChange]
+) -> list[WorkflowScheduleChange]:
+    merged = {change.schedule_id: change for change in older}
+    for change in newer:
+        prior = merged.pop(change.schedule_id, None)
+        if prior is None:
+            merged[change.schedule_id] = change
+            continue
+        # Null old means it was added, null new that it was removed.
+        old = None if prior.old is None else {**(change.old or {}), **prior.old}
+        new = None if change.new is None else {**(prior.new or {}), **change.new}
+        if old is not None and new is not None:
+            if (diff := settings_change(old, new)) is None:
+                continue
+            old, new = diff.old, diff.new
+        elif old is None and new is None:
+            continue
+        merged[change.schedule_id] = WorkflowScheduleChange(
+            schedule_id=change.schedule_id, old=old, new=new
+        )
+    return sorted(merged.values(), key=lambda change: str(change.schedule_id))
+
+
+def merge_workflow_updates(
+    older: WorkflowUpdatedEvent, newer: WorkflowUpdatedEvent
+) -> WorkflowUpdatedEvent:
+    """One update with the net effect of two consecutive ones."""
+    return WorkflowUpdatedEvent(
+        metadata=_merge_settings(older.metadata, newer.metadata),
+        definition=_merge_definition(older.definition, newer.definition),
+        schedules=_merge_schedules(older.schedules, newer.schedules),
+        case_trigger=_merge_settings(older.case_trigger, newer.case_trigger),
+    )
+
+
+def _actor_identity(
+    change_set: ChangeSet,
+) -> tuple[str, uuid.UUID | None, uuid.UUID | None, str | None]:
+    return (
+        change_set.actor_type,
+        change_set.actor_id,
+        change_set.on_behalf_of_user_id,
+        change_set.via,
+    )
+
+
+def _joins_group(group: list[_Entry], entry: _Entry) -> bool:
+    """Whether an entry is another update by the group's actor, close enough to its newest."""
+    newest = group[0]
+    if not (isinstance(newest, _EventEntry) and isinstance(entry, _EventEntry)):
+        return False
+    if (
+        newest.event.type != WorkflowEventType.WORKFLOW_UPDATED
+        or entry.event.type != WorkflowEventType.WORKFLOW_UPDATED
+        or newest.change_set is None
+        or entry.change_set is None
+    ):
+        return False
+    return _actor_identity(newest.change_set) == _actor_identity(entry.change_set) and (
+        newest.position.created_at - entry.position.created_at <= UPDATE_GROUP_WINDOW
+    )
+
+
+def _group(entries: Sequence[_Entry]) -> list[list[_Entry]]:
+    """Feed items, newest first: each entry alone, except runs of grouped updates."""
+    groups: list[list[_Entry]] = []
+    for entry in entries:
+        if groups and _joins_group(groups[-1], entry):
+            groups[-1].append(entry)
+        else:
+            groups.append([entry])
+    return groups
+
+
+def _event_item(
+    group: list[_Entry], actors: dict[uuid.UUID, ChangeSetRead]
+) -> WorkflowActivityRead:
+    """A feed item for one entry, or for a group of updates merged."""
+    newest = group[0]
+    if isinstance(newest, _RunEntry):
+        return newest.item
+    actor = actors.get(newest.change_set.id) if newest.change_set else None
+    if len(group) == 1:
+        return _StoredActivityAdapter.validate_python(
+            {
+                **newest.event.data,
+                "type": newest.event.type,
+                "actor": actor,
+                "created_at": newest.event.created_at,
+            }
+        )
+    updates = [
+        WorkflowUpdatedEvent.model_validate(entry.event.data)
+        for entry in reversed(group)
+        if isinstance(entry, _EventEntry)
+    ]
+    merged = updates[0]
+    for update in updates[1:]:
+        merged = merge_workflow_updates(merged, update)
+    return WorkflowUpdatedActivity(
+        metadata=merged.metadata,
+        definition=merged.definition,
+        schedules=merged.schedules,
+        case_trigger=merged.case_trigger,
+        actor=actor,
+        created_at=newest.event.created_at,
+    )
+
+
 class WorkflowActivityService(BaseWorkspaceService):
     """Read a workflow's stored events merged with its recent runs."""
 
@@ -191,6 +359,7 @@ class WorkflowActivityService(BaseWorkspaceService):
     def __init__(self, session: AsyncSession, role: Role | None = None):
         super().__init__(session, role)
         self.events = WorkflowEventsService(session, role=self.role)
+        self.change_sets = ChangeSetService(session=self.session, role=self.role)
 
     async def _list_events(
         self,
@@ -199,39 +368,32 @@ class WorkflowActivityService(BaseWorkspaceService):
         since: datetime,
         before: _ActivityPosition | None,
         limit: int,
-    ) -> list[_ActivityEntry]:
+    ) -> list[_EventEntry]:
         before_created_at: datetime | None = None
-        before_event_id = 0
+        before_seq = 0
         if before is not None:
             before_created_at = before.created_at
-            # Surrogate IDs start at 1, so 0 skips every event at a run's time.
-            before_event_id = before.event_id if before.is_event else 0
-        db_events = await self.events.list_events(
+            # Sequence numbers start at 1, so 0 skips every event at a run's time.
+            before_seq = before.seq if before.is_event else 0
+        rows = await self.events.list_events(
             workflow_id,
             since=since,
             before_created_at=before_created_at,
-            before_event_id=before_event_id,
+            before_seq=before_seq,
             limit=limit,
         )
         return [
-            _ActivityEntry(
+            _EventEntry(
                 position=_ActivityPosition(
-                    created_at=db_event.created_at,
+                    created_at=event.created_at,
                     is_event=True,
-                    event_id=db_event.surrogate_id,
+                    seq=event.seq,
                     run_id="",
                 ),
-                event_id=db_event.id,
-                item=_StoredActivityAdapter.validate_python(
-                    {
-                        **db_event.data,
-                        "type": db_event.type,
-                        "user_id": db_event.user_id,
-                        "created_at": db_event.created_at,
-                    }
-                ),
+                event=event,
+                change_set=change_set,
             )
-            for db_event in db_events
+            for event, change_set in rows
         ]
 
     async def _list_open_runs(
@@ -243,13 +405,13 @@ class WorkflowActivityService(BaseWorkspaceService):
         start_time_to: datetime | None,
         before: _ActivityPosition | None,
         limit: int,
-    ) -> list[_ActivityEntry]:
+    ) -> list[_RunEntry]:
         """The ``limit`` newest open runs.
 
         Temporal lists open runs newest start first, but its order within a
         start-time tie can differ from the feed's, so read past the tie.
         """
-        newest: list[_ActivityEntry] = []
+        newest: list[_RunEntry] = []
         cursor: str | None = None
         while True:
             page = await executions.list_executions_paginated(
@@ -284,13 +446,13 @@ class WorkflowActivityService(BaseWorkspaceService):
         start_time_to: datetime | None,
         before: _ActivityPosition | None,
         limit: int,
-    ) -> list[_ActivityEntry]:
+    ) -> list[_RunEntry]:
         """The ``limit`` newest closed runs by start time.
 
         Temporal lists closed runs by close time descending, so a run's place
         in that order is not its start-time place.
         """
-        newest: list[_ActivityEntry] = []
+        newest: list[_RunEntry] = []
         cursor: str | None = None
         while True:
             page = await executions.list_executions_paginated(
@@ -325,7 +487,7 @@ class WorkflowActivityService(BaseWorkspaceService):
         since: datetime,
         before: _ActivityPosition | None,
         limit: int,
-    ) -> list[_ActivityEntry]:
+    ) -> list[_RunEntry]:
         """The ``limit`` newest runs by start time in the window, older than ``before``."""
         executions = await WorkflowExecutionsService.connect(role=self.role)
         start_time_to = (
@@ -357,6 +519,43 @@ class WorkflowActivityService(BaseWorkspaceService):
             by_run_id.values(), key=lambda entry: entry.position, reverse=True
         )[:limit]
 
+    async def _list_groups(
+        self,
+        workflow_id: WorkflowID,
+        *,
+        since: datetime,
+        before: _ActivityPosition | None,
+        limit: int,
+    ) -> tuple[list[list[_Entry]], bool]:
+        """The ``limit`` newest feed items older than ``before``, and whether more remain.
+
+        Reads events in batches until the last item returned is complete, so
+        a group of updates is never split across pages.
+        """
+        runs = await self._list_runs(
+            workflow_id, since=since, before=before, limit=limit + 1
+        )
+        events: list[_EventEntry] = []
+        events_before = before
+        while True:
+            batch = await self._list_events(
+                workflow_id, since=since, before=events_before, limit=limit + 1
+            )
+            events.extend(batch)
+            entries: list[_Entry] = sorted(
+                [*events, *runs], key=lambda entry: entry.position, reverse=True
+            )
+            if len(batch) <= limit:
+                groups = _group(entries)
+                return groups[:limit], len(groups) > limit
+            # Unread events are older than the last one read, so only the
+            # entries down to it are in final order, and its group may go on.
+            horizon = events[-1].position
+            groups = _group([entry for entry in entries if entry.position >= horizon])
+            if len(groups) > limit:
+                return groups[:limit], True
+            events_before = horizon
+
     async def _cursor_position(
         self, workflow_id: WorkflowID, cursor: _ActivityCursor
     ) -> _ActivityPosition:
@@ -369,21 +568,16 @@ class WorkflowActivityService(BaseWorkspaceService):
             return _ActivityPosition(
                 created_at=cursor.created_at,
                 is_event=False,
-                event_id=0,
+                seq=0,
                 run_id=cursor.run_id,
             )
-        surrogate_id = await self.events.get_event_surrogate_id(
-            workflow_id, cursor.event_id
-        )
-        if surrogate_id is None:
+        seq = await self.events.get_event_seq(workflow_id, cursor.event_id)
+        if seq is None:
             raise PaginationError(
                 "Cursor event not found", code=PaginationErrorCode.INVALID_CURSOR
             )
         return _ActivityPosition(
-            created_at=cursor.created_at,
-            is_event=True,
-            event_id=surrogate_id,
-            run_id="",
+            created_at=cursor.created_at, is_event=True, seq=seq, run_id=""
         )
 
     @require_scope("workflow:read")
@@ -392,8 +586,9 @@ class WorkflowActivityService(BaseWorkspaceService):
     ) -> WorkflowActivityPage:
         """List a page of a workflow's stored events and runs in the window.
 
+        Reads by ID only, so a deleted workflow's history is listed too.
+
         Raises:
-            TracecatNotFoundError: If the workflow is not in this workspace.
             PaginationError: If the cursor is not one this list returned.
         """
         now = datetime.now(UTC)
@@ -403,9 +598,6 @@ class WorkflowActivityService(BaseWorkspaceService):
             if page.cursor is not None
             else None
         )
-        workflows = WorkflowsManagementService(self.session, role=self.role)
-        if not await workflows.workflow_exists(workflow_id):
-            raise TracecatNotFoundError(f"Workflow {workflow_id} not found")
         before = (
             await self._cursor_position(workflow_id, cursor)
             if cursor is not None
@@ -416,39 +608,32 @@ class WorkflowActivityService(BaseWorkspaceService):
             return WorkflowActivityPage(
                 items=[], next_cursor=None, has_more=False, users=[], since=since
             )
-        events, runs = await asyncio.gather(
-            self._list_events(
-                workflow_id, since=since, before=before, limit=page.limit + 1
-            ),
-            self._list_runs(
-                workflow_id, since=since, before=before, limit=page.limit + 1
-            ),
+        groups, has_more = await self._list_groups(
+            workflow_id, since=since, before=before, limit=page.limit
         )
-        merged = sorted(
-            [*events, *runs], key=lambda entry: entry.position, reverse=True
-        )
-        entries = merged[: page.limit]
-        has_more = len(merged) > page.limit
-        items = [entry.item for entry in entries]
-
-        user_ids = {item.user_id for item in items if item.user_id is not None}
-        users = (
+        actors = await self.change_sets.named_actors(
             [
-                UserRead.model_validate(user, from_attributes=True)
-                for user in await search_users(session=self.session, user_ids=user_ids)
+                entry.change_set
+                for group in groups
+                for entry in group
+                if isinstance(entry, _EventEntry) and entry.change_set is not None
             ]
-            if user_ids
-            else []
         )
+        items = [_event_item(group, actors) for group in groups]
+        users = await self.change_sets.users_named(
+            item.actor for item in items if item.actor is not None
+        )
+        next_cursor: str | None = None
+        if has_more:
+            last = groups[-1][-1]
+            next_cursor = _encode_cursor(
+                workflow_id,
+                last.position,
+                event_id=last.event.id if isinstance(last, _EventEntry) else None,
+            )
         return WorkflowActivityPage(
             items=items,
-            next_cursor=(
-                _encode_cursor(
-                    workflow_id, entries[-1].position, event_id=entries[-1].event_id
-                )
-                if has_more
-                else None
-            ),
+            next_cursor=next_cursor,
             has_more=has_more,
             users=users,
             since=since,

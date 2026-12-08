@@ -7,9 +7,11 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import NoResultFound
+from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import activity
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
+from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.db.models import Schedule, Trigger, TriggerBinding, Workflow
 from tracecat.db.session_events import AfterCommitQueue
@@ -27,6 +29,7 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.storage.object import InlineObject
 from tracecat.temporal.errors import raise_application_error_from_classification
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.schedules import bridge
 from tracecat.workflow.schedules.reconciliation import ScheduleChanges
 from tracecat.workflow.schedules.schemas import (
@@ -116,6 +119,10 @@ class WorkflowSchedulesService(BaseWorkspaceService):
     """
 
     service_name = "workflow_schedules"
+
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
 
     def _suppress_audit_when_deferred_commit(
         self, params: ScheduleCreate, commit: bool = True
@@ -291,6 +298,8 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         """
         title = await self._lock_workflow(params.workflow_id)
         workflow_uuid = WorkflowUUID.new(params.workflow_id)
+        # A caller that defers the commit owns the workflow event.
+        before = await self.events.capture(workflow_uuid) if commit else None
         trigger_id = await self._add_trigger(
             workflow_id=workflow_uuid,
             status=params.status,
@@ -360,6 +369,8 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         else:
             AfterCommitQueue.of(self.session).add(_create_schedule)
 
+        if before is not None:
+            await self.events.record_workflow_updated(workflow_uuid, before)
         # Ensure the SQLAlchemy instance is persistent before refresh.
         # Commit will implicitly flush; when commit=False we must flush explicitly
         # or SQLAlchemy will raise "Instance is not persistent within this Session".
@@ -478,10 +489,13 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         to the caller.
         """
         schedule_id = schedule.id
+        workflow_id = WorkflowUUID.new(schedule.workflow_id)
+        before = await self.events.capture(workflow_id)
         for key, value in params.model_dump(exclude_unset=True).items():
             # Safety: params have been validated
             setattr(schedule, key, value)
         self.session.add(schedule)
+        await self.events.record_workflow_updated(workflow_id, before)
 
         if schedule.trigger_id is None:
             title = await self.session.scalar(
@@ -581,8 +595,13 @@ class WorkflowSchedulesService(BaseWorkspaceService):
                 Temporal callback to the caller.
         """
         schedule = await self._get_schedule_with_workflow_lock(schedule_id)
+        workflow_id = WorkflowUUID.new(schedule.workflow_id)
+        # A caller that defers the commit owns the workflow event.
+        before = await self.events.capture(workflow_id) if commit else None
         # The database trigger on schedule deletes its trigger row and binding.
         await self.session.delete(schedule)
+        if before is not None:
+            await self.events.record_workflow_updated(workflow_id, before)
         logger.info("Deleted schedule", schedule_id=schedule_id)
 
         # After-commit callback to delete Temporal schedule

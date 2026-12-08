@@ -20878,6 +20878,8 @@ export const workflowsMoveWorkflowToFolder = (
 /**
  * Get Workflow Activity
  * Get a page of a workflow's activity and runs from the last 7 days, newest first.
+ *
+ * A deleted workflow's history is still listed.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.workflowId

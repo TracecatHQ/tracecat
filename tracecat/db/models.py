@@ -113,6 +113,7 @@ from tracecat.triggers.enums import (
     SubscriptionStatus,
     TriggerStatus,
 )
+from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workspaces.schemas import WorkspaceSettings
 
 _UNSET = object()
@@ -4761,46 +4762,56 @@ class TableRowChange(Base):
     )
 
 
-class WorkflowEvent(WorkspaceModel):
-    """An activity record for a workflow.
+class WorkflowEvent(Base):
+    """One thing someone did to a workflow: created, updated, published or
+    deleted it, or viewed one of its runs.
 
-    ``type`` names the kind of activity and ``data`` holds its variant fields,
-    mirroring ``CaseEvent``. Runs are read from Temporal and not stored here.
+    Written in the same transaction as the change, with its change set. Rows
+    are only ever inserted. ``workflow_id`` has no foreign key, so a deleted
+    workflow keeps its history. Runs are read from Temporal, not stored here.
     """
 
     __tablename__ = "workflow_event"
     __table_args__ = (
+        # Leads with workspace_id, so a workspace delete's cascade uses it.
         Index(
-            "ix_workflow_event_workflow_created_at",
+            "ix_workflow_event_workspace_workflow_created_at_seq",
             "workspace_id",
             "workflow_id",
             "created_at",
+            "seq",
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        default=uuid.uuid4,
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    type: Mapped[str] = mapped_column(String(64), nullable=False)
-    data: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
-        default=dict,
-        nullable=False,
-        doc="Variant-specific data for this event type",
-    )
-    user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        nullable=True,
-        doc="The user who caused the event. Null when system generated.",
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
     )
     workflow_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
-        ForeignKey("workflow.id", ondelete="CASCADE"),
         nullable=False,
+        doc="The workflow. No foreign key, so it outlives the workflow.",
+    )
+    type: Mapped[WorkflowEventType] = mapped_column(String, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        doc="What happened; the shape depends on ``type``.",
+    )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Who did it and how. No foreign key, like case events.",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        nullable=False,
+        doc="Write order: the tiebreak between events with one timestamp.",
     )
 
 

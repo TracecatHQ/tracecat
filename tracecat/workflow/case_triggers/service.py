@@ -28,8 +28,10 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
+from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
@@ -53,6 +55,7 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
 from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig, CaseTriggerUpdate
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workspace_sync.enums import SyncResourceType
 
 # The trigger name column is 255 characters; leave room for the suffix.
@@ -84,6 +87,10 @@ class CaseTriggersService(BaseWorkspaceService):
     """Manage workflow case trigger configuration."""
 
     service_name = "case_triggers"
+
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
 
     def _case_trigger_upsert_audit_details(
         self,
@@ -330,6 +337,9 @@ class CaseTriggersService(BaseWorkspaceService):
                 check_targets=check_targets,
             )
         except TracecatNotFoundError:
+            workflow_uuid = WorkflowUUID.new(workflow_id)
+            # A caller that defers the commit owns the workflow event.
+            before = await self.events.capture(workflow_uuid) if commit else None
             resolved_tags = await self._resolve_tag_filters(
                 params.tag_filters, create_missing=create_missing_tags
             )
@@ -341,6 +351,8 @@ class CaseTriggersService(BaseWorkspaceService):
                 tag_filters=resolved_tags,
             )
             self.session.add(case_trigger)
+            if before is not None:
+                await self.events.record_workflow_updated(workflow_uuid, before)
             if commit:
                 await self.session.commit()
                 await self.session.refresh(case_trigger)
@@ -401,6 +413,9 @@ class CaseTriggersService(BaseWorkspaceService):
                 matches. On by default; only Git sync turns it off.
         """
         title = await self._lock_workflow(workflow_id)
+        workflow_uuid = WorkflowUUID.new(workflow_id)
+        # A caller that defers the commit owns the workflow event.
+        before = await self.events.capture(workflow_uuid) if commit else None
         updates = params.model_dump(exclude_unset=True)
         # Tags first, before the case trigger row is locked: resolving can
         # insert a missing tag, and a tag rename holds its new ref while it
@@ -458,6 +473,8 @@ class CaseTriggersService(BaseWorkspaceService):
             default_name=default_trigger_name(title),
             as_trigger=as_trigger,
         )
+        if before is not None:
+            await self.events.record_workflow_updated(workflow_uuid, before)
         if commit:
             await self.session.commit()
             await self.session.refresh(case_trigger)
@@ -693,12 +710,14 @@ class CaseTriggersService(BaseWorkspaceService):
             TracecatNotFoundError: If no case trigger belongs to the trigger.
         """
         workflow_id = await self._lock_trigger_case_trigger(trigger_id)
+        before = await self.events.capture(workflow_id)
         case_trigger = await self._ensure_case_trigger_exists(
             workflow_id, commit=False, lock=True
         )
         case_trigger.status = TriggerStatus.OFFLINE.value
         self.session.add(case_trigger)
         await self.session.flush()
+        await self.events.record_workflow_updated(workflow_id, before)
         # The key nulls case_trigger.trigger_id; the binding goes by cascade.
         await self.session.execute(
             delete(Trigger).where(
