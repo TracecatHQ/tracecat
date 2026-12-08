@@ -283,6 +283,22 @@ async def test_expects_reorder_records_expects_not_internal_order(
 
 
 @pytest.mark.anyio
+async def test_update_workflow_records_expects_reorder(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    wf_id = await _create_workflow(session, svc_role)
+    mgmt = WorkflowsManagementService(session, role=svc_role)
+    fields = {"a": {"type": "str"}, "b": {"type": "int"}}
+    await mgmt.update_workflow(wf_id, WorkflowUpdate(expects=fields))
+    before = len(await _updates(session, wf_id))
+    reordered = {"b": fields["b"], "a": fields["a"]}
+    await mgmt.update_workflow(wf_id, WorkflowUpdate(expects=reordered))
+
+    [reorder] = (await _updates(session, wf_id))[before:]
+    assert reorder.definition == WorkflowDefinitionChange(settings=["expects"])
+
+
+@pytest.mark.anyio
 async def test_graph_and_restore_record_definition_changes(
     session: AsyncSession, svc_role: Role
 ) -> None:

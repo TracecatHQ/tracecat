@@ -676,10 +676,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
             set_fields["object"] = normalized_graph.model_dump(
                 by_alias=True, mode="json"
             )
-        if "expects" in set_fields:
-            workflow.expects_order = expects_key_order(set_fields["expects"])
-
         async with self.events.recording_update(workflow_uuid):
+            if "expects" in set_fields:
+                workflow.expects_order = expects_key_order(set_fields["expects"])
             for key, value in set_fields.items():
                 # Safe because params has been validated
                 setattr(workflow, key, value)
