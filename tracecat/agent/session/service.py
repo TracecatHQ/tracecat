@@ -30,6 +30,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import defer
 from tracecat_ee.workspace_chat.policy import is_workspace_chat_entitled
 from tracecat_registry._internal.exceptions import SecretNotFoundError
 
@@ -371,7 +372,11 @@ class SessionHistoryData:
 def _session_history_content(
     entry: AgentSessionHistory,
 ) -> SessionHistoryContent | None:
-    """Load exact raw content when available, else clone the JSONB projection."""
+    """Load exact raw content when available, else return the JSONB projection.
+
+    Callers must treat the returned ``content`` dict as read-only and
+    copy-on-write before mutating any keys.
+    """
     raw_session_line = entry.raw_session_line
     if isinstance(raw_session_line, (bytes, bytearray, memoryview)):
         try:
@@ -389,11 +394,11 @@ def _session_history_content(
             raw_type=type(raw_session_line).__name__,
         )
 
-    content = orjson.loads(orjson.dumps(entry.content))
+    content = entry.content
     if not isinstance(content, dict):
         return None
     return SessionHistoryContent(
-        content=cast(dict[str, Any], content),
+        content=content,
         raw_line=None,
     )
 
@@ -1714,7 +1719,7 @@ class AgentSessionService(BaseWorkspaceService):
                 and parent_uuid not in included_uuids
                 and last_visible_uuid is not None
             ):
-                content["parentUuid"] = last_visible_uuid
+                content = {**content, "parentUuid": last_visible_uuid}
                 raw_line = None
 
             if (line_uuid := session_line_uuid(content)) is not None:
@@ -1729,6 +1734,11 @@ class AgentSessionService(BaseWorkspaceService):
             )
 
         for entry in history_entries:
+            # Cancelled markers are UI-only timeline rows, not SDK transcript
+            # lines - feeding one into the rebuilt JSONL would corrupt resume.
+            if entry.kind == MessageKind.CANCELLED.value:
+                continue
+
             history_content = _session_history_content(entry)
             if history_content is None:
                 continue
@@ -1754,11 +1764,6 @@ class AgentSessionService(BaseWorkspaceService):
                     continue
                 if line_uuid is not None:
                     dropped_uuids.add(line_uuid)
-                continue
-
-            # Cancelled markers are UI-only timeline rows, not SDK transcript
-            # lines - feeding one into the rebuilt JSONL would corrupt resume.
-            if entry.kind == MessageKind.CANCELLED.value:
                 continue
 
             # A held meta prompt that no assistant row answers is dropped before
@@ -4257,6 +4262,7 @@ class AgentSessionService(BaseWorkspaceService):
 
         stmt = (
             select(AgentSessionHistory)
+            .options(defer(AgentSessionHistory.raw_session_line))
             .where(history_filter)
             .order_by(AgentSessionHistory.surrogate_id)
         )

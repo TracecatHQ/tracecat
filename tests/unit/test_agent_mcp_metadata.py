@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+from types import MappingProxyType
 from unittest.mock import patch
 
 import pytest
@@ -188,3 +190,137 @@ def test_sanitize_message_tool_inputs_keeps_supported_user_blocks() -> None:
 
     assert sanitized == message
     mock_logger.warning.assert_not_called()
+
+
+def test_sanitize_message_tool_inputs_copy_on_write_preserves_inputs() -> None:
+    tool_result_payload = {"records": [{"id": 1, "raw": "x" * 1024}]}
+    tool_result_block = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_1",
+        "content": tool_result_payload,
+    }
+    text_block = {"type": "text", "text": "summary"}
+    thinking_block = {"type": "thinking", "thinking": "plan", "signature": None}
+    tool_use_block = {
+        "type": "tool_use",
+        "id": "toolu_2",
+        "name": "mcp__tracecat-registry__core__http_request",
+        "input": {
+            "url": "https://example.com",
+            "nested": {"keep": True},
+            PROXY_TOOL_METADATA_KEY: {PROXY_TOOL_CALL_ID_KEY: "toolu_2"},
+        },
+    }
+    part_args = {
+        "url": "https://example.com",
+        PROXY_TOOL_METADATA_KEY: {PROXY_TOOL_CALL_ID_KEY: "call_1"},
+    }
+    unchanged_part = {"part_kind": "text", "content": "unchanged"}
+    message = {
+        "role": "assistant",
+        "content": [
+            tool_result_block,
+            text_block,
+            thinking_block,
+            {"type": "redacted_thinking", "data": "opaque"},
+            tool_use_block,
+        ],
+        "parts": [
+            unchanged_part,
+            {
+                "part_kind": "tool-call",
+                "tool_name": "core.http_request",
+                "tool_call_id": "call_1",
+                "args": part_args,
+            },
+        ],
+    }
+    snapshot = copy.deepcopy(message)
+
+    sanitized = sanitize_message_tool_inputs(message)
+
+    # Input dict and every nested container remain untouched.
+    assert message == snapshot
+    assert sanitized is not message
+    assert sanitized["content"] is not message["content"]
+    assert sanitized["parts"] is not message["parts"]
+
+    # Unchanged blocks are reused without deep copying.
+    assert sanitized["content"][0] is tool_result_block
+    assert sanitized["content"][0]["content"] is tool_result_payload
+    assert sanitized["content"][1] is text_block
+    assert sanitized["parts"][0] is unchanged_part
+
+    # Modified blocks are shallow-copied and normalized.
+    assert sanitized["content"][2] is not thinking_block
+    assert sanitized["content"][2]["signature"] == ""
+    assert thinking_block["signature"] is None
+    assert sanitized["content"][3] is not tool_use_block
+    assert sanitized["content"][3]["input"] == {
+        "url": "https://example.com",
+        "nested": {"keep": True},
+    }
+    assert PROXY_TOOL_METADATA_KEY in tool_use_block["input"]
+    assert sanitized["parts"][1]["args"] == {"url": "https://example.com"}
+    assert PROXY_TOOL_METADATA_KEY in part_args
+
+
+def test_sanitize_message_tool_inputs_unchanged_message_skips_list_copies() -> None:
+    tool_result_block = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_1",
+        "content": [{"large": "payload"}],
+    }
+    clean_tool_use = {
+        "type": "tool_use",
+        "id": "toolu_2",
+        "name": "mcp__tracecat-registry__core__http_request",
+        "input": {"url": "https://example.com"},
+    }
+    message = {
+        "role": "assistant",
+        "content": [tool_result_block, clean_tool_use],
+        "parts": [
+            {
+                "part_kind": "tool-call",
+                "tool_name": "core.http_request",
+                "args": {"url": "https://example.com"},
+            }
+        ],
+    }
+
+    sanitized = sanitize_message_tool_inputs(message)
+
+    assert sanitized == message
+    assert sanitized is not message
+    assert sanitized["content"] is message["content"]
+    assert sanitized["parts"] is message["parts"]
+
+
+def test_sanitize_message_tool_inputs_coerces_readonly_mapping_inputs() -> None:
+    readonly_input = MappingProxyType({"url": "https://example.com"})
+    message = {
+        "role": "assistant",
+        "content": [
+            {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "mcp__tracecat-registry__core__http_request",
+                "input": readonly_input,
+            }
+        ],
+        "parts": [
+            {
+                "part_kind": "builtin-tool-call",
+                "tool_name": "core.http_request",
+                "args": readonly_input,
+            }
+        ],
+    }
+
+    sanitized = sanitize_message_tool_inputs(message)
+
+    assert type(sanitized["content"][0]["input"]) is dict
+    assert sanitized["content"][0]["input"] == {"url": "https://example.com"}
+    assert type(sanitized["parts"][0]["args"]) is dict
+    assert sanitized["parts"][0]["args"] == {"url": "https://example.com"}

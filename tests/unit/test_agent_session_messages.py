@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import uuid
 from types import SimpleNamespace
 from typing import Any, cast
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import orjson
 import pytest
 from claude_agent_sdk.types import AssistantMessage, ThinkingBlock, UserMessage
+from sqlalchemy.dialects import postgresql
 
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
@@ -796,3 +798,112 @@ async def test_list_messages_decodes_only_rows_channel_ingress_wrote(
     assert len(messages) == 1
     assert isinstance(messages[0].message, UserMessage)
     assert messages[0].channel_message == (CHANNEL_MESSAGE if decoded else None)
+
+
+@pytest.mark.anyio
+async def test_load_session_history_preserves_entry_content_on_parent_relink() -> None:
+    """Relinking parentUuid uses copy-on-write and skips cancelled rows before decode."""
+    service, _ = _build_service()
+    session_id = uuid.uuid4()
+    sdk_session = SimpleNamespace(
+        id=session_id,
+        parent_session_id=None,
+        spawned_by_session_id=None,
+        forked_from_session_id=None,
+        forked_from_sdk_session_id=None,
+        sdk_session_id="sdk-session-123",
+        curr_run_id=None,
+    )
+    user_content = {
+        "type": "user",
+        "uuid": "user-uuid",
+        "message": {"role": "user", "content": "Investigate alert."},
+    }
+    internal_content = {
+        "type": "user",
+        "uuid": "internal-uuid",
+        "parentUuid": "user-uuid",
+        "isMeta": True,
+        "message": {"role": "user", "content": "meta"},
+    }
+    cancelled_content = {
+        "type": "cancelled",
+        "reason": "user_cancel",
+    }
+    answer_content = {
+        "type": "assistant",
+        "uuid": "answer-uuid",
+        "parentUuid": "internal-uuid",
+        "message": {"content": [{"type": "text", "text": "All clear."}]},
+    }
+    original_snapshots = [
+        copy.deepcopy(user_content),
+        copy.deepcopy(internal_content),
+        copy.deepcopy(cancelled_content),
+        copy.deepcopy(answer_content),
+    ]
+    entries = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.CHAT_MESSAGE.value,
+            raw_session_line=None,
+            content=user_content,
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.INTERNAL.value,
+            raw_session_line=None,
+            content=internal_content,
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.CANCELLED.value,
+            # Invalid raw bytes would warn if decoded; cancelled rows must skip first.
+            raw_session_line=b"not-valid-json",
+            content=cancelled_content,
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.CHAT_MESSAGE.value,
+            raw_session_line=None,
+            content=answer_content,
+        ),
+    ]
+    service.get_session = AsyncMock(return_value=sdk_session)
+    service.session.execute = AsyncMock(return_value=_mock_scalar_result(entries))
+
+    history = await service.load_session_history(session_id)
+
+    assert history is not None
+    lines = [orjson.loads(line) for line in history.sdk_session_data.splitlines()]
+    assert [line["uuid"] for line in lines] == ["user-uuid", "answer-uuid"]
+    assert lines[1]["parentUuid"] == "user-uuid"
+
+    # Original SQLAlchemy JSONB dicts must not be mutated.
+    assert [entry.content for entry in entries] == original_snapshots
+    assert answer_content["parentUuid"] == "internal-uuid"
+
+
+@pytest.mark.anyio
+async def test_visible_history_entries_defers_raw_session_line() -> None:
+    """Message reads defer AgentSessionHistory.raw_session_line."""
+    service, agent_session = _build_service()
+    captured_stmts: list[Any] = []
+
+    async def capture_execute(stmt: Any) -> Mock:
+        captured_stmts.append(stmt)
+        return _mock_scalar_result([])
+
+    service.session.execute = AsyncMock(side_effect=capture_execute)
+
+    await service._visible_history_entries(
+        session_ids=[agent_session.id],
+        current_run_id=None,
+        approval_tool_call_ids=set(),
+        include_active=True,
+    )
+
+    assert len(captured_stmts) == 1
+    compiled_sql = str(captured_stmts[0].compile(dialect=postgresql.dialect()))
+    assert "agent_session_history.content" in compiled_sql
+    assert "raw_session_line" not in compiled_sql

@@ -852,17 +852,21 @@ class ClaudeAgentRuntime:
     async def _write_session_file(
         self,
         sdk_session_id: str,
-        sdk_session_data: str,
+        sdk_session_data: str | bytes,
     ) -> Path:
         """Write session data to local filesystem for SDK resume."""
         session_root, relative_path = self._get_session_file_location(sdk_session_id)
         session_file_path = session_root / relative_path
-        sdk_session_data = self._session_data_for_disk(sdk_session_data)
+        session_bytes = (
+            sdk_session_data
+            if isinstance(sdk_session_data, bytes)
+            else self._session_data_for_disk(sdk_session_data).encode("utf-8")
+        )
         await asyncio.to_thread(
             atomic_write_file_beneath,
             session_root,
             relative_path,
-            sdk_session_data.encode("utf-8"),
+            session_bytes,
         )
         logger.debug("Wrote session file", path=str(session_file_path))
         return session_file_path
@@ -877,20 +881,22 @@ class ClaudeAgentRuntime:
         resume_session_id: str | None = None
         fork_session = False
         mcp_servers: dict[str, McpServerConfig] = {}
+        session_bytes: bytes | None = None
 
         if payload.sdk_session_id and payload.sdk_session_data:
             resume_session_id = payload.sdk_session_id
             fork_session = payload.is_fork
-            if not fork_session:
-                session_data = self._session_data_for_disk(payload.sdk_session_data)
-                self._last_seen_byte_offset = len(session_data.encode("utf-8"))
+            if not fork_session or write_session_file:
+                session_bytes = self._session_data_for_disk(
+                    payload.sdk_session_data
+                ).encode("utf-8")
+            if not fork_session and session_bytes is not None:
+                self._last_seen_byte_offset = len(session_bytes)
                 self._sdk_session_id = resume_session_id
 
         # Await directly: a TaskGroup would wrap typed failures in an ExceptionGroup.
-        if write_session_file and payload.sdk_session_id and payload.sdk_session_data:
-            await self._write_session_file(
-                payload.sdk_session_id, payload.sdk_session_data
-            )
+        if write_session_file and payload.sdk_session_id and session_bytes is not None:
+            await self._write_session_file(payload.sdk_session_id, session_bytes)
 
         if self.registry_tools:
             registry_server_config = self._trusted_mcp_server_config(
@@ -1982,6 +1988,23 @@ class ClaudeAgentRuntime:
 
         session_flush_task: asyncio.Task[None] | None = None
         transport: Transport | None = None
+        exit_flush_done = False
+
+        async def flush_best_effort(reason: str) -> None:
+            nonlocal exit_flush_done
+            if exit_flush_done or not self._sdk_session_id:
+                return
+            try:
+                await self._emit_new_session_lines(
+                    is_approval_continuation=payload.is_approval_continuation
+                )
+            except Exception as flush_err:
+                logger.warning(
+                    "Failed to flush session lines",
+                    reason=reason,
+                    error=str(flush_err),
+                )
+            exit_flush_done = True
 
         # Stable per-session working directory for the Claude Code CLI.
         # IMPORTANT: Must be deterministic per session_id. The CLI indexes
@@ -2136,8 +2159,8 @@ class ClaudeAgentRuntime:
                                 first_stream_event_logged = True
                                 log_benchmark_phase("runtime_first_stream_event")
 
+                            event_type = message.event.get("type")
                             if message.parent_tool_use_id is None:
-                                event_type = message.event.get("type")
                                 if event_type == "message_start":
                                     self._root_message_done.clear()
                                 elif event_type == "message_stop":
@@ -2145,10 +2168,11 @@ class ClaudeAgentRuntime:
 
                             # Partial streaming delta - forward to UI.
                             # ping events are upstream keep-alives with no content
-                            if message.event.get("type") != "ping":
+                            if event_type != "ping":
                                 unified = self._stream_adapter.to_unified_event(message)
                                 await self._event_writer.send_stream_event(unified)
-                            self._session_flush_event.set()
+                            if event_type in ("message_start", "message_stop"):
+                                self._session_flush_event.set()
 
                         elif isinstance(message, ResultMessage):
                             log_benchmark_phase(
@@ -2180,12 +2204,18 @@ class ClaudeAgentRuntime:
                         pass
 
             # CLI has exited — session file is fully flushed.
-            await self._emit_new_session_lines(
-                is_approval_continuation=payload.is_approval_continuation
-            )
+            try:
+                await self._emit_new_session_lines(
+                    is_approval_continuation=payload.is_approval_continuation
+                )
+            except Exception:
+                exit_flush_done = True
+                raise
+            exit_flush_done = True
             log_benchmark_phase("runtime_complete")
 
         except Exception as e:
+            await flush_best_effort("runtime_error")
             # The SDK reports a dead sandbox process as a plain Exception, so
             # recover the exit code the transport recorded before attributing.
             error: Exception = _sandbox_process_exit_error(transport) or e
@@ -2215,5 +2245,6 @@ class ClaudeAgentRuntime:
                 session_flush_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await session_flush_task
+            await flush_best_effort("runtime_cleanup")
             self.client = None
             await self._event_writer.send_done()
