@@ -29,3 +29,12 @@ class ChangeVia(StrEnum):
     """A workflow action, running as the actor."""
     MCP = "mcp"
     """An external MCP client (for example Claude Desktop), signed in as a user."""
+
+
+class OverrideKind(StrEnum):
+    """What a person overrode."""
+
+    CASE = "case"
+    """A case field (a ``case_event_change`` line)."""
+    TABLE_ROW = "table_row"
+    """Table row columns (a ``table_row_change`` line)."""

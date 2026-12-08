@@ -4477,6 +4477,10 @@ class CaseEventChange(Base):
     - ``status``, ``priority``, ``severity``, ``verdict``, ``assignee``,
       ``summary``, ``description``, ``payload``, ``parent``: fixed fields.
     - ``case``: the whole case (a snapshot), new on create and old on delete.
+      Creating a case also writes, with ``old`` null, a line per fixed field
+      above that the creator gave a value (not ``status``, ``payload`` or
+      ``parent``, nor one that is null, empty or ``unknown``) and per custom
+      field the creator passed, so a later change to one supersedes it.
     - ``field:<ref>``: a custom field.
     - ``dropdown:<definition_id>``: a dropdown's option ID. Keyed by ID, not
       ref, so the key survives a rename of the definition.
@@ -4518,6 +4522,13 @@ class CaseEventChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Overrides, newest first: only override lines.
+        Index(
+            "ix_case_event_change_override",
+            "workspace_id",
+            "created_at",
+            postgresql_where=text("is_override"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4543,8 +4554,34 @@ class CaseEventChange(Base):
     new_value: Mapped[Any] = mapped_column(
         JSONB(none_as_null=True), nullable=True, doc="Null when there is no value."
     )
+    supersedes_change_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "For a person's direct change, the line it replaced: the latest "
+            "line of the same case and field from another change set. Null "
+            "for automated changes, for the ``case`` key, and when the field "
+            "had no earlier line. No foreign key."
+        ),
+    )
+    is_override: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+        doc=(
+            "Whether the line it supersedes is automated (an agent's, or made "
+            "via a workflow), which makes this line an override. Set when the "
+            "line is written."
+        ),
+    )
     created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+        TIMESTAMP(timezone=True),
+        server_default=func.statement_timestamp(),
+        nullable=False,
+        doc=(
+            "Start of the statement that wrote the line, so a field's lines "
+            "order correctly even within one transaction."
+        ),
     )
 
 
@@ -4668,6 +4705,13 @@ class TableRowChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Overrides, newest first: only override lines.
+        Index(
+            "ix_table_row_change_override",
+            "workspace_id",
+            "created_at",
+            postgresql_where=text("is_override"),
+        ),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -4693,6 +4737,27 @@ class TableRowChange(Base):
     new: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     change_set_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, nullable=True, doc="The change set naming who made the change."
+    )
+    supersedes_change_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc=(
+            "For a person's direct change, the line it replaced. Each column "
+            "the change touched has a latest earlier line from another change "
+            "set that touched it; this is the most recent automated one of "
+            "those, else the most recent. Null for automated changes, and "
+            "when there was no such line. No foreign key."
+        ),
+    )
+    is_override: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+        doc=(
+            "Whether the line it supersedes is automated (an agent's, or made "
+            "via a workflow), which makes this line an override. Set when the "
+            "line is written."
+        ),
     )
 
 

@@ -5,6 +5,7 @@ import {
   CircleHelpIcon,
   type LucideIcon,
   MousePointerClickIcon,
+  UndoIcon,
   WorkflowIcon,
 } from "lucide-react"
 import Link from "next/link"
@@ -133,6 +134,36 @@ export function ChangeActor({
       )}
     </>
   )
+}
+
+/**
+ * Marks a change an agent or a workflow made that a person later replaced
+ * directly: "Overridden by <person>".
+ */
+export function OverriddenByBadge({
+  overriddenBy,
+  users,
+}: {
+  overriddenBy: ChangeSetRead
+  users: Record<string, User>
+}) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[11px] text-muted-foreground">
+      <UndoIcon className="size-3" />
+      Overridden by <EventActor user={getFeedActor(overriddenBy, users)} />
+    </span>
+  )
+}
+
+/**
+ * An agent's or a workflow's change a person later overrode, or the person's
+ * change that overrode it.
+ */
+export function isOverrideEvent(event: {
+  overridden_by?: ChangeSetRead | null
+  is_override?: boolean
+}): boolean {
+  return Boolean(event.overridden_by) || Boolean(event.is_override)
 }
 
 /**

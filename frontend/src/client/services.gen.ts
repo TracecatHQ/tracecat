@@ -843,6 +843,8 @@ import type {
   OrganizationTraceOrgMemberAccessResponse,
   OrganizationUpdateOrgMemberData,
   OrganizationUpdateOrgMemberResponse,
+  OverridesListOverridesData,
+  OverridesListOverridesResponse,
   ProvidersCreateCustomProviderData,
   ProvidersCreateCustomProviderResponse,
   ProvidersGetProviderData,
@@ -12936,6 +12938,53 @@ export const organizationSecretsDeleteOrgSecretById = (
     url: "/organization/secrets/{secret_id}",
     path: {
       secret_id: data.secretId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Overrides
+ * List overrides, newest first.
+ *
+ * An override is a person's direct change (not through a workflow or an MCP
+ * client) to a case field or table row value that an agent or a workflow
+ * set. Case overrides need case:read and table row overrides table:read.
+ * Without one, that kind is left out of an unfiltered list, and filtering
+ * by case_id or table_id without its scope returns 403.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.caseId Only this case's overrides. Needs case:read.
+ * @param data.tableId Only this table's row overrides. Needs table:read.
+ * @param data.rowId Only this row's overrides. Needs table_id.
+ * @param data.agentPresetVersionId Only overrides of changes an agent made with this preset version.
+ * @param data.since Only overrides made at or after this time. UTC if it has no zone.
+ * @param data.until Only overrides made before this time. UTC if it has no zone.
+ * @param data.limit Maximum items per page
+ * @param data.cursor Cursor for pagination
+ * @returns OverrideListRead Successful Response
+ * @throws ApiError
+ */
+export const overridesListOverrides = (
+  data: OverridesListOverridesData
+): CancelablePromise<OverridesListOverridesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/overrides",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      case_id: data.caseId,
+      table_id: data.tableId,
+      row_id: data.rowId,
+      agent_preset_version_id: data.agentPresetVersionId,
+      since: data.since,
+      until: data.until,
+      limit: data.limit,
+      cursor: data.cursor,
     },
     errors: {
       422: "Validation Error",

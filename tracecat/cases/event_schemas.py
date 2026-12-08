@@ -43,6 +43,20 @@ class CaseEventReadBase(Schema):
     actor: ChangeSetRead = Field(
         ..., description="Who made the event and how it arrived."
     )
+    overridden_by: ChangeSetRead | None = Field(
+        default=None,
+        description=(
+            "For an event an agent made, or one made via a workflow: the first "
+            "person whose direct change replaced one of the values it set, "
+            "meaning that change was the next one to that value. Null if none."
+        ),
+    )
+    is_override: bool = Field(
+        default=False,
+        description=(
+            "A person's direct change that replaced a value an agent or a workflow set."
+        ),
+    )
 
 
 class CaseEventBase(Schema):

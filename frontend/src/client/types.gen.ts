@@ -2280,6 +2280,14 @@ export type AssigneeChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type AssistantMessage = {
@@ -2346,6 +2354,14 @@ export type AttachmentCreatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -2373,6 +2389,14 @@ export type AttachmentDeletedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -3326,6 +3350,14 @@ export type CaseDeletedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5089,6 +5121,14 @@ export type CaseViewedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type CatalogMappingAffectedPreset = {
@@ -5675,6 +5715,14 @@ export type ClosedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type Code = {
@@ -5744,6 +5792,14 @@ export type CommentCreatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5775,6 +5831,14 @@ export type CommentDeletedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5801,6 +5865,14 @@ export type CommentReplyCreatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5832,6 +5904,14 @@ export type CommentReplyDeletedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5858,6 +5938,14 @@ export type CommentReplyUpdatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -5884,6 +5972,14 @@ export type CommentUpdatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type CommitInfo = {
@@ -6096,6 +6192,14 @@ export type CreatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type CursorPaginatedResponse_AdminOrgInvitationRead_ = {
@@ -7256,6 +7360,14 @@ export type DescriptionChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -7326,6 +7438,14 @@ export type DropdownValueChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -7359,6 +7479,14 @@ export type DurationChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type DynamicToolUIPartInputAvailable = {
@@ -8004,6 +8132,14 @@ export type FieldChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type FieldDiff = {
@@ -10947,6 +11083,109 @@ export type OutputType =
     }
 
 /**
+ * The change an override replaced, made by an agent or via a workflow.
+ */
+export type OverriddenChangeRead = {
+  /**
+   * The replaced change line.
+   */
+  id: string
+  /**
+   * The value it set: the field's value for a case, or the values of the overridden columns for a table row. Null if it cleared it.
+   */
+  value?: unknown
+  created_at: string
+  /**
+   * Who made it, and how.
+   */
+  actor: ChangeSetRead
+}
+
+/**
+ * What a person overrode.
+ */
+export type OverrideKind = "case" | "table_row"
+
+/**
+ * A page of overrides, newest first, with the people they name.
+ */
+export type OverrideListRead = {
+  items: Array<OverrideRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * The people the page's actors name, by user ID.
+   */
+  users?: Array<UserRead>
+}
+
+/**
+ * A person's direct change that replaced a value an agent or a workflow set.
+ */
+export type OverrideRead = {
+  /**
+   * The person's change line.
+   */
+  id: string
+  kind: OverrideKind
+  /**
+   * For a case.
+   */
+  case_id?: string | null
+  /**
+   * For a case, the field: status, severity, field:<ref>, tag:<tag_id> and so on (the keys of case change lines).
+   */
+  field_key?: string | null
+  /**
+   * For a table row.
+   */
+  table_id?: string | null
+  /**
+   * For a table row.
+   */
+  row_id?: string | null
+  /**
+   * For a table row, the columns the person changed (for a delete, every column) whose previous change was the replaced one.
+   */
+  columns?: Array<string> | null
+  /**
+   * Value before the person's change: the field's value, or for a table row the changed columns (the whole row for a delete).
+   */
+  old?: unknown
+  /**
+   * Value after it: the field's value, or for a table row the changed columns (null for a delete).
+   */
+  new?: unknown
+  /**
+   * When the person changed it.
+   */
+  created_at: string
+  /**
+   * The person who changed it.
+   */
+  actor: ChangeSetRead
+  overridden: OverriddenChangeRead
+}
+
+/**
  * A custom registry repository version that a package's actions need.
  */
 export type PackageRegistryRequirement = {
@@ -11211,6 +11450,14 @@ export type ParentChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type PasswordChange = {
@@ -11243,6 +11490,14 @@ export type PayloadChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -11463,6 +11718,14 @@ export type PriorityChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -12135,6 +12398,14 @@ export type ReopenedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14089,6 +14360,14 @@ export type SeverityChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14667,6 +14946,14 @@ export type StatusChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14718,6 +15005,14 @@ export type SubCasesAddedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -14742,6 +15037,14 @@ export type SubCasesRemovedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15119,6 +15422,14 @@ export type TableRowChangeRead = {
    * Who made the change, and how. Null if it was not recorded.
    */
   actor?: ChangeSetRead | null
+  /**
+   * For a change an agent made, or one made via a workflow: the first person whose direct change replaced one of its values, meaning that change was the next one to that column (a delete replaces every column). Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15203,6 +15514,14 @@ export type TableRowLinkedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15239,6 +15558,14 @@ export type TableRowUnlinkedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15535,6 +15862,14 @@ export type TagAddedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15592,6 +15927,14 @@ export type TagRemovedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15630,6 +15973,14 @@ export type TaskAssigneeChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15655,6 +16006,14 @@ export type TaskCreatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15680,6 +16039,14 @@ export type TaskDeletedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15707,6 +16074,14 @@ export type TaskPriorityChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15749,6 +16124,14 @@ export type TaskStatusChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15781,6 +16164,14 @@ export type TaskUpdatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -15808,6 +16199,14 @@ export type TaskWorkflowChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type TemplateAction = {
@@ -16634,6 +17033,14 @@ export type UpdatedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type UserCreate = {
@@ -16968,6 +17375,14 @@ export type VerdictChangedEventRead = {
    * Who made the event and how it arrived.
    */
   actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 /**
@@ -22613,6 +23028,44 @@ export type OrganizationSecretsDeleteOrgSecretByIdData = {
 }
 
 export type OrganizationSecretsDeleteOrgSecretByIdResponse = void
+
+export type OverridesListOverridesData = {
+  /**
+   * Only overrides of changes an agent made with this preset version.
+   */
+  agentPresetVersionId?: string | null
+  /**
+   * Only this case's overrides. Needs case:read.
+   */
+  caseId?: string | null
+  /**
+   * Cursor for pagination
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  /**
+   * Only this row's overrides. Needs table_id.
+   */
+  rowId?: string | null
+  /**
+   * Only overrides made at or after this time. UTC if it has no zone.
+   */
+  since?: string | null
+  /**
+   * Only this table's row overrides. Needs table:read.
+   */
+  tableId?: string | null
+  /**
+   * Only overrides made before this time. UTC if it has no zone.
+   */
+  until?: string | null
+  workspaceId: string
+}
+
+export type OverridesListOverridesResponse = OverrideListRead
 
 export type ProvidersCreateCustomProviderData = {
   requestBody: CustomOAuthProviderCreate
@@ -31588,6 +32041,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/overrides": {
+    get: {
+      req: OverridesListOverridesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OverrideListRead
         /**
          * Validation Error
          */

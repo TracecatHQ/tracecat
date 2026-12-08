@@ -510,11 +510,12 @@ class BaseTablesService(BaseWorkspaceService):
         """
         if not (config.TRACECAT__TABLE_ROW_AUDIT_ENABLED and table.audit_enabled):
             return None
-        change_set_id = await ChangeSetService(self.session, self.role).current_id()
+        change_set = await ChangeSetService(self.session, self.role).current()
         return RowAudit(
             workspace_id=self.workspace_id,
             table_id=table.id,
-            change_set_id=change_set_id,
+            change_set_id=change_set.id,
+            human=change_set.human,
         )
 
     async def _with_old_rows(
@@ -1869,16 +1870,34 @@ class BaseTablesService(BaseWorkspaceService):
         sanitized_table_name = self._sanitize_identifier(table.name)
         conn = await self.session.connection()
         table_clause = sa.table(sanitized_table_name, schema=schema_name)
-        stmt = sa.delete(table_clause).where(sa.column("id") == row_id)
-        write = wrap_row_write(
-            stmt.returning(*self._visible_columns(table)),
-            output=["id"],
-            plan=None,
-            audit=await self._row_audit(table),
-        )
+        write = await self._delete_rows(table, table_clause, sa.column("id") == row_id)
         deleted_ids = (await conn.execute(write)).scalars().all()
         await self.search.record_rows(collection, deleted_ids, deleted=True)
         await self.session.flush()
+
+    async def _delete_rows(
+        self,
+        table: Table,
+        table_clause: sa.TableClause,
+        target: sa.ColumnElement[bool],
+    ) -> sa.Select[Any]:
+        """The delete returning row IDs, recording each deleted row if audited.
+
+        A person's delete first locks the rows, so the statement's snapshot
+        holds every line a concurrent writer committed for them and each
+        line supersedes the latest one. Automated deletes skip the lock.
+        """
+        audit = await self._row_audit(table)
+        if audit is not None and audit.human:
+            await lock_rows(self.session, table_clause, target)
+        return wrap_row_write(
+            sa.delete(table_clause)
+            .where(target)
+            .returning(*self._visible_columns(table)),
+            output=["id"],
+            plan=None,
+            audit=audit,
+        )
 
     async def batch_delete_rows(self, table: Table, row_ids: list[UUID]) -> int:
         """Delete multiple rows from the table.
@@ -1897,12 +1916,8 @@ class BaseTablesService(BaseWorkspaceService):
         sanitized_table_name = self._sanitize_identifier(table.name)
         conn = await self.session.connection()
         table_clause = sa.table(sanitized_table_name, schema=schema_name)
-        stmt = sa.delete(table_clause).where(sa.column("id").in_(row_ids))
-        write = wrap_row_write(
-            stmt.returning(*self._visible_columns(table)),
-            output=["id"],
-            plan=None,
-            audit=await self._row_audit(table),
+        write = await self._delete_rows(
+            table, table_clause, sa.column("id").in_(row_ids)
         )
         deleted_ids = (await conn.execute(write)).scalars().all()
         await self.search.record_rows(collection, deleted_ids, deleted=True)

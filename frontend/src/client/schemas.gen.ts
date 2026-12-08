@@ -8064,6 +8064,25 @@ export const $AssigneeChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -8322,6 +8341,25 @@ export const $AttachmentCreatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -8410,6 +8448,25 @@ export const $AttachmentDeletedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -11778,6 +11835,25 @@ export const $CaseDeletedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -17837,6 +17913,25 @@ export const $CaseViewedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["created_at", "actor"],
@@ -19298,6 +19393,25 @@ export const $ClosedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -19473,6 +19587,25 @@ export const $CommentCreatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "created_at", "actor"],
@@ -19562,6 +19695,25 @@ export const $CommentDeletedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -19640,6 +19792,25 @@ export const $CommentReplyCreatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -19730,6 +19901,25 @@ export const $CommentReplyDeletedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -19809,6 +19999,25 @@ export const $CommentReplyUpdatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "created_at", "actor"],
@@ -19881,6 +20090,25 @@ export const $CommentUpdatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -20520,6 +20748,25 @@ export const $CreatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -23524,6 +23771,25 @@ export const $DescriptionChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["created_at", "actor"],
@@ -23725,6 +23991,25 @@ export const $DropdownValueChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -23819,6 +24104,25 @@ export const $DurationChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -25535,6 +25839,25 @@ export const $FieldChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -35010,6 +35333,225 @@ export const $OutputType = {
   ],
 } as const
 
+export const $OverriddenChangeRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "The replaced change line.",
+    },
+    value: {
+      title: "Value",
+      description:
+        "The value it set: the field's value for a case, or the values of the overridden columns for a table row. Null if it cleared it.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made it, and how.",
+    },
+  },
+  type: "object",
+  required: ["id", "created_at", "actor"],
+  title: "OverriddenChangeRead",
+  description:
+    "The change an override replaced, made by an agent or via a workflow.",
+} as const
+
+export const $OverrideKind = {
+  type: "string",
+  enum: ["case", "table_row"],
+  title: "OverrideKind",
+  description: "What a person overrode.",
+} as const
+
+export const $OverrideListRead = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/OverrideRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    users: {
+      items: {
+        $ref: "#/components/schemas/UserRead",
+      },
+      type: "array",
+      title: "Users",
+      description: "The people the page's actors name, by user ID.",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "OverrideListRead",
+  description: "A page of overrides, newest first, with the people they name.",
+} as const
+
+export const $OverrideRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "The person's change line.",
+    },
+    kind: {
+      $ref: "#/components/schemas/OverrideKind",
+    },
+    case_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Id",
+      description: "For a case.",
+    },
+    field_key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Field Key",
+      description:
+        "For a case, the field: status, severity, field:<ref>, tag:<tag_id> and so on (the keys of case change lines).",
+    },
+    table_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Table Id",
+      description: "For a table row.",
+    },
+    row_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Row Id",
+      description: "For a table row.",
+    },
+    columns: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Columns",
+      description:
+        "For a table row, the columns the person changed (for a delete, every column) whose previous change was the replaced one.",
+    },
+    old: {
+      title: "Old",
+      description:
+        "Value before the person's change: the field's value, or for a table row the changed columns (the whole row for a delete).",
+    },
+    new: {
+      title: "New",
+      description:
+        "Value after it: the field's value, or for a table row the changed columns (null for a delete).",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the person changed it.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "The person who changed it.",
+    },
+    overridden: {
+      $ref: "#/components/schemas/OverriddenChangeRead",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "created_at", "actor", "overridden"],
+  title: "OverrideRead",
+  description:
+    "A person's direct change that replaced a value an agent or a workflow set.",
+} as const
+
 export const $PackageRegistryRequirement = {
   properties: {
     origin: {
@@ -35805,6 +36347,25 @@ export const $ParentChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["created_at", "actor"],
@@ -35897,6 +36458,25 @@ export const $PayloadChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -36666,6 +37246,25 @@ export const $PriorityChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -38592,6 +39191,25 @@ export const $ReopenedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -44946,6 +45564,25 @@ export const $SeverityChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -46961,6 +47598,25 @@ export const $StatusChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["old", "new", "created_at", "actor"],
@@ -47097,6 +47753,25 @@ export const $SubCasesAddedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["sub_cases", "created_at", "actor"],
@@ -47154,6 +47829,25 @@ export const $SubCasesRemovedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -48304,6 +48998,25 @@ export const $TableRowChangeRead = {
       ],
       description: "Who made the change, and how. Null if it was not recorded.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For a change an agent made, or one made via a workflow: the first person whose direct change replaced one of its values, meaning that change was the next one to that column (a delete replaces every column). Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["id", "operation", "created_at"],
@@ -48503,6 +49216,25 @@ export const $TableRowLinkedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["table_id", "row_id", "created_at", "actor"],
@@ -48599,6 +49331,25 @@ export const $TableRowUnlinkedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -49390,6 +50141,25 @@ export const $TagAddedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["tag_id", "tag_ref", "tag_name", "created_at", "actor"],
@@ -49532,6 +50302,25 @@ export const $TagRemovedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["tag_id", "tag_ref", "tag_name", "created_at", "actor"],
@@ -49649,6 +50438,25 @@ export const $TaskAssigneeChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["task_id", "title", "old", "new", "created_at", "actor"],
@@ -49708,6 +50516,25 @@ export const $TaskCreatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -49776,6 +50603,25 @@ export const $TaskDeletedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["task_id", "created_at", "actor"],
@@ -49841,6 +50687,25 @@ export const $TaskPriorityChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -49978,6 +50843,25 @@ export const $TaskStatusChangedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["task_id", "title", "old", "new", "created_at", "actor"],
@@ -50047,6 +50931,25 @@ export const $TaskUpdatedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -50146,6 +51049,25 @@ export const $TaskWorkflowChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",
@@ -52893,6 +53815,25 @@ export const $UpdatedEventRead = {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
     },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
   },
   type: "object",
   required: ["field", "old", "new", "created_at", "actor"],
@@ -54162,6 +55103,25 @@ export const $VerdictChangedEventRead = {
     actor: {
       $ref: "#/components/schemas/ChangeSetRead",
       description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
     },
   },
   type: "object",

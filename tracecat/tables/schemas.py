@@ -457,6 +457,21 @@ class TableRowChangeRead(Schema):
         default=None,
         description="Who made the change, and how. Null if it was not recorded.",
     )
+    overridden_by: ChangeSetRead | None = Field(
+        default=None,
+        description=(
+            "For a change an agent made, or one made via a workflow: the first "
+            "person whose direct change replaced one of its values, meaning "
+            "that change was the next one to that column (a delete replaces "
+            "every column). Null if none."
+        ),
+    )
+    is_override: bool = Field(
+        default=False,
+        description=(
+            "A person's direct change that replaced a value an agent or a workflow set."
+        ),
+    )
 
 
 class TableRowHistoryRead(CursorPaginatedResponse[TableRowChangeRead]):
