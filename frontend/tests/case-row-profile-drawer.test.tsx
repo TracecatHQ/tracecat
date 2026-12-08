@@ -112,11 +112,26 @@ const LINKED_TABLES: CaseLinkedTableRead[] = [
   },
 ]
 
-function setRows(rows: CaseTableRowRead[], isLoading = false) {
+const goToNextPage = jest.fn()
+const goToPreviousPage = jest.fn()
+const goToFirstPage = jest.fn()
+
+function setRows(
+  rows: CaseTableRowRead[],
+  isLoading = false,
+  page: { currentPage?: number; hasNextPage?: boolean } = {}
+) {
+  const currentPage = page.currentPage ?? 0
   mockUseCaseRowsPagination.mockReturnValue({
     data: rows,
     isLoading,
-    hasNextPage: false,
+    isPlaceholderData: false,
+    hasNextPage: page.hasNextPage ?? false,
+    hasPreviousPage: currentPage > 0,
+    currentPage,
+    goToNextPage,
+    goToPreviousPage,
+    goToFirstPage,
   } as unknown as ReturnType<typeof useCaseRowsPagination>)
 }
 
@@ -125,7 +140,7 @@ function renderDrawer(
   onTargetChange = jest.fn(),
   onClose = jest.fn()
 ) {
-  render(
+  const drawer = () => (
     <CaseRowProfileDrawer
       target={target}
       onTargetChange={onTargetChange}
@@ -135,7 +150,8 @@ function renderDrawer(
       linkedTables={LINKED_TABLES}
     />
   )
-  return { onTargetChange, onClose }
+  const view = render(drawer())
+  return { onTargetChange, onClose, rerender: () => view.rerender(drawer()) }
 }
 
 beforeEach(() => {
@@ -229,6 +245,43 @@ describe("CaseRowProfileDrawer", () => {
     expect(onTargetChange).toHaveBeenCalledWith({
       tableId: "table-1",
       rowId: "r1",
+    })
+  })
+
+  it("looks for a row past the first page on the next one", () => {
+    setRows(ROWS, false, { hasNextPage: true })
+    renderDrawer({ tableId: "table-1", rowId: "r250" })
+
+    expect(goToNextPage).toHaveBeenCalled()
+    expect(
+      screen.queryByText("This row is no longer linked to the case.")
+    ).not.toBeInTheDocument()
+  })
+
+  it("steps past the page's last row onto the next page", async () => {
+    const user = userEvent.setup()
+    const onTargetChange = jest.fn()
+    setRows(ROWS, false, { hasNextPage: true })
+    const { rerender } = renderDrawer(
+      { tableId: "table-1", rowId: "r2" },
+      onTargetChange
+    )
+    expect(screen.getByText("2 of 2+")).toBeInTheDocument()
+    // The real hook shows the old page as a placeholder while the next loads.
+    goToNextPage.mockImplementation(() =>
+      setRows(ROWS, true, { hasNextPage: true })
+    )
+
+    await user.click(screen.getByRole("button", { name: "Next row" }))
+    expect(goToNextPage).toHaveBeenCalledTimes(1)
+
+    setRows([makeRow("r201", { hostname: "web-201" })], false, {
+      currentPage: 1,
+    })
+    rerender()
+    expect(onTargetChange).toHaveBeenLastCalledWith({
+      tableId: "table-1",
+      rowId: "r201",
     })
   })
 

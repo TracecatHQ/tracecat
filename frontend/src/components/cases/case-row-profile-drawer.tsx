@@ -1,7 +1,14 @@
 "use client"
 
 import { ChevronDown, ChevronUp, Layers, Table2 } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react"
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import type {
   CaseLinkedTableRead,
   CaseTableRowRead,
@@ -39,7 +46,10 @@ export interface CaseRowProfileDrawerProps {
   linkedTables: readonly CaseLinkedTableRead[]
 }
 
-/** Rows loaded for up/down: the API's largest page, in link order. */
+/**
+ * Rows per page for up/down: the API's largest page, in link order. Stepping
+ * past a page's edge loads the adjacent page.
+ */
 const PROFILE_ROWS_LIMIT = 200
 
 /**
@@ -175,8 +185,14 @@ function CaseRowProfileDrawerContent({
 
   const {
     data: rows,
-    isLoading: rowsIsLoading,
+    isLoading,
+    isPlaceholderData,
     hasNextPage,
+    hasPreviousPage,
+    currentPage,
+    goToNextPage,
+    goToPreviousPage,
+    goToFirstPage,
   } = useCaseRowsPagination({
     caseId,
     workspaceId,
@@ -189,44 +205,75 @@ function CaseRowProfileDrawerContent({
       ? rows.findIndex((row) => row.row_id === target.rowId)
       : -1
   const row = foundIndex >= 0 ? rows[foundIndex] : undefined
-  const previousRow = foundIndex > 0 ? rows[foundIndex - 1] : undefined
-  const nextRow = foundIndex >= 0 ? rows[foundIndex + 1] : undefined
+  const rowsPending = isLoading || isPlaceholderData
+  const pageOffset = currentPage * PROFILE_ROWS_LIMIT
+  const focusKey = `${target.tableId}:${target.rowId}`
+  // Stepping past a page's edge lands on the first row of the next page or
+  // the last row of the previous one.
+  const [pendingEdge, setPendingEdge] = useState<"first" | "last" | null>(null)
+  // A row missing from the current page is looked for from the first page,
+  // once per target.
+  const [rescannedKey, setRescannedKey] = useState<string | null>(null)
+  const isSearching =
+    target.rowId !== null &&
+    foundIndex < 0 &&
+    (hasNextPage || (currentPage > 0 && rescannedKey !== focusKey))
+  const canGoPrevious = foundIndex > 0 || (foundIndex === 0 && hasPreviousPage)
+  const canGoNext =
+    foundIndex >= 0 && (foundIndex < rows.length - 1 || hasNextPage)
   const name = row ? getRowDisplayName(row, columns) : tableName
 
-  // A table switch asks for its first row, which is only known once loaded.
+  // A table switch asks for its first row, and a page step for an edge row,
+  // which are only known once loaded.
   useEffect(() => {
-    if (target.rowId === null && !rowsIsLoading && rows.length > 0) {
-      onTargetChange({ tableId: target.tableId, rowId: rows[0].row_id })
+    if (rowsPending || rows.length === 0) return
+    if (pendingEdge !== null || target.rowId === null) {
+      const edgeRow = pendingEdge === "last" ? rows[rows.length - 1] : rows[0]
+      setPendingEdge(null)
+      onTargetChange({ tableId: target.tableId, rowId: edgeRow.row_id })
+      return
     }
-  }, [target, rows, rowsIsLoading, onTargetChange])
+    if (!isSearching) return
+    if (hasNextPage) {
+      goToNextPage()
+    } else {
+      setRescannedKey(focusKey)
+      goToFirstPage()
+    }
+  })
 
-  const goTo = useCallback(
-    (next: CaseTableRowRead | undefined) => {
-      if (next) {
-        onTargetChange({ tableId: target.tableId, rowId: next.row_id })
-      }
-    },
-    [target, onTargetChange]
-  )
+  const step = (direction: "previous" | "next") => {
+    if (rowsPending || foundIndex < 0) return
+    const adjacent =
+      rows[direction === "next" ? foundIndex + 1 : foundIndex - 1]
+    if (adjacent) {
+      onTargetChange({ tableId: target.tableId, rowId: adjacent.row_id })
+    } else if (direction === "next" && hasNextPage) {
+      setPendingEdge("first")
+      goToNextPage()
+    } else if (direction === "previous" && hasPreviousPage) {
+      setPendingEdge("last")
+      goToPreviousPage()
+    }
+  }
+  const stepRef = useRef(step)
+  stepRef.current = step
 
-  const handleArrowKey = useCallback(
-    (event: KeyboardEvent) => {
-      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
-      if (
-        event.defaultPrevented ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        shouldIgnoreArrowKey(event.target)
-      ) {
-        return
-      }
-      event.preventDefault()
-      goTo(event.key === "ArrowUp" ? previousRow : nextRow)
-    },
-    [goTo, previousRow, nextRow]
-  )
+  const handleArrowKey = useCallback((event: KeyboardEvent) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      shouldIgnoreArrowKey(event.target)
+    ) {
+      return
+    }
+    event.preventDefault()
+    stepRef.current(event.key === "ArrowUp" ? "previous" : "next")
+  }, [])
 
   useEffect(() => {
     window.addEventListener("keydown", handleArrowKey)
@@ -236,7 +283,6 @@ function CaseRowProfileDrawerContent({
   // A row clicked in the grid leaves focus there, where the arrow keys are the
   // grid's; move it here so they step through the profile instead.
   const rootRef = useRef<HTMLDivElement>(null)
-  const focusKey = `${target.tableId}:${target.rowId}`
   useEffect(() => {
     const focused = document.activeElement
     if (focused instanceof Element && focused.closest(".ag-root-wrapper")) {
@@ -254,7 +300,12 @@ function CaseRowProfileDrawerContent({
   )
 
   let body: ReactNode
-  if (rowsIsLoading || (target.rowId === null && rows.length > 0)) {
+  if (
+    rowsPending ||
+    isSearching ||
+    pendingEdge !== null ||
+    (target.rowId === null && rows.length > 0)
+  ) {
     body = (
       <div className="space-y-3 p-5">
         <Skeleton className="h-6 w-1/2 rounded" />
@@ -386,8 +437,8 @@ function CaseRowProfileDrawerContent({
               size="icon"
               className="size-7"
               aria-label="Previous row"
-              disabled={!previousRow}
-              onClick={() => goTo(previousRow)}
+              disabled={!canGoPrevious}
+              onClick={() => step("previous")}
             >
               <ChevronUp className="size-4" />
             </Button>
@@ -396,8 +447,8 @@ function CaseRowProfileDrawerContent({
               size="icon"
               className="size-7"
               aria-label="Next row"
-              disabled={!nextRow}
-              onClick={() => goTo(nextRow)}
+              disabled={!canGoNext}
+              onClick={() => step("next")}
             >
               <ChevronDown className="size-4" />
             </Button>
@@ -413,7 +464,7 @@ function CaseRowProfileDrawerContent({
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             {foundIndex >= 0 && (
               <span className="tabular-nums">
-                {foundIndex + 1} of {rows.length}
+                {pageOffset + foundIndex + 1} of {pageOffset + rows.length}
                 {hasNextPage ? "+" : ""}
               </span>
             )}

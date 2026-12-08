@@ -3,6 +3,7 @@
 import "./ag-grid-setup"
 
 import type {
+  CellClickedEvent,
   CellValueChangedEvent,
   ColDef,
   ColumnResizedEvent,
@@ -12,7 +13,6 @@ import type {
   GridSizeChangedEvent,
   IRowNode,
   RowClassRules,
-  RowClickedEvent,
   RowSelectionOptions,
   SelectionChangedEvent,
   SelectionColumnDef,
@@ -182,6 +182,9 @@ export interface TableRowsGridProps {
 const ROW_CLICK_IGNORE_SELECTOR =
   "button, a, input, textarea, [role='checkbox'], .ag-selection-checkbox, .ag-cell-inline-editing, .ag-popup-editor, [data-row-click-ignore]"
 
+/** How long a click on an editable cell waits for a second, editing click. */
+const EDITABLE_CELL_CLICK_DELAY_MS = 250
+
 /**
  * Presentational grid over externally supplied rows: read-only cells by
  * default, optional checkbox selection that survives page changes, no route
@@ -295,18 +298,37 @@ export function TableRowsGrid({
 
   const onRowClickedRef = useRef(onRowClicked)
   onRowClickedRef.current = onRowClicked
-  const handleRowClicked = useCallback(
-    (event: RowClickedEvent<TableRowRead>) => {
+  const pendingRowClickRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelPendingRowClick = useCallback(() => {
+    if (pendingRowClickRef.current !== null) {
+      clearTimeout(pendingRowClickRef.current)
+      pendingRowClickRef.current = null
+    }
+  }, [])
+  useEffect(() => cancelPendingRowClick, [cancelPendingRowClick])
+  const handleCellClicked = useCallback(
+    (event: CellClickedEvent<TableRowRead>) => {
+      const row = event.data
       const target = event.event?.target
       if (
-        !event.data ||
+        !row ||
         (target instanceof Element && target.closest(ROW_CLICK_IGNORE_SELECTOR))
       ) {
         return
       }
-      onRowClickedRef.current?.(event.data)
+      cancelPendingRowClick()
+      // An editable cell edits on a double click, so its first click waits
+      // to see whether a second follows.
+      if (event.column.isCellEditable(event.node)) {
+        pendingRowClickRef.current = setTimeout(() => {
+          pendingRowClickRef.current = null
+          onRowClickedRef.current?.(row)
+        }, EDITABLE_CELL_CLICK_DELAY_MS)
+        return
+      }
+      onRowClickedRef.current?.(row)
     },
-    []
+    [cancelPendingRowClick]
   )
 
   // -- Content sizing ------------------------------------------------------
@@ -583,7 +605,8 @@ export function TableRowsGrid({
           onFirstDataRendered={(event) => applySelection(event.api)}
           onRowDataUpdated={(event) => applySelection(event.api)}
           onSelectionChanged={handleSelectionChanged}
-          onRowClicked={onRowClicked ? handleRowClicked : undefined}
+          onCellClicked={onRowClicked ? handleCellClicked : undefined}
+          onCellDoubleClicked={onRowClicked ? cancelPendingRowClick : undefined}
           rowSelection={selectable ? MULTI_ROW_SELECTION : undefined}
           selectionColumnDef={selectable ? SELECTION_COLUMN_DEF : undefined}
           suppressContextMenu
