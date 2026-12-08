@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/use-toast"
 import { useResponseActionMutations } from "@/hooks/use-response-actions"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useWorkflowManager } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -153,7 +154,7 @@ export function ResponseActionCallDialog({
         onError: (apiError: ApiError) => {
           toast({
             title: `Failed to save ${kind}`,
-            description: apiError.message,
+            description: getApiErrorDetail(apiError) ?? apiError.message,
             variant: "destructive",
           })
         },

@@ -21,7 +21,6 @@ import {
   useState,
 } from "react"
 import type {
-  ApiError,
   CasePriority,
   CaseTaskRead,
   CaseTaskStatus,
@@ -55,6 +54,7 @@ import {
   useRevertResponseActionRun,
 } from "@/hooks/use-response-actions"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
+import { getApiErrorDetail } from "@/lib/errors"
 import { parseExecutionId } from "@/lib/event-history"
 import { cn, undoSlugify } from "@/lib/utils"
 
@@ -365,7 +365,7 @@ function ResponseActionSection({
         onError: (error) =>
           toast({
             title: "Could not start check",
-            description: apiErrorDetail(error),
+            description: getApiErrorDetail(error) ?? error.message,
             variant: "destructive",
           }),
       }
@@ -797,23 +797,6 @@ function runStatusLabel(run: WorkflowRunReadMinimal): string {
   return undoSlugify(run.status.toLowerCase())
 }
 
-/** What the API said went wrong, or the error's own message. */
-function apiErrorDetail(error: ApiError): string {
-  const detail = (error.body as { detail?: unknown } | undefined)?.detail
-  if (typeof detail === "string") {
-    return detail
-  }
-  if (
-    detail &&
-    typeof detail === "object" &&
-    "message" in detail &&
-    typeof detail.message === "string"
-  ) {
-    return detail.message
-  }
-  return error.message
-}
-
 const RUN_ROW_CONTROL_CLASS =
   "flex h-6 shrink-0 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
 
@@ -881,7 +864,7 @@ function WorkflowRunRow({
         onError: (error) =>
           toast({
             title: "Could not start check",
-            description: apiErrorDetail(error),
+            description: getApiErrorDetail(error) ?? error.message,
             variant: "destructive",
           }),
       }
@@ -917,7 +900,7 @@ function WorkflowRunRow({
       onError: (error) =>
         toast({
           title: "Failed to revert run",
-          description: apiErrorDetail(error),
+          description: getApiErrorDetail(error) ?? error.message,
           variant: "destructive",
         }),
     })
