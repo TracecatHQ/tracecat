@@ -2369,7 +2369,7 @@ class TestWorkflowStartAcknowledgement:
         assert response["wf_exec_id"].startswith(f"{wf_id.short()}/exec_")
         mock_client.start_workflow.assert_awaited_once()
         assert (
-            mock_client.start_workflow.await_args.kwargs["id"] == response["wf_exec_id"]
+            mock_client.start_workflow.await_args.kwargs["id"] == response["wf_exec_id"]  # ty: ignore[missing-union-attribute]
         )
 
 

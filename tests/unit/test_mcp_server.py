@@ -44,6 +44,7 @@ from tracecat.agent.common.stream_types import (
     ToolCallContent,
     UnifiedStreamEvent,
 )
+from tracecat.agent.peers.schemas import AgentPeerGroupMemberRead, AgentPeerGroupRead
 from tracecat.agent.preset.schemas import (
     AgentPresetApproverRead,
     AgentPresetApproverRef,
@@ -84,7 +85,7 @@ from tracecat.agent.skill.types import (
     SkillTableResource,
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
-from tracecat.auth.schemas import UserRead
+from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseFieldReadType,
@@ -95,6 +96,8 @@ from tracecat.cases.enums import (
 from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
@@ -102,6 +105,7 @@ from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
     EntitlementRequired,
     ScopeDeniedError,
+    TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -122,8 +126,18 @@ from tracecat.mcp.middleware import (
     MCPRateLimitingMiddleware,
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
-from tracecat.pagination import CursorPaginatedResponse, PageParams
+from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
+from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
+from tracecat.tables.row_history import TableRowHistoryService
+from tracecat.tables.schema_events import TableSchemaEventsService
+from tracecat.tables.schemas import (
+    TableRowChangeRead,
+    TableRowHistoryRead,
+    TableSchemaChange,
+    TableSchemaEventRead,
+    TableSchemaEventsRead,
+)
 from tracecat.tables.service import TablesService
 from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
 from tracecat.triggers.schemas import (
@@ -161,7 +175,7 @@ from tracecat.workspace_sync.enums import SyncResourceType
 
 _original_create_mcp_auth = mcp_auth.create_mcp_auth
 try:
-    mcp_auth.create_mcp_auth = lambda: None
+    mcp_auth.create_mcp_auth = lambda: None  # ty: ignore[invalid-assignment]
     from tracecat.mcp import server as mcp_server  # noqa: E402
 finally:
     mcp_auth.create_mcp_auth = _original_create_mcp_auth
@@ -5604,7 +5618,6 @@ async def test_list_case_events(monkeypatch):
     case_id = uuid.uuid4()
     user_id = uuid.uuid4()
     now = datetime.now(UTC)
-    case = SimpleNamespace(id=case_id)
 
     events = [
         CaseEventRead.model_validate(
@@ -5631,10 +5644,13 @@ async def test_list_case_events(monkeypatch):
         ),
     ]
 
-    async def _get_case(parsed_id, **kwargs):
-        return case
+    requested: list[uuid.UUID] = []
 
-    async def _list_events_with_users(c):
+    async def _list_events_with_users(requested_id: uuid.UUID) -> CaseEventsWithUsers:
+        # By ID, so a deleted case's events are read too.
+        requested.append(requested_id)
+        if requested_id != case_id:
+            raise TracecatNotFoundError(f"Case with ID {requested_id} not found")
         return CaseEventsWithUsers(
             events=events,
             users=[
@@ -5643,16 +5659,10 @@ async def test_list_case_events(monkeypatch):
         )
 
     events_svc = SimpleNamespace(list_events_with_users=_list_events_with_users)
-    cases_service = SimpleNamespace(
-        get_case=_get_case,
-        events=events_svc,
-        session=SimpleNamespace(),
-    )
-
     monkeypatch.setattr(
         mcp_server,
-        "CasesService",
-        SimpleNamespace(with_session=lambda role: _AsyncContext(cases_service)),
+        "CaseEventsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(events_svc)),
     )
 
     result = await _tool(mcp_server.list_case_events)(
@@ -5663,6 +5673,114 @@ async def test_list_case_events(monkeypatch):
     assert len(payload["events"]) == 1
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
+
+    # A case that never existed and has no events is not found.
+    missing = uuid.uuid4()
+    with pytest.raises(ToolError, match="not found"):
+        await _tool(mcp_server.list_case_events)(
+            workspace_id=str(uuid.uuid4()), case_id=str(missing)
+        )
+    assert requested == [case_id, missing]
+
+
+@pytest.mark.anyio
+async def test_list_table_schema_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    table_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    event = TableSchemaEventRead(
+        id=uuid.uuid4(),
+        type=TableSchemaEventType.COLUMN_UPDATED,
+        data=TableSchemaChange(
+            column_id=uuid.uuid4(),
+            column_name="source_ip",
+            old={"name": "ip"},
+            new={"name": "source_ip"},
+        ),
+        created_at=datetime.now(UTC),
+        actor=ChangeSetRead(actor_type=ChangeActorType.USER, actor_id=user_id),
+    )
+    requests: list[tuple[uuid.UUID, PageParams]] = []
+
+    class _SchemaEventsService:
+        async def list_events(
+            self, requested_table_id: uuid.UUID, page: PageParams
+        ) -> TableSchemaEventsRead:
+            requests.append((requested_table_id, page))
+            return TableSchemaEventsRead(
+                items=[event],
+                next_cursor="next",
+                has_more=True,
+                users=[
+                    UserRead(
+                        id=user_id,
+                        email="analyst@example.com",
+                        role=UserRole.BASIC,
+                        first_name="Test",
+                        last_name="User",
+                        settings={},
+                    )
+                ],
+            )
+
+    monkeypatch.setattr(
+        mcp_server.TableSchemaEventsService,
+        "with_session",
+        lambda role: _AsyncContext(_SchemaEventsService()),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    result = await _tool(mcp_server.list_table_schema_events)(
+        workspace_id=str(uuid.uuid4()), table_id=str(table_id), limit=5
+    )
+    payload = _payload(result)
+    assert [item["type"] for item in payload["items"]] == ["column_updated"]
+    assert payload["items"][0]["actor"]["actor_type"] == "user"
+    assert payload["next_cursor"] == "next"
+    assert payload["has_more"] is True
+    # The actor's user comes back with the page, so the actor can be named.
+    assert [(u["id"], u["email"]) for u in payload["users"]] == [
+        (str(user_id), "analyst@example.com")
+    ]
+    assert payload["items"][0]["actor"]["actor_id"] == str(user_id)
+    assert requests == [(table_id, PageParams(limit=5))]
+
+
+@pytest.mark.anyio
+async def test_list_table_schema_events_needs_table_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:create"}),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableSchemaEventsService,
+        "with_session",
+        lambda role: _AsyncContext(TableSchemaEventsService(session, role)),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_table_schema_events)(
+            workspace_id=str(workspace_id), table_id=str(uuid.uuid4())
+        )
+    session.execute.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -12801,6 +12919,135 @@ async def test_create_and_update_agent_session_view(
         )
 
 
+def _peer_group_read() -> AgentPeerGroupRead:
+    now = datetime.now(UTC)
+    return AgentPeerGroupRead(
+        id=uuid.uuid4(),
+        name="triage",
+        description=None,
+        max_hops=4,
+        max_turns=20,
+        created_by=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@pytest.mark.anyio
+async def test_agent_peer_group_tools_call_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group = _peer_group_read()
+    member = AgentPeerGroupMemberRead(
+        group_id=group.id,
+        session_id=uuid.uuid4(),
+        title="Responder",
+        created_at=datetime.now(UTC),
+    )
+    service = SimpleNamespace(
+        create_group=AsyncMock(return_value=group),
+        list_groups=AsyncMock(return_value=Page(items=[group])),
+        list_members=AsyncMock(return_value=Page(items=[member])),
+        add_member=AsyncMock(return_value=member),
+        remove_member=AsyncMock(),
+    )
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentPeerGroupService",
+        service,
+        frozenset({"agent:read", "agent:create", "agent:execute"}),
+    )
+
+    created = await _tool(mcp_server.create_agent_peer_group)(
+        workspace_id=workspace_id, name="triage", max_hops=4, max_turns=20
+    )
+    assert created.id == group.id
+    (params,) = service.create_group.await_args.args
+    assert (params.name, params.max_hops, params.max_turns) == ("triage", 4, 20)
+
+    listed = await _tool(mcp_server.list_agent_peer_groups)(workspace_id=workspace_id)
+    assert [item.id for item in listed.items] == [group.id]
+
+    members = await _tool(mcp_server.list_agent_peer_group_members)(
+        workspace_id=workspace_id, group_id=group.id
+    )
+    assert members.items == [member]
+
+    added = await _tool(mcp_server.add_agent_peer_group_member)(
+        workspace_id=workspace_id, group_id=group.id, session_id=member.session_id
+    )
+    assert added == member
+    service.add_member.assert_awaited_once_with(group.id, member.session_id)
+
+    removed = await _tool(mcp_server.remove_agent_peer_group_member)(
+        workspace_id=workspace_id, group_id=group.id, session_id=member.session_id
+    )
+    assert str(member.session_id) in removed.message
+    service.remove_member.assert_awaited_once_with(group.id, member.session_id)
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_agent_peer_group)(
+            workspace_id=workspace_id, name="bad", max_hops=0
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "kwargs", "scope"),
+    [
+        ("list_agent_peer_groups", {}, "agent:read"),
+        ("create_agent_peer_group", {"name": "x"}, "agent:create"),
+        (
+            "add_agent_peer_group_member",
+            {"group_id": uuid.uuid4(), "session_id": uuid.uuid4()},
+            "agent:execute",
+        ),
+        (
+            "remove_agent_peer_group_member",
+            {"group_id": uuid.uuid4(), "session_id": uuid.uuid4()},
+            "agent:execute",
+        ),
+    ],
+)
+async def test_agent_peer_group_tools_require_their_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    kwargs: dict[str, Any],
+    scope: str,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch, "AgentPeerGroupService", SimpleNamespace(), frozenset()
+    )
+    with pytest.raises(ToolError, match=scope):
+        await _tool(getattr(mcp_server, tool_name))(workspace_id=workspace_id, **kwargs)
+
+
+@pytest.mark.anyio
+async def test_agent_peer_group_member_tool_reports_service_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentPeerGroupService",
+        SimpleNamespace(
+            add_member=AsyncMock(
+                side_effect=TracecatConflictError(
+                    "Session is already in another peer group"
+                )
+            )
+        ),
+        frozenset({"agent:execute"}),
+    )
+    with pytest.raises(ToolError, match="another peer group"):
+        await _tool(mcp_server.add_agent_peer_group_member)(
+            workspace_id=workspace_id, group_id=uuid.uuid4(), session_id=uuid.uuid4()
+        )
+
+
+def test_mcp_server_has_no_delete_peer_group_tool() -> None:
+    assert not hasattr(mcp_server, "delete_agent_peer_group")
+
+
 @pytest.mark.anyio
 async def test_workflow_run_view_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     saved = WorkflowRunViewRead.__value__(
@@ -13376,3 +13623,212 @@ async def test_case_task_reads_need_case_read(
         await _tool(mcp_server.__dict__[tool_name])(
             workspace_id=str(uuid.uuid4()), **{arg: str(uuid.uuid4())}
         )
+
+
+@pytest.mark.anyio
+async def test_update_table_sets_audit_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> Any:
+            return SimpleNamespace(id=tid, name="alerts", audit_enabled=True)
+
+        async def update_table(self, table: Any, params: Any) -> Any:
+            captured["params"] = params.model_dump(exclude_none=True)
+            return SimpleNamespace(
+                id=table.id, name=table.name, audit_enabled=params.audit_enabled
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.update_table)(
+            workspace_id=str(workspace_id), table_id=str(table_id), audit_enabled=False
+        )
+    )
+
+    assert captured["params"] == {"audit_enabled": False}
+    assert result == {"id": str(table_id), "name": "alerts", "audit_enabled": False}
+
+
+@pytest.mark.anyio
+async def test_update_table_audit_enabled_needs_table_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:read"}),
+    )
+    table = SimpleNamespace(id=uuid.uuid4(), name="alerts", audit_enabled=True)
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    service = TablesService(session, role)
+    monkeypatch.setattr(service, "get_table", AsyncMock(return_value=table))
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService, "with_session", lambda role: _AsyncContext(service)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:update"):
+        await _tool(mcp_server.update_table)(
+            workspace_id=str(workspace_id),
+            table_id=str(table.id),
+            audit_enabled=False,
+        )
+    session.execute.assert_not_called()
+    assert table.audit_enabled is True
+
+
+@pytest.mark.anyio
+async def test_list_table_row_history_returns_changes_with_actors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    class _HistoryService:
+        async def list_row_history(
+            self, tid: uuid.UUID, rid: uuid.UUID, page: PageParams
+        ) -> TableRowHistoryRead:
+            captured.update(table_id=tid, row_id=rid, page=page)
+            return TableRowHistoryRead(
+                items=[
+                    TableRowChangeRead(
+                        id=uuid.uuid4(),
+                        operation=RowChangeOperation.UPDATE,
+                        old={"severity": "low"},
+                        new={"severity": "high"},
+                        created_at=datetime.now(UTC),
+                        actor=ChangeSetRead(
+                            actor_type=ChangeActorType.AGENT, via=ChangeVia.MCP
+                        ),
+                    )
+                ],
+                next_cursor="cursor-2",
+                has_more=True,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableRowHistoryService,
+        "with_session",
+        lambda role: _AsyncContext(_HistoryService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.list_table_row_history)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            row_id=str(row_id),
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "table_id": table_id,
+        "row_id": row_id,
+        "page": PageParams(
+            limit=mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX, cursor="cursor-1"
+        ),
+    }
+    [line] = result["items"]
+    assert (line["operation"], line["old"], line["new"]) == (
+        "update",
+        {"severity": "low"},
+        {"severity": "high"},
+    )
+    assert (line["actor"]["actor_type"], line["actor"]["via"]) == ("agent", "mcp")
+    assert result["next_cursor"] == "cursor-2"
+
+
+@pytest.mark.anyio
+async def test_list_table_row_history_needs_table_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        scopes=frozenset({"table:create"}),
+    )
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Role]:
+        return ws_id, role
+
+    session = AsyncMock()
+    session.sync_session = MagicMock()
+    session.sync_session.info = {}
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TableRowHistoryService,
+        "with_session",
+        lambda role: _AsyncContext(TableRowHistoryService(session, role)),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_table_row_history)(
+            workspace_id=str(workspace_id),
+            table_id=str(uuid.uuid4()),
+            row_id=str(uuid.uuid4()),
+        )
+    session.execute.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_table_reads_need_table_read(monkeypatch):
+    """`list_tables` and `get_table` need `table:read`, as the REST routes do,
+    and say which scope is missing."""
+    viewer = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        scopes=frozenset({"case:read"}),
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID | None, Role]:
+        return viewer.workspace_id, viewer
+
+    opened = MagicMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server.TablesService, "with_session", opened)
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.list_tables)(workspace_id=str(viewer.workspace_id))
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.get_table)(
+            workspace_id=str(viewer.workspace_id), table_id=str(uuid.uuid4())
+        )
+    opened.assert_not_called()

@@ -55,6 +55,7 @@ from tracecat.auth.schemas import UserCreate, UserUpdate
 from tracecat.auth.secrets import get_user_auth_secret
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.enums import ScimConnectionStatus
+from tracecat.cases.user_removal import record_user_unassigned
 from tracecat.contexts import ctx_request_audit, ctx_role
 from tracecat.db.engine import (
     SupportsExecute,
@@ -72,6 +73,7 @@ from tracecat.db.models import (
     ScimConnection,
     User,
 )
+from tracecat.db.rls import set_rls_context
 from tracecat.exceptions import TracecatAuthorizationError, TracecatNotFoundError
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
@@ -611,7 +613,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             return False
         return await self._any_org_saml_enforced(org_ids)
 
-    async def oauth_callback(  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def oauth_callback(
         self,
         oauth_name: str,
         access_token: str,
@@ -623,7 +625,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         *,
         associate_by_email: bool = False,
         is_verified_by_default: bool = False,
-    ) -> User:
+    ) -> User:  # ty: ignore[incompatible-method-override]
         await self.validate_email(account_email)
         if await self._is_saml_enforced_for_oauth(account_email):
             self.logger.info(
@@ -638,7 +640,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
                     "message": "SAML authentication is enforced for this organization",
                 },
             )
-        user = await super().oauth_callback(  # pyright: ignore[reportAttributeAccessIssue]
+        user = await super().oauth_callback(
             oauth_name,
             access_token,
             account_id,
@@ -648,7 +650,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             request,
             associate_by_email=associate_by_email,
             is_verified_by_default=is_verified_by_default,
-        )
+        )  # ty: ignore[invalid-argument-type]
         await self._enforce_login_ip_allowlist(user)
         return user
 
@@ -916,9 +918,19 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     ) -> None:
         # The user delete cascades to refresh tokens and memberships; lock
         # first so a concurrent MCP token rotation cannot deadlock with it.
-        await lock_mcp_refresh_token_users(self._user_db.session, [user.id])
-        await delete_personal_case_views(self._user_db.session, user.id)
-        await delete_personal_views(self._user_db.session, user.id)
+        session = self._user_db.session
+        await lock_mcp_refresh_token_users(session, [user.id])
+        # Only a platform superuser reaches this route, and the cleanup below
+        # spans every workspace. The route's session starts before its role
+        # is known, so switch it to the platform bypass for this transaction.
+        actor = ctx_role.get()
+        actor_id = actor.user_id if actor is not None else None
+        await set_rls_context(
+            session, org_id=None, workspace_id=None, user_id=actor_id, bypass=True
+        )
+        await delete_personal_case_views(session, user.id)
+        await delete_personal_views(session, user.id)
+        await record_user_unassigned(session, user.id, actor_id=actor_id)
 
     async def saml_callback(
         self,
@@ -1206,7 +1218,7 @@ class FastAPIUserWithLogoutRouter(FastAPIUsers[models.UP, models.ID]):
         @router.post(
             "/logout", name=f"auth:{backend.name}.logout", responses=logout_responses
         )
-        async def logout(  # pyright: ignore[reportUnusedFunction] - registered as FastAPI route handler
+        async def logout(
             user_token: tuple[models.UP, str] = Depends(get_current_user_token),
             strategy: Strategy[models.UP, models.ID] = Depends(backend.get_strategy),
         ) -> Response:
@@ -1253,7 +1265,7 @@ async def search_users(
 ) -> Sequence[User]:
     statement = select(User)
     if user_ids:
-        statement = statement.where(User.id.in_(user_ids))  # pyright: ignore[reportAttributeAccessIssue]
+        statement = statement.where(User.id.in_(user_ids))  # ty: ignore[missing-attribute]
     result = await session.execute(statement)
     return result.scalars().all()
 
@@ -1278,6 +1290,6 @@ async def lookup_user_by_email(*, session: AsyncSession, email: str) -> User | N
     Returns:
         User | None: The user object if found, None otherwise.
     """
-    statement = select(User).where(User.email == email)  # pyright: ignore[reportArgumentType]
+    statement = select(User).where(User.email == email)  # ty: ignore[invalid-argument-type]
     result = await session.execute(statement)
     return result.scalars().first()

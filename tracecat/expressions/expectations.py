@@ -106,7 +106,7 @@ class TypeTransformer(Transformer):
     @v_args(inline=True)
     def union_type(self, *types) -> type:
         logger.trace("Union type:", types=types)
-        return Union[types]  # noqa: UP007  # pyright: ignore[reportReturnType]
+        return Union[types]  # noqa: UP007  # ty: ignore[invalid-explicit-return]
 
     @v_args(inline=True)
     def reference_type(self, name) -> str:
@@ -133,7 +133,7 @@ class TypeTransformer(Transformer):
             seen_values.add(value_lower)
             literal_values.append(value)
 
-        literal_type = Literal.__getitem__(tuple(literal_values))  # pyright: ignore[reportAttributeAccessIssue]
+        literal_type = Literal.__getitem__(tuple(literal_values))
         logger.trace("Enum literal type:", field=self.field_name, values=literal_values)
         return literal_type
 
@@ -218,5 +218,5 @@ def create_expectation_model(
         model_name,
         __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
         **fields,
-    )
+    )  # ty: ignore[no-matching-overload]
     return model

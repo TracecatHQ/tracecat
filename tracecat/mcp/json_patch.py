@@ -7,10 +7,10 @@ from collections.abc import Sequence, Set
 
 from fastmcp.exceptions import ToolError
 
-from tracecat.mcp.schemas import JsonPatchOperation, JsonValue
+from tracecat.core.json_patch import JsonPatchOperation, JsonPatchValue
 
-type JsonObject = dict[str, JsonValue]
-type JsonArray = list[JsonValue]
+type JsonObject = dict[str, JsonPatchValue]
+type JsonArray = list[JsonPatchValue]
 type JsonContainer = JsonObject | JsonArray
 
 
@@ -70,7 +70,7 @@ def _json_pointer_array_index(
     return index
 
 
-def _json_pointer_get(document: JsonValue, path: str) -> JsonValue:
+def _json_pointer_get(document: JsonPatchValue, path: str) -> JsonPatchValue:
     """Resolve a JSON Pointer path against a document."""
     current = document
     for token in _decode_json_pointer(path):
@@ -87,7 +87,7 @@ def _json_pointer_get(document: JsonValue, path: str) -> JsonValue:
 
 
 def _json_pointer_get_parent(
-    document: JsonValue, path: str
+    document: JsonPatchValue, path: str
 ) -> tuple[JsonContainer, str]:
     """Resolve the parent container for a JSON Pointer path."""
     tokens = _decode_json_pointer(path)
@@ -109,7 +109,9 @@ def _json_pointer_get_parent(
     return parent, tokens[-1]
 
 
-def _json_pointer_add(document: JsonValue, path: str, value: JsonValue) -> None:
+def _json_pointer_add(
+    document: JsonPatchValue, path: str, value: JsonPatchValue
+) -> None:
     """Apply a JSON Patch add operation."""
     parent, token = _json_pointer_get_parent(document, path)
     if isinstance(parent, dict):
@@ -122,7 +124,7 @@ def _json_pointer_add(document: JsonValue, path: str, value: JsonValue) -> None:
     raise ToolError(f"Patch path not found: {path!r}")
 
 
-def _json_pointer_remove(document: JsonValue, path: str) -> JsonValue:
+def _json_pointer_remove(document: JsonPatchValue, path: str) -> JsonPatchValue:
     """Apply a JSON Patch remove operation and return the removed value."""
     parent, token = _json_pointer_get_parent(document, path)
     if isinstance(parent, dict):
@@ -135,7 +137,9 @@ def _json_pointer_remove(document: JsonValue, path: str) -> JsonValue:
     raise ToolError(f"Patch path not found: {path!r}")
 
 
-def _json_pointer_replace(document: JsonValue, path: str, value: JsonValue) -> None:
+def _json_pointer_replace(
+    document: JsonPatchValue, path: str, value: JsonPatchValue
+) -> None:
     """Apply a JSON Patch replace operation."""
     parent, token = _json_pointer_get_parent(document, path)
     if isinstance(parent, dict):
@@ -163,7 +167,7 @@ _REF_ADDRESSABLE_SECTIONS = frozenset({"definition", "layout"})
 _REF_TOKEN_PREFIX = "@"
 
 
-def _ref_addressed_action_refs(document: JsonValue, section: str) -> list[str]:
+def _ref_addressed_action_refs(document: JsonPatchValue, section: str) -> list[str]:
     """Return the ``ref`` of every element in ``/<section>/actions``."""
     if not isinstance(document, dict):
         return []
@@ -183,7 +187,7 @@ def _ref_addressed_action_refs(document: JsonValue, section: str) -> list[str]:
 
 
 def resolve_action_ref_path(
-    document: JsonValue,
+    document: JsonPatchValue,
     path: str,
     *,
     append_if_missing: bool = False,
@@ -225,7 +229,9 @@ def resolve_action_ref_path(
     )
 
 
-def _validate_appended_ref(path: str, resolved_path: str, value: JsonValue) -> None:
+def _validate_appended_ref(
+    path: str, resolved_path: str, value: JsonPatchValue
+) -> None:
     """Ensure a ref-addressed append carries the same ``ref`` it was addressed by."""
     if resolved_path == path or not resolved_path.endswith("/-"):
         return

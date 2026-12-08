@@ -233,7 +233,7 @@ def create_mock_build_tool_definitions_activity(
         return BuildAgentToolDefsResult(
             scopes={
                 scope.scope: BuildToolDefsResult(
-                    tool_definitions=tool_definitions,
+                    tool_definitions=tool_definitions,  # ty: ignore[invalid-argument-type]
                     registry_lock=registry_lock,
                 )
                 for scope in args.scopes
@@ -463,7 +463,7 @@ async def test_user(svc_role: Role) -> User:
     engine = get_async_engine()
     async with AsyncSession(engine) as session:
         # Check if user already exists
-        result = await session.execute(select(User).where(User.id == user_id))  # pyright: ignore[reportArgumentType]
+        result = await session.execute(select(User).where(User.id == user_id))  # ty: ignore[invalid-argument-type]
         existing_user = result.scalars().first()
 
         if existing_user:
@@ -868,7 +868,7 @@ async def test_agent_workflow_approval_continuation_gets_fresh_timeout_window(
                 approvals={"call-timeout-boundary": True},
                 approved_by=svc_role.user_id,
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await handle.result()
 
@@ -1341,7 +1341,7 @@ async def test_approval_wait_cancellation_defers_end_until_marker_and_finalize(
         await handle.execute_update(
             DurableAgentWorkflow.request_cancel,
             WorkflowCancelRequest(reason="user_cancel"),
-        )
+        )  # ty: ignore[no-matching-overload]
         result = await handle.result()
 
     assert result.output is None
@@ -1612,7 +1612,7 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
                     approvals={"call-frozen-turn": True},
                     approved_by=svc_role.user_id,
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
         result = None
         if session_activity == "previous" and not legacy:
             with pytest.raises(WorkflowFailureError) as exc_info:
@@ -2086,7 +2086,7 @@ async def test_agent_workflow_routes_approved_tools_to_executor_and_reconciles_h
                 approved_by=svc_role.user_id,
                 new_stream_id=rotated_stream_id,
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await wf_handle.result()
 
@@ -2426,7 +2426,7 @@ async def test_agent_workflow_plumbs_forked_session_through_approval_continuatio
                 approved_by=svc_role.user_id,
                 decision_metadata={"call_safe": {"source": "test"}},
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await wf_handle.result()
 
@@ -2674,7 +2674,7 @@ async def test_agent_workflow_routes_approved_user_mcp_tool_to_remote_activity(
                 approvals={"call-user-mcp": True},
                 approved_by=svc_role.user_id,
             ),
-        )
+        )  # ty: ignore[no-matching-overload]
 
         result = await wf_handle.result()
         completed_history = await wf_handle.fetch_history()
@@ -2904,7 +2904,7 @@ async def test_agent_workflow_with_single_approval(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             # Wait for workflow to complete
             result = await wf_handle.result()
@@ -3019,7 +3019,7 @@ async def test_approved_action_outside_tool_policy_replays_and_is_refused(
                 WorkflowApprovalSubmission(
                     approvals={"forged": True}, approved_by=svc_role.user_id
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
             await handle.result()
         return dispatched, await handle.fetch_history()
 
@@ -3134,7 +3134,7 @@ async def test_agent_workflow_with_multiple_approvals(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             result = await wf_handle.result()
             assert result.session_id == mock_session_id
@@ -3248,7 +3248,7 @@ async def test_agent_workflow_approval_with_override_args(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             result = await wf_handle.result()
             assert result.session_id == mock_session_id
@@ -3267,7 +3267,7 @@ async def test_agent_workflow_approval_with_override_args(
                 assert decision["kind"] == "tool-approved"
                 assert "override_args" in decision
                 assert (
-                    decision["override_args"]["url"] == "https://modified.example.com"
+                    decision["override_args"]["url"] == "https://modified.example.com"  # ty: ignore[not-subscriptable]
                 )
     except Exception:
         if wf_handle:
@@ -3376,7 +3376,7 @@ async def test_agent_workflow_mixed_approvals_and_rejections(
             await wf_handle.execute_update(
                 DurableAgentWorkflow.set_approvals,
                 submission,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             result = await wf_handle.result()
             assert result.session_id == mock_session_id

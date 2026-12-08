@@ -141,11 +141,11 @@ async def test_scim_deprovision_is_audited_as_the_connection(
     async def capture(self: AuditService, **kwargs: object) -> None:
         # Exercise the real payload builder so actor derivation is under test.
         events.append(
-            self._build_payload(  # pyright: ignore[reportPrivateUsage]
-                resource_type=kwargs["resource_type"],  # pyright: ignore[reportArgumentType]
-                action=kwargs["action"],  # pyright: ignore[reportArgumentType]
-                resource_id=kwargs.get("resource_id"),  # pyright: ignore[reportArgumentType]
-                status=kwargs["status"],  # pyright: ignore[reportArgumentType]
+            self._build_payload(
+                resource_type=kwargs["resource_type"],  # ty: ignore[invalid-argument-type]
+                action=kwargs["action"],  # ty: ignore[invalid-argument-type]
+                resource_id=kwargs.get("resource_id"),  # ty: ignore[invalid-argument-type]
+                status=kwargs["status"],  # ty: ignore[invalid-argument-type]
                 actor_label=None,
                 ip_address=None,
                 user_agent=None,
@@ -189,11 +189,11 @@ async def test_user_driven_removal_is_still_attributed_to_the_user(
 
     async def capture(self: AuditService, **kwargs: object) -> None:
         events.append(
-            self._build_payload(  # pyright: ignore[reportPrivateUsage]
-                resource_type=kwargs["resource_type"],  # pyright: ignore[reportArgumentType]
-                action=kwargs["action"],  # pyright: ignore[reportArgumentType]
-                resource_id=kwargs.get("resource_id"),  # pyright: ignore[reportArgumentType]
-                status=kwargs["status"],  # pyright: ignore[reportArgumentType]
+            self._build_payload(
+                resource_type=kwargs["resource_type"],  # ty: ignore[invalid-argument-type]
+                action=kwargs["action"],  # ty: ignore[invalid-argument-type]
+                resource_id=kwargs.get("resource_id"),  # ty: ignore[invalid-argument-type]
+                status=kwargs["status"],  # ty: ignore[invalid-argument-type]
                 actor_label=None,
                 ip_address=None,
                 user_agent=None,
@@ -233,11 +233,11 @@ async def test_connection_issue_and_revoke_are_audited(
 
     async def capture(self: AuditService, **kwargs: object) -> None:
         events.append(
-            self._build_payload(  # pyright: ignore[reportPrivateUsage]
-                resource_type=kwargs["resource_type"],  # pyright: ignore[reportArgumentType]
-                action=kwargs["action"],  # pyright: ignore[reportArgumentType]
-                resource_id=kwargs.get("resource_id"),  # pyright: ignore[reportArgumentType]
-                status=kwargs["status"],  # pyright: ignore[reportArgumentType]
+            self._build_payload(
+                resource_type=kwargs["resource_type"],  # ty: ignore[invalid-argument-type]
+                action=kwargs["action"],  # ty: ignore[invalid-argument-type]
+                resource_id=kwargs.get("resource_id"),  # ty: ignore[invalid-argument-type]
+                status=kwargs["status"],  # ty: ignore[invalid-argument-type]
                 actor_label=None,
                 ip_address=None,
                 user_agent=None,
@@ -288,11 +288,11 @@ async def test_scim_writes_emit_their_audit_events(
 
     async def capture(self: AuditService, **kwargs: object) -> None:
         events.append(
-            self._build_payload(  # pyright: ignore[reportPrivateUsage]
-                resource_type=kwargs["resource_type"],  # pyright: ignore[reportArgumentType]
-                action=kwargs["action"],  # pyright: ignore[reportArgumentType]
-                resource_id=kwargs.get("resource_id"),  # pyright: ignore[reportArgumentType]
-                status=kwargs["status"],  # pyright: ignore[reportArgumentType]
+            self._build_payload(
+                resource_type=kwargs["resource_type"],  # ty: ignore[invalid-argument-type]
+                action=kwargs["action"],  # ty: ignore[invalid-argument-type]
+                resource_id=kwargs.get("resource_id"),  # ty: ignore[invalid-argument-type]
+                status=kwargs["status"],  # ty: ignore[invalid-argument-type]
                 actor_label=None,
                 ip_address=None,
                 user_agent=None,

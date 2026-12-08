@@ -54,6 +54,7 @@ with workflow.unsafe.imports_passed_through():
     )
 
     from tracecat import config
+    from tracecat.admission.leases import shutdown_lease_store
     from tracecat.db.engine import verify_rls_enforceable_login
     from tracecat.dsl.client import get_temporal_client
     from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
@@ -234,11 +235,16 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 await shutdown_executor_backend()
                 await close_storage_client_cache()
                 await action_gateway.stop()
-                await loop_lag.stop()
             finally:
-                # Flush telemetry even when an earlier cleanup step raises.
-                shutdown_platform_metrics()
-                shutdown_platform_tracing()
+                try:
+                    await shutdown_lease_store()
+                finally:
+                    try:
+                        await loop_lag.stop()
+                    finally:
+                        # Flush telemetry even when an earlier cleanup step raises.
+                        shutdown_platform_metrics()
+                        shutdown_platform_tracing()
 
 
 if __name__ == "__main__":

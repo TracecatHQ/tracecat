@@ -124,7 +124,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
     # Enable workflow replay log filtering for this process
     from tracecat.logger import _logger
 
-    _logger._is_worker_process = True
+    _logger._is_worker_process = True  # ty: ignore[invalid-assignment]
 
     initialize_platform_tracing("tracecat-worker")
     await verify_rls_enforceable_login()

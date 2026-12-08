@@ -376,7 +376,7 @@ def install_pool_metrics_instrumentation() -> None:
     if port <= 0:
         return
     _instrumentation_port = port
-    sqlalchemy_asyncio.create_async_engine = _create_instrumented_async_engine
+    sqlalchemy_asyncio.create_async_engine = _create_instrumented_async_engine  # ty: ignore[invalid-assignment]
     _instrumentation_installed = True
     if (
         os.getpid() == 1

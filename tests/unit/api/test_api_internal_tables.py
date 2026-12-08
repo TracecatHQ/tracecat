@@ -37,6 +37,7 @@ def mock_table(test_workspace: Workspace) -> Table:
         id=uuid.UUID("ffffffff-ffff-4fff-ffff-ffffffffffff"),
         workspace_id=test_workspace.id,
         name="test_table",
+        audit_enabled=True,
         created_at=datetime(2024, 1, 1, tzinfo=UTC),
         updated_at=datetime(2024, 1, 1, tzinfo=UTC),
     )
@@ -83,6 +84,7 @@ async def test_internal_update_table_returns_metadata(
     assert response.json() == {
         "id": str(mock_table.id),
         "name": "indicators_v2",
+        "audit_enabled": True,
         "columns": [],
     }
 
@@ -136,6 +138,7 @@ async def test_internal_create_column_returns_refreshed_metadata(
     assert response.json() == {
         "id": str(mock_table.id),
         "name": mock_table.name,
+        "audit_enabled": True,
         "columns": [
             {
                 "id": str(mock_table_column.id),
@@ -262,6 +265,7 @@ async def test_internal_delete_column_normalizes_path_name(
         id=mock_table.id,
         workspace_id=mock_table.workspace_id,
         name=mock_table.name,
+        audit_enabled=mock_table.audit_enabled,
         created_at=mock_table.created_at,
         updated_at=mock_table.updated_at,
     )
@@ -294,6 +298,7 @@ async def test_internal_delete_column_returns_refreshed_metadata(
         id=mock_table.id,
         workspace_id=mock_table.workspace_id,
         name=mock_table.name,
+        audit_enabled=mock_table.audit_enabled,
         created_at=mock_table.created_at,
         updated_at=mock_table.updated_at,
     )
@@ -315,6 +320,7 @@ async def test_internal_delete_column_returns_refreshed_metadata(
     assert response.json() == {
         "id": str(mock_table.id),
         "name": mock_table.name,
+        "audit_enabled": True,
         "columns": [],
     }
     mock_svc.get_table.assert_awaited_once_with(

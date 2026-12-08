@@ -136,7 +136,7 @@ class WebhookCreate(BaseModel):
     status: WebhookStatus = "offline"
     methods: list[WebhookMethod] = Field(
         default_factory=lambda: ["POST"], description="Methods to allow"
-    )
+    )  # ty: ignore[invalid-assignment]
     entrypoint_ref: str | None = None
     allowlisted_cidrs: list[str] = Field(default_factory=list)
     include_headers: bool = False

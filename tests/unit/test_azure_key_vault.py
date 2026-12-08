@@ -77,7 +77,7 @@ def http_error(
     """An SDK error as Key Vault raises it, with a message that must not leak."""
     error = cls(message=f"planted vendor text {CLIENT_SECRET}")
     error.status_code = status
-    error.error = SimpleNamespace(code=code) if code else None  # pyright: ignore[reportAttributeAccessIssue]
+    error.error = SimpleNamespace(code=code) if code else None  # ty: ignore[invalid-assignment]
     return error
 
 
@@ -428,7 +428,7 @@ def test_tenant_and_client_must_be_ids() -> None:
     with pytest.raises(ValidationError):
         AzureKeyVaultStoreConfig(
             vault_url=VAULT_URL,
-            tenant_id="contoso.onmicrosoft.com",  # pyright: ignore[reportArgumentType]
+            tenant_id="contoso.onmicrosoft.com",
             client_id=CLIENT_ID,
         )
 

@@ -62,6 +62,7 @@ from tracecat.agent.backends.registry import (
 from tracecat.agent.backends.selection import select_backend_id
 from tracecat.agent.backends.types import (
     AgentControlRejected,
+    AgentControlUncertain,
     SessionCleanup,
     SessionDeleteContext,
     SessionDispatchUncertain,
@@ -86,6 +87,15 @@ from tracecat.agent.control.schemas import (
 )
 from tracecat.agent.llm import LLMCompletionError
 from tracecat.agent.mcp.metadata import sanitize_message_tool_inputs
+from tracecat.agent.peers.roster import AgentPeerRosterService
+from tracecat.agent.peers.types import (
+    PeerAccessError,
+    PeerBusyError,
+    PeerDelivery,
+    PeerDeliveryResult,
+    PeerInfo,
+    PeerTicket,
+)
 from tracecat.agent.preset.prompts import AgentPresetBuilderPrompt
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.references.prompts import artifact_mention_prompt
@@ -189,6 +199,7 @@ from tracecat.chat.tools import (
     get_default_tools,
 )
 from tracecat.concurrency import rejoin_future_on_cancel
+from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentSession,
     AgentSessionHistory,
@@ -232,6 +243,11 @@ AGENT_SESSION_EXECUTION_SCOPES: frozenset[str] = frozenset(
 _background_tasks: set[asyncio.Task[None]] = set()
 # Caps both the attempts a message's run lookup walks and a start's retries.
 _MESSAGE_ADMISSION_TRIES = 5
+# Base wait before retrying a peer message whose recipient's turn is settling.
+_PEER_SETTLE_BACKOFF_SECONDS = 0.5
+
+# How a peer message joins a busy session; see ``_peer_join``.
+type _PeerJoin = Literal["steer", "queue", "wait"]
 # Session kinds a service may start with no owning user. Without an owner,
 # anyone in the workspace who may run agents may act on them.
 _SHARED_WHEN_OWNERLESS = frozenset(
@@ -324,6 +340,17 @@ def refuse_channel_envelope(prompt: str) -> None:
         )
 
 
+def refuse_peer_text(text: str) -> None:
+    """Refuse peer text the agent runtime would read as a command or a channel message.
+
+    A root prompt whose first word is ``/compact`` compacts the session instead
+    of reaching the model, and the runtime's queue accepts it; a peer must not.
+    """
+    if text.split(maxsplit=1)[:1] == ["/compact"]:
+        raise TracecatValidationError("A peer message can't be a /compact command")
+    refuse_channel_envelope(text)
+
+
 def _extract_vercel_user_prompt(ui_message: Any) -> str | None:
     # A retried channel message resends its envelope, not just its text.
     if (retried := _retried_channel_message(ui_message)) is not None:
@@ -407,6 +434,18 @@ class MessageAdmission:
             raise session_backend_not_entitled(
                 self.missing_entitlement, entity_type=self.entity_type
             )
+
+
+def _peer_message_text(from_session_id: uuid.UUID, text: str) -> str:
+    """A peer agent's message as its recipient reads it: who sent it, then the text.
+
+    It names the sender by ID only: its title is shown only to those who may act
+    on it, and the recipient's readers may not.
+    """
+    return (
+        f"Message from peer agent session {from_session_id}. Reply by sending a"
+        f" peer message to session {from_session_id} if a reply is needed.\n\n{text}"
+    )
 
 
 def _display_text(text: str, *, origin: UserMessageOrigin | None) -> str:
@@ -2531,11 +2570,15 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None = None,
         prompt_run_id: uuid.UUID | None = None,
         trigger_id: uuid.UUID | None = None,
+        from_session_id: uuid.UUID | None = None,
+        hop_count: int | None = None,
     ) -> None:
         """Build the turn's config and start it as ``run_id`` on a validated session.
 
         ``prompt_run_id``: the run that first sent a retried prompt.
         ``trigger_id``: the trigger that sent the prompt, if any.
+        ``from_session_id`` and ``hop_count``: the peer agent session that sent
+        the prompt and its hop count; None for a person's prompt.
         """
         session_id = agent_session.id
         # Titling eligibility must be decided before the workflow spawns: the
@@ -2584,6 +2627,8 @@ class AgentSessionService(BaseWorkspaceService):
                     author_id=author_id,
                     prompt_run_id=prompt_run_id,
                     trigger_id=trigger_id,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
                 )
             )
 
@@ -2957,12 +3002,15 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None = None,
         origin: UserMessageOrigin = UserMessageOrigin.CHANNEL,
         trigger_id: uuid.UUID | None = None,
+        from_session_id: uuid.UUID | None = None,
+        hop_count: int | None = None,
     ) -> RunStarted:
         """Start a turn for the message, recording ``author_id`` as its author.
 
         ``origin`` is where the message entered: channel ingress by default, or
         ``TRACECAT`` for a caller inside Tracecat, such as a trigger.
         ``trigger_id`` is that trigger, set on the turn as ``TracecatTriggerId``.
+        ``from_session_id`` and ``hop_count`` attribute a peer agent's message.
 
         A retry of the same ``request_id`` returns the run the first attempt
         started and re-issues a start whose outcome was lost. Recovery may
@@ -3010,6 +3058,8 @@ class AgentSessionService(BaseWorkspaceService):
                     author_id=author_id,
                     stream_id=uuid.uuid4(),
                     trigger_id=trigger_id,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
                 )
                 return RunStarted(run_id=run_id)
             except TurnAlreadyStarted:
@@ -3231,6 +3281,394 @@ class AgentSessionService(BaseWorkspaceService):
         return (
             RunSteered(run_id=curr_run_id) if steered else RunBusy(run_id=curr_run_id)
         )
+
+    async def list_peer_sessions(
+        self, session_id: uuid.UUID, *, sender_user_id: UserID | None
+    ) -> list[PeerInfo]:
+        """The peers a session may message: the other sessions in its group that
+        the person running its turn may act on.
+
+        Raises:
+            PeerAccessError: If the session is in no group, no person runs its
+                turn, or that person no longer holds ``agent:execute`` here.
+        """
+        roster = AgentPeerRosterService(self.session, self.role)
+        peers = await roster.list_peers(session_id)
+        acting = await self._peer_sender_service(sender_user_id)
+        peer_sessions = await self.session.scalars(
+            select(AgentSession).where(
+                AgentSession.workspace_id == self.workspace_id,
+                AgentSession.id.in_([peer.session_id for peer in peers]),
+            )
+        )
+        access = await acting.sessions_access(peer_sessions.all())
+        return [
+            peer
+            for peer in peers
+            if (peer_access := access.get(peer.session_id)) is not None
+            and peer_access.act
+        ]
+
+    async def deliver_peer_message(
+        self,
+        *,
+        from_session_id: uuid.UUID,
+        to_session_id: uuid.UUID,
+        text: str,
+        interrupt: bool = False,
+        sender_user_id: UserID | None,
+    ) -> PeerDeliveryResult:
+        """Deliver one agent session's message to a peer in its group; never waits.
+
+        Both sessions must be in the same peer group, and the group's hop and
+        turn budgets must allow the message. The message acts as
+        ``sender_user_id``, the person running the sending turn as its signed
+        token says: they must hold ``agent:execute`` and be able to act on the
+        peer's session, as the chat API requires, and the peer's turn runs with
+        their access. It has no person author: authorship would grant them
+        participation in the peer's session.
+
+        An idle peer starts a turn with it. A busy peer gets it queued behind
+        its running turn, or steered into that turn when ``interrupt`` is set;
+        a queue that refuses it because the turn is settling sends it as a new
+        turn instead. A queued message's turn runs as the sender, its role and
+        config resolved when it starts, so any busy peer can queue it. A steered
+        message runs on the running turn's identity, so the message steers only
+        a turn that can only be the sender's, and is queued otherwise. An outcome
+        that is lost is reported as ``UNCERTAIN`` rather than raised, so the
+        sender does not send it again. Replies come back the same way, as new
+        messages to the sender.
+
+        Raises:
+            TracecatValidationError: If the sender messages itself, or the text
+                is a ``/compact`` command or a channel message.
+            PeerAccessError: If both sessions are not in the same group, checked
+                again before every start, queue and steer; if no person runs the
+                sending turn; or if they may not message the peer's session.
+            PeerBudgetExceededError: If the hop or turn budget is spent.
+            PeerBusyError: If the peer is busy and can neither queue nor steer,
+                or stayed busy with a turn the message can't join.
+            SessionAwaitingApprovalsError: If the peer waits for approvals.
+        """
+        refuse_peer_text(text)
+        roster = AgentPeerRosterService(self.session, self.role)
+        await roster.shared_group(
+            from_session_id=from_session_id, to_session_id=to_session_id
+        )
+        # Act as the person running the sending turn, so the peer's turn gets
+        # that person's tools and access, never more.
+        acting = await self._peer_sender_service(sender_user_id)
+        await acting._require_actable_session(to_session_id)
+        ticket = await roster.admit(
+            from_session_id=from_session_id, to_session_id=to_session_id
+        )
+        try:
+            body = _peer_message_text(from_session_id, text)
+            # Scope checks read the context role: make it the sender's, not the
+            # gateway's, for the whole dispatch and the tasks it spawns.
+            role_token = ctx_role.set(acting.role)
+            try:
+                delivery, run_id = await acting._dispatch_peer_message(
+                    to_session_id,
+                    ticket=ticket,
+                    from_session_id=from_session_id,
+                    body=body,
+                    interrupt=interrupt,
+                )
+            finally:
+                ctx_role.reset(role_token)
+        except (SessionDispatchUncertain, AgentControlUncertain):
+            # The peer may have the message: keep its ledger entry, and say so
+            # instead of failing, so the sender doesn't send it again under a
+            # new ID.
+            return PeerDeliveryResult(
+                message_id=ticket.message_id,
+                delivery=PeerDelivery.UNCERTAIN,
+                run_id=None,
+                hop_count=ticket.hop_count,
+            )
+        except Exception:
+            await self.session.rollback()
+            await roster.withdraw(ticket.message_id)
+            raise
+        return PeerDeliveryResult(
+            message_id=ticket.message_id,
+            delivery=delivery,
+            run_id=run_id,
+            hop_count=ticket.hop_count,
+        )
+
+    async def _dispatch_peer_message(
+        self,
+        session_id: uuid.UUID,
+        *,
+        ticket: PeerTicket,
+        from_session_id: uuid.UUID,
+        body: str,
+        interrupt: bool,
+    ) -> tuple[PeerDelivery, uuid.UUID]:
+        """Start a turn with the message, or queue or steer it into the running one."""
+        # The ledger entry's ID keys every attempt, so a retry never delivers twice.
+        request_id = str(ticket.message_id)
+        # How to join a busy peer, picked once, so one ID never both steers and queues.
+        join: _PeerJoin | None = None
+        for attempt in range(_MESSAGE_ADMISSION_TRIES):
+            if attempt:
+                # A refused queue means the running turn is settling; let it finish.
+                await asyncio.sleep(_PEER_SETTLE_BACKOFF_SECONDS * attempt)
+            await self._require_peers(from_session_id, session_id)
+            try:
+                started = await self.start_message(
+                    session_id,
+                    text=body,
+                    request_id=request_id,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
+                    origin=UserMessageOrigin.TRACECAT,
+                    from_session_id=from_session_id,
+                    hop_count=ticket.hop_count,
+                )
+                return PeerDelivery.STARTED, started.run_id
+            except SessionTurnActiveError:
+                pass
+            delivered, join = await self._peer_into_running_turn(
+                session_id,
+                request_id=request_id,
+                from_session_id=from_session_id,
+                hop_count=ticket.hop_count,
+                body=body,
+                interrupt=interrupt,
+                join=join,
+            )
+            if delivered is not None:
+                return delivered
+        raise PeerBusyError(
+            f"Session {session_id} stayed busy; send the message again later"
+        )
+
+    async def _peer_into_running_turn(
+        self,
+        session_id: uuid.UUID,
+        *,
+        request_id: str,
+        from_session_id: uuid.UUID,
+        hop_count: int,
+        body: str,
+        interrupt: bool,
+        join: _PeerJoin | None,
+    ) -> tuple[tuple[PeerDelivery, uuid.UUID] | None, _PeerJoin | None]:
+        """Queue or steer the message into the running turn.
+
+        Returns the delivery, or None to start a turn instead, and how this
+        delivery joins a busy peer, once picked.
+        """
+        agent_session, backend, admission = await self._load_message_session(
+            session_id, request_id
+        )
+        # This message's own turn may have started since the refused start.
+        message_run = await self._message_run(backend, session_id, request_id)
+        if isinstance(message_run, RunStarted):
+            return (PeerDelivery.STARTED, message_run.run_id), join
+        admission.raise_if_refused()
+        await self._reload_current_run(agent_session)
+        if agent_session.curr_run_id == message_run:
+            if await backend.turn_start_state(message_run) == "started":
+                return (PeerDelivery.STARTED, message_run), join
+            raise SessionDispatchUncertain(
+                "This message's run is reserved but its start is unconfirmed"
+            )
+        lifecycle, curr_run_id = await self.get_turn_lifecycle(agent_session)
+        if lifecycle is not TurnLifecycle.RUNNING or curr_run_id is None:
+            return None, join
+        if join is None:
+            join = await self._peer_join(agent_session, backend, interrupt=interrupt)
+        if join == "wait":
+            return None, join
+
+        steer = join == "steer"
+        await self._require_peers(from_session_id, session_id)
+        try:
+            if steer:
+                # The message's run id doubles as its steer id, deduplicated per session.
+                accepted = await backend.steer(
+                    curr_run_id,
+                    message_run,
+                    body,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
+                    origin=UserMessageOrigin.TRACECAT,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
+                )
+            else:
+                # A queued message starts the next turn as this run id.
+                accepted = await backend.enqueue(
+                    curr_run_id,
+                    message_run,
+                    body,
+                    # A peer's message has no person author: authorship grants
+                    # participation, and the runtime refuses both set at once.
+                    author_id=None,
+                    origin=UserMessageOrigin.TRACECAT,
+                    # The queued turn re-resolves the sender's role when it starts.
+                    run_as_user_id=self.role.user_id,
+                    from_session_id=from_session_id,
+                    hop_count=hop_count,
+                )
+        except AgentControlRejected:
+            accepted = False
+        if not accepted:
+            return None, join
+        if steer:
+            return (PeerDelivery.STEERED, curr_run_id), join
+        return (PeerDelivery.QUEUED, message_run), join
+
+    async def _peer_join(
+        self,
+        agent_session: AgentSession,
+        backend: AgentBackend[Any, Any],
+        *,
+        interrupt: bool,
+    ) -> _PeerJoin:
+        """How a peer message joins a busy session: steer, queue, or wait for the turn.
+
+        A queued message's turn re-resolves the sender's role when it starts, so
+        queueing is safe for any peer. A steered message runs on the running
+        turn's identity, so it steers only a turn that can only be the sender's;
+        an interrupt into any other turn is queued instead.
+
+        Raises:
+            PeerBusyError: If the peer's agent runtime can neither queue nor steer.
+        """
+        if not backend.enqueuing and not backend.steering:
+            raise PeerBusyError(
+                "The peer is busy and its agent runtime cannot queue messages"
+            )
+        if (interrupt or not backend.enqueuing) and backend.steering:
+            if await self._only_owner_runs_turns(agent_session):
+                return "steer"
+        return "queue" if backend.enqueuing else "wait"
+
+    async def _peer_sender_service(
+        self, sender_user_id: UserID | None
+    ) -> AgentSessionService:
+        """This service acting as the person running the sending turn."""
+        return AgentSessionService(
+            self.session, role=await self._peer_sender_role(sender_user_id)
+        )
+
+    async def _peer_sender_role(self, sender_user_id: UserID | None) -> Role:
+        """The role a peer message acts as: the sending turn's person, in this workspace.
+
+        Raises:
+            PeerAccessError: If no person runs the sending turn, they or their
+                organization are inactive, or they no longer hold
+                ``agent:execute`` here.
+        """
+        if sender_user_id is None:
+            raise PeerAccessError(
+                "Only a turn a person runs can message peers; this one runs as a service"
+            )
+        if self.role.organization_id is None:
+            raise PeerAccessError("Peer messages need an organization")
+        # A suspension keeps role assignments, so scopes alone would still pass.
+        user = await self.session.get(User, sender_user_id)
+        organization_active = await self.session.scalar(
+            select(Organization.is_active).where(
+                Organization.id == self.role.organization_id
+            )
+        )
+        if user is None or not user.is_active or not organization_active:
+            raise PeerAccessError(
+                "The person running this session, or their organization, is inactive"
+            )
+        # Live, not cached: a revoked role stops delivery at once.
+        scopes = await query_effective_scopes(
+            self.session,
+            sender_user_id,
+            self.role.organization_id,
+            self.workspace_id,
+        )
+        if not has_scope(scopes, "agent:execute"):
+            raise PeerAccessError(
+                "The person running this session can no longer run agents in this workspace"
+            )
+        return Role(
+            type="user",
+            user_id=sender_user_id,
+            workspace_id=self.workspace_id,
+            organization_id=self.role.organization_id,
+            service_id="tracecat-mcp",
+            scopes=scopes,
+        )
+
+    async def _require_actable_session(self, session_id: uuid.UUID) -> None:
+        """Refuse a session this role may not run a turn in, as the chat API would.
+
+        The role must be able to act on it, a preset builder needs
+        ``agent:update``, and a Workspace Chat session needs the entitlement.
+
+        Raises:
+            TracecatAuthorizationError: If any of these fails.
+        """
+        target = await self.get_session(session_id)
+        if target is None or not (await self.session_access(target)).act:
+            raise TracecatAuthorizationError(
+                f"This person cannot act on session {session_id}"
+            )
+        if target.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER and not (
+            self.role.scopes is not None and has_scope(self.role.scopes, "agent:update")
+        ):
+            raise TracecatAuthorizationError(
+                f"Session {session_id} edits an agent, which needs agent:update"
+            )
+        if target.id in await self.get_workspace_chat_session_ids(
+            [target.id]
+        ) and not await is_workspace_chat_entitled(self.session, self.role):
+            raise TracecatAuthorizationError(
+                f"Session {session_id} needs Workspace Chat, which isn't available"
+            )
+
+    async def _only_owner_runs_turns(self, agent_session: AgentSession) -> bool:
+        """Whether every turn in the session runs as this role's user.
+
+        True only for a session the user owns that nobody else can start a turn
+        in: not a workflow's (shared with every agent runner), not linked to a
+        channel thread, and with no message from another person.
+        """
+        if (
+            agent_session.created_by is None
+            or agent_session.created_by != self.role.user_id
+            or agent_session.entity_type == AgentSessionEntity.WORKFLOW
+        ):
+            return False
+        if await self.channel_linked_session_ids([agent_session.id]):
+            return False
+        other_author = await self.session.scalar(
+            select(
+                exists().where(
+                    AgentSessionHistory.session_id == agent_session.id,
+                    AgentSessionHistory.author_id.is_not(None),
+                    AgentSessionHistory.author_id != agent_session.created_by,
+                )
+            )
+        )
+        await self.session.commit()
+        return not other_author
+
+    async def _require_peers(
+        self, from_session_id: uuid.UUID, to_session_id: uuid.UUID
+    ) -> None:
+        """Re-check both sessions share a group and this role may still message the
+        peer, then commit before any control call."""
+        roster = AgentPeerRosterService(self.session, self.role)
+        await roster.shared_group(
+            from_session_id=from_session_id, to_session_id=to_session_id
+        )
+        await self._require_actable_session(to_session_id)
+        await self.session.commit()
 
     async def _load_message_session(
         self, session_id: uuid.UUID, request_id: str
@@ -3965,9 +4403,7 @@ class AgentSessionService(BaseWorkspaceService):
         author_ids = {entry.author_id for entry in entries if entry.author_id}
         if not author_ids:
             return {}
-        users = await self.session.scalars(
-            select(User).where(User.id.in_(author_ids))  # pyright: ignore[reportAttributeAccessIssue]
-        )
+        users = await self.session.scalars(select(User).where(User.id.in_(author_ids)))  # ty: ignore[missing-attribute]
         return {user.id: MessageAuthor.model_validate(user) for user in users}
 
     async def _name_linked_channel_senders(self, messages: list[ChatMessage]) -> None:

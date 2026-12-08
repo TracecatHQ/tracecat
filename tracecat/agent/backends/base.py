@@ -65,7 +65,7 @@ from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import AgentSession
 from tracecat.dsl.client import get_temporal_client
-from tracecat.exceptions import TracecatConflictError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.logger import logger
 from tracecat.temporal.fairness import org_priority
 from tracecat.workflow.executions.correlation import build_agent_session_correlation_id
@@ -500,6 +500,7 @@ class AgentBackend[InputT, OutputT](ABC):
         session_id = session.id
         dispatch = TurnDispatchClient(client.service_client, context.db.commit)
         commit_reconciled = False
+        failure: Exception | None = None
         try:
             args = await self.build_workflow_args(workflow_context(context))
             search_attributes = self._search_attributes(context, trigger_link)
@@ -517,7 +518,7 @@ class AgentBackend[InputT, OutputT](ABC):
             # Plugin configuration has already been applied to this snapshot;
             # rerunning plugins could replace the request-scoped service client.
             dispatch_client = Client(
-                **{**client.config(), "service_client": dispatch, "plugins": []}
+                **{**client.config(), "service_client": dispatch, "plugins": []}  # ty: ignore[invalid-argument-type]
             )
             await dispatch_client.start_workflow(
                 self.workflow.run,
@@ -536,7 +537,8 @@ class AgentBackend[InputT, OutputT](ABC):
             if not dispatch.committed:
                 await context.db.rollback()
             raise
-        except Exception:
+        except Exception as exc:
+            failure = exc
             if not dispatch.committed:
                 if dispatch.commit_attempted and not reissue:
                     commit_reconciled = await self._reconcile_failed_commit(
@@ -556,6 +558,13 @@ class AgentBackend[InputT, OutputT](ABC):
         if not dispatch.committed:
             if dispatch.commit_attempted and not commit_reconciled:
                 raise SessionDispatchUncertain("Dispatch requires reconciliation")
+            if (
+                isinstance(failure, TracecatValidationError)
+                and not dispatch.commit_attempted
+            ):
+                # The backend refused the turn's input, such as peer text it won't
+                # run, before anything was reserved: keep the refusal's type.
+                raise failure
             raise RuntimeError("Agent workflow start failed before dispatch")
         if dispatch.already_started:
             # An earlier start of this run holds the ID, maybe a concurrent retry's,
@@ -680,7 +689,7 @@ class AgentBackend[InputT, OutputT](ABC):
             client = await get_temporal_client()
         return client.get_workflow_handle_for(
             self.workflow.run, self.workflow_id(run_id)
-        )
+        )  # ty: ignore[invalid-explicit-return]
 
     async def _run_control[ResultT](
         self,
@@ -725,7 +734,7 @@ class AgentBackend[InputT, OutputT](ABC):
         resumed = await self._run_control(
             run_id,
             lambda handle: handle.execute_update(
-                self.workflow.set_approvals,
+                self.workflow.set_approvals,  # ty: ignore[missing-attribute]
                 submission,
                 id=f"set-approvals:{submission.new_stream_id}",
             ),
@@ -869,7 +878,7 @@ class AgentBackend[InputT, OutputT](ABC):
         await self._run_control(
             run_id,
             lambda handle: handle.execute_update(
-                self.workflow.request_cancel,
+                self.workflow.request_cancel,  # ty: ignore[missing-attribute]
                 WorkflowCancelRequest(reason="user_cancel"),
                 id=f"cancel:{run_id}",
             ),

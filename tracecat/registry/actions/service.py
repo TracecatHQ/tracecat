@@ -111,10 +111,10 @@ class _CachedOrgManifest:
     json_size: int
 
 
-_platform_manifests: LRUCache[uuid.UUID, RegistryVersionManifest] = LRUCache(
+_platform_manifests: LRUCache[uuid.UUID, RegistryVersionManifest] = LRUCache(  # ty: ignore[invalid-type-form]
     maxsize=PLATFORM_MANIFEST_CACHE_SIZE
 )
-_org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(
+_org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(  # ty: ignore[invalid-type-form]
     maxsize=ORG_MANIFEST_CACHE_MAX_JSON_BYTES,
     getsizeof=lambda entry: entry.json_size,
 )
@@ -138,7 +138,7 @@ class _ActionListCacheKey:
     include_locked: bool
 
 
-_action_lists: LRUCache[_ActionListCacheKey, bytes] = LRUCache(
+_action_lists: LRUCache[_ActionListCacheKey, bytes] = LRUCache(  # ty: ignore[invalid-type-form]
     maxsize=ACTION_LIST_CACHE_MAX_BYTES,
     getsizeof=len,
 )
@@ -160,7 +160,7 @@ class _RegistryState:
     custom_registry_enabled: bool
 
 
-_registry_states: TTLCache[uuid.UUID, _RegistryState] = TTLCache(
+_registry_states: TTLCache[uuid.UUID, _RegistryState] = TTLCache(  # ty: ignore[invalid-type-form]
     maxsize=REGISTRY_STATE_CACHE_MAX_ORGS,
     ttl=REGISTRY_STATE_CACHE_TTL_SECONDS,
 )

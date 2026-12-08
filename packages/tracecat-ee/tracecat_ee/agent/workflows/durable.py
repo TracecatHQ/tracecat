@@ -596,7 +596,6 @@ class _PendingTurn:
 @workflow.defn
 class DurableAgentWorkflow:
     # Instance variables initialized in run() before _run_with_agent_executor()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
 
@@ -1575,6 +1574,7 @@ class DurableAgentWorkflow:
             user_prompt=args.agent_args.user_prompt,
             origin=args.agent_args.origin,
             author_id=args.agent_args.author_id,
+            from_session_id=args.agent_args.from_session_id,
             config=cfg,
             role=self.role,
             mcp_auth_token=compiled_run.root.mcp_auth_token,
@@ -1811,6 +1811,7 @@ class DurableAgentWorkflow:
                     user_prompt=args.agent_args.user_prompt,
                     origin=args.agent_args.origin,
                     author_id=args.agent_args.author_id,
+                    from_session_id=args.agent_args.from_session_id,
                     config=cfg,
                     role=self.role,
                     mcp_auth_token=compiled_run.root.mcp_auth_token,

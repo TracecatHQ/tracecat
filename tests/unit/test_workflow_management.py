@@ -1131,7 +1131,7 @@ async def test_locked_action_results_skips_unusable_locks(
             raise TracecatNotFoundError("gone")
         return sources[exec_id]
 
-    fake_exec.get_rerun_source = _get_rerun_source  # type: ignore[attr-defined]
+    fake_exec.get_rerun_source = _get_rerun_source  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     fixed = object()
     match = MagicMock(return_value=SimpleNamespace(fixed={"a": fixed}))
     monkeypatch.setattr(management, "match_rerun_actions", match)
@@ -1184,7 +1184,7 @@ async def test_list_lock_statuses_flags_only_missing_runs(
             raise RuntimeError("temporal unavailable")
         return None if exec_id == gone else object()
 
-    fake_exec.get_execution = _get_execution  # type: ignore[attr-defined]
+    fake_exec.get_execution = _get_execution  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
 
     statuses = await service.list_lock_statuses(wf_id)
 

@@ -130,6 +130,10 @@ class CaseEventType(StrEnum):
     PARENT_CHANGED = "parent_changed"
     SUB_CASES_ADDED = "sub_cases_added"
     SUB_CASES_REMOVED = "sub_cases_removed"
+    CASE_DELETED = "case_deleted"
+    DESCRIPTION_CHANGED = "description_changed"
+    TASK_UPDATED = "task_updated"
+    DURATION_CHANGED = "duration_changed"
 
 
 class CaseTaskStatus(StrEnum):

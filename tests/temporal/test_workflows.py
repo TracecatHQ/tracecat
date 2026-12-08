@@ -3197,7 +3197,7 @@ async def test_workflow_join_unreachable(
             },
         ],
     }
-    dsl = DSLInput(**dsl_data)
+    dsl = DSLInput(**dsl_data)  # ty: ignore[invalid-argument-type]
     test_name = f"test_workflow_join_unreachable-{dsl.title}"
     wf_exec_id = generate_test_exec_id(test_name)
     client = await get_temporal_client()
@@ -3294,7 +3294,7 @@ async def test_workflow_join_run_if_skip_ok(
             "join": "${{ ACTIONS.join.result }}",
         },
     }
-    dsl = DSLInput(**dsl_data)
+    dsl = DSLInput(**dsl_data)  # ty: ignore[invalid-argument-type]
     test_name = f"test_workflow_join_run_if_skip_ok-{dsl.title}"
     wf_exec_id = generate_test_exec_id(test_name)
     client = await get_temporal_client()

@@ -231,7 +231,7 @@ class ScimUserRequest(ScimModel):
     failure, but nothing here maps onto a Tracecat column.
     """
 
-    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.USER])
+    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.USER])  # ty: ignore[invalid-assignment]
     user_name: str = Field(alias="userName", max_length=USER_NAME_MAX_LENGTH)
     # Bounded by the stored column, so an oversized id is 400 invalidValue
     # rather than a database error the provider reads as 500.
@@ -269,7 +269,7 @@ class ScimUserRequest(ScimModel):
 class ScimUserResource(ScimModel):
     """A User resource as returned to the provider."""
 
-    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.USER])
+    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.USER])  # ty: ignore[invalid-assignment]
     id: str
     user_name: str = Field(alias="userName", serialization_alias="userName")
     external_id: str | None = Field(
@@ -294,7 +294,7 @@ class ScimGroupMemberRef(ScimModel):
 class ScimGroupRequest(ScimModel):
     """An inbound Group resource on POST or PUT."""
 
-    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.GROUP])
+    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.GROUP])  # ty: ignore[invalid-assignment]
     display_name: str = Field(alias="displayName", max_length=DISPLAY_NAME_MAX_LENGTH)
     external_id: str | None = Field(
         default=None, alias="externalId", max_length=EXTERNAL_ID_MAX_LENGTH
@@ -313,7 +313,7 @@ class ScimGroupRequest(ScimModel):
 class ScimGroupResource(ScimModel):
     """A Group resource as returned to the provider."""
 
-    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.GROUP])
+    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.GROUP])  # ty: ignore[invalid-assignment]
     id: str
     display_name: str = Field(alias="displayName", serialization_alias="displayName")
     external_id: str | None = Field(
@@ -326,7 +326,7 @@ class ScimGroupResource(ScimModel):
 class ScimListResponse(ScimModel):
     """The envelope every SCIM query returns, paginated 1-based."""
 
-    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.LIST_RESPONSE])
+    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.LIST_RESPONSE])  # ty: ignore[invalid-assignment]
     total_results: int = Field(alias="totalResults", serialization_alias="totalResults")
     start_index: int = Field(alias="startIndex", serialization_alias="startIndex")
     items_per_page: int = Field(
@@ -359,7 +359,7 @@ class ScimPatchOperation(ScimModel):
 class ScimPatchOp(ScimModel):
     """A PATCH request body."""
 
-    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.PATCH_OP])
+    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.PATCH_OP])  # ty: ignore[invalid-assignment]
     operations: list[ScimPatchOperation] = Field(
         alias="Operations", serialization_alias="Operations", min_length=1
     )
@@ -368,7 +368,7 @@ class ScimPatchOp(ScimModel):
 class ScimError(ScimModel):
     """The error envelope. ``status`` is a string by specification."""
 
-    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.ERROR])
+    schemas: list[str] = Field(default_factory=lambda: [ScimSchema.ERROR])  # ty: ignore[invalid-assignment]
     detail: str
     status: str
     scim_type: str | None = Field(

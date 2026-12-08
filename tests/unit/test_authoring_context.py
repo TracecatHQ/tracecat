@@ -200,7 +200,7 @@ class TestBuildEnabledModels:
             lambda role, session=None: _AsyncContext(_AccessService()),
         )
 
-        models = await build_enabled_models(role=role)  # type: ignore[arg-type]
+        models = await build_enabled_models(role=role)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         assert len(models) == 1
         assert models[0].catalog_id == str(catalog_id)
@@ -223,7 +223,7 @@ class TestBuildEnabledModels:
             _fail,
         )
 
-        assert await build_enabled_models(role=role) == []  # type: ignore[arg-type]
+        assert await build_enabled_models(role=role) == []  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     async def test_empty_without_workspace(
         self, monkeypatch: pytest.MonkeyPatch
@@ -241,7 +241,7 @@ class TestBuildEnabledModels:
             _fail,
         )
 
-        assert await build_enabled_models(role=role) == []  # type: ignore[arg-type]
+        assert await build_enabled_models(role=role) == []  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 class TestComputeAttributedUserScopes:
@@ -371,7 +371,7 @@ class TestAuthoringContextRouteCallerScoping:
         try:
             await internal_router.get_authoring_context(
                 role=role,
-                session=None,  # type: ignore[arg-type]
+                session=None,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
                 params=WorkflowAuthoringContextRequest(),
             )
         finally:

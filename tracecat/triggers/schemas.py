@@ -443,7 +443,7 @@ class WebhookTriggerConfig(Schema):
         default_factory=lambda: ["POST"],
         min_length=1,
         description="HTTP methods the webhook accepts",
-    )
+    )  # ty: ignore[invalid-assignment]
     allowlisted_cidrs: list[str] = Field(
         default_factory=list,
         description="IPv4 addresses or CIDR ranges allowed to call the webhook."

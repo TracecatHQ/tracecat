@@ -881,13 +881,10 @@ async def list_events_with_users(
     case_id: ExecutorCaseIDPath,
 ) -> CaseEventsWithUsers:
     service = CasesService(session, role)
-    case = await service.get_case(case_id)
-    if case is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND,
-            detail=f"Case with ID {case_id} not found",
-        )
-    return await service.events.list_events_with_users(case)
+    try:
+        return await service.events.list_events_with_users(case_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e
 
 
 class CaseMetricsRequest(Schema):

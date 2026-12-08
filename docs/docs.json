@@ -755,5 +755,10 @@
     "socials": {
       "github": "https://github.com/TracecatHQ/tracecat"
     }
+  },
+  "integrations": {
+    "ga4": {
+      "measurementId": "G-2W9GWD8JNQ"
+    }
   }
 }
