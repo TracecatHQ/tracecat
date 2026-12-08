@@ -8,6 +8,7 @@ from typing import cast
 from claude_agent_sdk.types import EffortLevel, ThinkingConfig
 
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import routes_to_claude
 
 # Levels the CLI's ``--effort`` takes; the effort, not the budget, sets the depth.
 _CLAUDE_EFFORT_LEVELS = frozenset(
@@ -33,8 +34,7 @@ class ClaudeCodeReasoningOptions:
 
 def is_claude_model(*, model_provider: str, model_name: str) -> bool:
     """Whether the gateway forwards Claude Code's native thinking params."""
-    # Mirrors LiteLLM's Claude-family check for /v1/messages translation.
-    return model_provider == "anthropic" or "claude" in model_name.lower()
+    return routes_to_claude(f"{model_provider}/{model_name}")
 
 
 def claude_code_reasoning_levels(
