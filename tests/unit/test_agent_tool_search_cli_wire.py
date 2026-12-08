@@ -23,20 +23,32 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import uvicorn
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from fastmcp import FastMCP
 from fastmcp.tools.base import Tool, ToolResult
+from litellm.llms.anthropic.experimental_pass_through.adapters.transformation import (
+    LiteLLMAnthropicMessagesAdapter,
+)
+from litellm.llms.anthropic.experimental_pass_through.responses_adapters.transformation import (
+    LiteLLMAnthropicToResponsesAPIAdapter,
+)
+from litellm.types.llms.anthropic import AnthropicMessagesRequest
 
+from tracecat.agent.litellm_compat import (
+    PROVIDER_MAX_TOOLS_PER_REQUEST,
+    apply_patch,
+)
 from tracecat.agent.runtime.claude_code.runtime import (
     AGENT_TOOL_NAMES,
     DISALLOWED_TOOLS,
     INTERNET_TOOLS,
 )
 from tracecat.agent.tool_search import (
+    ALWAYS_LOAD_MAX_TOOLS,
     ANTHROPIC_ALWAYS_LOAD_META_KEY,
     NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD,
 )
@@ -54,10 +66,12 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _start_fake_anthropic_server() -> tuple[
-    ThreadingHTTPServer, int, list[dict[str, Any]]
-]:
+def _start_fake_anthropic_server(
+    *,
+    first_turn_tool_search_query: dict[str, Any] | None = None,
+) -> tuple[ThreadingHTTPServer, int, list[dict[str, Any]]]:
     recorded: list[dict[str, Any]] = []
+    message_turn = [0]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -78,54 +92,127 @@ def _start_fake_anthropic_server() -> tuple[
                 )
                 return
 
+            message_turn[0] += 1
+            emit_tool_search = (
+                first_turn_tool_search_query is not None and message_turn[0] == 1
+            )
+
             if body.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                events = [
-                    (
-                        "message_start",
-                        {
-                            "type": "message_start",
-                            "message": {
-                                "id": "msg_wire_1",
-                                "type": "message",
-                                "role": "assistant",
-                                "model": body.get("model", "openai/gpt-6-luna"),
-                                "content": [],
-                                "stop_reason": None,
-                                "stop_sequence": None,
-                                "usage": {"input_tokens": 10, "output_tokens": 2},
+                if emit_tool_search:
+                    events = [
+                        (
+                            "message_start",
+                            {
+                                "type": "message_start",
+                                "message": {
+                                    "id": "msg_wire_1",
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "model": body.get("model", "openai/gpt-6-luna"),
+                                    "content": [],
+                                    "stop_reason": None,
+                                    "stop_sequence": None,
+                                    "usage": {"input_tokens": 10, "output_tokens": 10},
+                                },
                             },
-                        },
-                    ),
-                    (
-                        "content_block_start",
-                        {
-                            "type": "content_block_start",
-                            "index": 0,
-                            "content_block": {"type": "text", "text": ""},
-                        },
-                    ),
-                    (
-                        "content_block_delta",
-                        {
-                            "type": "content_block_delta",
-                            "index": 0,
-                            "delta": {"type": "text_delta", "text": "ok"},
-                        },
-                    ),
-                    ("content_block_stop", {"type": "content_block_stop", "index": 0}),
-                    (
-                        "message_delta",
-                        {
-                            "type": "message_delta",
-                            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-                            "usage": {"output_tokens": 2},
-                        },
-                    ),
-                    ("message_stop", {"type": "message_stop"}),
-                ]
+                        ),
+                        (
+                            "content_block_start",
+                            {
+                                "type": "content_block_start",
+                                "index": 0,
+                                "content_block": {
+                                    "type": "tool_use",
+                                    "id": "toolu_wire_search_1",
+                                    "name": "ToolSearch",
+                                    "input": {},
+                                },
+                            },
+                        ),
+                        (
+                            "content_block_delta",
+                            {
+                                "type": "content_block_delta",
+                                "index": 0,
+                                "delta": {
+                                    "type": "input_json_delta",
+                                    "partial_json": json.dumps(
+                                        first_turn_tool_search_query
+                                    ),
+                                },
+                            },
+                        ),
+                        (
+                            "content_block_stop",
+                            {"type": "content_block_stop", "index": 0},
+                        ),
+                        (
+                            "message_delta",
+                            {
+                                "type": "message_delta",
+                                "delta": {
+                                    "stop_reason": "tool_use",
+                                    "stop_sequence": None,
+                                },
+                                "usage": {"output_tokens": 10},
+                            },
+                        ),
+                        ("message_stop", {"type": "message_stop"}),
+                    ]
+                else:
+                    events = [
+                        (
+                            "message_start",
+                            {
+                                "type": "message_start",
+                                "message": {
+                                    "id": f"msg_wire_{message_turn[0]}",
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "model": body.get("model", "openai/gpt-6-luna"),
+                                    "content": [],
+                                    "stop_reason": None,
+                                    "stop_sequence": None,
+                                    "usage": {"input_tokens": 10, "output_tokens": 2},
+                                },
+                            },
+                        ),
+                        (
+                            "content_block_start",
+                            {
+                                "type": "content_block_start",
+                                "index": 0,
+                                "content_block": {"type": "text", "text": ""},
+                            },
+                        ),
+                        (
+                            "content_block_delta",
+                            {
+                                "type": "content_block_delta",
+                                "index": 0,
+                                "delta": {"type": "text_delta", "text": "ok"},
+                            },
+                        ),
+                        (
+                            "content_block_stop",
+                            {"type": "content_block_stop", "index": 0},
+                        ),
+                        (
+                            "message_delta",
+                            {
+                                "type": "message_delta",
+                                "delta": {
+                                    "stop_reason": "end_turn",
+                                    "stop_sequence": None,
+                                },
+                                "usage": {"output_tokens": 2},
+                            },
+                        ),
+                        ("message_stop", {"type": "message_stop"}),
+                    ]
                 for event_name, payload in events:
                     self.wfile.write(
                         f"event: {event_name}\ndata: {json.dumps(payload)}\n\n".encode()
@@ -134,12 +221,23 @@ def _start_fake_anthropic_server() -> tuple[
                 return
 
             resp = {
-                "id": "msg_wire_1",
+                "id": f"msg_wire_{message_turn[0]}",
                 "type": "message",
                 "role": "assistant",
                 "model": body.get("model", "openai/gpt-6-luna"),
-                "content": [{"type": "text", "text": "ok"}],
-                "stop_reason": "end_turn",
+                "content": (
+                    [
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_wire_search_1",
+                            "name": "ToolSearch",
+                            "input": first_turn_tool_search_query,
+                        }
+                    ]
+                    if emit_tool_search
+                    else [{"type": "text", "text": "ok"}]
+                ),
+                "stop_reason": "tool_use" if emit_tool_search else "end_turn",
                 "usage": {"input_tokens": 10, "output_tokens": 2},
             }
             encoded = json.dumps(resp).encode()
@@ -200,14 +298,15 @@ async def _wait_for_port(port: int, timeout_s: float = 5.0) -> None:
             await asyncio.sleep(0.05)
 
 
-async def _capture_turn_one_request(
+async def _capture_message_requests(
     *,
     api_port: int,
     mcp_port: int,
     recorded: list[dict[str, Any]],
     tool_count: int,
     enable_tool_search: str,
-) -> dict[str, Any]:
+    max_turns: int = 1,
+) -> list[dict[str, Any]]:
     recorded.clear()
     disallowed = [
         *[t for t in DISALLOWED_TOOLS if t not in AGENT_TOOL_NAMES],
@@ -241,7 +340,7 @@ async def _capture_turn_one_request(
                 "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             },
-            max_turns=1,
+            max_turns=max_turns,
         )
         async with ClaudeSDKClient(options=options) as client:
             await client.query("Say ok.")
@@ -254,7 +353,27 @@ async def _capture_turn_one_request(
         if req["path"].startswith("/v1/messages") and "count_tokens" not in req["path"]
     ]
     assert message_reqs, "expected at least one /v1/messages request from bundled CLI"
-    return message_reqs[0]
+    return message_reqs
+
+
+async def _capture_turn_one_request(
+    *,
+    api_port: int,
+    mcp_port: int,
+    recorded: list[dict[str, Any]],
+    tool_count: int,
+    enable_tool_search: str,
+) -> dict[str, Any]:
+    return (
+        await _capture_message_requests(
+            api_port=api_port,
+            mcp_port=mcp_port,
+            recorded=recorded,
+            tool_count=tool_count,
+            enable_tool_search=enable_tool_search,
+            max_turns=1,
+        )
+    )[0]
 
 
 @pytest.mark.anyio
@@ -330,3 +449,93 @@ async def test_bundled_cli_eager_below_threshold_and_always_load_above_threshold
         api_server.shutdown()
         small_mcp.should_exit = True
         large_mcp.should_exit = True
+
+
+@pytest.mark.anyio
+async def test_bundled_cli_tool_search_followup_stays_within_provider_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Turn-2 ToolSearch expansion past 128 tools is capped by litellm_compat."""
+    monkeypatch.setattr(
+        LiteLLMAnthropicMessagesAdapter,
+        "translate_anthropic_to_openai",
+        LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai,
+    )
+    monkeypatch.setattr(
+        LiteLLMAnthropicToResponsesAPIAdapter,
+        "translate_request",
+        LiteLLMAnthropicToResponsesAPIAdapter.translate_request,
+    )
+    monkeypatch.setattr(
+        LiteLLMAnthropicToResponsesAPIAdapter,
+        "translate_messages_to_responses_input",
+        LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input,
+    )
+    apply_patch()
+
+    total_mcp_tools = 125
+    always_load_indices = set(range(ALWAYS_LOAD_MAX_TOOLS))  # 80 eager, 45 deferred
+    expected_discovered = {
+        f"mcp__tracecat__core__cases__tool_{idx}"
+        for idx in range(ALWAYS_LOAD_MAX_TOOLS, total_mcp_tools)
+    }
+
+    api_server, api_port, recorded = _start_fake_anthropic_server(
+        first_turn_tool_search_query={"query": "tool_", "max_results": 50}
+    )
+    mcp_server, mcp_port = _start_mcp_server(total_mcp_tools, always_load_indices)
+    try:
+        await _wait_for_port(mcp_port)
+        requests = await _capture_message_requests(
+            api_port=api_port,
+            mcp_port=mcp_port,
+            recorded=recorded,
+            tool_count=total_mcp_tools,
+            enable_tool_search="true",
+            max_turns=3,
+        )
+        assert len(requests) >= 2, "expected turn-1 ToolSearch and turn-2 follow-up"
+        turn_one, turn_two = requests[0], requests[1]
+        assert len(turn_one.get("tools", [])) <= PROVIDER_MAX_TOOLS_PER_REQUEST
+        # Real CLI expands the 45 discovered tools on top of 80 alwaysLoad + built-ins (>128).
+        assert len(turn_two.get("tools", [])) > PROVIDER_MAX_TOOLS_PER_REQUEST
+
+        turn_two_req = cast(AnthropicMessagesRequest, turn_two)
+
+        # Responses API path (OpenAI): capped at 128, exposes all 45 discovered tools,
+        # keeps ToolSearch, and rewrites tool_reference blocks to readable text.
+        responses_translated = (
+            LiteLLMAnthropicToResponsesAPIAdapter().translate_request(turn_two_req)
+        )
+        responses_tools = responses_translated["tools"]
+        assert len(responses_tools) == PROVIDER_MAX_TOOLS_PER_REQUEST
+        responses_names = {tool["name"] for tool in responses_tools}
+        assert "ToolSearch" in responses_names
+        assert expected_discovered <= responses_names
+        outputs = [
+            item["output"]
+            for item in responses_translated["input"]
+            if item.get("type") == "function_call_output"
+        ]
+        assert any(
+            "Loaded tool: mcp__tracecat__core__cases__tool_80" in str(out)
+            for out in outputs
+        )
+
+        # Chat Completions path (Azure/Gemini/Mistral): capped at 128, exposes all 45
+        # discovered tools, keeps ToolSearch, and strips defer_loading.
+        chat_translated, _ = (
+            LiteLLMAnthropicMessagesAdapter().translate_anthropic_to_openai(
+                turn_two_req, custom_llm_provider="azure_openai"
+            )
+        )
+        chat_tools = chat_translated.get("tools") or []
+        assert len(chat_tools) == PROVIDER_MAX_TOOLS_PER_REQUEST
+        chat_names = {tool["function"]["name"] for tool in chat_tools}
+        assert "ToolSearch" in chat_names
+        assert expected_discovered <= chat_names
+        for tool in chat_tools:
+            assert "defer_loading" not in tool["function"].get("parameters", {})
+    finally:
+        api_server.shutdown()
+        mcp_server.should_exit = True

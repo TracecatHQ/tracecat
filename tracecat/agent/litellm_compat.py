@@ -3,6 +3,8 @@
 Fixes incompatibilities when routing Anthropic-format requests to non-Anthropic
 models:
 - Truncates tool_call_id values to OpenAI's 40-character limit.
+- Enforces the 128-tool per-request cap on translated OpenAI/Azure/Gemini/Mistral
+  requests when multi-turn ``ToolSearch`` discovery accumulates tools past 128.
 - Strips ``defer_loading`` from tool schemas on the Chat Completions path so
   LiteLLM does not copy it into ``function.parameters``.
 - Rewrites ``tool_reference`` parts in ``tool_result`` blocks into readable
@@ -38,9 +40,12 @@ from litellm.types.llms.openai import ChatCompletionRequest
 logger = logging.getLogger(__name__)
 
 OPENAI_MAX_TOOL_CALL_ID_LENGTH = 40
+PROVIDER_MAX_TOOLS_PER_REQUEST = 128
 _TOOL_ID_HASH_LENGTH = 8
 _TOOL_ID_PREFIX_LENGTH = OPENAI_MAX_TOOL_CALL_ID_LENGTH - _TOOL_ID_HASH_LENGTH - 1
 _SAFE_TOOL_REFERENCE_NAME_RE = re.compile(r"\A[A-Za-z0-9_.:/-]{1,128}\Z")
+_UNCAPPED_TOOL_PROVIDERS = frozenset({"anthropic", "bedrock", "bedrock_converse"})
+_PATCHED_ATTR = "_tracecat_litellm_compat_patched"
 
 
 def truncate_tool_call_id(tool_id: str) -> str:
@@ -129,6 +134,138 @@ def _patch_sse_stream_errors() -> None:
     _sse_stream_errors_patched = True
 
 
+def _iter_recent_message_tool_names(messages: Sequence[Any]) -> list[str]:
+    """Return tool names referenced in ``messages`` from newest turn to oldest.
+
+    Walks ``messages`` in reverse chronological order so the latest
+    ``ToolSearch`` ``tool_reference`` matches and recently called ``tool_use``
+    tools take precedence over older search results. Within a single
+    ``tool_result``, ``tool_reference`` entries keep their search-rank order.
+    """
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def _record(name: Any) -> None:
+        if isinstance(name, str) and name and name not in seen:
+            seen.add(name)
+            ordered.append(name)
+
+    for msg in reversed(messages):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role")
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        if role == "user":
+            for block in reversed(content):
+                if not isinstance(block, dict) or block.get("type") != "tool_result":
+                    continue
+                inner = block.get("content")
+                if not isinstance(inner, list):
+                    continue
+                for part in inner:
+                    if isinstance(part, dict) and part.get("type") == "tool_reference":
+                        _record(part.get("tool_name"))
+        elif role == "assistant":
+            for block in reversed(content):
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    _record(block.get("name"))
+    return ordered
+
+
+def _cap_tools_for_provider(
+    request: AnthropicMessagesRequest,
+    *,
+    max_tools: int = PROVIDER_MAX_TOOLS_PER_REQUEST,
+    custom_llm_provider: str | None = None,
+) -> AnthropicMessagesRequest:
+    """Enforce the provider's per-request tool cap after ToolSearch expansion.
+
+    The bundled Claude Code CLI accumulates discovered deferred tools across
+    turns without evicting earlier matches or ``alwaysLoad`` definitions.
+    OpenAI, Azure OpenAI, Gemini, and Mistral reject requests with more than
+    128 tools. When a translated request exceeds ``max_tools``, keep:
+    1. Any tool pinned by ``tool_choice``.
+    2. Built-in / non-MCP tools (including ``ToolSearch`` and ``StructuredOutput``).
+    3. Tools most recently discovered (``tool_reference``) or called (``tool_use``).
+    4. Eager (non-deferred) tools in their original order.
+    5. Any remaining tools in original order.
+
+    Surviving tools are emitted in their original relative order to preserve
+    prompt-cache prefix stability.
+    """
+    if custom_llm_provider in _UNCAPPED_TOOL_PROVIDERS:
+        return request
+    tools = request.get("tools")
+    if not isinstance(tools, list) or len(tools) <= max_tools:
+        return request
+
+    name_to_indices: dict[str, list[int]] = {}
+    for idx, tool in enumerate(tools):
+        if isinstance(tool, dict):
+            name = tool.get("name")
+            if isinstance(name, str) and name:
+                name_to_indices.setdefault(name, []).append(idx)
+
+    kept_indices: set[int] = set()
+
+    def _keep_index(idx: int) -> None:
+        if len(kept_indices) < max_tools:
+            kept_indices.add(idx)
+
+    def _keep_name(name: str) -> None:
+        for idx in name_to_indices.get(name, ()):
+            _keep_index(idx)
+
+    # 1. Explicit tool_choice target must never be evicted.
+    tool_choice = request.get("tool_choice")
+    if (
+        isinstance(tool_choice, dict)
+        and tool_choice.get("type") == "tool"
+        and isinstance(forced_name := tool_choice.get("name"), str)
+    ):
+        _keep_name(forced_name)
+
+    # 2. Built-in / non-MCP tools (ToolSearch, StructuredOutput, Bash, etc.).
+    for idx, tool in enumerate(tools):
+        name = tool.get("name") if isinstance(tool, dict) else None
+        if not (isinstance(name, str) and name.startswith("mcp__")):
+            _keep_index(idx)
+
+    # 3. Recently discovered (tool_reference) and recently called (tool_use) tools.
+    messages = request.get("messages")
+    if isinstance(messages, list) and len(kept_indices) < max_tools:
+        for name in _iter_recent_message_tool_names(messages):
+            _keep_name(name)
+            if len(kept_indices) >= max_tools:
+                break
+
+    # 4. Eager (non-deferred / alwaysLoad) tools in original selection order.
+    if len(kept_indices) < max_tools:
+        for idx, tool in enumerate(tools):
+            if not (isinstance(tool, dict) and tool.get("defer_loading") is True):
+                _keep_index(idx)
+                if len(kept_indices) >= max_tools:
+                    break
+
+    # 5. Any remaining tools in original order.
+    if len(kept_indices) < max_tools:
+        for idx in range(len(tools)):
+            _keep_index(idx)
+            if len(kept_indices) >= max_tools:
+                break
+
+    capped_tools = [tool for idx, tool in enumerate(tools) if idx in kept_indices]
+    logger.warning(
+        "Capped outgoing tool definitions from %d to %d (dropped %d) to stay within provider limit",
+        len(tools),
+        len(capped_tools),
+        len(tools) - len(capped_tools),
+    )
+    return cast(AnthropicMessagesRequest, {**request, "tools": capped_tools})
+
+
 def _strip_defer_loading_from_tools(
     request: AnthropicMessagesRequest,
 ) -> AnthropicMessagesRequest:
@@ -210,40 +347,67 @@ def _rewrite_tool_references_as_text(
 def apply_patch() -> None:
     """Apply monkeypatches to LiteLLM's Anthropic adapters."""
     _patch_sse_stream_errors()
+
     original_translate = LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai
+    if not getattr(original_translate, _PATCHED_ATTR, False):
 
-    def patched_translate_anthropic_to_openai(
-        self: LiteLLMAnthropicMessagesAdapter,
-        anthropic_message_request: AnthropicMessagesRequest,
-        *,
-        custom_llm_provider: str | None = None,
-    ) -> tuple[ChatCompletionRequest, dict[str, str]]:
-        sanitized_request = _strip_defer_loading_from_tools(anthropic_message_request)
-        openai_request, tool_name_mapping = original_translate(
-            self,
-            sanitized_request,
-            custom_llm_provider=custom_llm_provider,
+        def patched_translate_anthropic_to_openai(
+            self: LiteLLMAnthropicMessagesAdapter,
+            anthropic_message_request: AnthropicMessagesRequest,
+            *,
+            custom_llm_provider: str | None = None,
+        ) -> tuple[ChatCompletionRequest, dict[str, str]]:
+            capped_request = _cap_tools_for_provider(
+                anthropic_message_request,
+                custom_llm_provider=custom_llm_provider,
+            )
+            sanitized_request = _strip_defer_loading_from_tools(capped_request)
+            openai_request, tool_name_mapping = original_translate(
+                self,
+                sanitized_request,
+                custom_llm_provider=custom_llm_provider,
+            )
+            if messages := openai_request.get("messages"):
+                _truncate_tool_call_ids_in_messages(messages)
+            return openai_request, tool_name_mapping
+
+        setattr(patched_translate_anthropic_to_openai, _PATCHED_ATTR, True)
+        LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai = (
+            patched_translate_anthropic_to_openai
         )
-        if messages := openai_request.get("messages"):
-            _truncate_tool_call_ids_in_messages(messages)
-        return openai_request, tool_name_mapping
 
-    LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai = (
-        patched_translate_anthropic_to_openai
+    original_translate_responses_request = (
+        LiteLLMAnthropicToResponsesAPIAdapter.translate_request
     )
+    if not getattr(original_translate_responses_request, _PATCHED_ATTR, False):
+
+        def patched_translate_responses_request(
+            self: LiteLLMAnthropicToResponsesAPIAdapter,
+            anthropic_request: AnthropicMessagesRequest,
+        ) -> dict[str, Any]:
+            capped_request = _cap_tools_for_provider(anthropic_request)
+            return original_translate_responses_request(self, capped_request)
+
+        setattr(patched_translate_responses_request, _PATCHED_ATTR, True)
+        LiteLLMAnthropicToResponsesAPIAdapter.translate_request = (
+            patched_translate_responses_request
+        )
 
     original_translate_responses_messages = (
         LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input
     )
+    if not getattr(original_translate_responses_messages, _PATCHED_ATTR, False):
 
-    def patched_translate_messages_to_responses_input(
-        self: LiteLLMAnthropicToResponsesAPIAdapter,
-        messages: list[AllAnthropicPassThroughMessageValues],
-    ) -> list[dict[str, object]]:
-        rewritten = _rewrite_tool_references_as_text(messages)
-        return original_translate_responses_messages(self, rewritten)
+        def patched_translate_messages_to_responses_input(
+            self: LiteLLMAnthropicToResponsesAPIAdapter,
+            messages: list[AllAnthropicPassThroughMessageValues],
+        ) -> list[dict[str, object]]:
+            rewritten = _rewrite_tool_references_as_text(messages)
+            return original_translate_responses_messages(self, rewritten)
 
-    LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input = (
-        patched_translate_messages_to_responses_input
-    )
+        setattr(patched_translate_messages_to_responses_input, _PATCHED_ATTR, True)
+        LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input = (
+            patched_translate_messages_to_responses_input
+        )
+
     logger.info("Applied LiteLLM Anthropic adapter compatibility patches")

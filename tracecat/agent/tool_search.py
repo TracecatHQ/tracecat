@@ -41,7 +41,9 @@ NON_ANTHROPIC_TOOL_SEARCH_MCP_TOOL_THRESHOLD = 100
 
 # When tool search stays on above the threshold for non-Claude models, eagerly
 # load at most 80 explicitly selected preset tools (80 + 14 built-ins +
-# ToolSearch = 95), leaving ~33 slots for dynamically searched tools under 128.
+# ToolSearch = 95), leaving ~33 slots for dynamically searched tools before
+# LiteLLM's 128-tool request capper in ``tracecat.agent.litellm_compat`` begins
+# evicting older/trailing definitions on subsequent turns.
 ALWAYS_LOAD_MAX_TOOLS = 80
 
 ANTHROPIC_ALWAYS_LOAD_META_KEY = "anthropic/alwaysLoad"
