@@ -4128,7 +4128,6 @@ class TestMCPIntegrationValidation:
                         "status": "available",
                     }
                 ],
-                "discovered_tool_count": 2,
             }
         ]
 
