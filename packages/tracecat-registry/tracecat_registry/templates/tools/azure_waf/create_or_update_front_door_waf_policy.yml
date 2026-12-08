@@ -5,7 +5,7 @@ definition:
     Create or update policy with specified rule set name within a resource group. The request
     replaces the whole policy, so to change one custom rule, get the policy, edit
     `properties.customRules`, and send the full policy back. This is a long-running operation:
-    a `202` response carries an `Azure-AsyncOperation` header to poll for completion.
+    a `201` or `202` response carries a `Location` header to poll for completion.
   display_group: Azure WAF
   doc_url: https://learn.microsoft.com/en-us/rest/api/frontdoorservice/webapplicationfirewall/policies/create-or-update?view=rest-frontdoorservice-webapplicationfirewall-2026-04-01
   namespace: tools.azure_waf

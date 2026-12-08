@@ -65,7 +65,7 @@ Default: `null`.
 
 Action ID: `tools.azure_waf.create_or_update_front_door_waf_policy`
 
-Create or update policy with specified rule set name within a resource group. The request replaces the whole policy, so to change one custom rule, get the policy, edit `properties.customRules`, and send the full policy back. This is a long-running operation: a `202` response carries an `Azure-AsyncOperation` header to poll for completion.
+Create or update policy with specified rule set name within a resource group. The request replaces the whole policy, so to change one custom rule, get the policy, edit `properties.customRules`, and send the full policy back. This is a long-running operation: a `201` or `202` response carries a `Location` header to poll for completion.
 
 Reference: [https://learn.microsoft.com/en-us/rest/api/frontdoorservice/webapplicationfirewall/policies/create-or-update?view=rest-frontdoorservice-webapplicationfirewall-2026-04-01](https://learn.microsoft.com/en-us/rest/api/frontdoorservice/webapplicationfirewall/policies/create-or-update?view=rest-frontdoorservice-webapplicationfirewall-2026-04-01)
 
@@ -83,6 +83,108 @@ Optional secrets:
 API-native `WebApplicationFirewallPolicy` request body. The request replaces the whole policy. Documented fields for PUT Microsoft.Network/FrontDoorWebApplicationFirewallPolicies/&#123;policyName&#125; include: `location` (`Global`), `tags`, `etag`, `sku.name`, `properties.policySettings`, `properties.customRules`, `properties.managedRules`.
 
 </ParamField>
+
+<ParamField path="policyName" type="string" required>
+
+The name of the Web Application Firewall Policy.
+
+</ParamField>
+
+<ParamField path="resourceGroupName" type="string" required>
+
+The name of the resource group. The name is case insensitive.
+
+</ParamField>
+
+<ParamField path="subscriptionId" type="string" required>
+
+The ID of the target subscription. The value must be an UUID.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+API version.
+
+Default: `"2026-04-01"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure Government. Defaults to `https://management.azure.com`.
+
+Default: `null`.
+
+</ParamField>
+
+## Delete Application Gateway WAF policy
+
+Action ID: `tools.azure_waf.delete_application_gateway_waf_policy`
+
+Deletes Policy. This is a long-running operation: a `202` response carries a `Location` header to poll for completion.
+
+Reference: [https://learn.microsoft.com/en-us/rest/api/application-gateway/web-application-firewall-policies/delete?view=rest-application-gateway-2026-03-01](https://learn.microsoft.com/en-us/rest/api/application-gateway/web-application-firewall-policies/delete?view=rest-application-gateway-2026-03-01)
+
+### Secrets
+
+Optional secrets:
+
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_USER_TOKEN`.
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="policyName" type="string" required>
+
+The name of the policy.
+
+</ParamField>
+
+<ParamField path="resourceGroupName" type="string" required>
+
+The name of the resource group. The name is case insensitive.
+
+</ParamField>
+
+<ParamField path="subscriptionId" type="string" required>
+
+The ID of the target subscription. The value must be an UUID.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+API version.
+
+Default: `"2026-03-01"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure Government. Defaults to `https://management.azure.com`.
+
+Default: `null`.
+
+</ParamField>
+
+## Delete Front Door WAF policy
+
+Action ID: `tools.azure_waf.delete_front_door_waf_policy`
+
+Deletes Policy. This is a long-running operation: a `202` response carries a `Location` header to poll for completion.
+
+Reference: [https://learn.microsoft.com/en-us/rest/api/frontdoorservice/webapplicationfirewall/policies/delete?view=rest-frontdoorservice-webapplicationfirewall-2026-04-01](https://learn.microsoft.com/en-us/rest/api/frontdoorservice/webapplicationfirewall/policies/delete?view=rest-frontdoorservice-webapplicationfirewall-2026-04-01)
+
+### Secrets
+
+Optional secrets:
+
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_USER_TOKEN`.
+- `azure_management_oauth`: OAuth token `AZURE_MANAGEMENT_SERVICE_TOKEN`.
+
+### Input fields
 
 <ParamField path="policyName" type="string" required>
 

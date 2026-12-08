@@ -47,6 +47,43 @@ Default: `null`.
 
 </ParamField>
 
+## Delete security policy
+
+Action ID: `tools.google_cloud_armor.delete_security_policy`
+
+Deletes the specified policy.
+
+Reference: [https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/delete](https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/delete)
+
+### Secrets
+
+Optional secrets:
+
+- `google_oauth`: OAuth token `GOOGLE_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`.
+
+### Input fields
+
+<ParamField path="project" type="string" required>
+
+Project ID for this request.
+
+</ParamField>
+
+<ParamField path="securityPolicy" type="string" required>
+
+Name of the security policy to delete.
+
+</ParamField>
+
+<ParamField path="requestId" type="string | null">
+
+An optional request ID to identify requests. Specify a unique request ID so that if you must retry your request, the server will know to ignore the request if it has already been completed. The request ID must be a valid UUID with the exception that zero UUID is not supported (00000000-0000-0000-0000-000000000000).
+
+Default: `null`.
+
+</ParamField>
+
 ## Get security policy
 
 Action ID: `tools.google_cloud_armor.get_security_policy`
@@ -108,6 +145,51 @@ Name of the security policy to which the queried rule belongs.
 <ParamField path="priority" type="integer | null">
 
 The priority of the rule to get from the security policy.
+
+Default: `null`.
+
+</ParamField>
+
+## Insert security policy
+
+Action ID: `tools.google_cloud_armor.insert_security_policy`
+
+Creates a new policy in the specified project using the data included in the request.
+
+Reference: [https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/insert](https://cloud.google.com/compute/docs/reference/rest/v1/securityPolicies/insert)
+
+### Secrets
+
+Optional secrets:
+
+- `google_oauth`: OAuth token `GOOGLE_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`.
+
+### Input fields
+
+<ParamField path="body" type="object" required>
+
+API-native `SecurityPolicy` request body. Only the fields you include are sent. Documented fields include: `name` (required), `description`, `type`, `rules`, `adaptiveProtectionConfig`, `advancedOptionsConfig`, `ddosProtectionConfig`, `recaptchaOptionsConfig`, `userDefinedFields`.
+
+</ParamField>
+
+<ParamField path="project" type="string" required>
+
+Project ID for this request.
+
+</ParamField>
+
+<ParamField path="requestId" type="string | null">
+
+An optional request ID to identify requests. Specify a unique request ID so that if you must retry your request, the server will know to ignore the request if it has already been completed. The request ID must be a valid UUID with the exception that zero UUID is not supported (00000000-0000-0000-0000-000000000000).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="validateOnly" type="boolean | null">
+
+If true, the request will not be committed.
 
 Default: `null`.
 
