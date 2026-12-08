@@ -35,7 +35,6 @@ from tracecat.agent.catalog.schemas import (
 from tracecat.agent.catalog.service import (
     AgentCatalogService,
     PlatformCatalogEntry,
-    SelectedModel,
 )
 from tracecat.agent.catalog.types import (
     AgentCatalogTokenRates,
@@ -43,6 +42,7 @@ from tracecat.agent.catalog.types import (
     ModelKey,
     ModelLifecycle,
     ModelReplacement,
+    ModelSelection,
 )
 from tracecat.agent.common.types import SandboxAgentConfig
 from tracecat.auth.types import Role
@@ -344,7 +344,7 @@ async def test_get_catalog_entry_rejects_other_org(
 
 
 @pytest.mark.anyio
-async def test_get_selected_model_facts_resolves_the_selected_row(
+async def test_query_selected_model_facts_resolves_the_selected_row(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
@@ -366,16 +366,14 @@ async def test_get_selected_model_facts_resolves_the_selected_row(
     other_row = _catalog(other_org.id, "bedrock", "synthetic-other-model")
     session.add_all([platform_row, org_row, other_row])
     await session.commit()
-    service = AgentCatalogService(session=session)
 
     async def window(
         catalog_id: uuid.UUID | None, model_name: str = "synthetic-platform-model"
     ) -> int | None:
-        facts = await service.get_selected_model_facts(
+        [facts] = await model_lookup.query_selected_model_facts(
+            session,
             org_id=svc_organization.id,
-            catalog_id=catalog_id,
-            model_provider="openai",
-            model_name=model_name,
+            selections=[ModelSelection(catalog_id, "openai", model_name)],
         )
         return facts.max_input_tokens
 
@@ -417,17 +415,15 @@ async def test_load_selected_model_facts_keeps_selection_order(
     await session.commit()
 
     lookups: list[int] = []
-    lookup = AgentCatalogService.get_selected_models_facts
+    lookup = model_lookup.query_selected_model_facts
 
     async def counted_lookup(
-        self: AgentCatalogService, **kwargs: Any
-    ) -> dict[SelectedModel, CatalogModelFacts]:
+        session: AsyncSession, **kwargs: Any
+    ) -> list[CatalogModelFacts]:
         lookups.append(len(kwargs["selections"]))
-        return await lookup(self, **kwargs)
+        return await lookup(session, **kwargs)
 
-    monkeypatch.setattr(
-        AgentCatalogService, "get_selected_models_facts", counted_lookup
-    )
+    monkeypatch.setattr(model_lookup, "query_selected_model_facts", counted_lookup)
     large_selection = SandboxAgentConfig(
         model_name="synthetic-large-model",
         model_provider="openai",
