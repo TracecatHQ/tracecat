@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Remove a SAML SSO authorization for an organization
+  description: "Removes a credential authorization for an organization that uses SAML SSO. The credential can be a personal access token, an SSH key, an OAuth app access token, or a user-to-server token from a GitHub App. Once you remove someone's credential authorization, they will need to authorize the credential again for the organization they want to access. The authenticated user must be an organization owner to use this endpoint."
+  display_group: GitHub
+  doc_url: https://docs.github.com/en/enterprise-cloud@latest/rest/orgs/orgs#remove-a-saml-sso-authorization-for-an-organization
+  namespace: tools.github
+  name: remove_saml_sso_authorization
+  secrets:
+    - type: oauth
+      provider_id: github_app
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: github_app
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: github
+      grant_type: authorization_code
+      optional: true
+  expects:
+    org:
+      type: str
+      description: "The organization name. The name is not case sensitive."
+    credential_id:
+      type: int
+      description: "credential_id"
+    base_url:
+      type: str | None
+      description: >-
+        GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise
+        Server. If omitted, uses the workspace variable `github.base_url`, then
+        https://api.github.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/orgs/${{ FN.url_encode(inputs.org) }}/credential-authorizations/${{ FN.url_encode(inputs.credential_id) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
+          Accept: application/vnd.github+json
+          X-GitHub-Api-Version: '2022-11-28'
+  returns: ${{ steps.request.result }}

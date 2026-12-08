@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Delete a repository webhook
+  description: "Delete a webhook for an organization. The authenticated user must be a repository owner, or have admin access in the repository, to delete the webhook."
+  display_group: GitHub
+  doc_url: https://docs.github.com/en/rest/repos/webhooks#delete-a-repository-webhook
+  namespace: tools.github
+  name: delete_repository_webhook
+  secrets:
+    - type: oauth
+      provider_id: github_app
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: github_app
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: github
+      grant_type: authorization_code
+      optional: true
+  expects:
+    owner:
+      type: str
+      description: "The account owner of the repository. The name is not case sensitive."
+    repo:
+      type: str
+      description: "The name of the repository without the `.git` extension. The name is not case sensitive."
+    hook_id:
+      type: int
+      description: "The unique identifier of the hook. You can find this value in the `X-GitHub-Hook-ID` header of a webhook delivery."
+    base_url:
+      type: str | None
+      description: >-
+        GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise
+        Server. If omitted, uses the workspace variable `github.base_url`, then
+        https://api.github.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/repos/${{ FN.url_encode(inputs.owner) }}/${{ FN.url_encode(inputs.repo) }}/hooks/${{ FN.url_encode(inputs.hook_id) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
+          Accept: application/vnd.github+json
+          X-GitHub-Api-Version: '2022-11-28'
+  returns: ${{ steps.request.result }}
