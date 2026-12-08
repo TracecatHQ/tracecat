@@ -102,7 +102,6 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "form_view",
     "form_file",
     "workspace_tunnel",
-    "workspace_tunnel_agent",
     "agent_session_command",
     "workspace_sync_operation",
     "case_search_word",

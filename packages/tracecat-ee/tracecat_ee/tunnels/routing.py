@@ -23,12 +23,11 @@ from tracecat.secrets.encryption import decrypt_value
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels.gateways import (
-    TUNNELS_REQUIRE_KUBERNETES,
-    TUNNELS_REQUIRE_SERVER,
-    TUNNELS_UNAVAILABLE,
+    deployment_provider,
+    gateway_host,
+    provider_requirement,
 )
-from tracecat_ee.tunnels.k8s import TunnelGatewayBackend, gateway_backend
-from tracecat_ee.tunnels.schemas import TunnelProvider
+from tracecat_ee.tunnels.schemas import TunnelProvider, tunnel_provider
 from tracecat_ee.tunnels.tokens import (
     TUNNEL_TOKEN_MAX_TTL_SECONDS,
     derive_proxy_token_key,
@@ -81,12 +80,9 @@ class TunnelTarget:
     workspace_id: WorkspaceID
     gateway_ip: str
     gateway_port: int
-    gateway_key: str | bytes = field(repr=False)
-    native: bool = False
-
-
-def gateway_host(tunnel_id: uuid.UUID) -> str:
-    return config.TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE.format(tunnel_id=tunnel_id)
+    gateway_key: bytes = field(repr=False)
+    legacy_claims: bool
+    """Send claims only older Pangolin gateway images need."""
 
 
 async def _resolve_gateway_ip(host: str, port: int) -> str:
@@ -148,9 +144,11 @@ async def resolve_tunnel_target(
     """
     if (name is None) == (tunnel_id is None):
         raise ValueError("Pass exactly one of name or tunnel_id")
-    backend = gateway_backend()
-    if backend is TunnelGatewayBackend.NONE:
-        raise TunnelRouteError(TUNNELS_UNAVAILABLE)
+    served = deployment_provider()
+    if served is None:
+        raise TunnelRouteError(
+            "Tunnels require a tunnel gateway backend (TRACECAT__TUNNEL_GATEWAY_BACKEND)"
+        )
     async with get_async_session_bypass_rls_context_manager() as session:
         if not await is_org_entitled(session, organization_id, Entitlement.TUNNELS):
             raise TunnelRouteError("Tunnels are not available on your current plan")
@@ -173,24 +171,21 @@ async def resolve_tunnel_target(
         if not tunnel.enabled:
             raise TunnelRouteError(f"Tunnel {name!r} is disabled")
         tunnel_id = tunnel.id
-        native = tunnel.provider == TunnelProvider.NATIVE.value
-        gateway_key: str | bytes
-        if native:
-            # Every native tunnel goes through the one tunnel server.
-            if backend is not TunnelGatewayBackend.SERVER:
-                raise TunnelRouteError(TUNNELS_REQUIRE_SERVER)
-            gateway_key = derive_proxy_token_key(get_service_key())
-        else:
-            if backend is not TunnelGatewayBackend.KUBERNETES:
-                raise TunnelRouteError(TUNNELS_REQUIRE_KUBERNETES)
-            if tunnel.encrypted_gateway_key is None:
-                raise TunnelRouteError(f"Tunnel {name!r} has no gateway key")
-            gateway_key = decrypt_value(
-                tunnel.encrypted_gateway_key, key=get_db_encryption_key()
-            ).decode("utf-8")
+        provider = tunnel_provider(tunnel)
+        if provider is not served:
+            raise TunnelRouteError(provider_requirement(provider))
+        match provider:
+            case TunnelProvider.NATIVE:
+                gateway_key = derive_proxy_token_key(get_service_key())
+            case TunnelProvider.PANGOLIN:
+                if tunnel.encrypted_gateway_key is None:
+                    raise TunnelRouteError(f"Tunnel {name!r} has no gateway key")
+                gateway_key = decrypt_value(
+                    tunnel.encrypted_gateway_key, key=get_db_encryption_key()
+                )
 
     port = config.TRACECAT__TUNNEL_GATEWAY_PORT
-    ip = await _resolve_gateway_ip(gateway_host(tunnel_id), port)
+    ip = await _resolve_gateway_ip(gateway_host(provider, tunnel_id), port)
     return TunnelTarget(
         tunnel_id=tunnel_id,
         tunnel_name=name,
@@ -198,7 +193,7 @@ async def resolve_tunnel_target(
         gateway_ip=ip,
         gateway_port=port,
         gateway_key=gateway_key,
-        native=native,
+        legacy_claims=provider is TunnelProvider.PANGOLIN,
     )
 
 
@@ -217,7 +212,7 @@ def mint_tunnel_route(
         subject=subject,
         action_ref=action_ref,
         ttl_seconds=ttl_seconds,
-        legacy_claims=not target.native,
+        legacy_claims=target.legacy_claims,
     )
     ip, port = target.gateway_ip, target.gateway_port
     return TunnelRoute(

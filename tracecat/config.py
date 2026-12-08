@@ -2000,6 +2000,10 @@ TRACECAT__TUNNEL_PUBLIC_PORT = int(
     os.environ.get("TRACECAT__TUNNEL_PUBLIC_PORT") or 443
 )
 """Port that site agents dial to reach the tunnel server."""
+if not 1 <= TRACECAT__TUNNEL_PUBLIC_PORT <= 65535:
+    raise ValueError(
+        f"TRACECAT__TUNNEL_PUBLIC_PORT is an invalid port: {TRACECAT__TUNNEL_PUBLIC_PORT}"
+    )
 
 TRACECAT__TUNNEL_AGENT_IMAGE = (
     os.environ.get("TRACECAT__TUNNEL_AGENT_IMAGE") or ""
@@ -2011,6 +2015,8 @@ TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS = int(
     os.environ.get("TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS") or 86400
 )
 """Seconds an enrollment code for a native tunnel stays valid."""
+if TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS <= 0:
+    raise ValueError("TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS must be positive")
 
 # === Feature Flags === #
 TRACECAT__FEATURE_FLAGS: set[FeatureFlag] = set()

@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import re
 import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
@@ -31,8 +31,6 @@ LEAF_LIFETIME = timedelta(days=90)
 CLOCK_SKEW = timedelta(minutes=5)
 """``NotBefore`` is this far in the past so a slightly slow clock still accepts
 a fresh certificate."""
-
-_DNS_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
 
 class CSRError(ValueError):
@@ -56,7 +54,7 @@ def random_serial() -> int:
     return serial
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TunnelCA:
     """The CA certificate and its private key."""
 
@@ -142,11 +140,12 @@ def _csr_public_key(csr_pem: str) -> ec.EllipticCurvePublicKey:
     """
     try:
         csr = x509.load_pem_x509_csr(csr_pem.encode("ascii"))
-    except (ValueError, UnicodeEncodeError) as exc:
+        signature_valid = csr.is_signature_valid
+        public_key = csr.public_key()
+    except (ValueError, UnicodeEncodeError, UnsupportedAlgorithm) as exc:
         raise CSRError("CSR is not a valid PEM certificate request") from exc
-    if not csr.is_signature_valid:
+    if not signature_valid:
         raise CSRError("CSR signature is invalid")
-    public_key = csr.public_key()
     if not isinstance(public_key, ec.EllipticCurvePublicKey) or not isinstance(
         public_key.curve, ec.SECP256R1
     ):
@@ -218,20 +217,20 @@ def sign_agent_cert(
 
 
 def _host_san(host: str) -> x509.GeneralName:
+    """An IP address or DNS name SAN. ``host`` is already a validated ``TunnelHost``."""
     try:
         return x509.IPAddress(ipaddress.ip_address(host))
     except ValueError:
-        pass
-    name = host.lower().rstrip(".")
-    if len(name) > 253 or not all(_DNS_LABEL.fullmatch(p) for p in name.split(".")):
-        raise CSRError(f"{host!r} is not a hostname or IP address")
-    return x509.DNSName(name)
+        return x509.DNSName(host)
 
 
 def sign_server_cert(
     ca: TunnelCA, csr_pem: str, hosts: list[str], *, now: datetime | None = None
 ) -> x509.Certificate:
-    """Sign the tunnel server's certificate for the hosts agents dial."""
+    """Sign the tunnel server's certificate for the hosts agents dial.
+
+    ``hosts`` must already be normalized ``TunnelHost`` values.
+    """
     if not hosts:
         raise CSRError("At least one host is required")
     return _sign_leaf(

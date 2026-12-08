@@ -4,6 +4,9 @@ A native tunnel needs no third-party service. A site agent enrolls once with a
 one-time code, receives a client certificate signed by the installation's
 tunnel CA, and keeps one TLS connection open to the tunnel server. The tunnel
 server calls the internal API backed by this module; it stores nothing itself.
+
+This module owns every piece of native tunnel state. Callers handle
+permissions, entitlements and audit logging.
 """
 
 from __future__ import annotations
@@ -12,24 +15,20 @@ import hashlib
 import ipaddress
 import secrets
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from cryptography import x509
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.auth.secrets import get_db_encryption_key
-from tracecat.db.models import (
-    TunnelCA,
-    TunnelServerStatus,
-    Workspace,
-    WorkspaceTunnel,
-    WorkspaceTunnelAgent,
-)
-from tracecat.identifiers import OrganizationID
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.models import TunnelCA, TunnelServerStatus, Workspace, WorkspaceTunnel
 from tracecat.secrets.encryption import decrypt_value, encrypt_value
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -37,7 +36,7 @@ from tracecat_ee.tunnels import pki
 from tracecat_ee.tunnels.schemas import (
     NativeTunnelEnrollment,
     TunnelProvider,
-    TunnelTarget,
+    deserialize_targets,
 )
 from tracecat_ee.tunnels.server_schemas import (
     TunnelAgentCertRead,
@@ -60,6 +59,11 @@ SITE_ONLINE_WINDOW = timedelta(seconds=45)
 # Both installation-wide tables hold at most this one row.
 _SINGLETON_ID = 1
 
+_ca_writer_session: Callable[[], AbstractAsyncContextManager[AsyncSession]] = (
+    get_async_session_bypass_rls_context_manager
+)
+"""Opens the short session that creates the CA, apart from the caller's."""
+
 
 class InvalidEnrollCodeError(Exception):
     """The code is unknown, used or expired, or its tunnel is disabled."""
@@ -69,14 +73,10 @@ class RevokedCertError(Exception):
     """The certificate is not the tunnel's current or previous one, or the tunnel is disabled."""
 
 
-def _native(tunnel: WorkspaceTunnel) -> bool:
-    return tunnel.provider == TunnelProvider.NATIVE.value
-
-
 # --- Enrollment codes and install commands ---
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EnrollCode:
     code: str
     code_hash: str
@@ -128,15 +128,20 @@ def linux_install_command(
     )
 
 
-async def build_enrollment(
-    session: AsyncSession, *, tunnel_id: uuid.UUID, code: EnrollCode
+async def start_enrollment(
+    session: AsyncSession, tunnel: WorkspaceTunnel
 ) -> NativeTunnelEnrollment:
-    """The enrollment shown once: the code and the commands that use it.
+    """Give the tunnel a new one-time code and build the commands that use it.
+
+    Replaces any unused code; the agent's certificates are untouched until a
+    site enrolls. Changes ``tunnel`` without committing, and builds everything
+    first, so the caller commits only once the shown-once code can be returned.
 
     The Docker command needs ``TRACECAT__TUNNEL_AGENT_IMAGE``. The Linux
     command needs the install script's hash from the tunnel server's status
     reports. Either is ``None`` rather than broken when its input is missing.
     """
+    code = new_enroll_code()
     ca = await get_or_create_ca(session)
     status = await read_server_status(session)
     server = server_address(
@@ -144,8 +149,8 @@ async def build_enrollment(
     )
     image = config.TRACECAT__TUNNEL_AGENT_IMAGE
     install_sh_sha256 = status.install_sh_sha256 if status else None
-    return NativeTunnelEnrollment(
-        tunnel_id=tunnel_id,
+    enrollment = NativeTunnelEnrollment(
+        tunnel_id=tunnel.id,
         enroll_code=code.code,
         enroll_code_expires_at=code.expires_at,
         server=server,
@@ -164,40 +169,58 @@ async def build_enrollment(
         if install_sh_sha256
         else None,
     )
+    tunnel.enroll_code_hash = code.code_hash
+    tunnel.enroll_code_expires_at = code.expires_at
+    return enrollment
 
 
 # --- Tunnel CA ---
 
 
-async def get_or_create_ca(session: AsyncSession) -> pki.TunnelCA:
-    """Return the installation's tunnel CA, creating it on first use.
-
-    Concurrent first calls each generate a CA, but only the first insert wins
-    and every caller returns the stored one.
-    """
-    stmt = select(TunnelCA.cert_pem, TunnelCA.encrypted_private_key).where(
-        TunnelCA.id == _SINGLETON_ID
-    )
-    row = (await session.execute(stmt)).one_or_none()
-    if row is None:
-        ca = pki.generate_ca()
+async def _read_ca(session: AsyncSession) -> pki.TunnelCA | None:
+    row = (
         await session.execute(
-            insert(TunnelCA)
-            .values(
-                id=_SINGLETON_ID,
-                cert_pem=ca.cert_pem,
-                encrypted_private_key=encrypt_value(
-                    ca.private_key_pem(), key=get_db_encryption_key()
-                ),
+            select(TunnelCA.cert_pem, TunnelCA.encrypted_private_key).where(
+                TunnelCA.id == _SINGLETON_ID
             )
-            .on_conflict_do_nothing(index_elements=[TunnelCA.id])
         )
-        await session.commit()
-        row = (await session.execute(stmt)).one()
+    ).one_or_none()
+    if row is None:
+        return None
     cert_pem, encrypted_private_key = row.tuple()
     return pki.load_ca(
         cert_pem, decrypt_value(encrypted_private_key, key=get_db_encryption_key())
     )
+
+
+async def get_or_create_ca(session: AsyncSession) -> pki.TunnelCA:
+    """Return the installation's tunnel CA, creating it on first use.
+
+    Only reads through ``session``. Creation happens in a separate short
+    session, so it never commits the caller's transaction. Concurrent first
+    calls each generate a CA, but only the first insert wins and every caller
+    returns the stored one.
+    """
+    if (ca := await _read_ca(session)) is not None:
+        return ca
+    new_ca = pki.generate_ca()
+    async with _ca_writer_session() as writer:
+        await writer.execute(
+            insert(TunnelCA)
+            .values(
+                id=_SINGLETON_ID,
+                cert_pem=new_ca.cert_pem,
+                encrypted_private_key=encrypt_value(
+                    new_ca.private_key_pem(), key=get_db_encryption_key()
+                ),
+            )
+            .on_conflict_do_nothing(index_elements=[TunnelCA.id])
+        )
+        await writer.commit()
+        stored = await _read_ca(writer)
+    if stored is None:
+        raise RuntimeError("Tunnel CA was not stored")
+    return stored
 
 
 async def get_ca(session: AsyncSession) -> TunnelServerCARead:
@@ -221,21 +244,54 @@ async def sign_server_cert(
 # --- Agent certificates ---
 
 
-async def _usable(
-    session: AsyncSession, tunnel: WorkspaceTunnel, organization_id: OrganizationID
-) -> bool:
-    return (
-        _native(tunnel)
-        and tunnel.enabled
-        and await is_org_entitled(session, organization_id, Entitlement.TUNNELS)
-    )
+async def _lock_usable_tunnel(
+    session: AsyncSession, condition: ColumnElement[bool]
+) -> WorkspaceTunnel | None:
+    """Lock the native tunnel matching ``condition``, if it may be used now.
+
+    The row lock serializes enrollment and renewal of one tunnel, so two
+    requests can't both redeem one code or both rotate from one serial.
+    """
+    row = (
+        await session.execute(
+            select(WorkspaceTunnel, Workspace.organization_id)
+            .join(Workspace, Workspace.id == WorkspaceTunnel.workspace_id)
+            .where(WorkspaceTunnel.provider == TunnelProvider.NATIVE.value, condition)
+            .with_for_update(of=WorkspaceTunnel)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    tunnel, organization_id = row.tuple()
+    if not tunnel.enabled or not await is_org_entitled(
+        session, organization_id, Entitlement.TUNNELS
+    ):
+        return None
+    return tunnel
 
 
-def _agent_cert_read(
-    ca: pki.TunnelCA, tunnel_id: uuid.UUID, cert: x509.Certificate
+async def _issue_agent_cert(
+    session: AsyncSession,
+    ca: pki.TunnelCA,
+    tunnel: WorkspaceTunnel,
+    csr_pem: str,
+    *,
+    previous_serial: str | None,
+    burn_code: bool = False,
 ) -> TunnelAgentCertRead:
+    """Sign a certificate, make it the tunnel's current one, and commit.
+
+    Signing comes first, so a bad CSR (``pki.CSRError``) changes nothing.
+    """
+    cert: x509.Certificate = pki.sign_agent_cert(ca, csr_pem, tunnel.id)
+    if burn_code:
+        tunnel.enroll_code_hash = None
+        tunnel.enroll_code_expires_at = None
+    tunnel.previous_cert_serial = previous_serial
+    tunnel.cert_serial = pki.format_serial(cert.serial_number)
+    await session.commit()
     return TunnelAgentCertRead(
-        tunnel_id=tunnel_id,
+        tunnel_id=tunnel.id,
         cert_pem=pki.cert_to_pem(cert),
         ca_cert_pem=ca.cert_pem,
         not_after=cert.not_valid_after_utc,
@@ -252,35 +308,17 @@ async def enroll_agent(
     ``InvalidEnrollCodeError`` or ``pki.CSRError``; neither burns the code.
     """
     now = now or datetime.now(UTC)
-    # Load the CA first: creating it commits, which would release the row lock.
     ca = await get_or_create_ca(session)
-    row = (
-        await session.execute(
-            select(WorkspaceTunnelAgent, WorkspaceTunnel, Workspace.organization_id)
-            .join(WorkspaceTunnel, WorkspaceTunnel.id == WorkspaceTunnelAgent.tunnel_id)
-            .join(Workspace, Workspace.id == WorkspaceTunnel.workspace_id)
-            .where(
-                WorkspaceTunnelAgent.enroll_code_hash
-                == hash_enroll_code(params.code.strip())
-            )
-            .with_for_update(of=WorkspaceTunnelAgent)
-        )
-    ).one_or_none()
-    if row is None:
+    tunnel = await _lock_usable_tunnel(
+        session,
+        WorkspaceTunnel.enroll_code_hash == hash_enroll_code(params.code.strip()),
+    )
+    expires_at = tunnel.enroll_code_expires_at if tunnel else None
+    if tunnel is None or expires_at is None or expires_at <= now:
         raise InvalidEnrollCodeError
-    agent, tunnel, organization_id = row.tuple()
-    expires_at = agent.enroll_code_expires_at
-    if expires_at is None or expires_at <= now:
-        raise InvalidEnrollCodeError
-    if not await _usable(session, tunnel, organization_id):
-        raise InvalidEnrollCodeError
-    cert = pki.sign_agent_cert(ca, params.csr_pem, tunnel.id)
-    agent.cert_serial = pki.format_serial(cert.serial_number)
-    agent.previous_cert_serial = None
-    agent.enroll_code_hash = None
-    agent.enroll_code_expires_at = None
-    await session.commit()
-    return _agent_cert_read(ca, tunnel.id, cert)
+    return await _issue_agent_cert(
+        session, ca, tunnel, params.csr_pem, previous_serial=None, burn_code=True
+    )
 
 
 async def renew_agent(
@@ -292,28 +330,13 @@ async def renew_agent(
     current. Raises ``RevokedCertError`` or ``pki.CSRError``.
     """
     ca = await get_or_create_ca(session)
-    row = (
-        await session.execute(
-            select(WorkspaceTunnelAgent, WorkspaceTunnel, Workspace.organization_id)
-            .join(WorkspaceTunnel, WorkspaceTunnel.id == WorkspaceTunnelAgent.tunnel_id)
-            .join(Workspace, Workspace.id == WorkspaceTunnel.workspace_id)
-            .where(WorkspaceTunnelAgent.tunnel_id == params.tunnel_id)
-            .with_for_update(of=WorkspaceTunnelAgent)
-        )
-    ).one_or_none()
-    if row is None:
+    tunnel = await _lock_usable_tunnel(session, WorkspaceTunnel.id == params.tunnel_id)
+    valid = {tunnel.cert_serial, tunnel.previous_cert_serial} if tunnel else set()
+    if tunnel is None or params.serial not in valid - {None}:
         raise RevokedCertError
-    agent, tunnel, organization_id = row.tuple()
-    valid = {agent.cert_serial, agent.previous_cert_serial} - {None}
-    if params.serial not in valid:
-        raise RevokedCertError
-    if not await _usable(session, tunnel, organization_id):
-        raise RevokedCertError
-    cert = pki.sign_agent_cert(ca, params.csr_pem, tunnel.id)
-    agent.previous_cert_serial = agent.cert_serial
-    agent.cert_serial = pki.format_serial(cert.serial_number)
-    await session.commit()
-    return _agent_cert_read(ca, tunnel.id, cert)
+    return await _issue_agent_cert(
+        session, ca, tunnel, params.csr_pem, previous_serial=tunnel.cert_serial
+    )
 
 
 # --- Policy and status ---
@@ -322,37 +345,26 @@ async def renew_agent(
 async def get_policy(session: AsyncSession) -> TunnelServerPolicyRead:
     """Every native tunnel, with whether it may be used and its valid serials."""
     result = await session.execute(
-        select(
-            WorkspaceTunnel,
-            WorkspaceTunnelAgent.cert_serial,
-            WorkspaceTunnelAgent.previous_cert_serial,
-            Workspace.organization_id,
-        )
+        select(WorkspaceTunnel, Workspace.organization_id)
         .join(Workspace, Workspace.id == WorkspaceTunnel.workspace_id)
-        .outerjoin(
-            WorkspaceTunnelAgent,
-            WorkspaceTunnelAgent.tunnel_id == WorkspaceTunnel.id,
-        )
         .where(WorkspaceTunnel.provider == TunnelProvider.NATIVE.value)
         .order_by(WorkspaceTunnel.created_at, WorkspaceTunnel.id)
     )
-    entitled: dict[OrganizationID, bool] = {}
+    entitled: dict[uuid.UUID, bool] = {}
     tunnels: list[TunnelServerPolicyTunnel] = []
-    for tunnel, current, previous, organization_id in result.tuples().all():
+    for tunnel, organization_id in result.tuples().all():
         if organization_id not in entitled:
             entitled[organization_id] = await is_org_entitled(
                 session, organization_id, Entitlement.TUNNELS
             )
+        serials = (tunnel.cert_serial, tunnel.previous_cert_serial)
         tunnels.append(
             TunnelServerPolicyTunnel(
                 tunnel_id=tunnel.id,
                 workspace_id=tunnel.workspace_id,
                 enabled=tunnel.enabled and entitled[organization_id],
-                allowed_targets=[
-                    TunnelTarget.model_validate(target)
-                    for target in tunnel.allowed_targets
-                ],
-                cert_serials=[s for s in (current, previous) if s is not None],
+                allowed_targets=deserialize_targets(tunnel.allowed_targets),
+                cert_serials=[s for s in serials if s is not None],
             )
         )
     return TunnelServerPolicyRead(tunnels=tunnels)
@@ -366,31 +378,27 @@ async def record_status(
 ) -> None:
     """Store the tunnel server's latest report, replacing the previous one.
 
-    A report without ``install_sh_sha256`` keeps the stored hash.
+    Only the connected tunnels and the install script hash are kept. A report
+    without ``install_sh_sha256`` keeps the stored hash.
     """
     now = now or datetime.now(UTC)
-    agents = {
-        str(agent.tunnel_id): agent.model_dump(mode="json", exclude={"tunnel_id"})
-        for agent in report.agents
-    }
+    online = sorted({agent.tunnel_id for agent in report.agents})
     stmt = insert(TunnelServerStatus).values(
         id=_SINGLETON_ID,
         reported_at=now,
-        server_version=report.server_version,
         install_sh_sha256=report.install_sh_sha256,
-        agents=agents,
+        online_tunnel_ids=online,
     )
     await session.execute(
         stmt.on_conflict_do_update(
             index_elements=[TunnelServerStatus.id],
             set_={
                 "reported_at": stmt.excluded.reported_at,
-                "server_version": stmt.excluded.server_version,
                 "install_sh_sha256": func.coalesce(
                     stmt.excluded.install_sh_sha256,
                     TunnelServerStatus.install_sh_sha256,
                 ),
-                "agents": stmt.excluded.agents,
+                "online_tunnel_ids": stmt.excluded.online_tunnel_ids,
                 "updated_at": func.now(),
             },
         )
@@ -398,16 +406,16 @@ async def record_status(
     await session.commit()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ServerStatus:
     reported_at: datetime
     install_sh_sha256: str | None
-    agents: dict[str, object]
+    online_tunnel_ids: frozenset[uuid.UUID]
 
     def site_online(self, tunnel_id: uuid.UUID, *, now: datetime | None = None) -> bool:
         now = now or datetime.now(UTC)
         fresh = now - self.reported_at < SITE_ONLINE_WINDOW
-        return fresh and str(tunnel_id) in self.agents
+        return fresh and tunnel_id in self.online_tunnel_ids
 
 
 async def read_server_status(session: AsyncSession) -> ServerStatus | None:
@@ -416,13 +424,21 @@ async def read_server_status(session: AsyncSession) -> ServerStatus | None:
             select(
                 TunnelServerStatus.reported_at,
                 TunnelServerStatus.install_sh_sha256,
-                TunnelServerStatus.agents,
+                TunnelServerStatus.online_tunnel_ids,
             ).where(TunnelServerStatus.id == _SINGLETON_ID)
         )
     ).one_or_none()
     if row is None:
         return None
-    reported_at, install_sh_sha256, agents = row.tuple()
+    reported_at, install_sh_sha256, online = row.tuple()
     return ServerStatus(
-        reported_at=reported_at, install_sh_sha256=install_sh_sha256, agents=agents
+        reported_at=reported_at,
+        install_sh_sha256=install_sh_sha256,
+        online_tunnel_ids=frozenset(online),
     )
+
+
+async def site_online(session: AsyncSession, tunnel_id: uuid.UUID) -> bool:
+    """Whether the tunnel's site agent is connected to the tunnel server now."""
+    status = await read_server_status(session)
+    return status is not None and status.site_online(tunnel_id)

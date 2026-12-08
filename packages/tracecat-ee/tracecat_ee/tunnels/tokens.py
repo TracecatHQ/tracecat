@@ -11,7 +11,7 @@ from __future__ import annotations
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 import jwt
 from cryptography.hazmat.primitives import hashes
@@ -40,6 +40,20 @@ _POLICY_REQUIRED_CLAIMS = ("iss", "aud", "sub", "iat", "exp")
 
 class TunnelTokenError(Exception):
     """Raised when a tunnel proxy token is missing, invalid, or for another tunnel."""
+
+
+class TunnelTokenPayload(TypedDict):
+    """A proxy token's JWT claims, in encoding order."""
+
+    iss: str
+    aud: str
+    sub: str
+    iat: int
+    exp: int
+    workspace_id: str
+    subject: str
+    wf_exec_id: NotRequired[str]
+    action_ref: NotRequired[str]
 
 
 class TunnelTokenClaims(BaseModel):
@@ -78,9 +92,9 @@ def tunnel_token_claims(
     expires_at: int,
     action_ref: str | None = None,
     legacy_claims: bool = True,
-) -> dict[str, Any]:
+) -> TunnelTokenPayload:
     """The proxy token's claims, in the order they are encoded."""
-    payload: dict[str, Any] = {
+    payload: TunnelTokenPayload = {
         "iss": TUNNEL_TOKEN_ISSUER,
         "aud": TUNNEL_TOKEN_AUDIENCE,
         "sub": str(tunnel_id),
@@ -123,7 +137,7 @@ def mint_tunnel_token(
         action_ref=action_ref,
         legacy_claims=legacy_claims,
     )
-    return jwt.encode(payload, gateway_key, algorithm="HS256")
+    return jwt.encode(dict(payload), gateway_key, algorithm="HS256")
 
 
 def verify_tunnel_token(

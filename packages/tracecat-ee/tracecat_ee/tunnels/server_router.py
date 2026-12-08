@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from tracecat.auth.dependencies import ServiceRole
 from tracecat.db.dependencies import AsyncDBSessionBypass
+from tracecat.logger import logger
 from tracecat_ee.tunnels import native
 from tracecat_ee.tunnels.pki import CSRError
 from tracecat_ee.tunnels.server_schemas import (
@@ -21,6 +22,7 @@ from tracecat_ee.tunnels.server_schemas import (
     TunnelServerCARead,
     TunnelServerCertRead,
     TunnelServerCertRequest,
+    TunnelServerError,
     TunnelServerPolicyRead,
     TunnelServerStatusReport,
 )
@@ -42,8 +44,9 @@ router = APIRouter(
 
 
 def _invalid_csr(exc: CSRError) -> HTTPException:
+    logger.info("Rejected tunnel certificate request", reason=str(exc))
     return HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST, detail=f"invalid_csr: {exc}"
+        status_code=status.HTTP_400_BAD_REQUEST, detail=TunnelServerError.INVALID_CSR
     )
 
 
@@ -73,7 +76,8 @@ async def enroll(
         return await native.enroll_agent(session, params)
     except native.InvalidEnrollCodeError as exc:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="invalid_code"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=TunnelServerError.INVALID_CODE,
         ) from exc
     except CSRError as exc:
         raise _invalid_csr(exc) from exc
@@ -88,7 +92,7 @@ async def renew(
         return await native.renew_agent(session, params)
     except native.RevokedCertError as exc:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="revoked"
+            status_code=status.HTTP_403_FORBIDDEN, detail=TunnelServerError.REVOKED
         ) from exc
     except CSRError as exc:
         raise _invalid_csr(exc) from exc

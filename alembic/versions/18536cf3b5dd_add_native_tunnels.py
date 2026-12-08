@@ -4,13 +4,18 @@ Revision ID: 18536cf3b5dd
 Revises: fa7518f68ce4
 Create Date: 2026-12-07 12:00:00.000000
 
-Additive only. Creates ``workspace_tunnel_agent`` (a native tunnel's
-enrollment code hash and certificate serials), ``tunnel_ca`` (the
+Additive. Adds a native tunnel's enrollment code hash and certificate serials
+to ``workspace_tunnel``, makes its Pangolin-only columns nullable (native
+tunnels have no Pangolin settings), and creates ``tunnel_ca`` (the
 installation's tunnel CA) and ``tunnel_server_status`` (the tunnel server's
-latest status report), and makes the Pangolin-only ``workspace_tunnel``
-columns nullable because native tunnels have no Pangolin settings. Dropping a
-NOT NULL constraint is a catalog-only change. The previous app version never
-writes NULL there and reads none of the new tables, so it keeps working.
+latest status report). Dropping NOT NULL and adding nullable columns are
+catalog-only changes.
+
+The previous app version keeps working until someone creates a native tunnel.
+After that, its replicas fail to list tunnels: they expect ``endpoint`` to be
+set and do not know the ``native`` provider. Rolling the app back therefore
+requires deleting every native tunnel first; ``downgrade()`` refuses to run
+while any exist.
 """
 
 from collections.abc import Sequence
@@ -18,13 +23,8 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 from alembic import op
-from tracecat.db.tenant_rls import (
-    disable_workspace_table_rls,
-    enable_workspace_table_rls,
-)
 
 # revision identifiers, used by Alembic.
 revision: str = "18536cf3b5dd"
@@ -36,6 +36,12 @@ _PANGOLIN_COLUMNS: tuple[tuple[str, sa.types.TypeEngine[Any]], ...] = (
     ("endpoint", sa.String(length=2048)),
     ("client_id", sa.String(length=255)),
     ("encrypted_client_secret", sa.LargeBinary()),
+)
+_NATIVE_COLUMNS = (
+    "enroll_code_hash",
+    "enroll_code_expires_at",
+    "cert_serial",
+    "previous_cert_serial",
 )
 
 
@@ -59,39 +65,27 @@ def _timestamps() -> list[sa.Column[datetime]]:
 def upgrade() -> None:
     for column, type_ in _PANGOLIN_COLUMNS:
         op.alter_column("workspace_tunnel", column, existing_type=type_, nullable=True)
-
-    op.create_table(
-        "workspace_tunnel_agent",
-        sa.Column("tunnel_id", sa.UUID(), nullable=False),
+    op.add_column(
+        "workspace_tunnel",
         sa.Column("enroll_code_hash", sa.String(length=64), nullable=True),
-        sa.Column("enroll_code_expires_at", sa.TIMESTAMP(timezone=True), nullable=True),
-        sa.Column("cert_serial", sa.String(length=40), nullable=True),
-        sa.Column("previous_cert_serial", sa.String(length=40), nullable=True),
-        sa.Column("workspace_id", sa.UUID(), nullable=False),
-        sa.Column("surrogate_id", sa.Integer(), sa.Identity(), nullable=False),
-        *_timestamps(),
-        sa.ForeignKeyConstraint(
-            ["tunnel_id"],
-            ["workspace_tunnel.id"],
-            name=op.f("fk_workspace_tunnel_agent_tunnel_id_workspace_tunnel"),
-            ondelete="CASCADE",
-        ),
-        sa.ForeignKeyConstraint(
-            ["workspace_id"],
-            ["workspace.id"],
-            name=op.f("fk_workspace_tunnel_agent_workspace_id_workspace"),
-            ondelete="CASCADE",
-        ),
-        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_workspace_tunnel_agent")),
-        sa.UniqueConstraint(
-            "enroll_code_hash",
-            name=op.f("uq_workspace_tunnel_agent_enroll_code_hash"),
-        ),
-        sa.UniqueConstraint(
-            "tunnel_id", name=op.f("uq_workspace_tunnel_agent_tunnel_id")
-        ),
     )
-    op.execute(enable_workspace_table_rls("workspace_tunnel_agent"))
+    op.add_column(
+        "workspace_tunnel",
+        sa.Column("enroll_code_expires_at", sa.TIMESTAMP(timezone=True), nullable=True),
+    )
+    op.add_column(
+        "workspace_tunnel",
+        sa.Column("cert_serial", sa.String(length=40), nullable=True),
+    )
+    op.add_column(
+        "workspace_tunnel",
+        sa.Column("previous_cert_serial", sa.String(length=40), nullable=True),
+    )
+    op.create_unique_constraint(
+        op.f("uq_workspace_tunnel_enroll_code_hash"),
+        "workspace_tunnel",
+        ["enroll_code_hash"],
+    )
 
     op.create_table(
         "tunnel_ca",
@@ -99,6 +93,7 @@ def upgrade() -> None:
         sa.Column("cert_pem", sa.Text(), nullable=False),
         sa.Column("encrypted_private_key", sa.LargeBinary(), nullable=False),
         *_timestamps(),
+        sa.CheckConstraint("id = 1", name=op.f("ck_tunnel_ca_singleton")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_tunnel_ca")),
     )
 
@@ -106,10 +101,10 @@ def upgrade() -> None:
         "tunnel_server_status",
         sa.Column("id", sa.Integer(), autoincrement=False, nullable=False),
         sa.Column("reported_at", sa.TIMESTAMP(timezone=True), nullable=False),
-        sa.Column("server_version", sa.String(length=64), nullable=True),
         sa.Column("install_sh_sha256", sa.String(length=64), nullable=True),
-        sa.Column("agents", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("online_tunnel_ids", sa.ARRAY(sa.UUID()), nullable=False),
         *_timestamps(),
+        sa.CheckConstraint("id = 1", name=op.f("ck_tunnel_server_status_singleton")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_tunnel_server_status")),
     )
 
@@ -126,7 +121,12 @@ def downgrade() -> None:
         )
     op.drop_table("tunnel_server_status")
     op.drop_table("tunnel_ca")
-    op.execute(disable_workspace_table_rls("workspace_tunnel_agent"))
-    op.drop_table("workspace_tunnel_agent")
+    op.drop_constraint(
+        op.f("uq_workspace_tunnel_enroll_code_hash"),
+        "workspace_tunnel",
+        type_="unique",
+    )
+    for column in reversed(_NATIVE_COLUMNS):
+        op.drop_column("workspace_tunnel", column)
     for column, type_ in _PANGOLIN_COLUMNS:
         op.alter_column("workspace_tunnel", column, existing_type=type_, nullable=False)

@@ -18,8 +18,7 @@ from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels.gateways import (
     TunnelGatewayUnavailableError,
-    kubernetes_enabled,
-    tunnel_server_enabled,
+    deployment_provider,
 )
 from tracecat_ee.tunnels.pangolin import PangolinError
 from tracecat_ee.tunnels.schemas import (
@@ -106,15 +105,17 @@ async def get_tunnel_availability(
     *,
     role: WorkspaceActorRouteRole,
 ) -> TunnelAvailabilityRead:
-    """Report whether this deployment can run tunnel gateways, and of which provider."""
-    if tunnel_server_enabled():
-        return TunnelAvailabilityRead(
-            available=bool(config.TRACECAT__TUNNEL_PUBLIC_HOST),
-            provider=TunnelProvider.NATIVE,
-        )
-    if kubernetes_enabled():
-        return TunnelAvailabilityRead(available=True, provider=TunnelProvider.PANGOLIN)
-    return TunnelAvailabilityRead(available=False)
+    """Report whether this deployment can run tunnels, and of which provider.
+
+    With the tunnel server but no public host, the provider is ``native`` and
+    ``available`` is false, so the UI can name the missing setting.
+    """
+    provider = deployment_provider()
+    available = provider is not None and (
+        provider is not TunnelProvider.NATIVE
+        or bool(config.TRACECAT__TUNNEL_PUBLIC_HOST)
+    )
+    return TunnelAvailabilityRead(available=available, provider=provider)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

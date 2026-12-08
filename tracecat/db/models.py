@@ -1297,24 +1297,8 @@ class WorkspaceTunnel(WorkspaceModel):
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
-
-
-class WorkspaceTunnelAgent(WorkspaceModel):
-    """Enrollment and certificate state of a native tunnel's site agent.
-
-    One row per native tunnel. Only a SHA-256 hash of the enrollment code is
-    stored. The agent's current and previous certificate serials are the only
-    ones the tunnel server accepts, so replacing them revokes older certificates.
-    """
-
-    __tablename__ = "workspace_tunnel_agent"
-
-    tunnel_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("workspace_tunnel.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True,
-    )
+    # Native tunnels: the site agent's one-time enrollment code (as a SHA-256
+    # hash) and the only certificate serials the tunnel server accepts.
     enroll_code_hash: Mapped[str | None] = mapped_column(
         String(64), nullable=True, unique=True
     )
@@ -1334,28 +1318,31 @@ class TunnelCA(TimestampMixin, Base):
     """
 
     __tablename__ = "tunnel_ca"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     cert_pem: Mapped[str] = mapped_column(Text, nullable=False)
     encrypted_private_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
 class TunnelServerStatus(TimestampMixin, Base):
-    """The tunnel server's latest status report. At most one row.
+    """What the API reads from the tunnel server's latest status report. At most one row.
 
     Shared by every API replica, so site status reads the same everywhere.
     """
 
     __tablename__ = "tunnel_server_status"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     reported_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False
     )
-    server_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     install_sh_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    agents: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
-    """Connected agents keyed by tunnel ID, as the latest report listed them."""
+    online_tunnel_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID), nullable=False, default=list
+    )
+    """Tunnels whose agents the latest report listed as connected."""
 
 
 class WorkflowDefinition(WorkspaceModel):

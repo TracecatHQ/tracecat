@@ -31,46 +31,89 @@ from tracecat_ee.tunnels.k8s import (
     gateway_backend,
     reconcile_forever,
 )
+from tracecat_ee.tunnels.schemas import TunnelProvider
 
 # Arbitrary constant that identifies the gateway reconcile leader lock.
 _RECONCILE_LOCK_KEY = 0x7472_6163_7475_6E6C
 
 
-TUNNELS_REQUIRE_KUBERNETES = (
-    "Pangolin tunnels require Tracecat on Kubernetes with tunnel gateways enabled "
-    "(TRACECAT__TUNNEL_GATEWAY_BACKEND=kubernetes)"
-)
-TUNNELS_REQUIRE_SERVER = (
-    "Native tunnels require the tunnel server "
-    "(TRACECAT__TUNNEL_GATEWAY_BACKEND=server and TRACECAT__TUNNEL_PUBLIC_HOST)"
-)
-TUNNELS_UNAVAILABLE = (
-    "Tunnels require a tunnel gateway backend (TRACECAT__TUNNEL_GATEWAY_BACKEND)"
-)
-
-
 class TunnelGatewayUnavailableError(TracecatValidationError):
-    """No gateway backend is configured, so tunnels cannot be used."""
+    """This deployment cannot serve the tunnel's provider."""
+
+
+_PROVIDER_REQUIREMENTS: dict[TunnelProvider, str] = {
+    TunnelProvider.PANGOLIN: (
+        "Pangolin tunnels require Tracecat on Kubernetes with tunnel gateways "
+        "enabled (TRACECAT__TUNNEL_GATEWAY_BACKEND=kubernetes)"
+    ),
+    TunnelProvider.NATIVE: (
+        "Native tunnels require the tunnel server "
+        "(TRACECAT__TUNNEL_GATEWAY_BACKEND=server)"
+    ),
+}
+NATIVE_REQUIRES_PUBLIC_HOST = (
+    "Native tunnels require TRACECAT__TUNNEL_PUBLIC_HOST, the host site agents dial"
+)
+
+
+def deployment_provider() -> TunnelProvider | None:
+    """The tunnel provider this deployment serves, from its gateway backend.
+
+    Each provider has exactly one backend: Pangolin tunnels need per-tunnel
+    gateways on Kubernetes, and native tunnels need the shared tunnel server.
+    """
+    match gateway_backend():
+        case TunnelGatewayBackend.KUBERNETES:
+            return TunnelProvider.PANGOLIN
+        case TunnelGatewayBackend.SERVER:
+            return TunnelProvider.NATIVE
+        case TunnelGatewayBackend.NONE:
+            return None
+
+
+def provider_requirement(provider: TunnelProvider) -> str:
+    """What a deployment needs to serve ``provider``, for error messages."""
+    return _PROVIDER_REQUIREMENTS[provider]
+
+
+def require_provider(provider: TunnelProvider) -> None:
+    """Raise unless this deployment can manage tunnels of ``provider``.
+
+    Managing native tunnels also needs the public host, which install commands
+    and the tunnel server's certificate name.
+    """
+    if deployment_provider() is not provider:
+        raise TunnelGatewayUnavailableError(provider_requirement(provider))
+    if provider is TunnelProvider.NATIVE and not config.TRACECAT__TUNNEL_PUBLIC_HOST:
+        raise TunnelGatewayUnavailableError(NATIVE_REQUIRES_PUBLIC_HOST)
 
 
 def kubernetes_enabled() -> bool:
     return gateway_backend() is TunnelGatewayBackend.KUBERNETES
 
 
-def require_kubernetes_gateways() -> None:
-    if not kubernetes_enabled():
-        raise TunnelGatewayUnavailableError(TUNNELS_REQUIRE_KUBERNETES)
+def validate_gateway_config() -> None:
+    """Fail at startup on a gateway host template the backend cannot use.
+
+    One tunnel server serves every native tunnel, so its host must not vary
+    per tunnel.
+    """
+    template = config.TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE
+    if gateway_backend() is TunnelGatewayBackend.SERVER and "{tunnel_id}" in template:
+        raise ValueError(
+            "TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE must be the tunnel server's "
+            "host, without {tunnel_id}, when TRACECAT__TUNNEL_GATEWAY_BACKEND=server"
+        )
 
 
-def tunnel_server_enabled() -> bool:
-    """Whether the tunnel server serves native tunnels in this deployment."""
-    return gateway_backend() is TunnelGatewayBackend.SERVER
-
-
-def require_tunnel_server() -> None:
-    """Native tunnels need the server backend and a host for agents to dial."""
-    if not tunnel_server_enabled() or not config.TRACECAT__TUNNEL_PUBLIC_HOST:
-        raise TunnelGatewayUnavailableError(TUNNELS_REQUIRE_SERVER)
+def gateway_host(provider: TunnelProvider, tunnel_id: uuid.UUID) -> str:
+    """The host executors send a tunnel's traffic to."""
+    template = config.TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE
+    match provider:
+        case TunnelProvider.NATIVE:
+            return template  # The one tunnel server.
+        case TunnelProvider.PANGOLIN:
+            return template.format(tunnel_id=tunnel_id)  # The tunnel's own gateway.
 
 
 def _decrypt(value: bytes) -> str:

@@ -18492,7 +18492,10 @@ export const tunnelsCreateTunnel = (
 
 /**
  * Get Tunnel Availability
- * Report whether this deployment can run tunnel gateways, and of which provider.
+ * Report whether this deployment can run tunnels, and of which provider.
+ *
+ * With the tunnel server but no public host, the provider is ``native`` and
+ * ``available`` is false, so the UI can name the missing setting.
  * @param data The data for the request.
  * @param data.workspaceId
  * @returns TunnelAvailabilityRead Successful Response

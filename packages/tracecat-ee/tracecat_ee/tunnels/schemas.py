@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     AnyHttpUrl,
     BaseModel,
     ConfigDict,
@@ -36,6 +37,24 @@ TunnelPort = Annotated[int, Field(ge=1, le=65535)]
 _HOSTNAME_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
 
+def _normalize_host(value: str) -> str:
+    """Lowercase a hostname or IP address and drop a trailing dot."""
+    host = value.strip().lower().rstrip(".")
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    if not host or not all(_HOSTNAME_LABEL.fullmatch(p) for p in host.split(".")):
+        raise ValueError("host must be an exact hostname or IP address")
+    return host
+
+
+TunnelHost = Annotated[
+    str, Field(min_length=1, max_length=253), AfterValidator(_normalize_host)
+]
+"""An exact hostname or IP address, normalized. Wildcards and CIDR ranges are rejected."""
+
+
 class TunnelProvider(StrEnum):
     PANGOLIN = "pangolin"
     NATIVE = "native"
@@ -47,28 +66,11 @@ class TunnelTarget(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    host: str = Field(
+    host: TunnelHost = Field(
         ...,
-        min_length=1,
-        max_length=253,
         description="Exact hostname or IP address. Wildcards and CIDR ranges are not allowed.",
     )
     ports: list[TunnelPort] = Field(..., min_length=1, max_length=64)
-
-    @field_validator("host")
-    @classmethod
-    def validate_host(cls, value: str) -> str:
-        host = value.strip().lower().rstrip(".")
-        try:
-            address = ipaddress.ip_address(host)
-        except ValueError:
-            pass
-        else:
-            return str(address)
-        labels = host.split(".")
-        if not host or not all(_HOSTNAME_LABEL.fullmatch(label) for label in labels):
-            raise ValueError("host must be an exact hostname or IP address")
-        return host
 
     @field_validator("ports")
     @classmethod
@@ -224,12 +226,10 @@ class TunnelRead(BaseModel):
             workspace_id=obj.workspace_id,
             name=obj.name,
             description=obj.description,
-            provider=TunnelProvider(obj.provider),
+            provider=tunnel_provider(obj),
             endpoint=obj.endpoint,
             client_id=obj.client_id,
-            allowed_targets=[
-                TunnelTarget.model_validate(target) for target in obj.allowed_targets
-            ],
+            allowed_targets=deserialize_targets(obj.allowed_targets),
             enabled=obj.enabled,
             has_gateway_key=obj.encrypted_gateway_key is not None,
             managed=obj.managed,
@@ -284,8 +284,8 @@ class TunnelGatewayPolicyRead(BaseModel):
     managed: bool
 
 
-class ManagedTunnelCreate(BaseModel):
-    """Create a tunnel whose Pangolin site, machine client, and resources Tracecat manages."""
+class _SiteTunnelCreate(BaseModel):
+    """A tunnel whose site connection Tracecat sets up: just a name and targets."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -299,7 +299,11 @@ class ManagedTunnelCreate(BaseModel):
         return _validate_targets(value)
 
 
-class NativeTunnelCreate(ManagedTunnelCreate):
+class ManagedTunnelCreate(_SiteTunnelCreate):
+    """Create a tunnel whose Pangolin site, machine client, and resources Tracecat manages."""
+
+
+class NativeTunnelCreate(_SiteTunnelCreate):
     """Create a native tunnel. A site agent connects it to Tracecat's tunnel server."""
 
 
@@ -352,6 +356,14 @@ class TunnelStatusRead(BaseModel):
 
 def serialize_targets(targets: list[TunnelTarget]) -> list[dict[str, Any]]:
     return [target.model_dump(mode="json") for target in targets]
+
+
+def deserialize_targets(raw: list[dict[str, Any]]) -> list[TunnelTarget]:
+    return [TunnelTarget.model_validate(target) for target in raw]
+
+
+def tunnel_provider(tunnel: WorkspaceTunnel) -> TunnelProvider:
+    return TunnelProvider(tunnel.provider)
 
 
 def serialize_endpoint(endpoint: AnyHttpUrl) -> str:
