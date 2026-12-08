@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -39,7 +39,13 @@ from tracecat import config
 from tracecat.agent.catalog.types import ModelReplacement
 from tracecat.agent.diagnostics import LLMErrorDiagnostics
 from tracecat.agent.executor.activity import AgentExecutorInput, AgentExecutorResult
-from tracecat.agent.preset.activities import ResolveAgentConfigActivityInput
+from tracecat.agent.preset.activities import (
+    LoadSessionAndAgentsActivityInput,
+    LoadSessionAndAgentsResult,
+    ResolveAgentConfigActivityInput,
+    ResolveAgentsConfigActivityInput,
+)
+from tracecat.agent.preset.resolver import ResolvedAgentsRuntimeConfig
 from tracecat.agent.sandbox.llm_proxy import (
     LLMProxyError,
     LLMRoute,
@@ -56,6 +62,7 @@ from tracecat.agent.session.activities import (
     LoadSessionResult,
 )
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.subagents import AgentSubagentsConfig, ResolvedAgentsConfig
 from tracecat.agent.tokens import mint_llm_token
 from tracecat.agent.types import AgentConfig
 from tracecat.agent.workflow_schemas import AgentConfigPayload
@@ -459,6 +466,67 @@ def mock_resolve_agent_config_activity(
     return resolve_agent_config
 
 
+def mock_load_session_and_agents_activity(
+    *,
+    load_session: Callable[[LoadSessionInput], Awaitable[LoadSessionResult]]
+    | None = None,
+    resolve_agents: Callable[
+        [ResolveAgentsConfigActivityInput], Awaitable[ResolvedAgentsRuntimeConfig]
+    ]
+    | None = None,
+) -> Callable[..., Any]:
+    """Stub merged session + subagent prep, delegating to optional hooks."""
+
+    @activity.defn(name="load_session_and_agents_activity")
+    async def load_session_and_agents(
+        input: LoadSessionAndAgentsActivityInput,
+    ) -> LoadSessionAndAgentsResult:
+        session_result = (
+            await load_session(
+                LoadSessionInput(role=input.role, session_id=input.session_id)
+            )
+            if load_session is not None
+            else LoadSessionResult(found=False)
+        )
+        preserved = (
+            session_result.agents_binding
+            if session_result.found and session_result.agents_binding is not None
+            else (
+                ResolvedAgentsConfig()
+                if session_result.found and session_result.has_resume_state
+                else None
+            )
+        )
+        if preserved is not None:
+            effective_agents = AgentSubagentsConfig.model_validate(
+                preserved.model_dump(mode="json")
+            )
+            follow_latest_versions: bool | None = False
+        else:
+            effective_agents = input.agents
+            follow_latest_versions = None
+
+        if not effective_agents.subagents:
+            return LoadSessionAndAgentsResult(session=session_result)
+        if resolve_agents is None:
+            raise RuntimeError("Subagent resolution is not stubbed")
+        agents_result = await resolve_agents(
+            ResolveAgentsConfigActivityInput(
+                role=input.role,
+                agents=effective_agents,
+                parent_preset_id=input.parent_preset_id,
+                parent_slug=input.parent_slug,
+                follow_latest_versions=follow_latest_versions,
+            )
+        )
+        return LoadSessionAndAgentsResult(
+            session=session_result,
+            agents=agents_result,
+        )
+
+    return load_session_and_agents
+
+
 def _activities(state: _HarnessState) -> list[Callable[..., Any]]:
     @activity.defn(name="load_session_activity")
     async def load_session(input: LoadSessionInput) -> LoadSessionResult:
@@ -547,6 +615,7 @@ def _activities(state: _HarnessState) -> list[Callable[..., Any]]:
 
     return [
         mock_resolve_agent_config_activity(),
+        mock_load_session_and_agents_activity(load_session=load_session),
         load_session,
         create_session,
         build_agent_tool_definitions,

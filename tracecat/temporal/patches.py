@@ -73,3 +73,4 @@ class DurableAgentWorkflowPatch(StrEnum):
     DENY_APPROVED_ACTIONS_OUTSIDE_POLICY = (
         "durable-agent-deny-unlisted-approved-actions-v1"
     )
+    BATCH_PREP_ACTIVITIES = "durable-agent-batch-prep-activities-v1"

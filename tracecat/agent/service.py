@@ -1289,6 +1289,7 @@ class AgentManagementService(BaseOrgService):
         preset_version_id: uuid.UUID | None = None,
         preset_version: int | None = None,
         prune_tool_tunnels: bool = True,
+        resolve_subagents: bool = True,
     ) -> AsyncIterator[AgentConfig]:
         """Yield an agent preset configuration with provider credentials loaded.
 
@@ -1305,6 +1306,9 @@ class AgentManagementService(BaseOrgService):
             prune_tool_tunnels: Drop tool tunnels for tools the version no
                 longer grants. Pass False when the caller overrides actions
                 and prunes afterwards.
+            resolve_subagents: Resolve attached subagent refs against child
+                heads. Pass False when the caller immediately resolves subagents
+                in its own preparation step.
         """
         if self.presets is None:
             raise TracecatAuthorizationError(
@@ -1317,6 +1321,7 @@ class AgentManagementService(BaseOrgService):
             preset_version_id=preset_version_id,
             preset_version=preset_version,
             prune_tool_tunnels=prune_tool_tunnels,
+            resolve_subagents=resolve_subagents,
         )
 
         credentials: dict[str, str] | None = None

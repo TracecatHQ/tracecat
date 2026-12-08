@@ -78,9 +78,12 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.agent.parsers import resolve_agent_output
     from tracecat.agent.preset.activities import (
         AgentPresetRef,
+        LoadSessionAndAgentsActivityInput,
+        LoadSessionAndAgentsResult,
         ResolveAgentConfigActivityInput,
         ResolveAgentPresetConfigActivityInput,
         ResolveAgentsConfigActivityInput,
+        load_session_and_agents_activity,
         resolve_agent_config_activity,
         resolve_agent_preset_config_activity,
         resolve_agents_config_activity,
@@ -766,8 +769,28 @@ class DurableAgentWorkflow:
             # When using a preset, the 'config' in args acts as an override layer
             cfg = apply_preset_overrides(cfg, args.agent_args.config)
 
-        await self._apply_custom_model_provider_config(cfg)
+        if not workflow.patched(DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES):
+            await self._apply_custom_model_provider_config(cfg)
         return cfg
+
+    async def _load_session_and_agents(
+        self,
+        args: AgentWorkflowArgs,
+        cfg: AgentConfig,
+    ) -> LoadSessionAndAgentsResult:
+        # Local: runs on this worker, so a rolling deploy never misses it.
+        return await workflow.execute_local_activity(
+            load_session_and_agents_activity,
+            LoadSessionAndAgentsActivityInput(
+                role=self.role,
+                session_id=self.session_id,
+                agents=cfg.agents,
+                parent_preset_id=args.agent_preset_id,
+                parent_slug=args.agent_args.preset_slug,
+            ),
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
+        )
 
     async def _resolve_agents_config(
         self,
@@ -927,6 +950,9 @@ class DurableAgentWorkflow:
                 llm_routes={},
             )
 
+        skip_gateway_provider_activity = workflow.patched(
+            DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
+        )
         subagent_specs: list[SubagentScopeSpec] = []
         scope_specs = [root_spec]
         for resolved_subagent in subagents:
@@ -935,7 +961,8 @@ class DurableAgentWorkflow:
                 raise_application_error_from_classification(
                     invalid_agent_configuration()
                 )
-            await self._apply_custom_model_provider_config(child_cfg)
+            if not skip_gateway_provider_activity:
+                await self._apply_custom_model_provider_config(child_cfg)
             scope_spec = AgentScopeSpec(
                 name=resolved_subagent.alias,
                 config=child_cfg,
@@ -1462,24 +1489,29 @@ class DurableAgentWorkflow:
         elif workflow.patched(
             DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
         ):
-            # Load session topology before resolving agents. A resumed session's
-            # stored binding is the stable runtime contract, even if the preset
-            # now follows a newer child version.
-            load_result = await workflow.execute_activity(
-                load_session_activity,
-                LoadSessionInput(role=self.role, session_id=self.session_id),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
-            )
-            if preserved_binding := _preserved_agents_binding(load_result):
-                agents_result = await self._resolve_agents_config(
-                    args,
-                    cfg,
-                    agents=_agents_config_from_binding(preserved_binding),
-                    follow_latest_versions=False,
-                )
+            if workflow.patched(DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES):
+                prep_result = await self._load_session_and_agents(args, cfg)
+                load_result = prep_result.session
+                agents_result = prep_result.agents
             else:
-                agents_result = await self._resolve_agents_config(args, cfg)
+                # Load session topology before resolving agents. A resumed session's
+                # stored binding is the stable runtime contract, even if the preset
+                # now follows a newer child version.
+                load_result = await workflow.execute_activity(
+                    load_session_activity,
+                    LoadSessionInput(role=self.role, session_id=self.session_id),
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
+                )
+                if preserved_binding := _preserved_agents_binding(load_result):
+                    agents_result = await self._resolve_agents_config(
+                        args,
+                        cfg,
+                        agents=_agents_config_from_binding(preserved_binding),
+                        follow_latest_versions=False,
+                    )
+                else:
+                    agents_result = await self._resolve_agents_config(args, cfg)
         else:
             agents_result = await self._resolve_agents_config(args, cfg)
 

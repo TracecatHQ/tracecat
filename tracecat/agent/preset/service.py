@@ -1302,11 +1302,14 @@ class AgentPresetService(BaseWorkspaceService):
         resolve_dependencies_from_heads: bool = True,
         include_deleted: bool = False,
         prune_tool_tunnels: bool = True,
+        resolve_subagents: bool = True,
     ) -> AgentConfig:
         """Get an agent configuration from a preset by ID or slug with MCP integrations resolved.
 
         ``prune_tool_tunnels=False`` keeps the version's whole tool tunnel map
         for callers that change the actions afterwards and prune themselves.
+        ``resolve_subagents=False`` skips child head resolution when the caller
+        resolves subagent configs in its own preparation step immediately after.
         """
         version = await self.resolve_agent_preset_version(
             preset_id=preset_id,
@@ -1319,6 +1322,7 @@ class AgentPresetService(BaseWorkspaceService):
             version,
             prune_tool_tunnels=prune_tool_tunnels,
             resolve_dependencies_from_heads=resolve_dependencies_from_heads,
+            resolve_subagents=resolve_subagents,
         )
         # Runtime only: stored presets keep the retired model.
         if replacement := await AgentCatalogService(
@@ -2965,6 +2969,7 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         resolve_dependencies_from_heads: bool = True,
         prune_tool_tunnels: bool = True,
+        resolve_subagents: bool = True,
     ) -> AgentConfig:
         # Resolve refs only — no headers / stdio env. The resulting
         # AgentConfig is safe to cross Temporal boundaries. Trusted callers
@@ -3017,7 +3022,7 @@ class AgentPresetService(BaseWorkspaceService):
             )
         effective_actions = list(policy.actions)
         agents = AgentSubagentsConfig.model_validate(version.agents)
-        if resolve_dependencies_from_heads:
+        if resolve_dependencies_from_heads and resolve_subagents and agents.subagents:
             resolved_agents = await resolve_agents_config(
                 self,
                 agents=agents,

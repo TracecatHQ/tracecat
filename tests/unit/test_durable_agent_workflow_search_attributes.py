@@ -1354,3 +1354,74 @@ def test_build_approved_tool_run_input_strips_proxy_metadata() -> None:
     assert result.task.action == "core.cases.create_case"
     assert result.task.args == {"summary": "hello"}
     assert result.agent_session_id == agent_session_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("batch_prep_patched", [True, False], ids=["patched", "legacy"])
+async def test_build_config_gates_gateway_provider_activity_on_batch_prep_patch(
+    batch_prep_patched: bool,
+) -> None:
+    role = _user_role()
+    catalog_id = uuid.uuid4()
+    workflow_args = AgentWorkflowArgs(
+        role=role,
+        agent_args=RunAgentArgs(
+            session_id=uuid.uuid4(),
+            user_prompt="hello",
+            config=cast(
+                Any,
+                AgentConfig(
+                    model_name="custom",
+                    model_provider="custom-model-provider",
+                    catalog_id=catalog_id,
+                    actions=[],
+                ),
+            ),
+        ),
+        entity_type=AgentSessionEntity.WORKFLOW,
+        entity_id=uuid.uuid4(),
+    )
+    workflow_instance = DurableAgentWorkflow(workflow_args)
+    resolved_payload = AgentConfigPayload(
+        model_name="resolved-model" if batch_prep_patched else "custom",
+        model_provider="custom-model-provider",
+        catalog_id=catalog_id,
+        base_url="https://gateway.example.com/v1" if batch_prep_patched else None,
+        passthrough=batch_prep_patched,
+        actions=[],
+        retries=3,
+    )
+
+    def fake_patched(patch_id: DurableAgentWorkflowPatch) -> bool:
+        if patch_id is DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES:
+            return batch_prep_patched
+        return True
+
+    gateway_result = SimpleNamespace(
+        base_url="https://gateway.example.com/v1",
+        passthrough=True,
+        model_name="resolved-model",
+    )
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched",
+            side_effect=fake_patched,
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_local_activity",
+            AsyncMock(return_value=resolved_payload),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity",
+            AsyncMock(return_value=gateway_result),
+        ) as execute_activity_mock,
+    ):
+        cfg = await workflow_instance._build_config(workflow_args)
+
+    assert cfg.base_url == "https://gateway.example.com/v1"
+    assert cfg.passthrough is True
+    assert cfg.model_name == "resolved-model"
+    if batch_prep_patched:
+        execute_activity_mock.assert_not_awaited()
+    else:
+        execute_activity_mock.assert_awaited_once()
