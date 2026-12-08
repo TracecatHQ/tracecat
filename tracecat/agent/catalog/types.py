@@ -24,7 +24,8 @@ class ModelKey(NamedTuple):
     model_name: str
 
 
-class ModelSelection(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class ModelSelection:
     """An agent's model: its catalog row, or provider and name on legacy configs."""
 
     catalog_id: UUID | None
