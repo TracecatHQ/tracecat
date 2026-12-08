@@ -20,11 +20,11 @@ from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.catalog.types import ModelReplacement
 from tracecat.agent.preset.activities import (
     AgentPresetRef,
-    LoadSessionAndAgentsActivityInput,
+    PrepareAgentRunActivityInput,
     ResolveAgentConfigActivityInput,
     ResolveAgentPresetConfigActivityInput,
     ResolveAgentsConfigActivityInput,
-    load_session_and_agents_activity,
+    prepare_agent_run_activity,
     resolve_agent_config_activity,
     resolve_agent_preset_config_activity,
     resolve_agents_config_activity,
@@ -1170,9 +1170,10 @@ async def test_resolve_agents_config_activity_deduplicates_gateway_providers(
 
 
 @pytest.mark.anyio
-async def test_load_session_and_agents_activity_fresh_and_resumed(
+async def test_prepare_agent_run_activity_fresh_resumed_and_gateway_dedup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Single DB session resolves root config, loads session, resolves subagents, and deduplicates gateway creds across root + subagents."""
     role = _role()
     session_id = uuid.uuid4()
     shared_catalog_id = uuid.uuid4()
@@ -1208,10 +1209,32 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
     )
 
     fake_db_session = object()
-    session_service = SimpleNamespace(session=fake_db_session)
+    root_preset_config = AgentConfig(
+        model_name="custom",
+        model_provider="custom-model-provider",
+        catalog_id=shared_catalog_id,
+        retries=3,
+        agents=AgentSubagentsConfig(subagents=[head_ref]),
+    )
+    mgmt_service = SimpleNamespace(
+        session=fake_db_session,
+        with_preset_config=Mock(
+            side_effect=lambda **_: _AsyncContext(root_preset_config)
+        ),
+    )
     monkeypatch.setattr(
-        "tracecat.agent.preset.activities.AgentSessionService.with_session",
-        lambda **_: _AsyncContext(session_service),
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._apply_model_replacement",
+        AsyncMock(side_effect=lambda _session, _role, cfg: cfg),
+    )
+
+    session_service = SimpleNamespace(session=fake_db_session)
+    session_ctor = Mock(return_value=session_service)
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentSessionService", session_ctor
     )
 
     preset_service = SimpleNamespace(
@@ -1237,11 +1260,6 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
     monkeypatch.setattr(
         "tracecat.agent.preset.activities.AgentPresetService", preset_ctor
     )
-    mgmt_service = SimpleNamespace(session=fake_db_session)
-    mgmt_ctor = Mock(return_value=mgmt_service)
-    monkeypatch.setattr(
-        "tracecat.agent.preset.activities.AgentManagementService", mgmt_ctor
-    )
     load_creds = AsyncMock(
         return_value={
             "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://gateway.example.com/v1",
@@ -1255,7 +1273,8 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
     )
 
     # 1. Resumed session with stored binding pins to pinned_version_id even when
-    # incoming args point at head_version_id.
+    # root preset config points at head_version_id, and shares the gateway lookup
+    # across root + subagent in the same DB session.
     monkeypatch.setattr(
         "tracecat.agent.preset.activities.load_session_metadata",
         AsyncMock(
@@ -1267,13 +1286,16 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
             )
         ),
     )
-    resumed = await load_session_and_agents_activity(
-        LoadSessionAndAgentsActivityInput(
+    resumed = await prepare_agent_run_activity(
+        PrepareAgentRunActivityInput(
             role=role,
+            source=AgentPresetRef(preset_slug="root-agent"),
             session_id=session_id,
-            agents=AgentSubagentsConfig(subagents=[head_ref]),
         )
     )
+    assert resumed.config.base_url == "https://gateway.example.com/v1"
+    assert resumed.config.model_name == "resolved-model"
+    assert resumed.config.passthrough is True
     assert resumed.session.sdk_session_id == "sdk-1"
     assert len(resumed.agents.subagents) == 1
     assert resumed.agents.subagents[0].binding.preset_version_id == pinned_version_id
@@ -1282,12 +1304,14 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
     )
     assert resumed.agents.subagents[0].config.model_name == "resolved-model"
     assert resumed.agents.subagents[0].config.passthrough is True
+    session_ctor.assert_called_once_with(fake_db_session, role=role)
     preset_ctor.assert_called_once_with(session=fake_db_session, role=role)
-    mgmt_ctor.assert_called_once_with(fake_db_session, role=role)
+    # Root + subagent share (custom-model-provider, shared_catalog_id): 1 lookup total.
+    load_creds.assert_awaited_once()
     preset_service.resolve_preset_tool_policy.assert_not_awaited()
 
     # 2. Resumed session with resume state and no stored binding preserves empty
-    # subagents and skips preset/gateway work entirely.
+    # subagents and skips subagent preset work entirely.
     preset_ctor.reset_mock()
     load_creds.reset_mock()
     monkeypatch.setattr(
@@ -1301,11 +1325,16 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
             )
         ),
     )
-    legacy_resumed = await load_session_and_agents_activity(
-        LoadSessionAndAgentsActivityInput(
+    legacy_resumed = await prepare_agent_run_activity(
+        PrepareAgentRunActivityInput(
             role=role,
+            source=AgentConfigPayload(
+                model_name="claude-sonnet-4-5",
+                model_provider="anthropic",
+                retries=3,
+                agents=AgentSubagentsConfig(subagents=[head_ref]),
+            ),
             session_id=session_id,
-            agents=AgentSubagentsConfig(subagents=[head_ref]),
         )
     )
     assert legacy_resumed.session.sdk_session_id == "sdk-legacy"
@@ -1313,21 +1342,88 @@ async def test_load_session_and_agents_activity_fresh_and_resumed(
     preset_ctor.assert_not_called()
     load_creds.assert_not_awaited()
 
-    # 3. Fresh session follows child heads.
+    # 3. Fresh session follows child heads and deduplicates root + child gateway creds.
     monkeypatch.setattr(
         "tracecat.agent.preset.activities.load_session_metadata",
         AsyncMock(return_value=LoadSessionResult(found=False)),
     )
-    fresh = await load_session_and_agents_activity(
-        LoadSessionAndAgentsActivityInput(
+    fresh = await prepare_agent_run_activity(
+        PrepareAgentRunActivityInput(
             role=role,
+            source=AgentConfigPayload(
+                model_name="custom",
+                model_provider="custom-model-provider",
+                catalog_id=shared_catalog_id,
+                retries=3,
+                agents=AgentSubagentsConfig(subagents=[pinned_ref]),
+            ),
             session_id=session_id,
-            agents=AgentSubagentsConfig(subagents=[pinned_ref]),
         )
     )
     assert fresh.session.found is False
+    assert fresh.config.base_url == "https://gateway.example.com/v1"
     assert fresh.agents.subagents[0].binding.preset_version_id == head_version_id
     load_creds.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "expected_owner", "expected_kind"),
+    [
+        (
+            AgentProviderCredentialsNotFoundError("Missing OpenAI key"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING,
+        ),
+        (
+            TracecatNotFoundError("Preset not found"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            TracecatAuthorizationError("Missing scope"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            TracecatValidationError("Invalid config"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+    ],
+    ids=["missing-provider-creds", "not-found", "authorization", "validation"],
+)
+async def test_prepare_agent_run_activity_preserves_error_classifications(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    expected_owner: RuntimeErrorOwner,
+    expected_kind: RuntimeErrorKind,
+) -> None:
+    role = _role()
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=role,
+                source=AgentPresetRef(preset_slug="broken-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is expected_owner
+    assert classification.kind is expected_kind
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
 
 
 @pytest.mark.anyio

@@ -36,7 +36,7 @@ from tracecat_ee.agent.workflows.durable import (
 
 from tests.conftest import AGENT_TASK_QUEUE
 from tests.temporal.durable_agent_failure_harness import (
-    mock_load_session_and_agents_activity,
+    mock_prepare_agent_run_activity,
 )
 from tracecat import config
 from tracecat.agent.common.stream_types import ToolCallContent
@@ -47,7 +47,7 @@ from tracecat.agent.executor.activity import (
 )
 from tracecat.agent.executor.schemas import ToolExecutionResult
 from tracecat.agent.preset.activities import (
-    load_session_and_agents_activity,
+    prepare_agent_run_activity,
     resolve_agent_config_activity,
 )
 from tracecat.agent.schemas import RunAgentArgs
@@ -209,7 +209,7 @@ def agent_worker_factory(
             getattr(a, "__temporal_activity_definition").name for a in activities
         }
         extra_activities: list[Callable[..., Any]] = [resolve_agent_config_activity]
-        if "load_session_and_agents_activity" not in registered_names:
+        if "prepare_agent_run_activity" not in registered_names:
             load_fn = next(
                 (
                     a
@@ -220,9 +220,9 @@ def agent_worker_factory(
                 None,
             )
             extra_activities.append(
-                load_session_and_agents_activity
+                prepare_agent_run_activity
                 if custom_activities is None
-                else mock_load_session_and_agents_activity(load_session=load_fn)
+                else mock_prepare_agent_run_activity(load_session=load_fn)
             )
 
         return Worker(
