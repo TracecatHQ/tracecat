@@ -44,8 +44,11 @@ export function invalidateCaseActivityQueries(
   })
 }
 
-/** Refetch every view that shows parent/sub-case relationships. */
-export async function invalidateCaseHierarchy(
+/**
+ * Refetch the case list and every open case with its events, after a change
+ * to many cases at once. An open case's durations follow its refetch.
+ */
+export async function invalidateCaseListAndDetails(
   queryClient: QueryClient
 ): Promise<void> {
   await Promise.all([
@@ -53,4 +56,11 @@ export async function invalidateCaseHierarchy(
     queryClient.invalidateQueries({ queryKey: ["case"] }),
     queryClient.invalidateQueries({ queryKey: ["case-events"] }),
   ])
+}
+
+/** Refetch every view that shows parent/sub-case relationships. */
+export async function invalidateCaseHierarchy(
+  queryClient: QueryClient
+): Promise<void> {
+  await invalidateCaseListAndDetails(queryClient)
 }

@@ -49,7 +49,10 @@ import {
 import { useToast } from "@/components/ui/use-toast"
 import type { CaseDateFilterValue, UseCasesFilters } from "@/lib/case-query"
 import { runChunkedCaseBatch } from "@/lib/cases/batch"
-import { invalidateCaseHierarchy } from "@/lib/cases/invalidation"
+import {
+  invalidateCaseHierarchy,
+  invalidateCaseListAndDetails,
+} from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { getApiErrorDetail, isQueryTimeoutError } from "@/lib/errors"
 import {
@@ -324,10 +327,11 @@ export function CasesLayout({
           "The selected cases have been updated successfully.",
         clearOnSuccess: false,
         setBusy: setIsBulkUpdating,
-        invalidate: invalidateCases,
+        // Also refetch an open case: its fields and durations changed too.
+        invalidate: () => invalidateCaseListAndDetails(queryClient),
       })
     },
-    [batchUpdateCases, invalidateCases, runSelectionBatch, selectedCaseIds]
+    [batchUpdateCases, queryClient, runSelectionBatch, selectedCaseIds]
   )
 
   const handleSetParent = useCallback(
