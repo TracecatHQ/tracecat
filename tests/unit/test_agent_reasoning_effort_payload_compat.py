@@ -41,6 +41,7 @@ CONFIG_CASES: list[tuple[dict[str, Any], ReasoningLevel]] = [
     ({"enable_thinking": True}, ReasoningLevel.HIGH),
     ({"enable_thinking": False}, ReasoningLevel.OFF),
     ({"enable_thinking": False, "reasoning_effort": "high"}, ReasoningLevel.HIGH),
+    ({"enable_thinking": True, "reasoning_effort": "off"}, ReasoningLevel.OFF),
     ({"reasoning_effort": "max"}, ReasoningLevel.MAX),
 ]
 CONFIG_CASE_IDS = [
@@ -48,6 +49,7 @@ CONFIG_CASE_IDS = [
     "legacy-on",
     "legacy-off",
     "explicit-level-wins",
+    "explicit-off-wins",
     "current-shape",
 ]
 

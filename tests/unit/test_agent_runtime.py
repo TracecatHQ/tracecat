@@ -1151,6 +1151,7 @@ class TestClaudeAgentRuntimeRun:
         [options, *_] = captured_options
         assert options.thinking == {"type": "enabled", "budget_tokens": 1024}
         assert options.effort == "low"
+        assert options.agents["analyst"].effort == "low"
 
     @pytest.mark.parametrize(
         ("config_update", "present", "absent"),
