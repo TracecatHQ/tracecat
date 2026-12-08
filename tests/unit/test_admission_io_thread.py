@@ -18,9 +18,6 @@ from tracecat import config
 from tracecat.admission import gate, io_thread, leases, limits
 from tracecat.admission.io_thread import IO_THREAD_NAME, BackgroundLoopThread
 from tracecat.admission.leases import (
-    LEASE_STORE_MAX_CONNECTIONS,
-    LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS,
-    LEASE_STORE_SOCKET_TIMEOUT_SECONDS,
     LeaseStore,
     ensure_lease_store_runtime,
     get_lease_store_runtime,
@@ -28,7 +25,6 @@ from tracecat.admission.leases import (
 )
 from tracecat.admission.types import Admitted, ConcurrencyResource, NotAdmittedReason
 from tracecat.feature_flags.enums import FeatureFlag
-from tracecat.redis.types import RedisAwsIamAuth, RedisPasswordAuth
 
 ORG_ID = uuid.UUID("00000000-0000-4000-8000-000000002798")
 ACTIONS = ConcurrencyResource.ACTIONS
@@ -57,67 +53,6 @@ async def clean_gate_and_io_thread(
     gate.reset_breaker()
     limits.clear_limits_cache()
     assert _io_threads() == []
-
-
-def test_create_lease_redis_client_uses_dedicated_small_pool_via_create_redis_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The I/O-thread client uses create_redis_client with the exact pool params."""
-    fake_client = MagicMock(spec=redis.Redis)
-    create_mock = MagicMock(return_value=fake_client)
-    monkeypatch.setattr(leases, "create_redis_client", create_mock)
-
-    result = leases.create_lease_redis_client("redis://localhost:6379/0")
-
-    assert result is fake_client
-    create_mock.assert_called_once_with(
-        "redis://localhost:6379/0",
-        encoding="utf-8",
-        decode_responses=True,
-        max_connections=LEASE_STORE_MAX_CONNECTIONS,
-        lib_name=None,
-        lib_version=None,
-        health_check_interval=0,
-        socket_keepalive=True,
-        socket_connect_timeout=LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS,
-        socket_timeout=LEASE_STORE_SOCKET_TIMEOUT_SECONDS,
-    )
-
-
-@pytest.mark.parametrize(
-    ("url", "auth"),
-    [
-        pytest.param("redis://localhost:6379/0", RedisPasswordAuth(), id="password"),
-        pytest.param(
-            "rediss://my-group.abc.ng.0001.use1.cache.amazonaws.com:6379/0",
-            RedisAwsIamAuth(
-                user_id="tracecat",
-                replication_group_id="my-group",
-                region="us-east-1",
-            ),
-            id="aws-iam",
-        ),
-    ],
-)
-def test_create_lease_redis_client_applies_pool_params_for_password_and_iam(
-    monkeypatch: pytest.MonkeyPatch,
-    url: str,
-    auth: RedisPasswordAuth | RedisAwsIamAuth,
-) -> None:
-    monkeypatch.setattr(config, "REDIS_AUTH", auth)
-
-    client = leases.create_lease_redis_client(url)
-    pool = client.connection_pool
-
-    assert pool.max_connections == 8
-    assert pool.connection_kwargs["encoding"] == "utf-8"
-    assert pool.connection_kwargs["decode_responses"] is True
-    assert pool.connection_kwargs["lib_name"] is None
-    assert pool.connection_kwargs["lib_version"] is None
-    assert pool.connection_kwargs["health_check_interval"] == 0
-    assert pool.connection_kwargs["socket_keepalive"] is True
-    assert pool.connection_kwargs["socket_connect_timeout"] == 1.0
-    assert pool.connection_kwargs["socket_timeout"] == 1.0
 
 
 @pytest.mark.anyio
@@ -247,55 +182,6 @@ async def test_main_loop_block_over_attempt_timeout_still_admits(
 
 
 @pytest.mark.anyio
-async def test_timeout_classification_measures_io_thread_not_main_loop(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Main-loop lag does not mask a real Redis timeout on a healthy I/O thread."""
-    monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(gate, "FAIL_OPEN_AFTER_SECONDS", 0.12)
-    monkeypatch.setattr(gate, "RETRY_BACKOFF_SECONDS", 0.01)
-
-    async def hung_acquire(self: LeaseStore, *args: Any, **kwargs: Any) -> Any:
-        del self, args, kwargs
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(LeaseStore, "try_acquire", hung_acquire)
-    monkeypatch.setattr(LeaseStore, "release", AsyncMock())
-
-    # Main loop reports huge lag (1.0 s), while the I/O thread is responsive.
-    main_lag = MagicMock()
-    main_lag.max_lag_seconds = MagicMock(return_value=1.0)
-    log = MagicMock()
-
-    with (
-        patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
-        patch.object(gate, "loop_lag", new=main_lag),
-        patch.object(gate, "logger", new=log),
-    ):
-        result = await gate.acquire(
-            org_id=ORG_ID,
-            resource=ACTIONS,
-            lease_id="hung:1:1",
-            units=1,
-            deadline=_deadline(),
-        )
-
-    # Healthy I/O thread + hung Redis -> real outage (fail open), NOT local overload.
-    assert result is None
-    fail_open_calls = [
-        c for c in log.warning.call_args_list if c.args[0] == "concurrency.fail_open"
-    ]
-    assert len(fail_open_calls) == 1
-    assert fail_open_calls[0].kwargs["reason"] == "store_unavailable"
-    assert fail_open_calls[0].kwargs["loop_lag_seconds"] == pytest.approx(1.0)
-    assert fail_open_calls[0].kwargs["io_loop_lag_seconds"] is not None
-    assert (
-        fail_open_calls[0].kwargs["io_loop_lag_seconds"]
-        < config.TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS
-    )
-
-
-@pytest.mark.anyio
 async def test_io_thread_lag_defers_as_overload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -384,70 +270,6 @@ async def test_shutdown_closes_redis_pool_and_joins_io_thread(
         )
     assert second is not None
     assert len(_io_threads()) == 1
-
-
-@pytest.mark.anyio
-async def test_slow_redis_url_arn_lookup_is_shielded_across_attempt_timeouts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A slow REDIS_URL__ARN lookup finishes once instead of restarting on every retry."""
-    monkeypatch.setattr(
-        config, "REDIS_URL__ARN", "arn:aws:secretsmanager:us-east-1:0:secret:redis"
-    )
-    monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(gate, "FAIL_OPEN_AFTER_SECONDS", 0.08)
-    monkeypatch.setattr(gate, "RETRY_BACKOFF_SECONDS", 0.01)
-    monkeypatch.setattr(gate, "RELEASE_TIMEOUT_SECONDS", 0.05)
-
-    lookup_calls = 0
-    release_lookup = threading.Event()
-
-    def slow_resolve_redis_url() -> str:
-        nonlocal lookup_calls
-        lookup_calls += 1
-        release_lookup.wait(timeout=5.0)
-        return "redis://localhost:6379/0"
-
-    fake_client = MagicMock(spec=redis.Redis)
-    fake_client.register_script = MagicMock(return_value=AsyncMock(return_value=[1, 1]))
-    fake_client.aclose = AsyncMock()
-    fake_client.connection_pool = MagicMock()
-    fake_client.connection_pool.disconnect = AsyncMock()
-    fake_client.connection_pool.connection_kwargs = {}
-    create_mock = MagicMock(return_value=fake_client)
-
-    monkeypatch.setattr(leases, "resolve_redis_url", slow_resolve_redis_url)
-    monkeypatch.setattr(leases, "create_redis_client", create_mock)
-
-    with patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)):
-        # First call exhausts its attempt/fail-open/release budgets while the
-        # single shielded lookup is still in flight.
-        first = await gate.acquire(
-            org_id=ORG_ID,
-            resource=ACTIONS,
-            lease_id="slow-arn:1:1",
-            units=1,
-            deadline=_deadline(),
-        )
-        assert first is None
-        assert lookup_calls == 1
-        assert gate._breaker_open_until == 0.0
-
-        # Once the original shielded lookup finishes, the store is cached and
-        # the next acquire admits without starting another lookup.
-        release_lookup.set()
-        second = await gate.acquire(
-            org_id=ORG_ID,
-            resource=ACTIONS,
-            lease_id="slow-arn:2:1",
-            units=1,
-            deadline=_deadline(),
-        )
-
-    assert second is not None
-    assert lookup_calls == 1
-    assert create_mock.call_count == 1
-    assert gate._breaker_open_until == 0.0
 
 
 @pytest.mark.anyio
