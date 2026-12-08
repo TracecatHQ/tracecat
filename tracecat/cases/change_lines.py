@@ -7,6 +7,8 @@ listed on ``tracecat.db.models.CaseEventChange``.
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, assert_never
 
@@ -16,6 +18,8 @@ from tracecat.cases.event_schemas import (
     AttachmentDeletedEvent,
     CaseDeletedEvent,
     CaseEventVariant,
+    CaseSnapshot,
+    CaseTaskSnapshot,
     CaseViewedEvent,
     ClosedEvent,
     CommentCreatedEvent,
@@ -71,6 +75,51 @@ def change_lines(event: CaseEventVariant) -> list[ChangeLine]:
     return [
         ChangeLine(key, _json(old), _json(new)) for key, old, new in _changes(event)
     ]
+
+
+_UNKNOWN_DEFAULTS = frozenset({"priority", "severity"})
+
+
+def created_lines(
+    snapshot: CaseSnapshot, field_names: Iterable[str]
+) -> list[ChangeLine]:
+    """The values a new case's creator set, one line each, with ``old`` null.
+
+    They go with the ``case_created`` event besides its ``case`` snapshot
+    line, so a later change to one of these values finds the line it
+    supersedes. A fixed field with no value gets no line: null or empty, and
+    for priority and severity also ``unknown`` (what the create case action
+    sets when they are omitted). Status gets none: moving a case along its
+    workflow is progress, not a correction of its creator. The payload gets
+    none either, and neither does a custom field the creator did not pass,
+    even if it got a default.
+
+    Args:
+        snapshot: The case as created.
+        field_names: The custom fields the creator passed.
+    """
+    fixed: dict[str, Any] = {
+        "priority": snapshot.priority,
+        "severity": snapshot.severity,
+        "verdict": snapshot.verdict,
+        "assignee": snapshot.assignee_id,
+        "summary": snapshot.summary,
+        "description": snapshot.description,
+    }
+    lines = [
+        ChangeLine(key, None, _json(value))
+        for key, value in fixed.items()
+        if value not in (None, "")
+        # The create-case action defaults an omitted priority or severity to
+        # "unknown"; that is not a value the creator chose.
+        and not (key in _UNKNOWN_DEFAULTS and value == "unknown")
+    ]
+    lines.extend(
+        ChangeLine(f"field:{name}", None, _json(snapshot.fields[name]))
+        for name in field_names
+        if snapshot.fields.get(name) is not None
+    )
+    return lines
 
 
 def _json(value: Any) -> Any:
@@ -169,7 +218,10 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
         case TableRowUnlinkedEvent(table_id=table_id, row_id=row_id):
             return [(f"row:{table_id}:{row_id}", True, False)]
         case TaskCreatedEvent(task_id=task_id, title=title, task=task):
-            return [(f"task:{task_id}", None, task or {"title": title})]
+            return [
+                (f"task:{task_id}", None, task or {"title": title}),
+                *_task_created_fields(task_id, task),
+            ]
         case TaskDeletedEvent(task_id=task_id, title=title, task=task):
             return [(f"task:{task_id}", task or {"title": title}, None)]
         case TaskStatusChangedEvent(task_id=task_id, old=old, new=new):
@@ -190,3 +242,33 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
             return []
         case _:
             assert_never(event)
+
+
+def _task_created_fields(
+    task_id: uuid.UUID, task: CaseTaskSnapshot | None
+) -> list[tuple[str, Any, Any]]:
+    """The values a new task was created with, one line each, with ``old`` null.
+
+    Later edits use the same keys, so a person's first correction of a task
+    an agent created finds the line it replaces. Status is left out (task
+    progress isn't a correction) and so is the workflow (its changes are
+    recorded as workflow IDs, not the snapshot's UUID); empty values get no
+    line.
+    """
+    if task is None:
+        return []
+    values: dict[str, Any] = {
+        "title": task.title,
+        "description": task.description,
+        "priority": task.priority,
+        "assignee": task.assignee_id,
+        "response_action_id": task.response_action_id,
+        "default_trigger_values": task.default_trigger_values,
+    }
+    return [
+        (f"task:{task_id}:{name}", None, value)
+        for name, value in values.items()
+        if value not in (None, "", {})
+        # The create task default, like the case's: not a value it chose.
+        and not (name == "priority" and value == "unknown")
+    ]

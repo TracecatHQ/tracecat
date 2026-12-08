@@ -171,6 +171,7 @@ from tracecat.cases.tag_definitions.router import (
 )
 from tracecat.cases.tags.router import router as case_tags_router
 from tracecat.cases.versions.router import router as case_versions_router
+from tracecat.change_sets.router import router as overrides_router
 from tracecat.contexts import ctx_role
 from tracecat.db.dependencies import AsyncDBSessionBypass
 from tracecat.db.engine import (
@@ -919,6 +920,7 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(org_secrets_router)
     app.include_router(org_secret_stores_router)
     _include_workspace_scoped_router(app, tables_router)
+    _include_workspace_scoped_router(app, overrides_router)
     _include_workspace_scoped_router(app, table_folders_router)
     _include_workspace_scoped_router(app, forms_router)
     _include_workspace_scoped_router(app, event_sources_router)
