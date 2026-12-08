@@ -7,9 +7,14 @@ import userEvent from "@testing-library/user-event"
 import type { CaseReadMinimal } from "@/client"
 import { CaseRelatedCasesList } from "@/components/cases/case-related-cases-list"
 import { useLinkedCases } from "@/hooks/use-linked-cases"
+import { useMediaQuery } from "@/hooks/use-media-query"
 
 jest.mock("@/hooks/use-linked-cases", () => ({
   useLinkedCases: jest.fn(),
+}))
+
+jest.mock("@/hooks/use-media-query", () => ({
+  useMediaQuery: jest.fn(),
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({
@@ -68,6 +73,7 @@ describe("CaseRelatedCasesList", () => {
       fetchNextPage: jest.fn(),
     } as unknown as ReturnType<typeof useLinkedCases>)
     jest.spyOn(window, "open").mockImplementation(() => null)
+    jest.mocked(useMediaQuery).mockReturnValue(true)
   })
 
   afterEach(() => {

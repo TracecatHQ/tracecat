@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/hover-card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLinkedCases } from "@/hooks/use-linked-cases"
+import { useMediaQuery } from "@/hooks/use-media-query"
 import { getDisplayName } from "@/lib/auth"
 import {
   formatCaseFieldDisplayLabel,
@@ -42,6 +43,9 @@ export interface CaseRelatedCasesListProps {
 }
 
 const BADGE_CLASS = "h-5 shrink-0 px-1.5 py-0 text-[10px]"
+
+/** Room for the 36rem profile drawer plus a 24rem card beside it. */
+const CARD_BESIDE_QUERY = "(min-width: 62rem)"
 
 function openCaseInNewTab(workspaceId: string, caseId: string): void {
   window.open(caseHref(workspaceId, caseId), "_blank", "noopener,noreferrer")
@@ -75,6 +79,9 @@ export function CaseRelatedCasesList({
   // One card shows at a time: the hovered case's, else the pinned one's.
   const [hoveredCaseId, setHoveredCaseId] = useState<string | null>(null)
   const [pinnedCaseId, setPinnedCaseId] = useState<string | null>(null)
+  // Below this width the drawer fills the viewport, so the card drops under
+  // the row instead of opening off-screen.
+  const cardSide = useMediaQuery(CARD_BESIDE_QUERY) ? "right" : "bottom"
 
   // Leaving the window (e.g. for a case opened in a new tab) skips the row's
   // pointerleave, which would otherwise leave its card open.
@@ -117,6 +124,7 @@ export function CaseRelatedCasesList({
             key={caseData.id}
             caseData={caseData}
             workspaceId={workspaceId}
+            cardSide={cardSide}
             cardOpen={
               hoveredCaseId === caseData.id ||
               (hoveredCaseId === null && pinnedCaseId === caseData.id)
@@ -162,6 +170,7 @@ export function CaseRelatedCasesList({
 function RelatedCaseRow({
   caseData,
   workspaceId,
+  cardSide,
   cardOpen,
   onHoverChange,
   onTogglePin,
@@ -169,6 +178,7 @@ function RelatedCaseRow({
 }: {
   caseData: CaseReadMinimal
   workspaceId: string
+  cardSide: "right" | "bottom"
   cardOpen: boolean
   onHoverChange: (hovered: boolean) => void
   onTogglePin: () => void
@@ -233,11 +243,11 @@ function RelatedCaseRow({
         </button>
       </HoverCardTrigger>
       <HoverCardContent
-        side="right"
+        side={cardSide}
         align="start"
         sideOffset={8}
         collisionPadding={8}
-        className="max-h-[min(80vh,40rem)] w-96 overflow-y-auto p-0"
+        className="max-h-[min(80vh,40rem)] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-0"
         onPointerDownOutside={(event) => {
           // A click on this row toggles the pin itself, and modifier or
           // middle clicks only open a case in a new tab.
