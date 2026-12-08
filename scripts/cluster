@@ -41,7 +41,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENV_FILE="${REPO_ROOT}/.env"
 LOADTEST_COMPOSE_FILE="${REPO_ROOT}/packages/tracecat-benchmark/docker-compose.loadtest.yml"
 LITE_COMPOSE_FILE="${REPO_ROOT}/docker-compose.lite.yml"
-LITE_PROFILES=(agents mcp)
+LITE_PROFILES=(agents mcp tunnels)
 
 # Default profile
 PROFILE="dev"
@@ -461,6 +461,8 @@ BASE_API_DB_POOL_METRICS_PORT=9440
 BASE_WORKER_DB_POOL_METRICS_PORT=9441
 BASE_EXECUTOR_DB_POOL_METRICS_PORT=9442
 BASE_PGDOG_METRICS_PORT=9492
+# Ends in 23, which no other cluster port does, so offsets never collide.
+BASE_TUNNEL_PUBLIC_PORT=8423
 MAX_LOADTEST_EXECUTOR_REPLICAS=10
 # Map profile to compose file
 get_compose_file() {
@@ -537,6 +539,10 @@ apply_compose_profiles() {
     case "$COMMAND" in
         down|stop|kill|rm|nuke)
             export COMPOSE_PROFILES='*'
+            # Compose rejects the project when the tunnels profile's
+            # tunnel-server has no image. Teardown never pulls, so any name
+            # lets it stop and remove containers without the image set.
+            export TRACECAT__TUNNEL_SERVER_IMAGE="${TRACECAT__TUNNEL_SERVER_IMAGE:-tunnel-server-image-unset}"
             return
             ;;
     esac
@@ -582,7 +588,9 @@ Lite stack (dev profile default):
   caps, and the agent and MCP services left off.
   --with <list>                   Also start optional services, comma-separated:
                                   agents (litellm, agent-worker,
-                                  agent-executor), mcp. COMPOSE_PROFILES works too.
+                                  agent-executor), mcp, tunnels (the tunnel
+                                  server; set TRACECAT__TUNNEL_SERVER_IMAGE).
+                                  COMPOSE_PROFILES works too.
   --full                          Run every service (the pre-lite dev stack).
                                   Load tests always run the full stack.
 
@@ -719,6 +727,16 @@ calculate_ports() {
     EXECUTOR_DB_POOL_METRICS_PORT=$(( BASE_EXECUTOR_DB_POOL_METRICS_PORT + offset ))
     EXECUTOR_DB_POOL_METRICS_PORT_END=$(( EXECUTOR_DB_POOL_METRICS_PORT + MAX_LOADTEST_EXECUTOR_REPLICAS - 1 ))
     PGDOG_METRICS_PORT=$(( BASE_PGDOG_METRICS_PORT + offset ))
+    TUNNEL_PUBLIC_PORT=$(( BASE_TUNNEL_PUBLIC_PORT + offset ))
+}
+
+tunnels_selected() {
+    local profile
+    [[ ${#CLUSTER_WITH_PROFILES[@]} -eq 0 ]] && return 1
+    for profile in "${CLUSTER_WITH_PROFILES[@]}"; do
+        [[ "$profile" == "tunnels" ]] && return 0
+    done
+    return 1
 }
 
 # Build environment variables for docker compose
@@ -772,6 +790,14 @@ build_env() {
     # Caddy configuration
     export BASE_DOMAIN=":${PUBLIC_APP_PORT}"
 
+    # Native tunnels: site agents on this machine reach the tunnel server
+    # through Docker's host gateway at this cluster's tunnel port.
+    if tunnels_selected; then
+        export TRACECAT__TUNNEL_GATEWAY_BACKEND=server
+        export TRACECAT__TUNNEL_PUBLIC_HOST="${TRACECAT__TUNNEL_PUBLIC_HOST:-host.docker.internal}"
+        export TRACECAT__TUNNEL_PUBLIC_PORT="${TUNNEL_PUBLIC_PORT}"
+    fi
+
     if [[ "$CLUSTER_USE_SANDBOX_COMPOSE" == "true" ]]; then
         export TRACECAT__EXECUTOR_BACKEND=nsjail
     else
@@ -812,6 +838,7 @@ Cluster ${WORKTREE_ID}-${cluster_num} port mappings:
   Executor DB pool metrics: http://localhost:${EXECUTOR_DB_POOL_METRICS_PORT}/db-pool-metrics
   PgDog metrics:   http://localhost:${PGDOG_METRICS_PORT}/metrics
   MCP:             http://localhost:${PUBLIC_APP_PORT}/mcp
+  Tunnel server:   localhost:${TUNNEL_PUBLIC_PORT} (with --with tunnels)
 EOF
 }
 
