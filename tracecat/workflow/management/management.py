@@ -33,7 +33,6 @@ from tracecat.db.models import (
     CaseTrigger,
     Form,
     ResponseAction,
-    Schedule,
     Webhook,
     Workflow,
     WorkflowDefinition,
@@ -116,6 +115,7 @@ from tracecat.workflow.management.layout import (
     WorkflowActionLayoutInput,
     auto_generate_layout,
 )
+from tracecat.workflow.management.queries import build_workflow_listing_stmt
 from tracecat.workflow.management.schemas import (
     ExternalWorkflowDefinition,
     GetErrorHandlerWorkflowIDActivityInputs,
@@ -190,59 +190,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
             "error_handler": dsl.error_handler,
         }
 
-    @staticmethod
-    def _build_schedule_summary_subqueries() -> tuple[sa.Subquery, sa.Subquery]:
-        """Build schedule summary subqueries for list endpoints."""
-        schedule_count_subq = (
-            select(
-                Schedule.workflow_id.label("workflow_id"),
-                sa.func.count(Schedule.id).label("online_schedule_count"),
-            )
-            .where(Schedule.status == "online")
-            .group_by(Schedule.workflow_id)
-            .subquery()
-        )
-
-        ranked_schedule_subq = select(
-            Schedule.workflow_id.label("workflow_id"),
-            Schedule.cron.label("schedule_cron"),
-            Schedule.every.label("schedule_every"),
-            sa.func.row_number()
-            .over(
-                partition_by=Schedule.workflow_id,
-                order_by=(
-                    sa.case((Schedule.status == "online", 0), else_=1).asc(),
-                    Schedule.updated_at.desc(),
-                    Schedule.id.desc(),
-                ),
-            )
-            .label("row_num"),
-        ).subquery()
-
-        schedule_preview_subq = (
-            select(
-                ranked_schedule_subq.c.workflow_id,
-                ranked_schedule_subq.c.schedule_cron,
-                ranked_schedule_subq.c.schedule_every,
-            )
-            .where(ranked_schedule_subq.c.row_num == 1)
-            .subquery()
-        )
-
-        return schedule_count_subq, schedule_preview_subq
-
-    @staticmethod
-    def _build_webhook_summary_subquery() -> sa.Subquery:
-        """Build webhook summary subquery for list endpoints."""
-        return (
-            select(
-                Webhook.workflow_id.label("workflow_id"),
-                sa.func.bool_or(Webhook.status == "online").label("webhook_active"),
-            )
-            .group_by(Webhook.workflow_id)
-            .subquery()
-        )
-
     async def list_all_workflows(
         self, *, tags: list[str] | None = None, reverse: bool = False
     ) -> list[
@@ -261,66 +208,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             List of tuples containing workflow, latest definition metadata,
             and trigger summary metadata.
         """
-        # Subquery to get the latest definition for each workflow
-        latest_defn_subq = (
-            select(
-                WorkflowDefinition.workflow_id,
-                sa.func.max(WorkflowDefinition.version).label("latest_version"),
-            )
-            .group_by(sa.cast(WorkflowDefinition.workflow_id, sa.UUID))
-            .subquery()
-        )
-
-        schedule_count_subq, schedule_preview_subq = (
-            self._build_schedule_summary_subqueries()
-        )
-        webhook_summary_subq = self._build_webhook_summary_subquery()
-
-        # Main query selecting workflow with trigger summary and latest definition
-        stmt = (
-            select(
-                Workflow,
-                WorkflowDefinition.id,
-                WorkflowDefinition.version,
-                WorkflowDefinition.created_at,
-                webhook_summary_subq.c.webhook_active,
-                CaseTrigger.event_types.label("case_trigger_event_types"),
-                schedule_count_subq.c.online_schedule_count,
-                schedule_preview_subq.c.schedule_cron,
-                schedule_preview_subq.c.schedule_every,
-            )
-            .where(Workflow.workspace_id == self.workspace_id)
-            .outerjoin(
-                latest_defn_subq,
-                sa.cast(Workflow.id, sa.UUID) == latest_defn_subq.c.workflow_id,
-            )
-            .outerjoin(
-                WorkflowDefinition,
-                and_(
-                    WorkflowDefinition.workflow_id == Workflow.id,
-                    WorkflowDefinition.version == latest_defn_subq.c.latest_version,
-                ),
-            )
-            .outerjoin(
-                CaseTrigger,
-                and_(
-                    sa.cast(Workflow.id, sa.UUID) == CaseTrigger.workflow_id,
-                    CaseTrigger.status == "online",
-                ),
-            )
-            .outerjoin(
-                webhook_summary_subq,
-                sa.cast(Workflow.id, sa.UUID) == webhook_summary_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_count_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_count_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_preview_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_preview_subq.c.workflow_id,
-            )
-        )
+        stmt = build_workflow_listing_stmt(self.workspace_id)
 
         if reverse:
             stmt = stmt.order_by(
@@ -339,7 +227,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             stmt = (
                 stmt.join(
                     WorkflowTagLink,
-                    sa.cast(Workflow.id, sa.UUID) == WorkflowTagLink.workflow_id,
+                    Workflow.id == WorkflowTagLink.workflow_id,
                 )
                 .join(
                     WorkflowTag,
@@ -351,9 +239,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 # Ensure we get distinct workflows when multiple tags match
                 .distinct()
             )
-
-        # Add eager loading for tags since they're accessed in the router
-        stmt = stmt.options(selectinload(Workflow.tags))
 
         results = await self.session.execute(stmt)
         res = []
@@ -411,66 +296,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             and trigger summary metadata.
         """
 
-        # Subquery to get the latest definition for each workflow
-        latest_defn_subq = (
-            select(
-                WorkflowDefinition.workflow_id,
-                sa.func.max(WorkflowDefinition.version).label("latest_version"),
-            )
-            .group_by(sa.cast(WorkflowDefinition.workflow_id, sa.UUID))
-            .subquery()
-        )
-
-        schedule_count_subq, schedule_preview_subq = (
-            self._build_schedule_summary_subqueries()
-        )
-        webhook_summary_subq = self._build_webhook_summary_subquery()
-
-        # Main query selecting workflow with trigger summary and latest definition
-        stmt = (
-            select(
-                Workflow,
-                WorkflowDefinition.id,
-                WorkflowDefinition.version,
-                WorkflowDefinition.created_at.label("defn_created_at"),
-                webhook_summary_subq.c.webhook_active,
-                CaseTrigger.event_types.label("case_trigger_event_types"),
-                schedule_count_subq.c.online_schedule_count,
-                schedule_preview_subq.c.schedule_cron,
-                schedule_preview_subq.c.schedule_every,
-            )
-            .where(Workflow.workspace_id == self.workspace_id)
-            .outerjoin(
-                latest_defn_subq,
-                sa.cast(Workflow.id, sa.UUID) == latest_defn_subq.c.workflow_id,
-            )
-            .outerjoin(
-                WorkflowDefinition,
-                and_(
-                    WorkflowDefinition.workflow_id == Workflow.id,
-                    WorkflowDefinition.version == latest_defn_subq.c.latest_version,
-                ),
-            )
-            .outerjoin(
-                CaseTrigger,
-                and_(
-                    sa.cast(Workflow.id, sa.UUID) == CaseTrigger.workflow_id,
-                    CaseTrigger.status == "online",
-                ),
-            )
-            .outerjoin(
-                webhook_summary_subq,
-                sa.cast(Workflow.id, sa.UUID) == webhook_summary_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_count_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_count_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_preview_subq,
-                sa.cast(Workflow.id, sa.UUID) == schedule_preview_subq.c.workflow_id,
-            )
-        )
+        stmt = build_workflow_listing_stmt(self.workspace_id)
 
         if status is not None:
             stmt = stmt.where(Workflow.status == status)
@@ -489,7 +315,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             stmt = (
                 stmt.join(
                     WorkflowTagLink,
-                    sa.cast(Workflow.id, sa.UUID) == WorkflowTagLink.workflow_id,
+                    Workflow.id == WorkflowTagLink.workflow_id,
                 )
                 .join(
                     WorkflowTag,
@@ -558,9 +384,6 @@ class WorkflowsManagementService(BaseWorkspaceService):
 
         # Fetch limit + 1 to determine if there are more items
         stmt = stmt.limit(params.limit + 1)
-
-        # Add eager loading for tags since they're accessed in the router
-        stmt = stmt.options(selectinload(Workflow.tags))
 
         results = await self.session.execute(stmt)
         raw_items = list(results.all())
