@@ -270,7 +270,13 @@ async def test_list_workflows_uses_defn_index_without_cast_and_scopes_workspace(
 
     main_sql, main_params = captured[0]
     assert "CAST(" not in main_sql.upper()
-    assert main_sql.count("workspace_id =") >= 5
+    assert "workflow.workspace_id =" in main_sql
+    # Both latest_defn_subq and the WorkflowDefinition outer join scope by workspace_id.
+    assert main_sql.count("workflow_definition.workspace_id =") == 2
+    assert "case_trigger.workspace_id =" in main_sql
+    assert "webhook.workspace_id =" in main_sql
+    # Both schedule_count_subq and ranked_schedule_subq scope by workspace_id.
+    assert main_sql.count("schedule.workspace_id =") == 2
 
     # Disable seqscan locally so Postgres deterministically picks the index even
     # on a 2-row unit test table, proving the composite index is eligible.
@@ -281,6 +287,7 @@ async def test_list_workflows_uses_defn_index_without_cast_and_scopes_workspace(
     plan_rows = await driver_conn.fetch(f"EXPLAIN {main_sql}", *main_params)
     plan_text = "\n".join(row[0] for row in plan_rows)
     assert "ix_workflow_definition_workspace_id_workflow_id_version" in plan_text
+    assert f"workspace_id = '{svc_workspace.id}'::uuid" in plan_text
 
 
 @pytest.mark.anyio

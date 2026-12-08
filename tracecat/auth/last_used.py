@@ -87,7 +87,11 @@ async def touch_credential_last_used(
 
     lock_filters: list[ColumnElement[bool]] = [model.surrogate_id == surrogate_id]
     if interval > 0:
-        stale_before = current_time - timedelta(seconds=interval)
+        stale_before = (
+            now - timedelta(seconds=interval)
+            if now is not None
+            else func.clock_timestamp() - timedelta(seconds=interval)
+        )
         lock_filters.append(
             or_(
                 model.last_used_at.is_(None),
@@ -109,7 +113,7 @@ async def touch_credential_last_used(
     await session.execute(
         update(model)
         .where(model.surrogate_id == locked_row)
-        .values(last_used_at=func.greatest(model.last_used_at, func.now()))
+        .values(last_used_at=func.greatest(model.last_used_at, func.clock_timestamp()))
         .returning(model.surrogate_id)
     )
     if commit:

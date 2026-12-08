@@ -89,6 +89,10 @@ async def authenticate_scim_connection(
     # lookup session first so the loader does not acquire a nested auth session.
     await enforce_org_ip_allowlist(organization_id)
 
+    # Skip the second auth-pool checkout when last_used_at is already fresh,
+    # matching ServiceAccountApiKey (which also enforces the org IP allowlist
+    # after token verification without reopening a session). SCIM writes still
+    # re-check active connection state under the org lock before committing.
     if is_last_used_stale(last_used_at):
         async with get_async_session_auth_context_manager() as session:
             await touch_credential_last_used(

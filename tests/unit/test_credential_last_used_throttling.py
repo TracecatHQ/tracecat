@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import Request
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import event, select, text, update
+from sqlalchemy import delete, event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from tracecat_ee.scim.credentials import authenticate_scim_connection
 
@@ -449,62 +449,118 @@ async def test_scim_connection_last_used_at_throttled_and_skips_second_session(
 @pytest.mark.anyio
 async def test_touch_credential_last_used_skips_locked_row_without_blocking(
     test_db_engine: AsyncEngine,
-    session: AsyncSession,
-    svc_workspace: Workspace,
 ) -> None:
-    workflow = Workflow(
-        id=uuid.uuid4(),
-        workspace_id=svc_workspace.id,
-        title="Lock skip test",
-        description="d",
-        status="online",
-    )
-    session.add(workflow)
-    await session.flush()
-
-    webhook = Webhook(
-        id=uuid.uuid4(),
-        workspace_id=svc_workspace.id,
-        workflow_id=workflow.id,
-        status="online",
-    )
-    session.add(webhook)
-    await session.flush()
-
-    generated = generate_api_key()
-    api_key = WebhookApiKey(
-        id=uuid.uuid4(),
-        workspace_id=svc_workspace.id,
-        webhook_id=webhook.id,
-        hashed=generated.hashed,
-        salt=generated.salt_b64,
-        preview=generated.preview(),
-        last_used_at=None,
-    )
-    session.add(api_key)
-    await session.commit()
-
     session_factory = async_sessionmaker(test_db_engine, expire_on_commit=False)
-    async with session_factory() as locker, session_factory() as contender:
-        # Hold FOR NO KEY UPDATE on the row in transaction A.
-        await locker.execute(
-            select(WebhookApiKey.surrogate_id)
-            .where(WebhookApiKey.surrogate_id == api_key.surrogate_id)
-            .with_for_update(key_share=True)
-        )
 
-        # Transaction B uses SKIP LOCKED so it must return immediately without
-        # waiting for transaction A's lock (enforced with a tight lock_timeout).
-        await contender.execute(text("SET LOCAL lock_timeout = '250ms'"))
-        updated = await touch_credential_last_used(
-            contender,
-            WebhookApiKey,
-            surrogate_id=api_key.surrogate_id,
+    # Seed in a genuinely committed transaction (bypassing the savepoint-wrapped
+    # `session` fixture) so both independent connections see and can lock the row.
+    org_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    async with session_factory() as seeder:
+        org = Organization(
+            id=org_id,
+            name="Lock Skip Org",
+            slug=f"lock-skip-{org_id.hex[:8]}",
+        )
+        seeder.add(org)
+        await seeder.flush()
+
+        workspace = Workspace(
+            id=workspace_id,
+            organization_id=org.id,
+            name="Lock Skip WS",
+        )
+        seeder.add(workspace)
+        await seeder.flush()
+
+        workflow = Workflow(
+            id=uuid.uuid4(),
+            workspace_id=workspace.id,
+            title="Lock skip test",
+            description="d",
+            status="online",
+        )
+        seeder.add(workflow)
+        await seeder.flush()
+
+        webhook = Webhook(
+            id=uuid.uuid4(),
+            workspace_id=workspace.id,
+            workflow_id=workflow.id,
+            status="online",
+        )
+        seeder.add(webhook)
+        await seeder.flush()
+
+        generated = generate_api_key()
+        api_key = WebhookApiKey(
+            id=uuid.uuid4(),
+            workspace_id=workspace.id,
+            webhook_id=webhook.id,
+            hashed=generated.hashed,
+            salt=generated.salt_b64,
+            preview=generated.preview(),
             last_used_at=None,
         )
-        assert updated is True
+        seeder.add(api_key)
+        await seeder.commit()
+        api_key_surrogate_id = api_key.surrogate_id
+        api_key_id = api_key.id
 
-        await locker.rollback()
+    try:
+        async with session_factory() as locker, session_factory() as contender:
+            # Hold FOR NO KEY UPDATE on the committed row in transaction A, and
+            # assert the row was actually found and locked.
+            locked_id = await locker.scalar(
+                select(WebhookApiKey.surrogate_id)
+                .where(WebhookApiKey.surrogate_id == api_key_surrogate_id)
+                .with_for_update(key_share=True)
+            )
+            assert locked_id == api_key_surrogate_id
 
-    await session.refresh(api_key)
-    assert api_key.last_used_at is None
+            # Transaction B uses SKIP LOCKED so it must return immediately without
+            # waiting for transaction A's lock (enforced with a tight lock_timeout).
+            await contender.execute(text("SET LOCAL lock_timeout = '250ms'"))
+            issued = await touch_credential_last_used(
+                contender,
+                WebhookApiKey,
+                surrogate_id=api_key_surrogate_id,
+                last_used_at=None,
+            )
+            assert issued is True
+
+            await locker.rollback()
+
+        # The skipped update must have left last_used_at NULL.
+        async with session_factory() as verifier:
+            last_used = await verifier.scalar(
+                select(WebhookApiKey.last_used_at).where(WebhookApiKey.id == api_key_id)
+            )
+            assert last_used is None
+
+            # Once unlocked, the same helper records last_used_at.
+            issued_after = await touch_credential_last_used(
+                verifier,
+                WebhookApiKey,
+                surrogate_id=api_key_surrogate_id,
+                last_used_at=None,
+            )
+            assert issued_after is True
+            updated_last_used = await verifier.scalar(
+                select(WebhookApiKey.last_used_at).where(WebhookApiKey.id == api_key_id)
+            )
+            assert updated_last_used is not None
+    finally:
+        async with session_factory() as cleaner:
+            await cleaner.execute(
+                delete(WebhookApiKey).where(WebhookApiKey.workspace_id == workspace_id)
+            )
+            await cleaner.execute(
+                delete(Webhook).where(Webhook.workspace_id == workspace_id)
+            )
+            await cleaner.execute(
+                delete(Workflow).where(Workflow.workspace_id == workspace_id)
+            )
+            await cleaner.execute(delete(Workspace).where(Workspace.id == workspace_id))
+            await cleaner.execute(delete(Organization).where(Organization.id == org_id))
+            await cleaner.commit()
