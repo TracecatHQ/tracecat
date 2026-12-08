@@ -1,4 +1,4 @@
-"""Tests for AgentSessionService first-prompt auto-title behavior."""
+"""Tests for first-prompt session auto-title (prepare, then complete)."""
 
 import contextlib
 import uuid
@@ -50,6 +50,59 @@ def user_role() -> Role:
     )
 
 
+def _target() -> ResolvedCompletionTarget:
+    return ResolvedCompletionTarget(
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=uuid.uuid4(),
+        passthrough=False,
+    )
+
+
+def _agent_session(role: Role, *, title: str, entity_type: str) -> AgentSession:
+    agent_session = AgentSession(
+        workspace_id=role.workspace_id,
+        title=title,
+        entity_type=entity_type,
+        entity_id=uuid.uuid4(),
+    )
+    agent_session.id = uuid.uuid4()
+    return agent_session
+
+
+async def _run_auto_title(
+    service: AgentSessionService,
+    agent_session: AgentSession,
+    user_prompt: str,
+    *,
+    expected_title: str,
+) -> str | None:
+    """Run prepare then complete, persisting through ``service.session``."""
+
+    @contextlib.asynccontextmanager
+    async def reuse_session(
+        *, role: Role | None = None, session: object = None
+    ) -> AsyncIterator[AgentSessionService]:
+        del session
+        yield AgentSessionService(service.session, role)
+
+    with (
+        patch.object(AgentSessionService, "with_session", reuse_session),
+        patch(
+            "tracecat.agent.session.auto_title.resolve_default_model_target",
+            AsyncMock(return_value=_target()),
+        ),
+    ):
+        plan = await service.prepare_auto_title(
+            agent_session,
+            user_prompt,
+            expected_title=expected_title,
+        )
+        if plan is None:
+            return None
+        return await complete_auto_title(plan)
+
+
 @pytest.mark.anyio
 async def test_auto_title_updates_session_on_first_prompt(role: Role) -> None:
     session = AsyncMock()
@@ -57,25 +110,20 @@ async def test_auto_title_updates_session_on_first_prompt(role: Role) -> None:
         scalar_one_or_none=lambda: uuid.uuid4()
     )
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="New Chat",
-        entity_type="case",
-        entity_id=uuid.uuid4(),
-    )
-    agent_session.id = uuid.uuid4()
+    agent_session = _agent_session(role, title="New Chat", entity_type="case")
 
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         AsyncMock(return_value="Investigate login failures"),
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             "Users cannot sign in",
             expected_title=agent_session.title,
         )
 
-    assert agent_session.title == "Investigate login failures"
+    assert result == "Investigate login failures"
     session.execute.assert_awaited_once()
     session.commit.assert_awaited_once()
 
@@ -87,19 +135,16 @@ async def test_auto_title_uses_service_role_for_generation(user_role: Role) -> N
         scalar_one_or_none=lambda: uuid.uuid4()
     )
     service = AgentSessionService(session, user_role)
-    agent_session = AgentSession(
-        workspace_id=user_role.workspace_id,
-        title="New Chat",
-        entity_type="external_channel",
-        entity_id=uuid.uuid4(),
+    agent_session = _agent_session(
+        user_role, title="New Chat", entity_type="external_channel"
     )
-    agent_session.id = uuid.uuid4()
     generate_title = AsyncMock(return_value="Investigate login failures")
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         generate_title,
     ):
-        await service.auto_title_session_on_first_prompt(
+        await _run_auto_title(
+            service,
             agent_session,
             "Users cannot sign in",
             expected_title=agent_session.title,
@@ -123,27 +168,22 @@ async def test_auto_title_does_not_skip_when_history_exists(role: Role) -> None:
         scalar_one_or_none=lambda: uuid.uuid4()
     )
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="New Chat",
-        entity_type="copilot",
-        entity_id=uuid.uuid4(),
-    )
-    agent_session.id = uuid.uuid4()
+    agent_session = _agent_session(role, title="New Chat", entity_type="copilot")
 
     service.is_first_prompt_for_session = AsyncMock(return_value=False)
 
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         AsyncMock(return_value="Do something useful"),
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             "Do something",
             expected_title=agent_session.title,
         )
 
-    assert agent_session.title == "Do something useful"
+    assert result == "Do something useful"
     service.is_first_prompt_for_session.assert_not_awaited()
 
 
@@ -162,25 +202,51 @@ async def test_auto_title_does_not_raise_on_expected_generation_error(
 ) -> None:
     session = AsyncMock()
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="New Chat",
-        entity_type="case",
-        entity_id=uuid.uuid4(),
-    )
-    agent_session.id = uuid.uuid4()
+    agent_session = _agent_session(role, title="New Chat", entity_type="case")
 
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         AsyncMock(side_effect=error),
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             "Find issue",
             expected_title=agent_session.title,
         )
 
+    assert result is None
     session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "error",
+    [
+        TracecatNotFoundError("model missing"),
+        TracecatValidationError("invalid model config"),
+    ],
+    ids=["not-found", "validation"],
+)
+async def test_auto_title_does_not_raise_on_expected_target_resolution_error(
+    role: Role, error: Exception
+) -> None:
+    session = AsyncMock()
+    service = AgentSessionService(session, role)
+    agent_session = _agent_session(role, title="New Chat", entity_type="case")
+
+    with patch(
+        "tracecat.agent.session.auto_title.resolve_default_model_target",
+        AsyncMock(side_effect=error),
+    ):
+        plan = await service.prepare_auto_title(
+            agent_session,
+            "Find issue",
+            expected_title=agent_session.title,
+        )
+
+    assert plan is None
     session.commit.assert_not_awaited()
 
 
@@ -188,22 +254,17 @@ async def test_auto_title_does_not_raise_on_expected_generation_error(
 async def test_auto_title_raises_on_unexpected_generation_error(role: Role) -> None:
     session = AsyncMock()
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="New Chat",
-        entity_type="case",
-        entity_id=uuid.uuid4(),
-    )
-    agent_session.id = uuid.uuid4()
+    agent_session = _agent_session(role, title="New Chat", entity_type="case")
 
     with (
         patch(
-            "tracecat.agent.session.service.generate_session_title",
+            "tracecat.agent.session.service.generate_session_title_with_target",
             AsyncMock(side_effect=RuntimeError("provider down")),
         ),
         pytest.raises(RuntimeError, match="provider down"),
     ):
-        await service.auto_title_session_on_first_prompt(
+        await _run_auto_title(
+            service,
             agent_session,
             "Find issue",
             expected_title=agent_session.title,
@@ -214,20 +275,16 @@ async def test_auto_title_raises_on_unexpected_generation_error(role: Role) -> N
 async def test_auto_title_skips_empty_prompt(role: Role) -> None:
     session = AsyncMock()
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="New Chat",
-        entity_type="case",
-        entity_id=uuid.uuid4(),
-    )
-    agent_session.id = uuid.uuid4()
+    agent_session = _agent_session(role, title="New Chat", entity_type="case")
 
-    await service.auto_title_session_on_first_prompt(
+    result = await _run_auto_title(
+        service,
         agent_session,
         "   ",
         expected_title=agent_session.title,
     )
 
+    assert result is None
     session.execute.assert_not_awaited()
     session.commit.assert_not_awaited()
 
@@ -237,25 +294,21 @@ async def test_auto_title_skips_when_compare_and_set_guard_fails(role: Role) -> 
     session = AsyncMock()
     session.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: None)
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="New Chat",
-        entity_type="approval",
-        entity_id=uuid.uuid4(),
-    )
-    agent_session.id = uuid.uuid4()
+    agent_session = _agent_session(role, title="New Chat", entity_type="approval")
 
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         AsyncMock(return_value="Approval follow-up investigation"),
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             "Investigate this approval request",
             expected_title=agent_session.title,
         )
 
-    session.refresh.assert_awaited_once_with(agent_session)
+    assert result is None
+    session.execute.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -264,13 +317,7 @@ async def test_auto_title_preserves_manual_rename_after_scheduling(
 ) -> None:
     session = AsyncMock()
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="New Chat",
-        entity_type="approval",
-        entity_id=uuid.uuid4(),
-    )
-    agent_session.id = uuid.uuid4()
+    agent_session = _agent_session(role, title="New Chat", entity_type="approval")
     expected_title = agent_session.title
 
     agent_session.title = "Manually renamed session"
@@ -278,15 +325,17 @@ async def test_auto_title_preserves_manual_rename_after_scheduling(
 
     generate_title = AsyncMock(return_value="Approval follow-up investigation")
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         generate_title,
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             "Investigate this approval request",
             expected_title=expected_title,
         )
 
+    assert result is None
     assert agent_session.title == "Manually renamed session"
     generate_title.assert_not_awaited()
     session.execute.assert_not_awaited()
@@ -303,13 +352,9 @@ async def test_auto_title_falls_back_on_reasoning_only_empty_response(
         scalar_one_or_none=lambda: uuid.uuid4()
     )
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="Table Row Trigger Name",
-        entity_type="agent_preset",
-        entity_id=uuid.uuid4(),
+    agent_session = _agent_session(
+        role, title="Table Row Trigger Name", entity_type="agent_preset"
     )
-    agent_session.id = uuid.uuid4()
 
     reasoning_only_response = httpx.Response(
         200,
@@ -333,18 +378,19 @@ async def test_auto_title_falls_back_on_reasoning_only_empty_response(
     )
 
     with patch(
-        "tracecat.agent.session.title_generator.llm_complete",
+        "tracecat.agent.session.title_generator.llm_complete_with_target",
         AsyncMock(
             return_value=_extract_chat_completion_content(reasoning_only_response)
         ),
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             trigger_prompt,
             expected_title=agent_session.title,
         )
 
-    assert agent_session.title == "Triage the suspicious login row from staging table"
+    assert result == "Triage the suspicious login row from staging table"
     session.execute.assert_awaited_once()
     session.commit.assert_awaited_once()
 
@@ -355,25 +401,22 @@ async def test_auto_title_skips_when_generation_and_fallback_are_empty(
 ) -> None:
     session = AsyncMock()
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="Table Row Trigger Name",
-        entity_type="agent_preset",
-        entity_id=uuid.uuid4(),
+    agent_session = _agent_session(
+        role, title="Table Row Trigger Name", entity_type="agent_preset"
     )
-    agent_session.id = uuid.uuid4()
 
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         AsyncMock(return_value=None),
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             '""',
             expected_title=agent_session.title,
         )
 
-    assert agent_session.title == "Table Row Trigger Name"
+    assert result is None
     session.execute.assert_not_awaited()
     session.commit.assert_not_awaited()
 
@@ -383,58 +426,39 @@ async def test_auto_title_fallback_respects_compare_and_set_guard(role: Role) ->
     session = AsyncMock()
     session.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: None)
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="Table Row Trigger Name",
-        entity_type="agent_preset",
-        entity_id=uuid.uuid4(),
+    agent_session = _agent_session(
+        role, title="Table Row Trigger Name", entity_type="agent_preset"
     )
-    agent_session.id = uuid.uuid4()
 
     with patch(
-        "tracecat.agent.session.service.generate_session_title",
+        "tracecat.agent.session.service.generate_session_title_with_target",
         AsyncMock(return_value=None),
     ):
-        await service.auto_title_session_on_first_prompt(
+        result = await _run_auto_title(
+            service,
             agent_session,
             "Triage incoming webhook alert",
             expected_title=agent_session.title,
         )
 
-    assert agent_session.title == "Table Row Trigger Name"
-    session.refresh.assert_awaited_once_with(agent_session)
+    assert result is None
+    session.execute.assert_awaited_once()
 
 
 @pytest.mark.anyio
 async def test_auto_title_skips_workflow_sessions(role: Role) -> None:
     session = AsyncMock()
     service = AgentSessionService(session, role)
-    agent_session = AgentSession(
-        workspace_id=role.workspace_id,
-        title="Alert Triage Workflow",
-        entity_type="workflow",
-        entity_id=uuid.uuid4(),
+    agent_session = _agent_session(
+        role, title="Alert Triage Workflow", entity_type="workflow"
     )
-    agent_session.id = uuid.uuid4()
 
     resolve_target = AsyncMock()
-    generate_title = AsyncMock()
-    with (
-        patch(
-            "tracecat.agent.session.auto_title.resolve_default_model_target",
-            resolve_target,
-        ),
-        patch(
-            "tracecat.agent.session.service.generate_session_title",
-            generate_title,
-        ),
+    with patch(
+        "tracecat.agent.session.auto_title.resolve_default_model_target",
+        resolve_target,
     ):
         plan = await service.prepare_auto_title(
-            agent_session,
-            "Triage incoming webhook alert",
-            expected_title=agent_session.title,
-        )
-        await service.auto_title_session_on_first_prompt(
             agent_session,
             "Triage incoming webhook alert",
             expected_title=agent_session.title,
@@ -443,7 +467,6 @@ async def test_auto_title_skips_workflow_sessions(role: Role) -> None:
     assert plan is None
     assert agent_session.title == "Alert Triage Workflow"
     resolve_target.assert_not_awaited()
-    generate_title.assert_not_awaited()
     session.execute.assert_not_awaited()
     session.commit.assert_not_awaited()
 

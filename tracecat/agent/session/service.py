@@ -117,7 +117,6 @@ from tracecat.agent.session.auto_title import (
     persist_auto_title,
     resolve_auto_title_plan,
     resolve_final_auto_title,
-    validate_auto_title_eligibility,
 )
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.history import (
@@ -289,6 +288,12 @@ async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
         The persisted new title when the compare-and-set update succeeded, or
         ``None`` when generation failed, was skipped, or lost a concurrent rename.
     """
+    log = logger.bind(
+        session_id=str(plan.session_id),
+        entity_type=plan.entity_type,
+        prompt_length=len(plan.prompt),
+        old_title_length=len(plan.expected_title),
+    )
     try:
         generated_title = await generate_session_title_with_target(
             user_prompt=plan.prompt,
@@ -296,12 +301,8 @@ async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
             role=plan.service_role,
         )
     except AUTO_TITLE_EXPECTED_ERRORS as e:
-        logger.warning(
+        log.warning(
             "session_auto_title_failure",
-            session_id=str(plan.session_id),
-            entity_type=plan.entity_type,
-            prompt_length=len(plan.prompt),
-            old_title_length=len(plan.expected_title),
             error=str(e),
             error_type=type(e).__name__,
         )
@@ -329,12 +330,8 @@ async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
                 used_fallback=used_fallback,
             )
     except (SQLAlchemyError, TimeoutError) as e:
-        logger.warning(
+        log.warning(
             "session_auto_title_failure",
-            session_id=str(plan.session_id),
-            entity_type=plan.entity_type,
-            prompt_length=len(plan.prompt),
-            old_title_length=len(plan.expected_title),
             new_title_length=len(new_title),
             error=str(e),
             error_type=type(e).__name__,
@@ -1979,7 +1976,6 @@ class AgentSessionService(BaseWorkspaceService):
         expected_title: str,
         new_title: str,
         used_fallback: bool,
-        agent_session: AgentSession | None = None,
     ) -> str | None:
         """Persist ``new_title`` with a compare-and-set guard on ``expected_title``."""
         return await persist_auto_title(
@@ -1991,72 +1987,6 @@ class AgentSessionService(BaseWorkspaceService):
             expected_title=expected_title,
             new_title=new_title,
             used_fallback=used_fallback,
-            agent_session=agent_session,
-        )
-
-    async def auto_title_session_on_first_prompt(
-        self,
-        agent_session: AgentSession,
-        user_prompt: str,
-        *,
-        expected_title: str,
-    ) -> None:
-        """Best-effort auto-title on the first prompt, as people read it."""
-        prompt = validate_auto_title_eligibility(
-            agent_session,
-            user_prompt,
-            expected_title=expected_title,
-        )
-        if prompt is None:
-            return
-
-        entity_type = agent_session.entity_type
-        logger.info(
-            "session_auto_title_attempt",
-            session_id=str(agent_session.id),
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            old_title_length=len(expected_title),
-        )
-
-        try:
-            service_role = build_auto_title_service_role(self.role)
-            generated_title = await generate_session_title(
-                user_prompt=prompt,
-                session=self.session,
-                role=service_role,
-            )
-        except AUTO_TITLE_EXPECTED_ERRORS as e:
-            logger.warning(
-                "session_auto_title_failure",
-                session_id=str(agent_session.id),
-                entity_type=entity_type,
-                prompt_length=len(prompt),
-                old_title_length=len(expected_title),
-                error=str(e),
-                error_type=type(e).__name__,
-            )
-            return
-
-        resolved = resolve_final_auto_title(
-            session_id=agent_session.id,
-            entity_type=entity_type,
-            prompt=prompt,
-            expected_title=expected_title,
-            generated_title=generated_title,
-        )
-        if resolved is None:
-            return
-
-        new_title, used_fallback = resolved
-        await self.persist_auto_title(
-            session_id=agent_session.id,
-            entity_type=entity_type,
-            prompt_length=len(prompt),
-            expected_title=expected_title,
-            new_title=new_title,
-            used_fallback=used_fallback,
-            agent_session=agent_session,
         )
 
     def _is_workspace_admin(self) -> bool:
