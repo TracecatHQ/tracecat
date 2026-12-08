@@ -414,7 +414,7 @@ async def test_runtime_entitlement_precedes_external_fetch(
         assert backend.fetch.await_count == int(external)
     if external:
         entitlement.assert_awaited_once_with(
-            session, role, Entitlement.EXTERNAL_SECRET_STORES
+            session, role, Entitlement.EXTERNAL_SECRET_STORES, use_cache=False
         )
     else:
         entitlement.assert_not_awaited()

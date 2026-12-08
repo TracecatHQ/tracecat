@@ -403,12 +403,16 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
         )
         assert len(statements) == 2
 
-        # Warm hits (including fail-closed require_org_entitlement) run zero DB
+        # Warm hits (including opt-in cached require_org_entitlement) run zero DB
         # queries and preserve strict tenant isolation.
         statements.clear()
-        await require_org_entitlement(session, org_a_id, Entitlement.CASE_ADDONS)
+        await require_org_entitlement(
+            session, org_a_id, Entitlement.CASE_ADDONS, use_cache=True
+        )
         with pytest.raises(EntitlementRequired):
-            await require_org_entitlement(session, org_a_id, Entitlement.FORMS)
+            await require_org_entitlement(
+                session, org_a_id, Entitlement.FORMS, use_cache=True
+            )
         assert (
             await is_org_entitled(
                 session, org_a_id, Entitlement.TUNNELS, use_cache=True
@@ -416,9 +420,15 @@ async def test_is_org_entitled_caches_and_isolates_tenants_on_same_pod(
             is False
         )
         with pytest.raises(EntitlementRequired):
-            await require_org_entitlement(session, org_b_id, Entitlement.CASE_ADDONS)
-        await require_org_entitlement(session, org_b_id, Entitlement.FORMS)
-        await require_org_entitlement(session, org_b_id, Entitlement.TUNNELS)
+            await require_org_entitlement(
+                session, org_b_id, Entitlement.CASE_ADDONS, use_cache=True
+            )
+        await require_org_entitlement(
+            session, org_b_id, Entitlement.FORMS, use_cache=True
+        )
+        await require_org_entitlement(
+            session, org_b_id, Entitlement.TUNNELS, use_cache=True
+        )
         assert statements == []
 
         # Per-org update via AdminTierService invalidates org A without affecting org B.
@@ -595,16 +605,16 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
         async with get_async_session_bypass_rls_context_manager() as main_session:
             assert is_auth_pool_session(main_session) is False
             await require_org_entitlement(
-                main_session, org_id, Entitlement.SERVICE_ACCOUNTS
+                main_session, org_id, Entitlement.SERVICE_ACCOUNTS, use_cache=True
             )
             assert len(queries) == 1
             async with get_async_session_auth_context_manager() as active_auth:
                 assert is_auth_pool_session(active_auth) is True
                 assert is_auth_pool_session(main_session) is False
 
-        # Default is_org_entitled() (use_cache=False) reads live committed state
-        # even when a stale denial exists in the process cache, so mutations,
-        # restrictions, and durable consumers never act on stale denials.
+        # Default is_org_entitled() and require_org_entitlement() (use_cache=False)
+        # read live committed state even when a stale denial exists in cache, so
+        # mutations, restrictions, and durable workers never fail on stale denials.
         async with get_async_session_bypass_rls_context_manager() as main_session:
             assert (
                 await is_org_entitled(
@@ -633,10 +643,12 @@ async def test_is_org_entitled_uses_auth_pool_and_handles_nested_auth_session(
                 )
                 is False
             )
-            # ...while default is_org_entitled() reads the live committed True immediately.
+            # ...while default is_org_entitled() and require_org_entitlement()
+            # read the live committed True immediately.
             assert (
                 await is_org_entitled(main_session, org_id, Entitlement.FORMS) is True
             )
+            await require_org_entitlement(main_session, org_id, Entitlement.FORMS)
     finally:
         event.remove(auth_engine.sync_engine, "before_cursor_execute", _on_execute)
         invalidate_org_entitlement_cache()

@@ -56,8 +56,7 @@ from tracecat.db.engine import get_async_session_context_manager
 from tracecat.exceptions import EntitlementRequired, TracecatAuthorizationError
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
-from tracecat.tiers.access import is_org_entitled, require_org_entitlement
-from tracecat.tiers.access import is_org_entitled as _default_is_org_entitled
+from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 
 if TYPE_CHECKING:
@@ -190,23 +189,6 @@ class BaseOrgService(BaseService):
 
     async def require_entitlement(self, entitlement: Entitlement) -> None:
         """Require an entitlement for this organization context."""
-        if (
-            type(self).has_entitlement is BaseOrgService.has_entitlement
-            and "has_entitlement" not in vars(self)
-            and is_org_entitled is _default_is_org_entitled
-        ):
-            if entitlement in self._entitlement_cache:
-                if not self._entitlement_cache[entitlement]:
-                    raise EntitlementRequired(entitlement.value)
-                self._entitlement_cache.move_to_end(entitlement)
-                return
-            await require_org_entitlement(
-                self.session, self.organization_id, entitlement
-            )
-            if len(self._entitlement_cache) >= self._MAX_ENTITLEMENT_CACHE_ENTRIES:
-                self._entitlement_cache.popitem(last=False)
-            self._entitlement_cache[entitlement] = True
-            return
         if not await self.has_entitlement(entitlement):
             raise EntitlementRequired(entitlement.value)
 

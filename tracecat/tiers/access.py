@@ -194,10 +194,12 @@ async def is_org_entitled(
 
     Reads live database state by default so conditional branches in mutations,
     restrictions that fail open on denial, and durable background consumers
-    never act on a stale cross-worker denial. Pass ``use_cache=True`` only on
-    fail-closed request gates (such as ``require_org_entitlement`` and API key
-    or SCIM credential checks) where a cached denial rejects the request
-    without mutating state or discarding durable work.
+    never act on a stale cross-worker denial. Callers of the default live path
+    must supply a session that is either RLS-bypassed or scoped to ``org_id``
+    so ``organization_tier`` is visible. Pass ``use_cache=True`` only on
+    fail-closed HTTP request gates (such as router ``check_entitlement`` and
+    API key or SCIM credential checks) where a cached denial rejects the HTTP
+    request without mutating state or failing durable background work.
     """
     if not config.TRACECAT__EE_MULTI_TENANT:
         # Single-tenant mode: use static OSS/self-host defaults instead of DB tiers.
@@ -218,8 +220,8 @@ async def require_org_entitlement(
     org_id: OrganizationID,
     entitlement: Entitlement,
     *,
-    use_cache: bool = True,
+    use_cache: bool = False,
 ) -> None:
-    """Require a specific organization entitlement (fail-closed, cached by default)."""
+    """Require a specific organization entitlement (live by default; opt in via ``use_cache=True``)."""
     if not await is_org_entitled(session, org_id, entitlement, use_cache=use_cache):
         raise EntitlementRequired(entitlement.value)

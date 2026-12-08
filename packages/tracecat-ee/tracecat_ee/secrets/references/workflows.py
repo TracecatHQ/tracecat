@@ -25,7 +25,10 @@ async def check_secret_reference_activity(
     try:
         async with SecretReferencesService.with_session(role=request.role) as service:
             await check_entitlement(
-                service.session, request.role, Entitlement.EXTERNAL_SECRET_STORES
+                service.session,
+                request.role,
+                Entitlement.EXTERNAL_SECRET_STORES,
+                use_cache=False,
             )
             secret = await service.get_secret(request.secret_id)
             return await service.check_secret_reference(secret)
